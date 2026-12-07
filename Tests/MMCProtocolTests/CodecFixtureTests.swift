@@ -1,0 +1,95 @@
+import Foundation
+import Testing
+
+@testable import MMCProtocol
+
+private let fixtureKey = "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d0f"
+
+private func expectEncodes(_ message: Outbound, as fixture: String) throws {
+    let actual = try JSONTree.parse(Codec.encode(message))
+    let expected = try JSONTree.parse(Fixtures.text(fixture))
+    #expect(actual == expected, "encoding differs from \(fixture)")
+}
+
+@Suite struct CodecFixtureTests {
+    @Test func decodesEveryMessageHomeControlSends() throws {
+        #expect(
+            Codec.decode(try Fixtures.text("hello-paired.json"))
+                == .hello(
+                    Hello(
+                        protocolVersion: 1, hcVersion: "0.42.0", features: ["control.v1"],
+                        deviceName: "Living Room Mac", clientKey: fixtureKey)))
+        #expect(
+            Codec.decode(try Fixtures.text("hello-pairing.json"))
+                == .hello(
+                    Hello(
+                        protocolVersion: 1, hcVersion: "0.42.0", features: ["control.v1"],
+                        deviceName: "Living Room Mac", clientKey: nil)))
+        #expect(
+            Codec.decode(try Fixtures.text("key.json"))
+                == .key(KeyCommand(key: "DPAD_UP", press: .short)))
+        #expect(
+            Codec.decode(try Fixtures.text("open-link.json"))
+                == .openLink("https://www.youtube.com/watch?v=aqz-KE-bpKQ"))
+        #expect(Codec.decode(try Fixtures.text("ping.json")) == .ping(7))
+    }
+
+    @Test func encodesEveryMessageTheMacSendsAsInTheFixtures() throws {
+        try expectEncodes(.pairPrompt(name: "Mac Media Center"), as: "pair-prompt.json")
+        try expectEncodes(.paired(clientKey: fixtureKey, name: "Mac Media Center"), as: "paired.json")
+        try expectEncodes(.rejected(.declined), as: "rejected-declined.json")
+        try expectEncodes(.rejected(.unpaired), as: "rejected-unpaired.json")
+        try expectEncodes(.rejected(.busy), as: "rejected-busy.json")
+        try expectEncodes(.rejected(.timedOut), as: "rejected-timed-out.json")
+        try expectEncodes(
+            .welcome(Welcome(mmcVersion: "0.1.0", name: "Mac Media Center", features: ["control.v1"])),
+            as: "welcome.json")
+        try expectEncodes(
+            .state(
+                MMCState(
+                    currentApp: "youtube", powerOn: true,
+                    nowPlaying: NowPlaying(
+                        title: "Big Buck Bunny", state: .playing, position: 12.5, duration: 596.0))),
+            as: "state-full.json")
+        try expectEncodes(
+            .state(MMCState(currentApp: nil, powerOn: false, nowPlaying: nil)), as: "state-minimal.json")
+        try expectEncodes(.pong(7), as: "pong.json")
+    }
+
+    @Test func encodingKeepsSlashesAndWritesExplicitNull() {
+        let text = Codec.encode(.pairPrompt(name: "a/b"))
+        #expect(text.contains("a/b"))
+        let state = Codec.encode(.state(MMCState(currentApp: nil, powerOn: false)))
+        #expect(state.contains("\"currentApp\":null"))
+        #expect(!state.contains("nowPlaying"))
+    }
+
+    @Test func unknownValuesDecodeTolerantly() throws {
+        #expect(
+            Codec.decode(#"{"type":"key","key":"SOME_NEW_KEY","press":"double","extra":1}"#)
+                == .key(KeyCommand(key: "SOME_NEW_KEY", press: .short)))
+        #expect(
+            Codec.decode(#"{"type":"key","key":"BACK","press":"startLong"}"#)
+                == .key(KeyCommand(key: "BACK", press: .startLong)))
+        for text in [try Fixtures.text("unknown-type.json"), "not json", "[1]", "{}"] {
+            guard case .ignored = Codec.decode(text) else {
+                Issue.record("expected .ignored for \(text)")
+                continue
+            }
+        }
+    }
+
+    @Test func helloDefaultsProtocolWhenMissing() {
+        #expect(
+            Codec.decode(#"{"type":"hello","protocol":"x"}"#)
+                == .hello(Hello(protocolVersion: 1, features: [])))
+    }
+
+    @Test func aHelloNeverPrintsItsClientKey() {
+        let hello = Hello(
+            protocolVersion: 1, hcVersion: "0.42.0", features: ["control.v1"],
+            deviceName: "Living Room Mac", clientKey: fixtureKey)
+        #expect(!String(describing: hello).contains(fixtureKey))
+        #expect(!"\(hello)".contains(fixtureKey))
+    }
+}

@@ -1,0 +1,122 @@
+/// Constants of protocol v1 (`docs/protocol/v1/README.md`).
+public enum ProtocolV1 {
+    public static let featureControl = "control.v1"
+    public static let port = 47800
+    public static let path = "/hc"
+    public static let maxMessageBytes = 1 << 20
+}
+
+/// First message of every connection. `description` never contains the client key.
+public struct Hello: Sendable, Equatable, CustomStringConvertible {
+    public var protocolVersion: Int
+    public var hcVersion: String?
+    public var features: [String]
+    public var deviceName: String?
+    public var clientKey: String?
+
+    public init(
+        protocolVersion: Int, hcVersion: String? = nil, features: [String],
+        deviceName: String? = nil, clientKey: String? = nil
+    ) {
+        self.protocolVersion = protocolVersion
+        self.hcVersion = hcVersion
+        self.features = features
+        self.deviceName = deviceName
+        self.clientKey = clientKey
+    }
+
+    public var description: String {
+        "Hello(protocol: \(protocolVersion), hcVersion: \(hcVersion ?? "nil"), features: \(features), "
+            + "deviceName: \(deviceName ?? "nil"), clientKey: \(clientKey == nil ? "absent" : "<redacted>"))"
+    }
+}
+
+public enum Press: String, Sendable, Equatable {
+    case short, startLong, endLong
+}
+
+public struct KeyCommand: Sendable, Equatable {
+    public var key: String
+    public var press: Press
+
+    public init(key: String, press: Press) {
+        self.key = key
+        self.press = press
+    }
+}
+
+public enum Inbound: Sendable, Equatable {
+    case hello(Hello)
+    case key(KeyCommand)
+    case openLink(String)
+    case ping(Int)
+    /// A message that is unreadable or of an unknown type; the payload says why (never the content).
+    case ignored(String)
+}
+
+public enum PlaybackState: String, Sendable, Equatable {
+    case playing, paused, buffering, idle
+}
+
+public struct NowPlaying: Sendable, Equatable {
+    public var title: String?
+    public var state: PlaybackState
+    public var position: Double?
+    public var duration: Double?
+
+    public init(
+        title: String? = nil, state: PlaybackState, position: Double? = nil, duration: Double? = nil
+    ) {
+        self.title = title
+        self.state = state
+        self.position = position
+        self.duration = duration
+    }
+}
+
+public struct MMCState: Sendable, Equatable {
+    public var currentApp: String?
+    public var powerOn: Bool
+    public var nowPlaying: NowPlaying?
+
+    public init(currentApp: String? = nil, powerOn: Bool, nowPlaying: NowPlaying? = nil) {
+        self.currentApp = currentApp
+        self.powerOn = powerOn
+        self.nowPlaying = nowPlaying
+    }
+}
+
+/// Protocol 1 is written by the encoder.
+public struct Welcome: Sendable, Equatable {
+    public var mmcVersion: String
+    public var name: String
+    public var features: [String]
+
+    public init(mmcVersion: String, name: String, features: [String]) {
+        self.mmcVersion = mmcVersion
+        self.name = name
+        self.features = features
+    }
+}
+
+public enum RejectReason: String, Sendable, Equatable {
+    case declined, unpaired, busy, timedOut
+
+    public var englishText: String {
+        switch self {
+        case .declined: "Pairing was declined on the Mac."
+        case .unpaired: "This Mac is not paired with this Home Control."
+        case .busy: "The Mac is already showing a pairing request."
+        case .timedOut: "Nobody answered the pairing request on the Mac."
+        }
+    }
+}
+
+public enum Outbound: Sendable, Equatable {
+    case pairPrompt(name: String)
+    case paired(clientKey: String, name: String)
+    case rejected(RejectReason)
+    case welcome(Welcome)
+    case state(MMCState)
+    case pong(Int)
+}

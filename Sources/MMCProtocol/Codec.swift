@@ -1,0 +1,82 @@
+import Foundation
+
+/// Tolerant JSON codec for protocol v1. `decode` never throws.
+public enum Codec {
+    public static func decode(_ text: String) -> Inbound {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        else { return .ignored("not a JSON object") }
+        guard let type = object["type"] as? String else { return .ignored("no type") }
+
+        switch type {
+        case "hello":
+            let hc = object["hc"] as? [String: Any]
+            return .hello(
+                Hello(
+                    protocolVersion: int(object["protocol"]) ?? 1,
+                    hcVersion: hc?["version"] as? String,
+                    features: (object["features"] as? [Any])?.compactMap { $0 as? String } ?? [],
+                    deviceName: object["deviceName"] as? String,
+                    clientKey: object["clientKey"] as? String))
+        case "key":
+            guard let key = object["key"] as? String else { return .ignored("key without name") }
+            let press = (object["press"] as? String).flatMap(Press.init(rawValue:)) ?? .short
+            return .key(KeyCommand(key: key, press: press))
+        case "openLink":
+            guard let uri = object["uri"] as? String else { return .ignored("openLink without uri") }
+            return .openLink(uri)
+        case "ping":
+            guard let id = int(object["id"]) else { return .ignored("ping without id") }
+            return .ping(id)
+        default:
+            return .ignored("unknown type \(type)")
+        }
+    }
+
+    public static func encode(_ message: Outbound) -> String {
+        let object: [String: Any]
+        switch message {
+        case .pairPrompt(let name):
+            object = ["type": "pairPrompt", "name": name]
+        case .paired(let clientKey, let name):
+            object = ["type": "paired", "clientKey": clientKey, "name": name]
+        case .rejected(let reason):
+            object = [
+                "type": "rejected", "reasonCode": reason.rawValue, "reason": reason.englishText,
+            ]
+        case .welcome(let welcome):
+            object = [
+                "type": "welcome", "protocol": 1,
+                "mmc": ["version": welcome.mmcVersion, "name": welcome.name],
+                "features": welcome.features,
+            ]
+        case .state(let state):
+            var dict: [String: Any] = [
+                "type": "state",
+                "currentApp": state.currentApp ?? NSNull(),
+                "power": state.powerOn ? "on" : "off",
+            ]
+            if let playing = state.nowPlaying {
+                var np: [String: Any] = ["state": playing.state.rawValue]
+                if let title = playing.title { np["title"] = title }
+                if let position = playing.position { np["position"] = position }
+                if let duration = playing.duration { np["duration"] = duration }
+                dict["nowPlaying"] = np
+            }
+            object = dict
+        case .pong(let id):
+            object = ["type": "pong", "id": id]
+        }
+        let data =
+            (try? JSONSerialization.data(
+                withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// An integer from a JSON number (whole-valued doubles included); booleans are not numbers.
+    private static func int(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, String(cString: number.objCType) != "c" else { return nil }
+        let double = number.doubleValue
+        guard double.rounded() == double, abs(double) < 9e15 else { return nil }
+        return Int(double)
+    }
+}
