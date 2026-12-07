@@ -1,0 +1,770 @@
+{
+ "topic": "T6-prior-art",
+ "research": {
+  "topic": "T6: Prior art for a remote-controlled media center shell on macOS, and lessons learned",
+  "summary": "No mature, maintained, remote-first media center shell for macOS exists as of December 2026. Apple dropped Front Row in 2011 and Microsoft dropped Windows Media Center in 2015. The vendor HTPC clients that remain are stagnating (Plex HTPC: last release July 2025) or dormant (Emby Theater: last push 2024). Jellyfin Media Player was renamed Jellyfin Desktop 2.x and has open remote-navigation bugs, as of Nov 2026. Steam Big Picture is native on Apple Silicon, but Valve has no answer for API-less streaming services either: Steam Machine shipped without Netflix-style apps, and users add a browser as a non-Steam shortcut. On Windows and Deck, those shortcuts suffer from focus, overlay and on-screen-keyboard problems. The Kodi route for DRM services is effectively dead on desktops. The Netflix add-on is suspended and cannot play on macOS. Amazon and DAZN add-ons are limited to SD without Widevine L1, or break often. Sandmann79's repo even ships a kiosk-browser launcher as a fallback. A cluster of tiny, weeks-old macOS launchers from autumn 2026 (CouchMode, PopSofa, Hub, Mac TV, Stremio Plus for macOS) shows the design space. They split on embedding services in WKWebView versus handing off to Safari or Chrome, and all need the Accessibility permission to own Home/Back and inject input. The same Mac-specific complaints recur. macOS cannot set HDMI volume. CEC is only partial (power sync on M3/M4 with macOS 14.4+, no keys or volume, and unwanted input grabbing). The Siri Remote needs private APIs and cannot wake the Mac. The lock screen after sleep blocks remotes. No Mac player does automatic frame-rate switching. Platform launchers (Google TV, tvOS, webOS) agree on the UI: D-pad focus, rows of categories with items inside, Continue Watching first, Back to the parent and then Home with no exit gating, and text entry pushed to the phone. Vendor pages in late 2026 already reference macOS 27.x, so the baseline is macOS 26/27, not only Tahoe.",
+  "findings": [
+   {
+    "id": "T6-F1",
+    "claim": "Vendor and community pages in late 2026 already reference macOS 27.x, so the design baseline should be macOS 26 Tahoe and macOS 27, not Tahoe alone.",
+    "detail": "IOSPIRIT's Remote Buddy product page says macOS 27 and Apple silicon are supported. Its Siri Remote datasheet says the 4th-generation Siri Remote needs macOS 27.2.1. A Firecore forum post dated 28 Oct 2026 reports testing on macOS 27.2. No Apple source was fetched to confirm the release name or version.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "Nov-Dec 2026",
+    "sources": [
+     "https://www.iospirit.com/products/remotebuddy/",
+     "https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/",
+     "https://community.firecore.com/t/promotion-vrr-support-question-on-macos/61128"
+    ]
+   },
+   {
+    "id": "T6-F2",
+    "claim": "The Steam client, including Big Picture, runs natively on Apple Silicon. A native beta appeared in June 2025, and by late 2026 the standard channel includes arm64 code.",
+    "detail": "Big Picture is part of the CEF-based Steam client UI, not a separate app. A November 2026 guide says the normal update channel now carries Apple silicon code, though some helpers may still be Intel-only. Big Picture on macOS has no filter that shows only Mac-compatible games.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "Steam client June 2025 onward; macOS 12+",
+    "sources": [
+     "https://www.mactrast.com/2025/06/new-steam-beta-brings-native-support-for-apple-silicon-powered-macs/",
+     "https://alternativeto.net/news/2025/6/steam-for-mac-becomes-fully-native-on-apple-silicon-in-beta-update",
+     "https://portnaut.com/guides/steam-on-mac/",
+     "https://steamcommunity.com/discussions/forum/2/601905718689343776/"
+    ]
+   },
+   {
+    "id": "T6-F3",
+    "claim": "Valve does not integrate API-less streaming services. The pattern on Big Picture and SteamOS is to add a browser (Chrome) as a non-Steam shortcut with fullscreen or app flags. The Steam Machine (announced Nov 2025) launched without native Netflix or Prime apps.",
+    "detail": "Valve said it would like third parties to build native apps, but there were none at launch, and press describe browser playback as the route, often capped at 720p or 1080p. Valve's own SteamOS path offers Chrome through the Non-Steam tab. Whether the old built-in Big Picture web browser still exists is unclear. One undated forum post with no replies says it disappeared about three years earlier, while other threads report users streaming from it. Treat its current status as unknown.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "Steam client 2023-2026; Steam Machine launch-era coverage 2025-2026",
+    "sources": [
+     "https://www.tweaktown.com/news/108861/steam-machine-wont-provide-a-console-like-experience-for-media-playback-yet/index.html",
+     "https://www.gamingdeputy.com/steam-machine-this-is-how-you-can-stream-netflix-and-co/",
+     "https://www.accedo.tv/insights-and-news/valves-2026-steam-machine-could-become-a-new-tv-os-streaming-companies-should-watch-out",
+     "https://steamcommunity.com/discussions/forum/0/589561330618336616/",
+     "https://beebom.com/how-install-google-chrome-steam-deck"
+    ]
+   },
+   {
+    "id": "T6-F4",
+    "claim": "Big Picture's handling of non-Steam apps has recurring problems. Launched apps can open behind Big Picture (focus), the overlay can show as a black or white box, and the Steam+X on-screen keyboard is unreliable in non-Steam apps. All of this evidence comes from Windows, Steam Deck or Linux, not macOS.",
+    "detail": "A 2023 thread reports non-Steam games launched from the new Big Picture starting in the background. A client-beta thread reports the overlay broken in many non-Steam games after a UI update. A steam-for-linux issue reports Steam+X not appearing. On macOS specifically, a 2026 user report says Apple's GameController framework cannot see Steam's virtual controller, so Steam Input remapping reaches only apps that Steam itself launches or keyboard/mouse emulation. The general lesson is that injecting an overlay or keyboard into another vendor's window is fragile.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "New Big Picture (2023+) on Windows, Deck and Linux; macOS Steam Input per a 2026 user post",
+    "sources": [
+     "https://steamcommunity.com/discussions/forum/1/3758852682825810327",
+     "https://steamcommunity.com/groups/SteamClientBeta/discussions/0/2788173147738449598/",
+     "https://github.com/ValveSoftware/steam-for-linux/issues/12195",
+     "https://steamcommunity.com/app/4165870/discussions/1/654855914502893370/"
+    ]
+   },
+   {
+    "id": "T6-F5",
+    "claim": "Kodi ships native Apple Silicon (arm64) macOS builds. 21.x Omega is the current stable line (21.3), and Kodi 22 Piers reached RC2 on 10 Nov 2026 with arm64 and x86_64 DMGs.",
+    "detail": "The official mirror lists arm64 DMGs for 21.0 through 21.3 and for the 22.0 betas and RCs. GitHub shows 22.0rc2-Piers published 2026-11-10. Kodi itself is a mature 10-foot UI. Its weak points on macOS are DRM services, CEC and refresh-rate switching (see F6-F8 and F31).",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Kodi 21.x and 22 RC, Nov 2026",
+    "sources": [
+     "https://mirrors.kodi.tv/releases/osx/arm64/",
+     "https://github.com/xbmc/xbmc/releases"
+    ]
+   },
+   {
+    "id": "T6-F6",
+    "claim": "The Kodi Netflix add-on cannot be used on macOS. Its developer suspended development because of Netflix website changes. Since 2023, playback on Windows and macOS stops after about 2 minutes (license failure), and only SD works on some Linux/Android devices.",
+    "detail": "The README carries a suspension banner. Issue #1627 (opened Sep 2023, still open in Dec 2026) attributes the failure to the Widevine license request and suggests only a possible Windows-only PlayReady path in future. The last commit was Aug 2025. Older tables claiming 1080p on macOS are obsolete.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "plugin.video.netflix 1.23.x, Sep 2023 - Dec 2026",
+    "sources": [
+     "https://github.com/CastagnaIT/plugin.video.netflix",
+     "https://github.com/CastagnaIT/plugin.video.netflix/issues/1627"
+    ]
+   },
+   {
+    "id": "T6-F7",
+    "claim": "The Kodi Amazon Prime Video add-on (Sandmann79) is still maintained, but its FAQ says HD and 4K require a Widevine L1 device (mostly Android hardware such as the Shield) and other devices are limited to SD. The same repo ships a Browser Launcher add-on that opens websites in kiosk mode.",
+    "detail": "The repo had pushes in Nov 2026. The FAQ does not discuss macOS. A desktop Mac has no L1 Widevine, so by the FAQ's own rule playback would be SD. Even the Kodi ecosystem keeps a kiosk-browser fallback. No 2025-2026 report confirms actual playback quality on macOS.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "Sandmann79/xbmc as of Nov 2026",
+    "sources": [
+     "https://github.com/Sandmann79/xbmc",
+     "https://github.com/Sandmann79/xbmc/wiki/FAQ"
+    ]
+   },
+   {
+    "id": "T6-F8",
+    "claim": "The Kodi DAZN add-on is a fragile community project. Its master branch was marked broken in Dec 2025, and the Nexus branch received a fix for 403 playback blocks in Aug 2026. It depends on Widevine through inputstreamhelper, and no macOS quality data exists.",
+    "detail": "The repo shows a 'mark as broken' commit on master (2025-12-10), with PR #8 (fix for 403 blocks) merged into the Nexus branch on 2026-08-31. A LibreELEC thread from Feb 2025 shows similar breakage and repair cycles. It is not in the official Kodi repo.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "Maven85/plugin.video.dazn, 2025-2026",
+    "sources": [
+     "https://github.com/Maven85/plugin.video.dazn",
+     "https://github.com/Maven85/plugin.video.dazn/pull/8",
+     "https://forum.libreelec.tv/thread/29468-dazn-doesn-t-work/"
+    ]
+   },
+   {
+    "id": "T6-F9",
+    "claim": "Kodi's DRM stack (inputstream.adaptive and inputstreamhelper) is actively maintained and supports osx-arm64, so the bottleneck for services is Widevine level and service-side changes, not the Mac build.",
+    "detail": "inputstream.adaptive had pushes on 2026-11-30 and its Kodi listing includes osx-arm64. inputstreamhelper v0.8.0 (2025-09-19) fixed Widevine CDM installation on Windows, Linux and macOS.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "2025-2026",
+    "sources": [
+     "https://github.com/xbmc/inputstream.adaptive",
+     "https://kodi.tv/addons/omega/inputstream.adaptive/",
+     "https://github.com/emilsvennesson/script.module.inputstreamhelper"
+    ]
+   },
+   {
+    "id": "T6-F10",
+    "claim": "Plex HTPC exists for macOS as a universal build, but it is stagnating. The last release, 1.71.1 on 30 Jul 2025, fixed stuttering on macOS, and in Dec 2026 users consider retirement likely. It covers only Plex content.",
+    "detail": "Plex's download catalog lists PlexHTPC-1.71.1 universal for macOS. The announcement thread's last post is from July 2025, and release notes mention mpv and a Chromium engine. In a 2026 forum thread, a Plex employee said in Jan 2026 that plans exist without details, and posts through Dec 2026 report no updates. Users drive it with FLIRC remotes and input maps.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Plex HTPC 1.71.1 (Jul 2025) through Dec 2026",
+    "sources": [
+     "https://plex.tv/api/downloads/7.json",
+     "https://forums.plex.tv/t/plex-htpc-for-mac-windows-and-linux/703783",
+     "https://forums.plex.tv/t/are-the-desktop-apps-dead/935518"
+    ]
+   },
+   {
+    "id": "T6-F11",
+    "claim": "Jellyfin Media Player became Jellyfin Desktop: v2.0.0 (14 Dec 2025, Qt 6, QtWebEngine hosting jellyfin-web, libmpv playback), with 2.1.0-pre2 (20 Nov 2026) shipping a macOS arm64 zip. Remote/D-pad navigation works only in the jellyfin-web TV layout and has open bugs.",
+    "detail": "macOS 2.x builds are pre-releases or nightlies (zip), not a stable DMG. Keyboard navigation needs the TV layout because the desktop layout has no focus indicator. Open issues from Nov 2026 report that arrow keys don't seek in TV mode (#1326) and that fullscreen navigation without a mouse doesn't work (#1353). Remote Back stopped working in the 2.0.0 Flatpak (flathub #21, closed). Settings from Jellyfin Media Player were not migrated.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin Desktop 2.0.0 - 2.1.0-pre2, Dec 2025 - Nov 2026",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop",
+     "https://github.com/jellyfin/jellyfin-desktop/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1326",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1353",
+     "https://github.com/flathub/org.jellyfin.JellyfinDesktop/issues/21",
+     "https://github.com/jellyfin/jellyfin-web/issues/5445"
+    ]
+   },
+   {
+    "id": "T6-F12",
+    "claim": "Emby Theater, the Electron 10-foot client, appears dormant (last repo push May 2024). Emby's current Mac offering is 'Emby for macOS' (App Store or manual download; playback requires Emby Premiere), with no documented 10-foot or remote mode.",
+    "detail": "Older forum threads describe the Mac app as a Catalyst/iOS port, and reports conflict on whether it runs natively on Apple Silicon. It plays only Emby server content.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "2024-2026",
+    "sources": [
+     "https://github.com/MediaBrowser/emby-theater-electron",
+     "https://emby.media/emby-theater-macos.html",
+     "https://emby.media/community/topic/93008-emby-app-ons-macos-m1-apple-silicon"
+    ]
+   },
+   {
+    "id": "T6-F13",
+    "claim": "Stremio v5 launched on macOS (arm64 and Intel) on 28 Nov 2025 with no official TV or remote mode, and it does not play DRM subscription services. A community proof of concept (Stremio Plus for macOS, created Nov 2026, 0 stars) shows a Mac TV-mode architecture.",
+    "detail": "The proof of concept draws mpv video beneath a transparent QtWebEngine view and adds an Apple TV-style TV mode with a tab bar, billboard and rows. It reads controllers and, it claims, the Siri Remote through GameController 'whenever macOS makes them available', which is unverified. It publishes Now Playing through MediaPlayer for media keys and Control Center, offers an on-screen keyboard panel, and exposes remote(name) commands (up, select, back, playPause) for testing. Official shells: stremio-shell (Qt) and stremio-shell-ng (Rust, WebView2 + mpv), active Dec 2026.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "Stremio v5 Nov 2025; proof of concept Nov 2026",
+    "sources": [
+     "https://alternativeto.net/news/2025/11/stremio-v5-launches-on-macos-intel-and-arm-adds-usenet-and-archive-streaming-and-more/",
+     "https://github.com/Stremio/stremio-shell",
+     "https://github.com/Stremio/stremio-shell-ng",
+     "https://github.com/Fxy6969/Stremio-Plus-Mac"
+    ]
+   },
+   {
+    "id": "T6-F14",
+    "claim": "Infuse for Mac, the best-regarded Apple-platform local player, does not switch the Mac's output refresh rate to match content, and in late 2026 it was reported not to trigger VRR in fullscreen on macOS 27.2.",
+    "detail": "A Dec 2023 user report says Infuse doesn't switch resolution or refresh rate on macOS and users rely on BetterDisplay. Feature requests for matching display refresh on Mac remained open into 2024-2025. An Oct 2026 report (macOS 27.2, Infuse 8.5.9) says VRR does not engage in Infuse fullscreen while QuickTime does, with no staff reply. On Apple TV, frame-rate matching is done by tvOS 'Match Content'. Infuse plays local, network and Plex/Jellyfin/Emby content only, with no streaming services.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "Infuse 7/8 on macOS 14-27, 2023-2026",
+    "sources": [
+     "https://community.firecore.com/t/frame-rates-on-macos/46456",
+     "https://community.firecore.com/t/promotion-vrr-support-question-on-macos/61128"
+    ]
+   },
+   {
+    "id": "T6-F15",
+    "claim": "Remote Buddy 2 is still maintained and is the reference Mac remote utility. Version 2.8 (14 Nov 2026) adds the 4th-generation Siri Remote and the 2026 Fire TV remote, and version 2.7.2 (Aug 2025) fixed macOS 26 compatibility checks.",
+    "detail": "Remote Buddy works through per-app 'Behaviours': built-in support for 100+ apps and 1,000+ actions using simulated keypresses, AppleScript and IR. It adds an on-screen menu (app switching, volume, sleep), a virtual keyboard overlay (2.7.3 added a mouse-cursor display option), web-video control in Safari, Chrome and Edge, and an iPhone/iPad companion that acts as trackpad, keyboard and screen mirror. It supports Bluetooth and IR remotes (IR through receivers such as Flirc). Release notes record bugs where volume and play keys triggered both macOS and Remote Buddy actions.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Remote Buddy 2.6-2.8, 2024-Nov 2026",
+    "sources": [
+     "https://www.iospirit.com/products/remotebuddy/releasenotes/",
+     "https://www.iospirit.com/products/remotebuddy/"
+    ]
+   },
+   {
+    "id": "T6-F16",
+    "claim": "On the Mac, the Siri Remote works only through private APIs, and IOSPIRIT says future support depends on Apple's goodwill. Since Big Sur 11.3.1 the Siri Remote cannot wake a Mac, and its microphone and IR transmitter are unsupported.",
+    "detail": "This comes from the vendor's datasheet. It means the remote most likely to come with an Apple setup is the least reliable input for a Mac media center, and wake-from-sleep needs another path. Whether Apple's public GameController framework exposes a Mac-paired Siri Remote is unverified.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 11.3.1 through macOS 27 per vendor page, 2026",
+    "sources": [
+     "https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/"
+    ]
+   },
+   {
+    "id": "T6-F17",
+    "claim": "Mac HTPC builders usually avoid the Siri Remote problem with HID remotes. A Flirc USB IR receiver maps any IR remote's buttons to keyboard and media keys on macOS. Launchers such as Flex Launcher assume another program has already turned IR or CEC into keystrokes.",
+    "detail": "Flirc offers a macOS installer and a keyboard/media-keys mode, and Plex HTPC users pair it with input maps. Flex Launcher's README says explicitly that it does no IR or CEC decoding. BetterTouchTool has supported Siri Remote button and touch mapping since about 2021, but those sources predate 2025 (flagged).",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "2021-2026 (BetterTouchTool evidence pre-2025)",
+    "sources": [
+     "https://flirc.tv/flirc-usb",
+     "https://kodi.wiki/view/FLIRC",
+     "https://github.com/complexlogic/flex-launcher",
+     "https://forum.keyboardmaestro.com/t/bluetooth-siri-as-trigger/22856",
+     "https://forums.plex.tv/t/input-mapping-help-request-plex-htpc-and-urc-remote/887121"
+    ]
+   },
+   {
+    "id": "T6-F18",
+    "claim": "HDMI-CEC on Apple Silicon Macs is partial, not absent. Since macOS 14.4, Macs with a native HDMI port and an M3 Pro/Max or M4-family chip sync power (Mac sleep puts the TV in standby, Mac wake turns the TV on). TV remote keys such as Play do nothing, and CEC volume is not supported.",
+    "detail": "MacG tested this in Jan 2025 on a Mac mini M4 Pro, with some USB-C to HDMI adapters also working. The downside is that M4 Mac minis grab the TV input at boot and at random, and wake the TV or AVR (MacRumors, Feb 2025, macOS 15.3). The only workarounds reported are turning off CEC for the whole TV or fitting an inline CEC blocker. Apple's older documentation said Macs don't support CEC, and no current Apple document was found. External control is possible with a Pulse-Eight USB-CEC adapter and libCEC on macOS.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 14.4+ on M3 Pro/Max and M4-family Macs, 2024-2025 reports",
+    "sources": [
+     "https://www.macg.co/mac/2025/01/le-cec-fonctionne-en-hdmi-sur-les-mac-m3-et-m4-148653",
+     "https://forums.macrumors.com/threads/how-to-stop-macos-from-grabbing-input-on-lg-oled.2449079/",
+     "https://forums.macrumors.com/threads/mac-mini-m4-pro-hdmi-cec.2442641",
+     "https://discussions.apple.com/thread/250539916",
+     "https://support.pulse-eight.com/support/solutions/articles/30000053024-cec-adapter-setting-up-libcec-on-macos"
+    ]
+   },
+   {
+    "id": "T6-F19",
+    "claim": "macOS cannot change volume on HDMI audio outputs. The slider is greyed out and keyboard or remote volume keys do nothing, so users must use the TV's or AVR's own remote.",
+    "detail": "Apple Community and MacRumors threads, including recent Mac mini ones, report the same thing: the digital output hands volume control to the sink. Workarounds such as MonitorControl (DDC) give mixed results with TVs. MacG confirms the TV remote cannot control the Mac's volume through CEC either.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "Apple Silicon Macs, macOS 13-26, 2023-2026 reports",
+    "sources": [
+     "https://discussions.apple.com/thread/256256821",
+     "https://discussions.apple.com/thread/5257459",
+     "https://forums.macrumors.com/threads/volume-control-of-tv-with-apple-keyboard-volume-buttons.2446431",
+     "https://www.macg.co/mac/2025/01/le-cec-fonctionne-en-hdmi-sur-les-mac-m3-et-m4-148653"
+    ]
+   },
+   {
+    "id": "T6-F20",
+    "claim": "Sleep and wake are a recurring failure point for remote-only HTPCs. If the OS shows its lock screen after sleep, no remote can type the password. macOS 26.5 added a 'Start up when power is connected: Always' option for Mac mini 2024 and later.",
+    "detail": "CouchMode's README tells TV-Mac users to turn off 'Require password after screen saver', shows the current state in its settings, and notes it cannot change the setting itself. Flex Launcher's Windows guide says the same about the Windows lock screen. A MacRumors thread notes that FileVault shows the login screen before networking starts. Jeff Geerling (Jun 2026) reports the macOS 26.5 power-on setting on an M4 Mac mini, with a bug: a Mac shut down from the login window did not power back on. Wake-on-LAN still covers sleeping Macs.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 14-26.5+, 2025-2026",
+    "sources": [
+     "https://github.com/brad-n/CouchMode",
+     "https://complexlogic.github.io/flex-launcher/setup_windows",
+     "https://jeffgeerling.com/blog/2026/power-on-your-mac-remotely",
+     "https://forums.macrumors.com/threads/how-to-stop-macos-from-grabbing-input-on-lg-oled.2449079/"
+    ]
+   },
+   {
+    "id": "T6-F21",
+    "claim": "Focus stealing is the defining problem for launch-other-apps shells, and Mac prior art handles it with Accessibility-permission global hooks plus NSApplication kiosk presentation options.",
+    "detail": "Flex Launcher warns that any program creating a window after the launcher takes its focus. Steam's new Big Picture opened non-Steam apps behind itself (F4). Apple's NSApplication.PresentationOptions offers hideDock, hideMenuBar, disableProcessSwitching, disableForceQuit, disableSessionTermination and similar flags for games and kiosks, but they apply only while the shell itself is frontmost. CouchMode requires Accessibility so that Home works from inside other apps and the remote can drive them. PopSofa requires Accessibility for its controller mouse mode and on-screen keyboard. Hub (mac-hub) uses a global hotkey to bring itself back to the front.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 13-26 projects, 2026; AppKit API current",
+    "sources": [
+     "https://complexlogic.github.io/flex-launcher/setup_windows",
+     "https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.struct",
+     "https://github.com/brad-n/CouchMode",
+     "https://github.com/lowkii-studio/popsofa",
+     "https://github.com/weaglf/mac-hub"
+    ]
+   },
+   {
+    "id": "T6-F22",
+    "claim": "Both first-party 10-foot shells on general-purpose OSes were abandoned. Apple removed Front Row in Mac OS X Lion (July 2011), and Microsoft dropped Windows Media Center from Windows 10 (May 2015), citing decreased usage.",
+    "detail": "Front Row was gone from the Lion developer previews. Commentators linked its removal to Apple TV and streaming, though Apple gave no official reason. Microsoft said WMC's main use was DVD playback, and its team had been disbanded after Windows 7, leaving the UI unchanged in Windows 8 and 8.1. Both shells were built around local and broadcast media and never absorbed the streaming apps people moved to.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "2011 (Front Row), 2015 (WMC)",
+    "sources": [
+     "https://en.wikipedia.org/wiki/Front_Row_(software)",
+     "https://appleinsider.com/articles/11/02/26/mac_os_x_lion_drops_front_row_java_runtime_rosetta",
+     "https://www.engadget.com/2015/05/02/windows-media-center-is-dead/",
+     "https://www.thurrott.com/windows/3319/confirmed-media-center-is-dead"
+    ]
+   },
+   {
+    "id": "T6-F23",
+    "claim": "Flex Launcher (Windows and Linux only, SDL, mature and in maintenance mode) is a pure launcher. It handles streaming by launching Chrome fullscreen at a URL, with a device-scale factor for 10-foot legibility and a spoofed Smart-TV user agent for youtube.com/tv. Its documented weakness is getting back from the browser.",
+    "detail": "The setup guide recommends Chrome flags --start-fullscreen, --force-device-scale-factor and --user-agent. It notes that the exit button of YouTube's TV interface does not work in a browser, so users need a remote-mapped exit hotkey (Windows) or a window-manager hotkey (Linux). Its successor, big-launcher (Roku-style sidebar, SDL3), was still a Windows-only work in progress at its last push in Aug 2025. No macOS build exists. The YouTube user-agent trick is the author's claim and was not re-verified for 2026.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Flex Launcher 2.2, repo active Jul 2026; big-launcher Aug 2025",
+    "sources": [
+     "https://github.com/complexlogic/flex-launcher",
+     "https://complexlogic.github.io/flex-launcher/setup",
+     "https://github.com/complexlogic/big-launcher"
+    ]
+   },
+   {
+    "id": "T6-F24",
+    "claim": "Playnite's controller-first Fullscreen mode is Windows-only. Playnite 11 keeps a Windows-only WPF UI, Linux is planned (likely desktop mode only), and no macOS version is planned.",
+    "detail": "Its value as prior art is the UX pattern (a separate Fullscreen mode tuned for controllers), not code that can be reused on a Mac.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "2025-2026",
+    "sources": [
+     "https://api.playnite.link/docs/wpfdevel11/manual/intro.html",
+     "https://gamingonlinux.com/2025/11/playnite-may-get-a-linux-version-during-2026-as-the-creator-plans-a-move-to-linux",
+     "https://github.com/JosefNemec/Playnite"
+    ]
+   },
+   {
+    "id": "T6-F25",
+    "claim": "Google's TV navigation guidelines give a ready-made remote contract. The D-pad moves focus to the nearest element in that direction. Home always returns to the launcher. Back goes to the previous destination and repeated Back ends at Home, with no exit-confirmation gating and no on-screen back buttons. Categories run vertically and items horizontally. A deep link must give the same Back stack as manual navigation.",
+    "detail": "The guidelines also say every focusable element must be reachable along a clear path, long-press on Select can show more options, and splash screens must not be part of the Back stack.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Android TV / Google TV design guidance, current 2026",
+    "sources": [
+     "https://developer.android.com/design/ui/tv/guides/foundations/navigation-on-tv"
+    ]
+   },
+   {
+    "id": "T6-F26",
+    "claim": "The major TV launchers converge on a home screen of content rows led by Continue Watching, with a hero or Top Shelf area, fed by apps through system APIs. Google TV uses the Engage SDK, and the legacy Watch Next API loses support in the second half of 2027. tvOS uses Top Shelf carousels with Play and More Info buttons. webOS uses a hero banner and Quick Cards.",
+    "detail": "Google's May 2026 blog covers Continue Watching, personalised recommendations and entitlements through Engage, plus a REST API for non-Android platforms. Apple's HIG says: Back opens the parent screen and goes Home at the app's top level, holding Back goes Home, Play/Pause must always work during playback, apps should not respond to stray taps during video, focus must never move without user input, and Top Shelf should not show ads. The LG webOS guidelines stress lean-back simplicity.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Google TV May 2026; Apple HIG current; webOS 23/24",
+    "sources": [
+     "https://android-developers.googleblog.com/2026/05/increase-google-tv-app-discovery.html",
+     "https://developer.android.com/guide/playcore/engage/tv/continue-watching/rest",
+     "https://developer.apple.com/design/human-interface-guidelines/top-shelf",
+     "https://developer.apple.com/design/human-interface-guidelines/remotes",
+     "https://developer.apple.com/design/human-interface-guidelines/focus-and-selection",
+     "https://webostv.developer.lge.com/develop/guides/home-screen"
+    ]
+   },
+   {
+    "id": "T6-F27",
+    "claim": "Platforms solve text entry by pushing it to the phone. When a text field appears on Apple TV, a keyboard notification appears on a nearby iPhone (same Apple Account, Bluetooth and Wi-Fi on). Mac launchers copy this: PopSofa pairs an iPhone on the same Wi-Fi by QR code and PIN with no app install, and adds an on-screen keyboard with dictation.",
+    "detail": "CouchMode and Stremio Plus offer remote-driven on-screen keyboards for search. PopSofa's keyboard types into the active field of an external browser, which requires Accessibility. Google TV likewise lets its phone app act as a keyboard (general knowledge, not fetched).",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "tvOS 15-18 guides; Mac projects 2026",
+    "sources": [
+     "https://support.apple.com/guide/tv/atvb827791d6/tvos",
+     "https://github.com/lowkii-studio/popsofa",
+     "https://github.com/brad-n/CouchMode",
+     "https://github.com/Fxy6969/Stremio-Plus-Mac"
+    ]
+   },
+   {
+    "id": "T6-F28",
+    "claim": "Open-source macOS TV-launcher projects with recent activity are all new and tiny (created Sep-Nov 2026; 0-3 stars, except the games-only ConsoleMini at 86). They split on how to handle DRM services, so they show which approaches people chose, not proof that those approaches work.",
+    "detail": "CouchMode (Swift, signed and notarized) keeps each service's website alive in a hidden WKWebView, fills its own native rows, detail and search screens through per-service reader scripts, then hands off to the site's own player fullscreen, with Back/Esc returning to the shell. It also launches the Plex HTPC app for Plex. Hub (SwiftUI, macOS 26+) and Mac TV (SwiftUI and WebKit) embed services in WKWebView, Hub with an option to open them in the default browser instead. Mac TV warns that some sites restrict WebKit login or DRM. PopSofa (Swift, not notarized, so users must click 'Open anyway') opens DRM services in Safari or a browser of the user's choice, with a controller-driven mouse mode and automatic browser zoom. ConsoleMini (Electron, Gamepad API) ships a kiosk script that auto-launches at login, disables sleep and hides the Dock. CouchMode also notes that a stable code-signing identity keeps macOS permission grants across updates.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "GitHub, Sep-Dec 2026",
+    "sources": [
+     "https://github.com/brad-n/CouchMode",
+     "https://github.com/lowkii-studio/popsofa",
+     "https://github.com/weaglf/mac-hub",
+     "https://github.com/hes309/Mac-TV",
+     "https://github.com/momenbasel/ConsoleMini",
+     "https://github.com/Fxy6969/Stremio-Plus-Mac"
+    ]
+   },
+   {
+    "id": "T6-F29",
+    "claim": "Netflix's browser quality ceilings on Mac are Safari up to 2160p (macOS 11+ with the UHD requirements), Chrome, Firefox and Opera up to 1080p, and Edge up to 720p. No source establishes whether Safari's 4K tier also applies to a WKWebView embedded in a third-party app.",
+    "detail": "This was fetched from the Netflix help center in Dec 2026, and macOS 10.15 is capped at Full HD. Because the prior-art launchers split between embedding and handing off to Safari or Chrome, this is the central unknown for MMC's design (see open questions).",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Netflix help page as of Dec 2026",
+    "sources": [
+     "https://help.netflix.com/en/node/23742"
+    ]
+   },
+   {
+    "id": "T6-F30",
+    "claim": "Prime Video is the exception that has a native Mac app, which makes 'launch the vendor app' an option there. Amazon's computer help lists browser streaming quality as 'up to HD'.",
+    "detail": "The Mac app launched in 2021 (offline downloads, PiP, AirPlay), and launch coverage said it lacked 4K. Current 4K/HDR status on the Mac app was not verified, and secondary sources conflict. Deeper DRM coverage presumably belongs to another topic.",
+    "confidence": "low",
+    "loadBearing": true,
+    "appliesTo": "2021-2026, mixed dates",
+    "sources": [
+     "https://primevideo.com/supported-browsers",
+     "https://www.techspot.com/news/92269-amazon-releases-prime-video-mac-app-allowing-offline.html"
+    ]
+   },
+   {
+    "id": "T6-F31",
+    "claim": "Kodi's 'Adjust display refresh rate' on macOS has a history of problems (23.976 Hz not exposed by the OS, the setting ignored, crashes when combined with sync-to-display). All evidence predates 2025 and is mostly from Intel Macs (flagged).",
+    "detail": "Users relied on SwitchResX or BetterDisplay. No Apple Silicon-era confirmation either way was found. Together with F14, no macOS player in the prior art is known to do reliable automatic frame-rate matching over HDMI.",
+    "confidence": "low",
+    "loadBearing": false,
+    "appliesTo": "Pre-2025 (Intel-era) sources",
+    "sources": [
+     "https://github.com/xbmc/xbmc/issues/15777",
+     "https://forum.kodi.tv/showthread.php?tid=143421",
+     "https://forum.kodi.tv/showthread.php?tid=226944"
+    ]
+   }
+  ],
+  "designImplications": [
+   "Position MMC as a Shield-like playback endpoint plus a thin 10-foot shell behind the Home Control Mac adapter, not as a second aggregator. Home Control's phone remote and content rails do discovery. MMC exposes a small command and state surface: launch service or deep link, play Jellyfin item, transport controls, now-playing state, text input, power. This avoids the fate of Front Row, WMC and Plex HTPC, which tried to own everything.",
+   "Give each streaming service a configurable launch strategy (vendor Mac app, Safari, Chrome --app/kiosk with a device-scale factor, or embedded WKWebView) chosen by configuration, not code. Prior art splits on this, and the decisive unknown is whether DRM quality in an embedded WKWebView matches Safari (Netflix: Safari 2160p vs Chrome 1080p vs Edge 720p). Run a measurement spike per service (Netflix, Prime, Disney+, DAZN, the German services) on macOS 26/27 before committing.",
+   "Do not use the Kodi add-on route for Netflix, Prime or DAZN. Netflix does not play on macOS, Prime is SD without L1, and DAZN breaks often. Even the Kodi ecosystem falls back to kiosk browsers. Kodi, Jellyfin or mpv belong only in the local-media path.",
+   "Own Home and Back globally. Expect to need the Accessibility permission (event tap or global hotkey, plus input injection into browsers), a watchdog that brings MMC back to the front, and NSApplication presentation options (hideDock, hideMenuBar, disableProcessSwitching) while the shell is in front. Map Back at a service's root, and a dedicated Home key, to return to MMC, following the Android TV and tvOS rule of no exit gating.",
+   "Define one internal remote-command vocabulary (up, down, left, right, select, back, home, playPause, seek, volume, text) fed by multiple sources: Home Control's phone web remote (primary), HID keyboard-class remotes (Flirc IR, Bluetooth media-key remotes), and gamepads through GameController. Treat the Siri Remote as best-effort only: it needs private APIs and cannot wake the Mac. Keep the command API scriptable for tests, as Stremio Plus does with remote(name).",
+   "Route text entry to the phone first, as the Apple TV keyboard notification does: when a field is focused in MMC or an external browser, Home Control's web remote shows a keyboard and MMC injects the text. Keep a D-pad on-screen keyboard as a fallback.",
+   "Don't attempt macOS HDMI volume control. Route volume keys to Home Control's existing TV and soundbar adapters (LG webOS, Samsung Tizen, Sonos) and draw MMC's own volume OSD. Sending volume over CEC is not available.",
+   "Power and wake: rely on CEC power sync only where it works (M3/M4 with macOS 14.4+) and document the input-grabbing side effect, with the TV-side CEC setting or a CEC blocker as mitigations. Use Wake-on-LAN from Home Control for sleep, and the macOS 26.5 'Start up when power is connected: Always' option for cold boot. In setup, detect and warn when 'Require password after screen saver/display off' is enabled. Document autologin and the FileVault trade-off.",
+   "Frame-rate and HDR matching: no Mac player in the prior art does it automatically, and browsers cannot. If it matters, MMC's own Jellyfin/mpv player must switch display modes itself, and only for local playback. Treat streaming services as fixed-rate.",
+   "For Jellyfin, don't depend on jellyfin-web's TV layout inside a web view for remote navigation; Jellyfin Desktop 2.x has open D-pad, seek and Back bugs. Prefer MMC-native rows over the Jellyfin API with an mpv- or AVFoundation-based player, or budget for patching focus handling.",
+   "UI pattern to adopt: vertical axis for categories, horizontal for items; Continue Watching first; a hero or Top Shelf area; focus never moves on its own; Play/Pause always works; overscan-safe margins; large type. Pull rows and Continue Watching from Home Control rather than scraping services. CouchMode-style site scraping is brittle and risky under service terms of use.",
+   "Since other households will install MMC, sign and notarize it with a stable Developer ID. CouchMode notes this keeps TCC grants (Accessibility, Screen Recording) across updates, while PopSofa's unnotarized build forces an 'Open anyway' step. Provide a guided first-run flow for permissions and power settings.",
+   "Keep integration surfaces thin and replaceable. Vendor HTPC clients come and go (Plex HTPC stagnant since Jul 2025, Emby Theater dormant), and Remote Buddy shows that private-API remote support can break with any macOS release."
+  ],
+  "openQuestions": [
+   "Do Netflix, Prime Video, Disney+, DAZN and the German services play at Safari-level quality (1080p/4K, HDR, Atmos) inside a WKWebView embedded in a third-party app on macOS 26/27, or only in Safari proper? This needs a hands-on measurement spike.",
+   "Can MMC reliably detect when an external browser is at a service's player or root, so Back returns Home without breaking in-player Back or Escape?",
+   "Does Apple's public GameController framework expose a Mac-paired Siri Remote (any generation) on macOS 26/27, or is Remote Buddy's private-API route the only one?",
+   "What exactly does CEC do on a Mac mini M4 under macOS 26/27 (power on/off, active-source, input grabbing), and can any of it be configured from software?",
+   "What is the actual playback quality of the Kodi Amazon VOD and DAZN add-ons on Kodi 21/22 arm64 macOS today? The FAQ implies SD, but no direct reports were found.",
+   "Is the built-in web browser still present in the current Steam Big Picture client? The reports conflict.",
+   "Does Plex intend to update or retire Plex HTPC? No official statement as of Dec 2026.",
+   "Does the Prime Video Mac app deliver 4K/HDR on an HDMI TV in 2026, and is it controllable by keyboard or remote well enough to be the launch target?",
+   "Has macOS 27 added any public API or system setting for content frame-rate matching on external displays?"
+  ]
+ },
+ "verification": {
+  "verdicts": [
+   {
+    "id": "T6-F1",
+    "verdict": "confirmed",
+    "reasoning": "Apple's own sources now confirm this. Apple Newsroom (14 Sep 2026) says features are rolling out across macOS 27 and tvOS 27. Apple Developer Releases lists macOS 27.0 (26A428, 14 Sep 2026), 27.0.1 (28 Sep), 27.2 (26 Oct), 27.2.1 (26B131, 9 Nov 2026) and 27.3 beta 3 (30 Nov 2026). The last Tahoe line shown is 26.6.2 (Aug 2026). IOSPIRIT's product page says 'macOS 27 Golden Gate and Apple silicon supported'. Its Siri Remote datasheet says the 4th-gen Siri Remote needs 'macOS 27.2.1 (Golden Gate)'. A secondary search result (MacRumors) says Golden Gate needs M1 or later, which a Mac mini M4 meets. Design note: macOS 27 is the current release, so it should be the primary target, with 26 Tahoe as the previous release to support.",
+    "sources": [
+     "https://www.apple.com/newsroom/2026/09/major-updates-for-apples-software-platforms-are-now-available/",
+     "https://developer.apple.com/news/releases/",
+     "https://www.iospirit.com/products/remotebuddy/",
+     "https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F2",
+    "verdict": "corrected",
+    "reasoning": "The core claim holds. Portnaut (updated 5 Dec 2026) says the standard-channel Mac app 'is a universal app, with code for both Apple silicon and Intel (checked 19 November 2026)', and the native code first appeared in a June 2025 beta. However, the Portnaut page does not mention Intel-only helpers, Big Picture, or a missing Mac-compatible filter in Big Picture. Those sub-claims are not supported by the cited guide, and I could not verify them. I found no Valve announcement giving the date the change reached the stable channel.",
+    "sources": [
+     "https://portnaut.com/guides/steam-on-mac/",
+     "https://alternativeto.net/news/2025/6/steam-for-mac-becomes-fully-native-on-apple-silicon-in-beta-update"
+    ],
+    "correction": "The Steam client is a universal (arm64 + x86_64) app on the standard channel as of a 19 Nov 2026 third-party check, after a June 2025 beta. No Valve release note dates the stable rollout. The claims about Intel-only helpers and the missing Mac-compatible filter in Big Picture are unverified."
+   },
+   {
+    "id": "T6-F3",
+    "verdict": "uncertain",
+    "reasoning": "TweakTown returned 403, so I could not read the 720p/1080p cap statements or Valve's quoted position. Search summaries (secondary, not read in full) agree the Steam Machine had no native Netflix or Prime apps and that a browser is the route. They disagree on Valve's stance: TweakTown says Valve wants partners to build native apps, while an older Notebookcheck piece says there are no plans. Search summaries also say the Steam Machine launched around 30 Jun 2026 through a reservation queue, so 'announced Nov 2025' is right, but the launch was mid-2026. Community workarounds (DeckZap shortcuts, an unofficial Netflix-TV-Linux app, Dec 2026) exist. The browser-shortcut pattern is plausible but not verified from primary Valve sources. Note: the web-search budget for this run ran out partway through checking. After that, I verified claims only by fetching primary pages directly.",
+    "sources": [
+     "https://www.tweaktown.com/news/108861/steam-machine-wont-provide-a-console-like-experience-for-media-playback-yet/index.html",
+     "https://www.notebookcheck.net/No-game-streaming-Valve-Steam-Machine-guns-for-console-status-without-popular-PS5-or-Xbox-Series-functionality.1162233.0.html",
+     "https://www.pcgamesn.com/steam-machine/launch"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F4",
+    "verdict": "corrected",
+    "reasoning": "Thread 3758852682825810327 dates from 5 Feb 2023 and has replies into 2026. The fixes users suggest are Windows-specific (run-as-admin mismatch, fullscreen optimizations), and no Valve fix is recorded. That part holds. The macOS post is in the Steam Controller (app 4165870) bug-report forum and is dated '28 May', with no year shown; 2026 is inferred from the product. It does not say Steam Input reaches only Steam-launched apps. It says 'Apple's Game Controller Framework doesn't allow for a virtual controller the way that XInput does' and 'Games that use SDL2 will work, but games using Apple's newer controller framework will not.' A 4 Jun reply says Valve put out a statement, but the post does not quote or link it. I did not re-read the beta-overlay thread or the Linux issue.",
+    "sources": [
+     "https://steamcommunity.com/discussions/forum/1/3758852682825810327",
+     "https://steamcommunity.com/app/4165870/discussions/1/654855914502893370/"
+    ],
+    "correction": "Focus and overlay problems with non-Steam apps in new Big Picture are documented on Windows (2023 thread, replies into 2026, no Valve fix). On macOS, a Steam Controller user report (dated 28 May, year inferred as 2026) says Apple's GameController framework does not accept a virtual controller. SDL2 apps see Steam's remapped controller, but apps that use Apple's GameController framework do not. That is a limit of Apple's framework, not a 'Steam-launched apps only' rule."
+   },
+   {
+    "id": "T6-F6",
+    "verdict": "corrected",
+    "reasoning": "The README banner says development is suspended because of website changes and that playback, when it works, is limited to 'SD QUALITY AND ONLY ON SOME LINUX/ANDROID DEVICES'. The README table lists macOS with no 1080P and no 4K. Issue #1627 was opened 20 Sep 2023, is still open, and is now titled 'Video playback dont works on Windows, MacOS, Android limited to SD'. It describes only the first 2 minutes playing, with the Widevine license request as the suspected cause, and floats PlayReady as a possible Windows-only route. The last default-branch commit is 24 Aug 2025 (v1.23.5). One correction: on 22 Nov 2026 a contributor (SchapplM) reported 1080p working on x86_64 Linux with Kodi 21.3 in a community fork, using a user-agent fix plus newer Widevine and ISA. So 'only SD' is no longer strictly true on Linux. No macOS success is reported, so the macOS conclusion stands.",
+    "sources": [
+     "https://github.com/CastagnaIT/plugin.video.netflix",
+     "https://github.com/CastagnaIT/plugin.video.netflix/issues/1627"
+    ],
+    "correction": "The add-on is suspended upstream. On macOS it is still unusable, as playback stops after about 2 minutes with a license failure, and no macOS success has been reported. A community fork reported 1080p on x86_64 Linux (Kodi 21.3) on 22 Nov 2026, so the 'SD only' limit has been worked around on Linux only."
+   },
+   {
+    "id": "T6-F7",
+    "verdict": "confirmed",
+    "reasoning": "The FAQ says '4K/HD playback is only possible with a Widevine L1 secured device (mostly Android, e.g. Shield, MiBox)' and 'all other devices are limited to SD resolution'. It does not mention macOS. Repo metadata shows a push on 23 Nov 2026, with commits for QR/web-browser login (23 Nov), Android API profile change (22 Nov) and a check_hdcp property (16 Nov). The repo has a plugin.program.browser.launcher folder. I did not verify its kiosk-mode wording. Saying a Mac would be SD is an inference from the FAQ rule, which also assumes Widevine works in Kodi on macOS at all (see F9 for conflicting evidence).",
+    "sources": [
+     "https://github.com/Sandmann79/xbmc/wiki/FAQ",
+     "https://github.com/Sandmann79/xbmc"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F8",
+    "verdict": "corrected",
+    "reasoning": "The master branch (the default) has 'mark as broken and bump version 1.3.28' on 10 Dec 2025. PR #8 ('fix: streams cannot be played, blocked with a 403') was merged into the Nexus branch on 31 Aug 2026. However, the Nexus branch kept being actively fixed after that. It has commits on 12-17 Nov 2026: 'fix: add headers to service path requests' (1.4.33+nexus.3) and 'feat: implement API version selection' (1.4.34+nexus.1). The project is fragile but maintained on Nexus, with frequent break/fix cycles. I did not re-read the LibreELEC thread.",
+    "sources": [
+     "https://github.com/Maven85/plugin.video.dazn",
+     "https://github.com/Maven85/plugin.video.dazn/pull/8"
+    ],
+    "correction": "Master (the default branch) has been marked broken since 10 Dec 2025. Active development is on the Nexus branch, which received a 403 fix on 31 Aug 2026 and further API and header fixes up to v1.4.34+nexus.1 on 17 Nov 2026. It depends on Widevine through inputstreamhelper, and no macOS quality data exists."
+   },
+   {
+    "id": "T6-F9",
+    "verdict": "corrected",
+    "reasoning": "The maintenance part is confirmed. inputstream.adaptive was pushed on 30 Nov 2026, with releases 22.3.24-Piers and 21.5.26-Omega on 1 Nov 2026. The Kodi mirror has inputstream.adaptive+osx-arm64 and +osx-x86_64 builds for Omega (up to 21.5.25 in the listing). inputstreamhelper v0.8.0 (19 Sep 2025) reads 'Fix Widevine CDM installation on Windows, Linux and Macintosh'. The latest is v0.8.6 (24 Aug 2026), and its config maps Darwin to libwidevinecdm.dylib. The conclusion that the Mac build is not the bottleneck is contradicted, though. Kodi draft PR #30942 (30 Nov 2026) states 'Kodi on macOS, iOS and tvOS cannot play DRM protected streams from add-ons, because there is no Widevine CDM for those platforms' and that 'Apple platforms are the only ones where Kodi has no path for protected streams'. That is one draft author's assertion and it conflicts with inputstreamhelper's Darwin support, so whether Widevine works in Kodi on macOS today is unresolved.",
+    "sources": [
+     "https://github.com/xbmc/inputstream.adaptive",
+     "https://github.com/emilsvennesson/script.module.inputstreamhelper",
+     "https://mirrors.kodi.tv/addons/omega/",
+     "https://github.com/xbmc/xbmc/pull/30942"
+    ],
+    "correction": "inputstream.adaptive and inputstreamhelper are actively maintained, and osx-arm64 builds exist. Whether Widevine DRM actually works in Kodi on macOS in late 2026 is disputed. A Nov 2026 draft Kodi PR says Apple platforms have no protected-stream path. Treat Kodi on Mac as having no reliable DRM route until this is tested."
+   },
+   {
+    "id": "T6-F11",
+    "verdict": "corrected",
+    "reasoning": "README: 'Jellyfin desktop client built with Qt WebEngine and libmpv'. The GitHub API shows the following. v2.0.0 (14 Dec 2025) is flagged pre-release and has no attached binaries; it ships through Flathub. v2.1.0-pre1 (3 Nov 2026) and v2.1.0-pre2 (20 Nov 2026) are pre-releases with jellyfin-desktop-*-macos-arm64.zip only (pre1 notes 'disable intel macOS CI'). The release GitHub marks 'Latest' is still Jellyfin Media Player 1.12.0 (20 Mar 2025), with AppleSilicon and Intel DMGs. The README links nightly.link macOS arm64 and Intel zips. 2.0.0 notes: 'Settings from Jellyfin Media Player will not be migrated'. #1326 (open, 11 Nov 2026) and flathub #21 (opened 1 Nov, closed 6 Nov 2026) were reported on Linux Flatpak, not macOS. #1353 (open, 21 Nov 2026) names no OS. jellyfin-web #5445 is a 2024 browser-gamepad issue (closed Sep 2024), not a focus-indicator source.",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop",
+     "https://github.com/jellyfin/jellyfin-desktop/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1326",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1353",
+     "https://github.com/flathub/org.jellyfin.JellyfinDesktop/issues/21",
+     "https://github.com/jellyfin/jellyfin-web/issues/5445"
+    ],
+    "correction": "Jellyfin Desktop 2.x (Qt WebEngine + libmpv) has no stable release. v2.0.0 (14 Dec 2025) is a GitHub pre-release with no binaries, and 2.1.0-pre2 (20 Nov 2026) ships only a macOS arm64 zip. The latest stable macOS build is still Jellyfin Media Player 1.12.0 (Mar 2025, DMG). The remote and D-pad bugs (#1326, #1353, flathub #21) were reported on Linux or an unstated OS, and macOS behaviour is unverified."
+   },
+   {
+    "id": "T6-F12",
+    "verdict": "confirmed",
+    "reasoning": "MediaBrowser/emby-theater-electron was last pushed 30 May 2024 and is not archived. Emby's macOS page offers 'Emby for macOS' from the Mac App Store or as a GitHub zip, and says 'playback requires Emby Premiere'. It does not mention a TV, 10-foot or remote mode. I did not re-check Apple Silicon or Catalyst status.",
+    "sources": [
+     "https://github.com/MediaBrowser/emby-theater-electron",
+     "https://emby.media/emby-theater-macos.html"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F13",
+    "verdict": "corrected",
+    "reasoning": "The Stremio-Plus-Mac README matches the claim. It has a TV Mode 'laid out like the Apple TV app', mpv 'under a transparent WebEngineView', and 'Game controllers and the Siri Remote work through Apple's GameController framework ... whenever macOS makes them available to apps'. It also has Now Playing via MediaPlayer, a keyboard panel, remote(name, value) commands, and no DRM mention. The repo was created 1 Nov 2026, last pushed the same day, and has 0 stars. Official shells: stremio-shell-ng was pushed 2 Dec 2026, but stremio-shell (Qt) was last pushed 27 Mar 2026, so 'both active Dec 2026' is wrong. I did not read the v5 macOS launch date (28 Nov 2025) from a primary source.",
+    "sources": [
+     "https://github.com/Fxy6969/Stremio-Plus-Mac",
+     "https://github.com/Stremio/stremio-shell",
+     "https://github.com/Stremio/stremio-shell-ng"
+    ],
+    "correction": "The proof-of-concept details are accurate. Of the official shells, only stremio-shell-ng (Rust/WebView2/mpv) was active in Dec 2026; stremio-shell (Qt) was last pushed in Mar 2026. The v5 macOS launch date is unverified."
+   },
+   {
+    "id": "T6-F14",
+    "verdict": "corrected",
+    "reasoning": "The Dec 2023 Firecore post says Infuse 'doesn't automatically switch resolution on macOS' and the user relies on BetterDisplay; no staff reply. The related request 'Match display refresh for played content Mac and iOS' (Jun 2024) has 0 replies. Infuse release notes (latest 8.5.11, 23 Nov 2026; first 100k characters scanned) show no Mac frame-rate-matching entry. The Oct 2026 VRR report, however, is about a MacBook Pro 14\" (M4 Pro) on macOS 27.2 with Infuse 8.5.9, driving an external 4K VRR monitor (48-160 Hz) over an unstated connection. It is not a Mac mini on an HDMI TV. The display stays at 160 Hz in Infuse fullscreen while QuickTime triggers VRR, and there is no staff reply. Apple's display-mode-matching APIs (AVDisplayCriteria, AVDisplayManager) are tvOS/visionOS only, which fits Infuse not doing it on Mac.",
+    "sources": [
+     "https://community.firecore.com/t/frame-rates-on-macos/46456",
+     "https://community.firecore.com/t/promotion-vrr-support-question-on-macos/61128",
+     "https://firecore.com/releases",
+     "https://developer.apple.com/documentation/avkit/avdisplaymanager"
+    ],
+    "correction": "Infuse for Mac does not switch refresh rate or resolution to match content, and no release note through 8.5.11 (Nov 2026) adds it. The Oct 2026 VRR report comes from a MacBook Pro on an external VRR monitor (macOS 27.2, Infuse 8.5.9), not an HDMI TV, so it is weak evidence for the Mac mini to TV case."
+   },
+   {
+    "id": "T6-F16",
+    "verdict": "confirmed",
+    "reasoning": "The IOSPIRIT datasheet says support 'is only possible through the use of private APIs' and that future support 'fully depends on Apple's goodwill'. It says 'As of macOS Big Sur 11.3.1, the Mac can not be woken up with the Siri Remote' and 'The Siri Remote's microphone and IR transmitter are not supported by Remote Buddy 2'. It lists macOS 27.2.1 (4th gen, 2026), 13 (3rd gen), 11 (2nd gen) and 10.13 (1st gen). Apple's GCMicroGamepad is documented for macOS 10.11+ as 'A controller profile that supports the Siri Remote'. No Apple document says a Siri Remote paired to a Mac shows up through GameController, so that part remains unverified.",
+    "sources": [
+     "https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/",
+     "https://developer.apple.com/documentation/gamecontroller/gcmicrogamepad"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F17",
+    "verdict": "uncertain",
+    "reasoning": "I verified only the Flex Launcher part. Its README says 'Flex Launcher does not feature built-in decoding of IR or CEC signals ... it is assumed that these signals are decoded by the OS or another program and mapped to keyboard presses.' Flex Launcher itself is Windows/Linux only (pushed Jul 2026), and the author's focus has moved to big-launcher. I did not re-read the Flirc, Kodi wiki, Keyboard Maestro or Plex sources. IOSPIRIT's Remote Buddy page names Flirc USB as an IR transmitter for its IR record/replay technology preview, which confirms Flirc is used in Mac setups.",
+    "sources": [
+     "https://github.com/complexlogic/flex-launcher",
+     "https://www.iospirit.com/products/remotebuddy/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F18",
+    "verdict": "corrected",
+    "reasoning": "The claim that no current Apple document exists is refuted. Apple Support 108928 'Connect to HDMI from your Mac' (published 5 Nov 2026) documents HDMI-CEC: 'When connecting via HDMI to a Mac that is turned on, the external display is automatically awakened' and 'The connected external display sleeps or wakes with the Mac.' Compatible Macs with built-in HDMI are 'Mac mini with M4 or M4 Pro introduced in 2024 or later', MacBook Pro M4, M3 Pro/Max, M4 Pro/Max and M5 Pro/Max, and Mac Studio M4 Max/M3 Ultra (2025). The Apple USB-C Digital AV Multiport and Belkin adapters enable CEC on any Apple-silicon Mac on macOS 14.4+. The only remedy Apple offers is 'enabling or disabling HDMI-CEC in your display's settings', so there is no Mac-side toggle. Apple says nothing about input switching, remote keys or volume. MacG (31 Jan 2025, Mac mini M4 Pro) says remote keys such as Play and volume don't work. The MacRumors input-grab thread (9-10 Feb 2025, M4 Pro, macOS 15.3, LG OLED) traces the problem to 14.4. Its workarounds are TV-side settings (all-or-nothing), renaming the input icon to 'PC', and turning off notifications or using Do Not Disturb. The CEC blocker was ordered but not yet tested.",
+    "sources": [
+     "https://support.apple.com/en-us/108928",
+     "https://www.macg.co/mac/2025/01/le-cec-fonctionne-en-hdmi-sur-les-mac-m3-et-m4-148653",
+     "https://forums.macrumors.com/threads/how-to-stop-macos-from-grabbing-input-on-lg-oled.2449079/"
+    ],
+    "correction": "Apple officially documents HDMI-CEC power sync (Support 108928, published 5 Nov 2026) for the Mac mini M4/M4 Pro and other recent HDMI Macs, and via two named adapters on any Apple-silicon Mac on macOS 14.4+. CEC covers display wake and sleep only. Remote keys and volume do nothing. macOS has no CEC toggle, so unwanted input grabs can be fixed only on the TV side (CEC settings, input icon) or with an inline blocker (untested)."
+   },
+   {
+    "id": "T6-F19",
+    "verdict": "corrected",
+    "reasoning": "I could not read the cited Apple Community thread (redirects to support.apple.com) or the MacRumors thread (403). MacG (Jan 2025) says TV-remote volume over CEC doesn't work because macOS does not support volume control over digital outputs. Apple's HDMI support page (Nov 2026) says nothing about volume. The only 2025-2026 corroboration is secondary blogs found by search. On workarounds, the MonitorControl README (pushed Oct 2026) says 'LCD and LED Televisions usually do not implement DDC' and that DDC over the built-in HDMI of M1 and entry-level M2 Macs is unsupported. DDC is therefore not a general TV-volume fix. Whether a player's own (app-level) volume or third-party audio-driver software volume works on HDMI was not verified.",
+    "sources": [
+     "https://www.macg.co/mac/2025/01/le-cec-fonctionne-en-hdmi-sur-les-mac-m3-et-m4-148653",
+     "https://support.apple.com/en-us/108928",
+     "https://github.com/MonitorControl/MonitorControl"
+    ],
+    "correction": "macOS system output volume is fixed on HDMI outputs: the slider is disabled and the volume keys do nothing (MacG, Jan 2025; no Apple statement). CEC cannot carry volume either. DDC tools generally don't work with TVs. App-level volume and third-party software-volume drivers are unverified. TV or AVR volume therefore has to come from the TV, the AVR or another control path."
+   },
+   {
+    "id": "T6-F20",
+    "verdict": "confirmed",
+    "reasoning": "Jeff Geerling (12 Jun 2026) says that with macOS 26.5 'you can finally set your Mac to Always boot whenever power is restored' (System Settings > Energy > 'Start up when power is connected'). Supported models are the Mac mini (2024+), Mac Studio (2025+) and iMac (2024+). He reports a bug: a Mac shut down from the login window did not power on when power was restored (FB23071345). Wake-on-LAN covers sleep only. He also says that since macOS 26.0, a FileVault-locked Mac can be unlocked by logging in over SSH with an admin password after a remote boot. The CouchMode README says to turn off the screen-saver password, otherwise 'the Mac shows its lock screen ... and a remote can't type the password' (System Settings > Lock Screen or 'sysadminctl -screenLock off'). Apple Support 102316 (published 19 May 2026) lists 'FileVault is turned on' as a reason automatic login is unavailable. The Flex Launcher Windows guide says the same about the Windows lock screen.",
+    "sources": [
+     "https://jeffgeerling.com/blog/2026/power-on-your-mac-remotely",
+     "https://github.com/brad-n/CouchMode",
+     "https://support.apple.com/en-us/102316",
+     "https://complexlogic.github.io/flex-launcher/setup_windows"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F21",
+    "verdict": "confirmed",
+    "reasoning": "Flex Launcher's Windows guide warns that a program creating a window after the launcher 'could cause Flex Launcher to lose the window focus'. Apple's NSApplication.PresentationOptions are 'Constants that control the presentation of the app, typically for fullscreen apps such as games or kiosks' (macOS 10.6+), and include disableProcessSwitching. CouchMode asks for Accessibility so 'Home works from other apps and the remote can drive them'. PopSofa needs Accessibility ('Bedienungshilfen') for its mouse mode, on-screen keyboard and browser zoom. One sub-claim is unverified: mac-hub's README shows a shortcut shelf and arrow-key navigation, not a global hotkey. Apple's current docs do not state that the options apply only while the app is frontmost. That rests on the semantics of a per-app property. A public alternative for controllers is covered in missed findings: GCController.shouldMonitorBackgroundEvents.",
+    "sources": [
+     "https://complexlogic.github.io/flex-launcher/setup_windows",
+     "https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.struct",
+     "https://github.com/brad-n/CouchMode",
+     "https://github.com/lowkii-studio/popsofa",
+     "https://github.com/weaglf/mac-hub"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F24",
+    "verdict": "corrected",
+    "reasoning": "The Playnite 11 dev manual says 'final Playnite 11 won't support Linux'. Fullscreen mode 'is in early stages of development' and is targeted for Beta 2. The manual does not mention macOS and does not name WPF, though the doc branch is 'wpfdevel11'. GamingOnLinux (18 Nov 2025) quotes the developer planning to 'try to make some Linux version in 2026', 'probably desktop mode only', with no macOS mention. Playnite's repo was pushed 3 Dec 2026. 'No macOS planned' is an inference from silence, not a statement.",
+    "sources": [
+     "https://api.playnite.link/docs/wpfdevel11/manual/intro.html",
+     "https://gamingonlinux.com/2025/11/playnite-may-get-a-linux-version-during-2026-as-the-creator-plans-a-move-to-linux",
+     "https://github.com/JosefNemec/Playnite"
+    ],
+    "correction": "Playnite is Windows-only. In Playnite 11 the controller-first Fullscreen mode was still in early development (Beta 2 target) as of the latest docs. A separate Linux version, probably desktop-only, was floated for 2026. No macOS plan is mentioned anywhere (absence, not an explicit 'no')."
+   },
+   {
+    "id": "T6-F28",
+    "verdict": "corrected",
+    "reasoning": "GitHub metadata (6 Dec 2026): CouchMode created 12 Nov 2026, 0 stars; PopSofa created 19 Nov 2026, 0 stars; mac-hub created 11 Nov 2026, 0 stars; Mac-TV created 30 Sep 2026, 0 stars. Most of these were pushed on only one or two days (mac-hub and Mac-TV seconds after creation; Stremio-Plus-Mac the same day). ConsoleMini was created 22 Apr 2026 (not Sep-Nov), has 86 stars, was pushed 19 Nov 2026, is signed and notarized, and its kiosk script does auto-launch, disables sleep and hides the Dock. README details: CouchMode needs macOS 14+, keeps sites alive 'in a web view behind the CouchMode screen' with per-service reader.js, hands Play off to the site's web player, and says it 'does not touch DRM'. PopSofa needs macOS 13+ (Apple silicon and Intel) and is not notarized ('Trotzdem \u00f6ffnen'). It opens DRM services (Netflix, Prime, Disney+, Apple TV+, WOW, RTL+, Joyn, Paramount+, HBO Max, DAZN) in Safari or a chosen browser because 'they run not at all or only in poor quality in the built-in browser', and recommends Safari for HD/4K. It runs YouTube, ARD and ZDF in its built-in browser. It also has an iPhone web remote over Wi-Fi with QR code and PIN pairing. mac-hub (macOS 26+) runs Netflix and TV+ inside WebKit, can fall back to the default browser, and uses undocumented WebKit/system SPIs. Mac-TV (macOS 14+) warns that sites may restrict WebKit login, DRM or passkeys. These are conflicting, untested author claims about embedded-WebKit DRM.",
+    "sources": [
+     "https://github.com/brad-n/CouchMode",
+     "https://github.com/lowkii-studio/popsofa",
+     "https://github.com/weaglf/mac-hub",
+     "https://github.com/hes309/Mac-TV",
+     "https://github.com/momenbasel/ConsoleMini",
+     "https://github.com/Fxy6969/Stremio-Plus-Mac"
+    ],
+    "correction": "Recent Mac TV launchers are tiny and mostly one- or two-day code dumps (Sep-Nov 2026, 0 stars). ConsoleMini is the exception (games-only, created Apr 2026, 86 stars, notarized). On DRM services their authors' claims conflict. CouchMode and mac-hub play them in embedded WebKit. PopSofa says embedded playback fails or is low quality and hands off to Safari or another browser. None of them publishes test results."
+   },
+   {
+    "id": "T6-F29",
+    "verdict": "confirmed",
+    "reasoning": "I re-fetched the Netflix help page (6 Dec 2026; the page shows no date). Safari is 'Up to Ultra HD (2160p)' (Safari 14+, and UHD requires macOS 11+). Chrome 117+ is up to 1080p, Firefox 129+ up to 1080p, Opera 92+ up to 1080p and Edge 118+ up to 720p. macOS 10.15 is capped at Full HD. A new detail: live events require Safari 15 or later. No Netflix or Apple source addresses WKWebView inside third-party apps. The prior-art authors disagree (see F28), so this remains the central open question and needs a hands-on test.",
+    "sources": [
+     "https://help.netflix.com/en/node/23742"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T6-F30",
+    "verdict": "corrected",
+    "reasoning": "Amazon's supported-browsers page lists 'Streaming Video Quality - up to HD' for web browsers, for the Prime Video Mac app ('running macOS 11.4 Big Sur or Higher') and for the Windows app. On other operating systems, playback is SD. It does not mention 4K or HDR. The US App Store listing for Amazon Prime Video shows Mac availability, now requires macOS 14.0 or later, and is at version 10.160.1. Only a user review mentions 4K. By Amazon's own documentation, launching the Mac app gives no quality gain over a browser.",
+    "sources": [
+     "https://www.primevideo.com/supported-browsers",
+     "https://apps.apple.com/us/app/amazon-prime-video/id545519333"
+    ],
+    "correction": "Prime Video has a native Mac app, which the US App Store lists as requiring macOS 14+. Amazon documents both the Mac app and browsers as 'up to HD', so the app offers no documented resolution advantage. Its value would be native integration (Now Playing, AirPlay), not quality."
+   },
+   {
+    "id": "T6-F31",
+    "verdict": "corrected",
+    "reasoning": "The first cited source is misattributed. xbmc/xbmc issue #15777 (Mar 2019, closed May 2022) concerns a projector on LibreELEC with Kodi 18.1, not macOS. I did not re-read the two Kodi forum threads. A search of xbmc/xbmc issues for macOS refresh-rate problems found nothing new from 2025-2026, though Kodi did fix a refresh-adjust deadlock on 1 Nov 2026 (#30260, platform not checked). macOS has no system API for content-matched display modes (AVDisplayCriteria and AVDisplayManager are tvOS/visionOS only). Apps must call CGDisplaySetDisplayMode themselves.",
+    "sources": [
+     "https://github.com/xbmc/xbmc/issues/15777",
+     "https://developer.apple.com/documentation/avfoundation/avdisplaycriteria"
+    ],
+    "correction": "Evidence that Kodi's refresh-rate switching misbehaves on macOS is thin and dates from before 2025 (forum threads only). Issue #15777 is a LibreELEC case and should be dropped. No Apple Silicon-era evidence either way was found."
+   }
+  ],
+  "missedFindings": [
+   {
+    "claim": "T6-M1 (loadBearing=true): macOS has no system-level frame-rate or dynamic-range matching API. An MMC player must switch display modes itself.",
+    "detail": "AVDisplayCriteria ('guide the selection of a display mode in tvOS') and AVDisplayManager are documented only for tvOS 11.2+ and visionOS, not macOS. CGDisplaySetDisplayMode ('Switches a display to a different mode', macOS 10.6+, not deprecated) is the public route. Local Jellyfin playback in MMC can match 23.976/24/25/50 Hz by switching modes itself. Browser-based services (Netflix and others) will play at whatever mode the desktop is set to. This explains why Infuse (F14) and other Mac players don't do it automatically. Checked against Apple docs on 6 Dec 2026.",
+    "sources": [
+     "https://developer.apple.com/documentation/avfoundation/avdisplaycriteria",
+     "https://developer.apple.com/documentation/avkit/avdisplaymanager",
+     "https://developer.apple.com/documentation/coregraphics/cgdisplaysetdisplaymode(_:_:_:)"
+    ]
+   },
+   {
+    "claim": "T6-M2 (loadBearing=true): A public API lets the MMC shell keep receiving game-controller input while Safari, Chrome or another app is frontmost: GCController.shouldMonitorBackgroundEvents (macOS 11.3+).",
+    "detail": "Apple: 'If false, and the app isn't in the foreground, the framework doesn't forward any input from the game controller until the app becomes the frontmost.' On macOS 11.3 and later the default is false (before 11.3 it was true), and the property is settable. An MMC can opt in and catch a controller's Home or Back button while a browser is playing. It only covers devices the GameController framework exposes. Keyboard-style HID remotes (Flirc, Bluetooth media remotes) would still need a global event tap. The doc does not say whether any privacy permission is involved. Whether a Siri Remote appears through this framework on macOS is unverified (see F16).",
+    "sources": [
+     "https://developer.apple.com/documentation/gamecontroller/gccontroller/shouldmonitorbackgroundevents"
+    ]
+   },
+   {
+    "claim": "T6-M3 (loadBearing=true): Apple's GameController framework does not accept virtual or emulated controllers. The Home Control 'Mac adapter' should send commands to MMC over its own LAN API rather than emulating a gamepad.",
+    "detail": "A Steam Controller (2nd gen) bug report (dated 28 May, year inferred as 2026) says Apple's framework 'doesn't allow for a virtual controller the way that XInput does'. SDL2 games see Steam's remapped controller, but GameController-framework apps don't. If the Mac adapter tried to inject input, a virtual gamepad wouldn't reach a GameController-based MMC. Synthesized key or mouse events would need Accessibility. A direct LAN command channel from the Home Control adapter to the MMC app avoids both. This fits the user's statement that Home Control's adapter model already accepts new devices.",
+    "sources": [
+     "https://steamcommunity.com/app/4165870/discussions/1/654855914502893370/"
+    ]
+   },
+   {
+    "claim": "T6-M4 (loadBearing=true): Kodi draft PR #30942 (30 Nov 2026) describes how a third-party Mac app can and cannot play FairPlay DRM. This bears on any MMC idea of playing DRM services natively instead of through a browser.",
+    "detail": "The draft is unmerged and contains one author's assertions, tested on macOS 26 (M1 Max) and tvOS 27.2. Only AVPlayer, given an HLS URL and an AVContentKeySession that answers key requests, can play FairPlay. AVSampleBufferAttachContentKey fails with -11836 unless the process holds a private entitlement (com.apple.private.coremedia.allow-fps-attachment) that third parties cannot get. License requests needed a Safari user agent. Protected video is black in screen captures and on unprotected displays. The author also asserts that AVPlayer is the only route to HDR output on macOS and to Dolby Vision display management, which matters if MMC uses mpv for local Jellyfin. The author further says Kodi on macOS has no protected-stream path because there is no Widevine CDM, which conflicts with inputstreamhelper's Darwin support (see F9). In practice, native DRM playback needs per-service license-server integration, which public streaming services don't offer to third parties. Browser hand-off remains the only general route.",
+    "sources": [
+     "https://github.com/xbmc/xbmc/pull/30942"
+    ]
+   },
+   {
+    "claim": "T6-M5 (loadBearing=true): PopSofa (Nov 2026, German) already pairs an iPhone with a Mac TV launcher as a browser-based remote over the LAN, using a QR code and PIN, with no app. That is the same model as Home Control's phone web remote and is direct prior art for the Mac-adapter pairing flow.",
+    "detail": "The README says the iPhone becomes the remote on the same Wi-Fi 'without app, directly in Safari'. The user scans a QR code, the page pairs automatically with a PIN, and the iPhone remembers the pairing. It covers German services (ARD, ZDF, WOW, RTL+, Joyn) alongside Netflix, Prime, Disney+ and DAZN. It also needs Accessibility for its mouse mode, on-screen QWERTZ keyboard and automatic browser zoom. The release is not notarized. The project is untested (0 stars, created 19 Nov 2026).",
+    "sources": [
+     "https://github.com/lowkii-studio/popsofa"
+    ]
+   },
+   {
+    "claim": "T6-M6 (loadBearing=true): FileVault and remote-only operation conflict. Automatic login is unavailable when FileVault is on, but since macOS 26.0 a FileVault-locked Mac can be unlocked over SSH after boot.",
+    "detail": "Apple Support 102316 (published 19 May 2026) lists 'FileVault is turned on' among the reasons automatic login is dimmed or unavailable. Jeff Geerling (12 Jun 2026) says that after a remote boot you must 'log in via SSH and enter the password for an admin account' to unlock, added in macOS 26.0. The MMC setup must choose one of two paths. One is FileVault off plus auto-login. The other is a network unlock step, which a Home Control Mac adapter could in principle perform but only by storing an admin password, a serious security trade-off. Combined with the macOS 26.5 'Start up when power is connected' option and its login-window shutdown bug (F20), this sets the power-on and boot story.",
+    "sources": [
+     "https://support.apple.com/en-us/102316",
+     "https://jeffgeerling.com/blog/2026/power-on-your-mac-remotely"
+    ]
+   },
+   {
+    "claim": "T6-M7 (loadBearing=true): Because macOS can't set HDMI output volume and CEC carries no volume, the natural volume path for MMC is Home Control's existing TV and audio adapters (LG webOS, Samsung Tizen, Sonos), not macOS.",
+    "detail": "This is a design inference from F18 and F19 plus the MonitorControl README, which says 'LCD and LED Televisions usually do not implement DDC', so DDC isn't a general workaround. The MMC can forward remote volume keys to Home Control, which already controls the TV, soundbar or AVR, or a Pulse-Eight USB-CEC adapter can be added. The MonitorControl README also notes reduced native OSD support on macOS Tahoe. I did not verify whether the MMC's own player volume (app-level) works on HDMI.",
+    "sources": [
+     "https://github.com/MonitorControl/MonitorControl",
+     "https://www.macg.co/mac/2025/01/le-cec-fonctionne-en-hdmi-sur-les-mac-m3-et-m4-148653",
+     "https://support.apple.com/en-us/108928"
+    ]
+   },
+   {
+    "claim": "T6-M8 (loadBearing=false): Process note: this run's web-search budget ran out partway through checking. Later checks used only direct fetches of primary pages (Apple docs, GitHub via the authenticated API, vendor pages).",
+    "detail": "Several sources could not be read: TweakTown (403), MacRumors thread 2446431 (403), Apple Community thread 256256821 (redirects to support.apple.com) and kodi.tv add-on pages (403). Claims that depend only on those sources (parts of F3 and F19) were downgraded. A follow-up run with search budget could close the remaining gaps: Valve's statement on macOS virtual controllers, Netflix and other DRM playback quality inside WKWebView, and whether the Siri Remote is exposed through GameController on macOS 27.",
+    "sources": [
+     "https://developer.apple.com/news/releases/"
+    ]
+   }
+  ]
+ }
+}

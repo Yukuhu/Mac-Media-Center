@@ -1,0 +1,401 @@
+{
+ "topic": "H-home-control-on-macos",
+ "research": {
+  "summary": "Home Control (HC) can run on a Mac mini M4 and still find and control LAN devices if it runs as a plain Java process under a system LaunchDaemon. The usual Mac container runtimes do not put a container on the physical LAN.\n\n**Containers**\n- Docker Desktop has had host networking as a GA feature since 4.34, and it no longer needs a sign-in since 4.35. Docker documents it as working on layer 4 only, with no direct access to the host's network interfaces. All traffic is re-created by the com.docker.backend proxy on the Mac. As a result, mDNS and SSDP multicast and Wake-on-LAN broadcast do not cross between the container and the LAN. Docker's docs never say this in so many words; it follows from what they do say, and community reports agree.\n- OrbStack: mDNS from host-mode containers shows up only on the Mac-side virtual network (bridge100), not on the LAN. Whether broadcast reaches the LAN is disputed: the maintainer closed the Wake-on-LAN issue as fixed in v2.2.0, but the reporter says it still fails on 2.2.1, and the release notes do not mention the fix.\n- Apple's `container` tool offers only NAT and host-only networks. A bridged mode was still an open, unimplemented request on 2026-12-01.\n- The only container route with real LAN presence is a Linux VM bridged onto the LAN: Colima 0.9+ with `--network-mode bridged`, Lima or Rancher Desktop with socket_vmnet, or a bridged VM in general. It needs sudo and has multi-homing caveats.\n- Workarounds that relay or re-broadcast traffic cannot rescue SSDP. HC only accepts an SSDP device whose LOCATION address matches the address the packet came from.\n\n**Native jar**\n- The code is portable. Bluetooth is Linux-only and off by default. There is a non-Linux fallback for reading the process user. The Wake-on-LAN MAC address is learned from the TV's API, not from ARP. `.local` host names are allowed.\n- Four things are needed:\n  - an absolute data directory (the default is the relative `./data`);\n  - a Java 25 runtime (Temurin 25 publishes a signed macOS aarch64 .pkg);\n  - a system LaunchDaemon, which Apple's TN3179 exempts from the Local Network prompt (a per-user LaunchAgent is not exempt);\n  - pinning `net.mdns.interface` on a Mac with several network interfaces.\n- One gap for distribution: CI does not publish the jar today. Releases are Docker images only.\n\n**Same Mac as the media center**\n- Avoid port clashes: HC uses 8080. Ports 1900 and 5353 can be shared.\n- The media-center adapter must use the Mac's LAN address, not loopback.\n- Wake-on-LAN to the Mac itself is pointless.\n- The media center's \"off\" must not put the Mac to sleep, or HC goes down with it.\n- Whether HC sees the Mac's own mDNS announcements is not yet tested on hardware.",
+  "findings": [
+   {
+    "id": "H-F1",
+    "claim": "Docker Desktop for Mac's host networking (GA since 4.34) only forwards TCP/UDP at layer 4. It does not carry mDNS or SSDP multicast or Wake-on-LAN broadcast between the container and the physical LAN, and the container never sees the Mac's LAN interface.",
+    "detail": "**Status.** The release notes record beta in 4.29, \"generally available\" in 4.34, and \"no longer requires users to be signed-in\" in 4.35.\n\n**What Docker documents.** The host-driver page lists these limits:\n- \"Processes inside the container cannot bind to the IP addresses of the host because the container has no direct access to the interfaces of the host.\"\n- \"works on layer 4 ... protocols that operate below TCP or UDP are not supported\".\n- It does not work with Enhanced Container Isolation.\n\nThe settings page describes the option only as letting `--net=host` containers and the Mac reach each other's TCP/UDP services over `localhost`. The networking overview says all container traffic crosses to the Mac over a shared-memory channel, where `com.docker.backend` \"creates standard TCP/IP connections using the same networking APIs as other applications\". The same backend still handles networking under Docker VMM, which became GA in 4.101.0 on 2026-11-30.\n\n**Inference.** None of Docker's pages mention multicast or broadcast. Even so, a proxy that rebuilds connections on the Mac cannot:\n- join 224.0.0.251:5353 or 239.255.255.250:1900 on the Mac's LAN;\n- deliver unsolicited NOTIFY or mDNS announcements into the VM;\n- send a real L2 broadcast.\n\nCommunity reports agree: the Docker forum thread (macOS report Oct 2024) found no workaround. The container's interfaces are VM addresses (192.168.65.x), so jmDNS binds to a VM address and hears nothing from the LAN.\n\n**Effect on HC.** This is HC's own documented bridge-mode fallback: no discovery, devices added by address, and TVs may not switch on. The release notes contain nothing through 4.101 that adds multicast or broadcast.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://docs.docker.com/engine/network/drivers/host/",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/engine/network/drivers/host.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/release-notes.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/settings-and-maintenance/settings.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/features/networking/_index.md",
+     "https://github.com/docker/roadmap/issues/238",
+     "https://forums.docker.com/t/multicast-not-working-even-with-net-host/134035",
+     "home-control/compose.yaml",
+     "home-control/docs/user/devices.md"
+    ]
+   },
+   {
+    "id": "H-F2",
+    "claim": "Under Docker Desktop, the parts of HC that use unicast still work: outbound TLS/WebSocket/HTTP to devices added by IP, and the web UI. Discovery and switching TVs on are the parts that fail. Docker Desktop itself needs Local Network access.",
+    "detail": "**What keeps working.**\n- Outbound TCP to devices goes out from `com.docker.backend` using the Mac's LAN IP. This covers Android TV remote v2, Cast on 8009, LG on 3001, Samsung on 8001/8002, and DLNA/Sonos polling.\n- Pairing and control of devices entered by IP therefore work.\n- Published ports listen on 0.0.0.0 by default, so phones can reach the UI.\n\n**Not documented.**\n- Whether a host-mode listener is also reachable from the LAN. Docker only promises `localhost`.\n- Whether inbound client source IPs are preserved. If they are not, HC's per-address login throttle and its logs would see the backend's address. The old request, docker/for-mac#180, moved to the roadmap in 2020; a 4.73 release note fixes a \"corrupted source IP\", which suggests source IPs are preserved now.\n\n**Local Network permission.** Per TN3179, outgoing TCP to a LAN address needs Local Network access, so the Docker Desktop app must hold that permission. OrbStack's own release notes have entries for Local Network privacy problems as well.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/features/networking/_index.md",
+     "https://github.com/docker/for-mac/issues/180",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/release-notes.md",
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy",
+     "https://docs.orbstack.dev/release-notes"
+    ]
+   },
+   {
+    "id": "H-F3",
+    "claim": "OrbStack (current 2.2.5) supports `--net host` out of the box. Container multicast lands on the Mac-side virtual network (bridge100), not the physical LAN, and whether broadcast reaches the LAN is disputed.",
+    "detail": "**What the docs cover.** Host networking shares OrbStack's Linux network namespace and gives two-way `localhost` between the container and the Mac. The docs say nothing about multicast, broadcast or LAN presence.\n\n**Multicast and mDNS.**\n- Issue #183: multicast support shipped in v0.16.0 (2023), but the maintainer said \"The Docker bridges don't support multicast but the Linux machine bridge does\". The suggested workaround was an mDNS reflector between en0 and bridge101.\n- Issue #1691, opened 2024-12-31 and still open, was reported on an M4 Mac mini running macOS 15.1.1. A host-network Home Assistant container's mDNS adverts appeared only on bridge100, never on Wi-Fi or Ethernet. The confirmed fix is a community script.\n\n**Broadcast.**\n- Issue #2408 asked for UDP broadcast and Wake-on-LAN to reach the LAN. The maintainer replied \"Added for the next version\" on 2026-05-23 and \"Released in v2.2.0\" on 2026-06-04.\n- The reporter wrote on 2026-06-06 that broadcasts are \"still completely broken\" on 2.2.1.\n- A comment on 2026-08-16 says Home Assistant's SSDP to 239.255.255.250:1900 originated on bridge100 and needed a macOS relay.\n- The v2.2.x release notes list no broadcast or multicast entry; v2.2.3 only fixes \"inbound UDP to host-networking containers\".\n\n**Verdict.** It cannot be called supported for HC's discovery or Wake-on-LAN.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://docs.orbstack.dev/docker/host-networking",
+     "https://docs.orbstack.dev/release-notes",
+     "https://github.com/orbstack/orbstack/issues/183",
+     "https://github.com/orbstack/orbstack/issues/1691",
+     "https://github.com/orbstack/orbstack/issues/2408"
+    ]
+   },
+   {
+    "id": "H-F4",
+    "claim": "Apple's `container` tool gives each container its own IP, but only on a vmnet NAT or host-only network (192.168.64.0/24 by default). Bridged networking onto the LAN has not been implemented, so it offers no LAN multicast or broadcast.",
+    "detail": "**Primary source.** apple/container issue #1283, opened 2026-03-01, asks to bind networks to a host interface.\n- It is still open with no milestone.\n- The bridged proposal (`--interface en0`, vmnet bridged mode) was dropped by its author on 2026-09-08.\n- A new proposal on 2026-12-01 explicitly keeps NAT and avoids bridged mode, because bridged needs Apple's restricted `com.apple.vm.networking` entitlement.\n\nThe technical overview says networking is provided by the `container-network-vmnet` helper, and many network features need macOS 26 or later.\n\n**Corroboration.** A Home Assistant PR from 2026-11-25 says: \"Apple `container` 1.7.1 has no host or bridged networking: the vmnet plugin only does NAT and host-only\". There, `_hap._tcp` mDNS appeared only on `bridge100`, and the workaround was a sidecar that re-registers services on the LAN using the host's IP. That PR's claim that macOS blocks multicast from SSH-launched processes contradicts TN3179, which exempts SSH-launched tools, so it is not repeated here.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/apple/container/issues/1283",
+     "https://github.com/apple/container/blob/main/docs/technical-overview.md",
+     "https://github.com/Cosmonautical-Cloud/Nomad-Jobs/pull/40"
+    ]
+   },
+   {
+    "id": "H-F5",
+    "claim": "The only container setup on a Mac with real LAN presence is a Linux VM bridged onto the LAN, which runs Docker with host networking. Colima 0.9+ (`--network-address --network-mode bridged`), Lima or Rancher Desktop with socket_vmnet, or any bridged VM can do this. It works like a separate Linux server inside the Mac, with its own MAC and DHCP address, and has caveats.",
+    "detail": "**Colima.**\n- v0.9.0 added `--network-mode` with the values `shared` (default) and `bridged`, and warns to use bridged only when needed and when the network supports it. The latest release is v0.10.3.\n- Lima's bridged network (`mode: bridged`, `interface: en0`) has \"no gateway; dhcp is managed by outside network\", so the VM gets an address from the LAN's DHCP.\n- socket_vmnet runs via sudo or the `limactl sudoers` file.\n- In Colima discussion #462, users report mDNS working from both `colima ssh` and `docker exec` with bridged networking. These are community reports, and no Home Control-like workload was tested.\n\n**Rancher Desktop.** The 1.14 docs mark socket_vmnet as \"experimental\". It needs Administrative Access and gives the VM a \"routable IP address\"; the docs do not explicitly say this is on the LAN.\n\n**Caveats for HC.**\n- The VM has two NICs: the NAT one and the bridged one.\n- HC's jmDNS binds to whatever `InetAddress.getLocalHost()` returns, so `-Dnet.mdns.interface=<bridged IP>` must be set.\n- The SSDP M-SEARCH socket (`new DatagramSocket(0)`) leaves via the VM's default multicast route, which may be the NAT NIC.\n- Wake-on-LAN to 255.255.255.255 follows the default route; set `home-control.wake-on-lan.broadcast-address` to the subnet broadcast.\n- Bridging over Wi-Fi is often unreliable, so use Ethernet.\n- It adds a second LAN host and a VM's RAM.\n\nNo source confirms HC-like SSDP and Wake-on-LAN working end to end in this setup; treat it as advanced and unsupported.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/abiosoft/colima/releases",
+     "https://github.com/abiosoft/colima/discussions/462",
+     "https://lima-vm.io/docs/config/network/managed/macos/",
+     "https://docs.rancherdesktop.io/1.14/ui/preferences/virtual-machine/network/",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/MdnsBrowser.java",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/ssdp/SsdpDiscovery.java"
+    ]
+   },
+   {
+    "id": "H-F6",
+    "claim": "Podman machine on macOS uses gvproxy's user-mode networking with port forwarding, and no bridged or LAN-presence option was found, so it should be treated like Docker Desktop: no LAN multicast or broadcast.",
+    "detail": "Red Hat's architecture write-up describes gvproxy as forwarding ports between the Mac and the VM. Podman Desktop's troubleshooting docs only mention gvproxy and podman-mac-helper. No 2025-2026 primary source shows a bridged mode for applehv or libkrun machines. The evidence is thin, so confidence is low.",
+    "confidence": "low",
+    "loadBearing": false,
+    "sources": [
+     "https://www.redhat.com/en/blog/podman-mac-machine-architecture",
+     "https://podman-desktop.io/docs/troubleshooting/troubleshooting-podman-on-macos"
+    ]
+   },
+   {
+    "id": "H-F7",
+    "claim": "Reflector or relay workarounds (as used with OrbStack and Apple `container`) cannot rescue HC's SSDP discovery, because HC only accepts an SSDP service whose LOCATION host equals the address the datagram came from. Wake-on-LAN needs a real L2 broadcast on the LAN.",
+    "detail": "**SSDP.** `SsdpDiscovery.handle` records the service address as `packet.getAddress()`. It fetches the device description only if `DeviceFetch.isSafeToFetch(location, sender)` holds, which means LOCATION must be an IP literal equal to the sender.\n- If a relay re-emits a device's response from the Mac's IP, the description fetch is refused.\n- The device is also recorded under the Mac's address, so a relayed LG/Samsung/DLNA/Sonos service ends up keyed to the wrong host.\n\n**mDNS.** Resolution uses the A/SRV records inside the payload, so a reflector could rescue Cast and Android TV discovery.\n\n**Wake-on-LAN.** `WakeOnLan.wake` sends three UDP datagrams with `setBroadcast(true)` to `home-control.wake-on-lan.broadcast-address` (default 255.255.255.255) on port 9. NAT turns these into unicast or drops them.\n\nA container runtime without LAN presence therefore cannot be patched into full function from outside.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/ssdp/SsdpDiscovery.java",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/discovery/ssdp/protocol/DeviceFetch.java",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/WakeOnLan.java",
+     "https://github.com/orbstack/orbstack/issues/2408"
+    ]
+   },
+   {
+    "id": "H-F8",
+    "claim": "Run natively with a Java 25 runtime, the jar has nothing that stops it working on macOS. The only Linux-specific parts are the opt-in Bluetooth module and a /proc lookup that has a fallback. Two points need attention: the default data directory is relative, and Bluetooth speakers will not work on a Mac.",
+    "detail": "**Linux-specific parts.**\n- Bluetooth uses BlueZ over D-Bus at `unix:path=/run/dbus/system_bus_socket`, plus mpv and PulseAudio/PipeWire. It is off by default (`home-control.bluetooth.enabled=false`) and simply unavailable on macOS.\n- `ProcessUser` reads `/proc/self` but falls back to `com.sun.security.auth.module.UnixSystem` on other systems. It is only used in error messages.\n- POSIX file permissions (`rw-------` for secrets and the keystore) work on APFS.\n\n**Data directory.** `application.yaml` sets `home-control.data-dir: ./data`, relative to the working directory. Only the Docker image passes `--home-control.data-dir=/data`. A launchd job must pass an absolute path, owned by the user it runs as.\n\n**No other dependency on Linux tools.**\n- The Wake-on-LAN MAC is learned from the LG/Samsung APIs (`LearnedMac`), not from ARP.\n- `HostAllowlist` already allows `.local`, `.lan`, `.home.arpa`, `.internal`, IP literals and single-label names. Opening `http://<mac-name>.local:8080` needs no `HOME_CONTROL_ALLOWED_HOSTS`.\n- The scripts/ folder holds only dev and CI helpers.\n\n**Runtime.** Adoptium publishes Temurin 25 for macOS aarch64, including a signed .pkg JRE (25.0.5.1+2, 2026-11-18).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/resources/application.yaml",
+     "home-control/Dockerfile",
+     "home-control/src/main/java/dev/andre/homecontrol/storage/ProcessUser.java",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/bluetooth/BluetoothProperties.java",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/LearnedMac.java",
+     "home-control/src/main/java/dev/andre/homecontrol/security/HostAllowlist.java",
+     "home-control/docs/user/security.md",
+     "home-control/docs/user/configuration.md",
+     "https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=aarch64&image_type=jre&os=mac&vendor=eclipse"
+    ]
+   },
+   {
+    "id": "H-F9",
+    "claim": "HC releases currently publish only container images; the runnable jar is never attached to a GitHub release. A supported native Mac install therefore needs a new release asset (the bootJar, or a .pkg with jar and launchd plist).",
+    "detail": "In `.github/workflows/ci.yml`, the `jar` job builds `bootJar` and uploads it only as a workflow artifact (`actions/upload-artifact`, name `jar`), and workflow artifacts expire. The release job runs `gh release create \"$TAG\" --verify-tag --title ... --notes-file ...` with no files attached. `docs/dev/ci-and-releases.md` confirms that a release publishes the multi-arch image, then the tag and GitHub release.\n\nToday a Mac user would have two options, both poor:\n- build from source with a JDK 25 (`./gradlew bootJar`);\n- copy `/app/app.jar` out of the `ghcr.io/yukuhu/home-control` image.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/.github/workflows/ci.yml",
+     "home-control/docs/dev/ci-and-releases.md",
+     "home-control/README.md"
+    ]
+   },
+   {
+    "id": "H-F10",
+    "claim": "macOS Local Network privacy decides how HC must be launched on the Mac. A system LaunchDaemon (or anything running as root, or launched from Terminal or SSH) is exempt. A per-user LaunchAgent is not: it is blocked until someone approves the prompt, and that approval is tracked by the binary's code signature.",
+    "detail": "**What is gated.** Apple TN3179, updated 2026-10-06, defines all multicast addresses (224.0.0.0/4) and 255.255.255.255 as local-network addresses. It lists which operations need access:\n- Needs access: outgoing TCP connections; sending UDP unicast, multicast or broadcast; receiving UDP multicast or broadcast.\n- Does not need access: listening for TCP connections and receiving UDP unicast.\n\nSo all of HC's mDNS, SSDP, Wake-on-LAN and outgoing device connections are gated, while its web UI is not.\n\n**Who is exempt.** \"macOS automatically allows local network access by: Any daemon started by `launchd`; Any program running as root; Command-line tools run from Terminal or over SSH\". The note adds: \"The exception for `launchd` daemons doesn't apply to `launchd` agents.\"\n\n**If HC ran as an agent.**\n- The responsible code would be the `java` binary.\n- An agent not installed via SMAppService should set `AssociatedBundleIdentifiers`.\n- Code-signature identity must be stable, so an Apple-issued signature is needed (Temurin's is; ad-hoc builds are not reliably tracked).\n- MDM cannot pre-approve the permission.\n- The prompt is missed if the process exits right after a failure (FB16131937).\n\n**Escape hatch.** Since macOS 15.5, `sudo defaults write com.apple.network.local-network AllowedEthernetLocalNetworkAddresses -array <CIDR>` (plus a restart) treats a subnet as non-local for every program on the Mac. This is a broad change.\n\n**Version notes.** The technote mentions macOS 27.2, and Apple's firewall guide is for macOS 27, so macOS 27 is current.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy",
+     "https://support.apple.com/guide/mac-help/change-firewall-settings-on-mac-mh11783/mac"
+    ]
+   },
+   {
+    "id": "H-F11",
+    "claim": "Running natively on a Mac with several network interfaces needs explicit settings: pin jmDNS's interface with the `net.mdns.interface` system property, and set the subnet broadcast for Wake-on-LAN. Port 5353 is safely shared with mDNSResponder, and jmDNS's host record does not clash with the Mac's Bonjour name.",
+    "detail": "**mDNS binding.** `MdnsBrowser.start` calls `JmDNS.create(bindAddress(System.getProperty(\"net.mdns.interface\"), InetAddress::getLocalHost, ...))`, so jmDNS binds to a single address. On macOS, `getLocalHost()` uses the JDK's `lookupIfLocalhost`, which returns non-loopback addresses in `getifaddrs` order. That is usually en0, but a Wi-Fi interface, a VPN (utun) or a VM bridge (bridge100) can change it.\n\n`net.mdns.interface` is a JVM system property, set as `-D...` in ProgramArguments or via `JAVA_TOOL_OPTIONS`. It is undocumented in the user docs. Exposing it as a `home-control.discovery.interface` property would be a small improvement.\n\n**SSDP.** M-SEARCH is sent from an unbound `DatagramSocket(0)` with no `IP_MULTICAST_IF`, so it uses the OS default multicast route. NOTIFY reception joins the group on every up, non-loopback interface.\n\n**Wake-on-LAN.** The default 255.255.255.255 leaves via the primary interface. The docs already advise setting the subnet broadcast on hosts with several networks.\n\n**Sharing port 5353.** The JDK's `net_util_md.c` sets `SO_REUSEPORT` whenever `SO_REUSEADDR` is set on a datagram socket on BSD and macOS, and `MulticastSocket` always sets `SO_REUSEADDR`. So jmDNS and HC's SSDP listener on 1900 can share their ports with mDNSResponder or another SSDP listener.\n\n**No name clash.** jmDNS 3.6.3, created without a name, names its own host record after the IP (for example `192-168-1-10.local.`), not the Mac's Bonjour host name.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/MdnsBrowser.java",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/ssdp/SsdpDiscovery.java",
+     "home-control/docs/user/devices.md",
+     "https://raw.githubusercontent.com/openjdk/jdk/master/src/java.base/unix/native/libnet/net_util_md.c",
+     "https://raw.githubusercontent.com/openjdk/jdk/master/src/java.base/unix/native/libnet/Inet6AddressImpl.c",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/impl/HostInfo.java",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/JmDNS.java"
+    ]
+   },
+   {
+    "id": "H-F12",
+    "claim": "Contents of a native launchd service: `/Library/LaunchDaemons/<label>.plist` with an absolute java path, an absolute data directory, a `UserName` that owns that directory, `RunAtLoad` and `KeepAlive`, log paths, and optional `EnvironmentVariables` such as `SERVER_PORT`. If the firewall is on, it must allow incoming connections to the java binary.",
+    "detail": "**Plist.** ProgramArguments would be:\n`[/Library/Java/JavaVirtualMachines/temurin-25.*/Contents/Home/bin/java, -Dnet.mdns.interface=<LAN IPv4>, -jar, <path>/app.jar, --home-control.data-dir=<abs path>]`\n- A DHCP reservation keeps the pinned IP stable.\n- launchd does not use the user's PATH, which is why the java path is absolute.\n- A daemon starts at boot without a login, which suits an always-on controller.\n\n**Port.** 8080 is free on a stock Mac. Avoid 5000 and 7000, which macOS's AirPlay Receiver uses (general knowledge, not re-checked here).\n\n**Firewall.** HC needs incoming TCP 8080 and UDP multicast on 1900 and 5353. Apple's firewall options include \"Automatically allow downloaded signed software to receive incoming connections\", which covers Developer ID-signed Temurin. Otherwise add the java binary under Firewall > Options, or with `socketfilterfw --add <java> --unblockapp`; that command is not checked against a source here.\n\n**Other notes.**\n- The Mac must not system-sleep (energy settings or `pmset`).\n- `TZ`, `HOME_CONTROL_LOCALE` and `HOME_CONTROL_REGION` can be set in `EnvironmentVariables`.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy",
+     "https://support.apple.com/guide/mac-help/change-firewall-settings-on-mac-mh11783/mac",
+     "home-control/docs/user/configuration.md",
+     "home-control/Dockerfile"
+    ]
+   },
+   {
+    "id": "H-F13",
+    "claim": "Running HC and the media center (MMC) on the same Mac works, given these rules:\n- separate ports;\n- the MMC is addressed by its LAN IP or `.local` name, never loopback;\n- no Wake-on-LAN to itself;\n- the MMC's \"power off\" means display sleep, not system sleep.\nWhether HC discovers its own host over mDNS still needs a hardware test.",
+    "detail": "**Ports.** HC uses 8080 (or `SERVER_PORT`). The MMC agent must use another port, and should avoid 5000 and 7000 (AirPlay Receiver) and 8096 (Jellyfin, if it runs there). UDP 1900 and 5353 can be shared because the JDK sets `SO_REUSEPORT` (see H-F11).\n\n**mDNS names.** The MMC should advertise through mDNSResponder (Bonjour). jmDNS's own host record is IP-based, so the names do not clash.\n\n**Addressing.** HC identifies and merges devices by address. Its README notes that a TV at the same address as a registered device is merged into it. Its outbound policies also treat loopback specially: content sources block it unless allowed, and the Jellyfin setup warns that TVs cannot reach a loopback address. An MMC entered as 127.0.0.1 would therefore show up as a separate device from the one found by mDNS, and URLs passed on to other devices would break. Connecting to the Mac's own LAN IP from the same Mac is routed locally, and a LaunchDaemon is exempt from Local Network privacy anyway.\n\n**Power.** Wake-on-LAN to the Mac itself is pointless, because HC running means the Mac is awake. If the MMC's \"off\" put the Mac to system sleep, HC would stop with it and nothing would be left to wake it. So in co-hosted mode, \"off\" must be display sleep and \"on\" must be display wake, through the MMC agent's API. The adapter could detect \"same host\" (MMC address among HC's interface addresses) and hide Wake-on-LAN.\n\n**Untested.** Whether jmDNS on the Mac receives the Mac's own mDNSResponder announcements, which depends on multicast loopback. Have the MMC adapter fall back to manual entry by address if it does not.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "home-control/README.md",
+     "home-control/docs/user/devices.md",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/http/OutboundAddressPolicy.java",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinSettings.java",
+     "https://raw.githubusercontent.com/openjdk/jdk/master/src/java.base/unix/native/libnet/net_util_md.c",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/impl/HostInfo.java"
+    ]
+   },
+   {
+    "id": "H-F14",
+    "claim": "Versions current as of 2026-12-06:\n- Docker Desktop 4.101.0 (2026-11-30), with Docker VMM GA;\n- OrbStack 2.2.5 (2026-10-23);\n- Colima v0.10.3;\n- Temurin 25.0.5.1+2;\n- macOS 27, which Apple's own docs now reference.",
+    "detail": "These versions come from the sources listed. None of the runtime release notes through these versions adds LAN multicast or broadcast for containers on macOS.",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/release-notes.md",
+     "https://docs.orbstack.dev/release-notes",
+     "https://github.com/abiosoft/colima/releases",
+     "https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=aarch64&image_type=jre&os=mac&vendor=eclipse",
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy"
+    ]
+   }
+  ],
+  "recommendation": "**Standard setup.** Keep the separate always-on Linux server, running Docker Compose or CasaOS with `network_mode: host`, as the standard and documented deployment. The MMC is then just another device on the LAN.\n\n**Supported way on the Mac.** For households that want HC on the Mac mini itself, support exactly one way: the native jar under a system LaunchDaemon, with no container.\n\n1. Install the Temurin 25 JRE (.pkg).\n2. Have CI attach the bootJar, or better a small .pkg containing the jar and a plist, to each GitHub release. Neither is published today.\n3. Install `/Library/LaunchDaemons/<label>.plist` with:\n   - an absolute java path and `-jar <app.jar>`;\n   - `--home-control.data-dir=<absolute dir>`, owned by the plist's `UserName`;\n   - `RunAtLoad` and `KeepAlive`;\n   - `-Dnet.mdns.interface=<the Mac's LAN IPv4>`, backed by a DHCP reservation;\n   - `home-control.wake-on-lan.broadcast-address=<subnet broadcast>`.\n\n   Running as a daemon avoids the Local Network prompt (TN3179). A LaunchAgent does not, so do not ship one.\n4. Allow java in the macOS firewall if it is on. Disable system sleep.\n5. Keep HC on port 8080 and give the MMC agent a different port.\n\n**MMC adapter.** It must use the MMC's LAN address or `.local` name, never loopback. In co-hosted mode it should hide Wake-on-LAN and map off and on to display sleep and wake, never system sleep.\n\n**Containers on the Mac.**\n- Docker Desktop, OrbStack and Apple `container` are unsupported for discovery. If used, they give only the documented bridge-mode fallback: devices added by IP, no discovery, and TVs may not switch on.\n- A bridged Linux VM (Colima `--network-mode bridged` or socket_vmnet) is an advanced, unsupported option for people who insist on containers.\n\n**Before declaring the native path supported, check on a real M4 running macOS 26/27:**\n- `dns-sd -B _googlecast._tcp` and HC's Setup page show the same devices.\n- `sudo tcpdump -ni en0 'udp port 5353 or udp port 1900 or udp port 9'` shows HC's queries, M-SEARCHes and the Wake-on-LAN packets on the wire.\n- No Local Network prompt appears for the daemon.\n- An LG or Samsung TV switches on.\n- HC discovers the MMC advertised on the same Mac.\n\nNot yet verified on hardware: whether HC sees the Mac's own mDNS announcements, and whether SSDP M-SEARCH leaves on the right interface when both Ethernet and Wi-Fi are up."
+ },
+ "verification": {
+  "verdicts": [
+   {
+    "id": "H-F1",
+    "verdict": "corrected",
+    "reasoning": "I re-read the Docker docs and they match the finding.\n- host.md says host networking needs 4.34 or later and quotes the limits verbatim: no binding to host IPs because \"the container has no direct access to the interfaces of the host\"; \"works on layer 4\"; no ECI; Linux containers only.\n- The release notes have the 4.29 beta, the 4.34 GA, the 4.35 \"no longer requires users to be signed-in\" entry, and Docker VMM GA in 4.101.0 (2026-11-30).\n- The networking overview's table lists `com.docker.backend` as the networking handler for every Mac setup, DockerVMM included. It says the backend \"creates standard TCP/IP connections using the same networking APIs as other applications\".\n- Searching the whole release-notes file found no entry for multicast, broadcast, mDNS or SSDP.\n- The Docker forum thread (macOS report 2024-10-23) and a Mac DLNA thread (the host sees SSDP, the container sees nothing) back up the inbound failure.\n\nOne part is overstated. The claim that SSDP and WoL cannot leave the container at all is inference, not documented behaviour. A UDP proxy that re-sends a container's datagram with an ordinary host socket might push an M-SEARCH out on the Mac's default interface and pass unicast replies back. Nothing I read rules this out or tests it. Two further points:\n- A Mac settings toggle, \"Use kernel networking for UDP\" (`kernelForUDP`), exists with undocumented internals.\n- Docker's host-networking page still lists \"Sign in\" as step 1, despite the 4.35 note.\n\nThe recommendation does not change: inbound mDNS and SSDP NOTIFY still fail, and an L2 broadcast still fails.",
+    "sources": [
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/engine/network/drivers/host.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/release-notes.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/features/networking/_index.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/settings-and-maintenance/settings.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/features/networking/networking-how-tos.md",
+     "https://forums.docker.com/t/multicast-not-working-even-with-net-host/134035",
+     "https://github.com/docker/for-mac/issues/7008",
+     "home-control/compose.yaml"
+    ],
+    "correction": "Keep the documented limits at high confidence. Mark these two points as unverified inference, not established fact: (a) that outbound multicast or broadcast from a host-network container can never reach the LAN via `com.docker.backend`; (b) that the container \"never sees\" LAN traffic in any form. That inbound mDNS and SSDP NOTIFY do not arrive is backed by community reports, not by Docker. The design conclusion stands either way: treat it like bridge mode, with no discovery and no reliable Wake-on-LAN."
+   },
+   {
+    "id": "H-F2",
+    "verdict": "confirmed",
+    "reasoning": "The networking overview supports the unicast parts:\n- all outbound container traffic leaves from `com.docker.backend` using ordinary host sockets;\n- `-p` binds 0.0.0.0 by default;\n- the settings page promises only `localhost` for host-mode services.\n\nThe 4.73.0 entry \"Fixed a bug where containers received connections with a corrupted source IP...\" (docker/for-mac#7824) is present. docker/for-mac#180 (\"Original ip is not passed to containers\") was closed on 2020-10-15. I did not confirm the \"moved to roadmap\" part.\n\nThe Local Network part is inference from TN3179, which gates outgoing TCP to LAN addresses for non-exempt processes. Docker publishes nothing on it. A December 2025 forum thread fits the pattern (a container reaches the router and the host but not another LAN device), but its fix is only in an image I could not read.\n\nTwo cautions:\n- \"Published ports listen on 0.0.0.0\" describes bridge mode with `-p`, not host mode.\n- That host-mode listeners can be reached from the LAN is still undocumented.",
+    "sources": [
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/features/networking/_index.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/settings-and-maintenance/settings.md",
+     "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/release-notes.md",
+     "https://github.com/docker/for-mac/issues/180",
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy",
+     "https://forums.docker.com/t/docker-desktop-on-macos-container-cannot-reach-lan-devices/150567"
+    ]
+   },
+   {
+    "id": "H-F3",
+    "verdict": "confirmed",
+    "reasoning": "Every part checks out against the primary sources.\n- **Version.** The OrbStack release notes show v2.2.5 as the latest (2026-10-23).\n- **v2.2.0.** Its notes (2026-06-04) have no broadcast or multicast entry. v2.2.3 says \"Fixed inbound UDP to host-networking containers\". v2.2.4 says \"Fixed DNS failures caused by Local Network privacy\".\n- **Host-networking docs.** The page mentions only the shared namespace and `localhost` in both directions; it says nothing of multicast, broadcast or LAN.\n- **Issue #183.** The maintainer said \"The Docker bridges don't support multicast but the Linux machine bridge does\" and suggested a reflector between en0 and bridge101; shipped in v0.16.0.\n- **Issue #1691.** Opened 2024-12-31 and still open: OrbStack 1.9.2, macOS 15.1.1, Mac16,10 M4. `_hap._tcp` appeared only on bridge100; the workaround is a community script. Small nit: the reporter's Wi-Fi was en1, not en0.\n- **Issue #2408.** Closed by the maintainer: \"Added for the next version\" on 2026-05-23, \"Released in v2.2.0\" on 2026-06-04. The reporter said on 2026-06-06 that broadcasts are \"still completely broken\" on 2.2.1, with no maintainer reply. A 2026-08-16 comment says SSDP originated on bridge100 and needed a relay.\n- **Issue #1491 and discussion #1145.** These add that host mode uses the VM's network, and that bridged networking for OrbStack machines is unsupported (maintainer, April 2024).",
+    "sources": [
+     "https://docs.orbstack.dev/release-notes",
+     "https://docs.orbstack.dev/docker/host-networking",
+     "https://github.com/orbstack/orbstack/issues/183",
+     "https://github.com/orbstack/orbstack/issues/1691",
+     "https://github.com/orbstack/orbstack/issues/2408",
+     "https://github.com/orbstack/orbstack/issues/1491"
+    ]
+   },
+   {
+    "id": "H-F4",
+    "verdict": "corrected",
+    "reasoning": "The core claim holds for released versions:\n- 1.7.1 (2026-11-06) is the latest release and has no bridged mode.\n- The technical overview names `container-network-vmnet`, says macOS 26 or later is needed, and gives 192.168.64.1/24 as the default CIDR.\n- Issue #1283 is open with no milestone. AlexD-SE's bridged plan (`VMNET_BRIDGED_MODE`, \"maybe `com.apple.vm.networking`\") was released for lack of time on 2026-09-08. darinpp's 2026-12-01 proposal stays NAT \"without the restricted `com.apple.vm.networking` entitlement\" and \"doesn't give containers addresses on the LAN\".\n- The Nomad-Jobs PR #40 text matches the quote.\n\nThe finding misses active bridge work:\n- Issue #489 \"Bridge Mode\" (open since 2025-08) and issue #2551 (L2 bridged mode, opened 2026-11-22) are both open.\n- Two open, unmerged PRs exist. #1463 \"Add bridge mode networking\" is motivated explicitly by mDNS and Bonjour. #1622 adds helper-based bridging without the entitlement and has had merge conflicts since 2026-09.\n\nIts dismissal of the Nomad PR's SSH remark is also unsafe. Tailscale's tb#26 (macOS 27.0) saw LAN dials from SSH sessions \"allowed, then hours later blocked\", so TN3179's SSH exemption is not reliable in practice.",
+    "sources": [
+     "https://github.com/apple/container/issues/1283",
+     "https://github.com/apple/container/issues/489",
+     "https://github.com/apple/container/pull/1463",
+     "https://github.com/apple/container/pull/1622",
+     "https://github.com/apple/container/releases",
+     "https://github.com/apple/container/blob/main/docs/technical-overview.md",
+     "https://github.com/Cosmonautical-Cloud/Nomad-Jobs/pull/40",
+     "https://github.com/tailscale/tb/pull/26"
+    ],
+    "correction": "No released version of Apple `container` (through 1.7.1) has bridged or LAN networking. Bridge-mode PRs (#1463, #1622) are open and unmerged, and issue #489 tracks the feature, so this could change; recheck before shipping. Remove the claim that the Nomad PR's SSH observation contradicts TN3179. In practice, SSH-launched processes have been seen blocked intermittently (tailscale/tb#26)."
+   },
+   {
+    "id": "H-F5",
+    "verdict": "corrected",
+    "reasoning": "Confirmed:\n- Colima v0.9.0 (2025-09-24) added `--network-mode shared|bridged`, with the warning that bridged \"should only be used if required and the local network is compatible\". The latest release is v0.10.3 (2026-06-04).\n- Lima's networks.yaml comment reads \"bridged mode doesn't have a gateway; dhcp is managed by outside network\". socket_vmnet runs as root through the sudoers file.\n- The Rancher Desktop 1.14 page calls socket_vmnet experimental and says it gives a \"routable IP address\". It does not mention bridging or the LAN.\n\nThe evidence for mDNS working is misdescribed. The Colima #462 success report is from 2022-11-03 and used `--network-address` built from HEAD, almost three years before bridged mode shipped. \"Pinging my mdns printer\" resolves a `.local` name, which Lima's host resolver can do through macOS mDNSResponder without multicast in the VM. The same thread has an unanswered 2024-09-27 report: Bonjour services cannot be resolved from a host-network container with `--network-address`.\n\nSo no source shows raw multicast (jmDNS or SSDP) or broadcast working end to end from a Colima or Lima bridged VM. The HC-specific caveats about the jmDNS bind address, SSDP egress interface and Wake-on-LAN broadcast address follow correctly from the code. Tart `--net-bridged` is another route; users in apple/container #489 run it for VLAN bridging.",
+    "sources": [
+     "https://github.com/abiosoft/colima/releases",
+     "https://github.com/abiosoft/colima/discussions/462",
+     "https://lima-vm.io/docs/config/network/managed/macos/",
+     "https://docs.rancherdesktop.io/1.14/ui/preferences/virtual-machine/network/",
+     "https://github.com/apple/container/issues/489",
+     "https://github.com/orbstack/orbstack/issues/1491",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/MdnsBrowser.java",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/ssdp/SsdpDiscovery.java"
+    ],
+    "correction": "A bridged Linux VM is the only container route with plausible LAN presence, but this rests on how bridging works, not on tests. Remove the Colima #462 mDNS citation as evidence: it predates bridged mode, likely tested name resolution through Lima's host resolver, and the thread also has a 2024 failure report. Add Tart (`--net-bridged`) and UTM bridged VMs as options. Treat the whole route as advanced and untested for HC."
+   },
+   {
+    "id": "H-F6",
+    "verdict": "uncertain",
+    "reasoning": "The `podman-machine-init` man page on main has no bridged or LAN networking option. Its only networking option is `user-mode-networking`, which is for WSL. That supports \"no bridged option found\". No 2025-2026 primary source describes multicast or broadcast behaviour for applehv or libkrun machines either way. The Red Hat architecture post is old and predates vfkit. The conclusion, treat it like Docker Desktop, is reasonable but not verified.",
+    "sources": [
+     "https://raw.githubusercontent.com/containers/podman/main/docs/source/markdown/podman-machine-init.1.md.in",
+     "https://www.redhat.com/en/blog/podman-mac-machine-architecture"
+    ]
+   },
+   {
+    "id": "H-F7",
+    "verdict": "corrected",
+    "reasoning": "The code matches the finding:\n- `SsdpDiscovery.handle` takes `address = sender.getHostAddress()`. It fetches only if `DeviceFetch.isSafeToFetch(location, sender)` holds: http scheme, an IP-literal host, an explicit port, and that host equal to the sender.\n- The service is still recorded and listeners are notified under the sender's address even when the fetch is refused.\n- `WakeOnLan.wake` sends three datagrams with `setBroadcast(true)` to `broadcast-address` (default 255.255.255.255), port 9.\n\nThis proves that relays which re-emit from the Mac's own address cannot rescue SSDP. That covers the zeroconf re-registration sidecar in Nomad PR #40 and the relay in OrbStack #2408. It does not prove that no relay could work, for example a raw-socket relay that preserves the source address and also carries NOTIFY into the VM network. Such a relay is fragile and unsupported, but \"cannot be patched from outside\" goes further than the code shows.\n\nThe mDNS point is fine: resolution comes from the A and SRV records, so a reflector can work.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/ssdp/SsdpDiscovery.java",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/discovery/ssdp/protocol/DeviceFetch.java",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/WakeOnLan.java",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/WakeOnLanProperties.java",
+     "https://github.com/orbstack/orbstack/issues/2408",
+     "https://github.com/Cosmonautical-Cloud/Nomad-Jobs/pull/40"
+    ],
+    "correction": "Scope the claim to relays that re-send from the Mac's own IP, which is what the cited workarounds do. Those cannot rescue HC's SSDP description fetch, and they key services to the wrong host. A relay that preserves the source address is not ruled out by the code, but it is untested and unsupported. The conclusion stands: do not support container runtimes without LAN presence for discovery or WoL."
+   },
+   {
+    "id": "H-F8",
+    "verdict": "confirmed",
+    "reasoning": "I searched main, core and protocols for Linux-specific code. The hits are:\n- Bluetooth: `DEFAULT_DBUS_ADDRESS = \"unix:path=/run/dbus/system_bus_socket\"`, the mpv `ProcessBuilder`, and the systemctl hint text. All sit behind `home-control.bluetooth.enabled: false`.\n- `ProcessUser`, which reads `/proc/self` and falls back to `UnixSystem` on IOException or UnsupportedOperationException.\n\nThe defaults are as stated: `application.yaml` has `data-dir: ./data`, and the Dockerfile ENTRYPOINT passes `--home-control.data-dir=/data`. `HostAllowlist` `LAN_SUFFIXES` covers `.local`, `.lan`, `.home.arpa` and `.internal`, plus single-label names. The dependencies are pure Java (jmDNS 3.6.3, BouncyCastle, Tomcat); dbus-java is used only by Bluetooth.\n\nThe Adoptium API shows 25.0.5.1+2-LTS, updated 2026-11-18, with a mac aarch64 JRE .pkg installer. The API does not show whether it is signed.\n\nCaveat: \"nothing stops it\" holds for the code only. Local Network privacy (see H-F10) decides which account it can run as.",
+    "sources": [
+     "home-control/src/main/resources/application.yaml",
+     "home-control/Dockerfile",
+     "home-control/src/main/java/dev/andre/homecontrol/storage/ProcessUser.java",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/bluetooth/BluetoothProperties.java",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/bluetooth/BluetoothConfiguration.java",
+     "home-control/src/main/java/dev/andre/homecontrol/security/HostAllowlist.java",
+     "home-control/gradle/libs.versions.toml",
+     "https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=aarch64&image_type=jre&os=mac&vendor=eclipse"
+    ]
+   },
+   {
+    "id": "H-F9",
+    "verdict": "confirmed",
+    "reasoning": "The release step in ci.yml runs `gh release create \"$TAG\" --verify-tag --title \"$TAG\" --notes-file \"$RUNNER_TEMP/notes.md\"` with no files attached. The jar job runs `./gradlew bootJar` and uploads it only with `actions/upload-artifact` (name `jar`). I checked the live repository: the latest release, v0.21.25 (2026-11-29), has an empty assets list.",
+    "sources": [
+     "home-control/.github/workflows/ci.yml",
+     "https://github.com/yukuhu/home-control/releases"
+    ]
+   },
+   {
+    "id": "H-F10",
+    "verdict": "corrected",
+    "reasoning": "The TN3179 quotes are accurate (revised 2026-10-06):\n- multicast 224.0.0.0/4 and 255.255.255.255 count as local;\n- the operation table matches, and adds that \"Connecting a UDP socket\" also needs access;\n- \"Any daemon started by `launchd`; Any program running as root; Command-line tools run from Terminal or over SSH\";\n- the daemon exemption does not cover agents; set `AssociatedBundleIdentifiers`;\n- MDM cannot configure it;\n- FB16131937 (short-lived processes);\n- the `AllowedEthernetLocalNetworkAddresses` defaults arrived in macOS 15.5 and need sudo and a restart;\n- sign with an Apple-issued identity;\n- the reset buttons arrived in macOS 27.2.\n\nIn practice, though, the daemon exemption covers only root daemons:\n- In Apple forum thread 772178, a Java program ran from /Library/LaunchDaemons with `UserName` set to a real user. It \"does not request Local Network permissions ever\", and removing `UserName` (running as root) fixed it. Apple DTS replied that real-user daemons are not a supported case. Role accounts \"may\" deserve daemon treatment, but only by Feedback request.\n- tailscale-rs#646 (macOS 26.6.2) measured EHOSTUNREACH from a `UserName` LaunchDaemon, while a root daemon and an SSH shell worked.\n- tailscale/tb#26 (macOS 27.0) found a launchd daemon with UserName=runner blocked, a root daemon allowed, and SSH sessions allowed and then blocked hours later.\n- Forum thread 778457 (into macOS 27.2b4) found BSD-socket connections from agents failing with no prompt and decisions not remembered. Adding bare executables manually via \"+\" fails (FB25215612).\n\nThe finding also omits `AllowedWiFiLocalNetworkAddresses`, which a Wi-Fi Mac needs. TN3179 does not say whether listing multicast or broadcast ranges in these defaults lifts the gate on multicast and broadcast.\n\nThe macOS 27 point stands: the firewall guide is the macOS 27 version, and the forum shows 27.2 betas in October 2026.",
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy",
+     "https://developer.apple.com/forums/thread/772178",
+     "https://developer.apple.com/forums/thread/778457",
+     "https://github.com/GeiserX/tailscale-rs/issues/646",
+     "https://github.com/tailscale/tb/pull/26",
+     "https://github.com/notronwest/rating-session-manager/pull/68",
+     "https://support.apple.com/guide/mac-help/change-firewall-settings-on-mac-mh11783/mac"
+    ],
+    "correction": "Only a root LaunchDaemon (no `UserName`) is reliably exempt. A LaunchDaemon with `UserName` set to a real user loses the exemption and cannot show a prompt, so it fails with EHOSTUNREACH (Apple DTS, plus reports on macOS 26.6.2 and 27.0). Role accounts are unconfirmed. LaunchAgents can be approved, but this is flaky for BSD-socket programs such as Java. The SSH exemption is unreliable in practice. The escape hatch has Ethernet and Wi-Fi variants (`AllowedEthernetLocalNetworkAddresses`, `AllowedWiFiLocalNetworkAddresses`), and whether it covers multicast or broadcast is undocumented."
+   },
+   {
+    "id": "H-F11",
+    "verdict": "corrected",
+    "reasoning": "The conclusion stands; the mechanism is wrong.\n\nThe mechanism: `MdnsBrowser.start` does call `JmDNS.create(bindAddress(System.getProperty(\"net.mdns.interface\"), InetAddress::getLocalHost, ...))`. But in JDK Inet6AddressImpl.c, `lookupIfLocalhost` on macOS runs only in the branch where getaddrinfo fails (\"if getaddrinfo fails try getifaddrs\"). Normally `getLocalHost()` resolves the Mac's hostname through getaddrinfo, which on macOS goes to mDNSResponder. So the address returned depends on what the resolver returns for the host's name, not on getifaddrs order. It can still be bridge100 or another interface, and it may be slow.\n\nConfirmed:\n- `net_util_md.c` sets `SO_REUSEPORT` whenever `SO_REUSEADDR` is set on a SOCK_DGRAM socket under `_ALLBSD_SOURCE`, which covers macOS. NIO's `setIntOption0` uses `NET_SetSockOpt`.\n- `DatagramSocket.createDelegate` calls `setReuseAddress(true)` before binding for MulticastSocket.\n- jmDNS 3.6.3 binds 0.0.0.0:5353 on non-Windows, sets `setNetworkInterface`, and joins on that interface.\n- `JmDNS.create(addr)` passes a null name. `HostInfo` then replaces a name equal to `getHostName()` with the IP and swaps `.` and `:` for `-`, giving an IP-based host record.\n- The SSDP code matches: `new DatagramSocket(0)` for M-SEARCH with no multicast interface set, and `joinEverywhere` over interfaces that are up, multicast-capable and not loopback.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/MdnsBrowser.java",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/ssdp/SsdpDiscovery.java",
+     "https://raw.githubusercontent.com/openjdk/jdk/master/src/java.base/unix/native/libnet/Inet6AddressImpl.c",
+     "https://raw.githubusercontent.com/openjdk/jdk/master/src/java.base/unix/native/libnet/net_util_md.c",
+     "https://raw.githubusercontent.com/openjdk/jdk/master/src/java.base/unix/native/libnio/ch/Net.c",
+     "https://raw.githubusercontent.com/openjdk/jdk/master/src/java.base/share/classes/java/net/DatagramSocket.java",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/impl/HostInfo.java",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/impl/JmDNSImpl.java",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/JmDNS.java"
+    ],
+    "correction": "On macOS, `InetAddress.getLocalHost()` resolves the hostname through getaddrinfo, which goes to mDNSResponder. It falls back to the getifaddrs-based `lookupIfLocalhost` only when that lookup fails. The bound address therefore depends on the resolver and is unpredictable. Pinning `net.mdns.interface`, or better a documented `home-control.discovery.interface`, is still required. The port-sharing and IP-based jmDNS hostname parts are confirmed."
+   },
+   {
+    "id": "H-F12",
+    "verdict": "corrected",
+    "reasoning": "This finding is load-bearing even though it is flagged otherwise.\n\nThe `UserName` key breaks the design. A LaunchDaemon with `UserName` set to a real user is not treated as exempt in practice (Apple DTS in forum 772178, which is a Java daemon exactly like this; tailscale-rs#646 on 26.6.2; tailscale/tb#26 on 27.0). With it, HC's mDNS, SSDP, Wake-on-LAN and outbound device TCP would all fail with EHOSTUNREACH, and no prompt can appear. Only the web UI would work, because listening for TCP is not gated. To be exempt, the daemon must run as root (omit `UserName`). A role account may work but is unconfirmed.\n\nOther corrections:\n- launchd hands ProgramArguments to exec without a shell, so the `temurin-25.*` glob is not expanded (from general knowledge; I did not check it against a source). Use the literal JRE or JDK path, for example the one `/usr/libexec/java_home -v 25` prints. The Temurin JRE .pkg likely installs a `.jre` bundle, not `.jdk`.\n- With a root daemon, the data directory is owned by root. That reverses the Docker image's deliberate non-root design, so it is a security trade-off for a LAN web app.\n\nFirewall: Apple's macOS 27 guide does list \"Automatically allow downloaded signed software to receive incoming connections\" and the Add (+) button. I did not check the `socketfilterfw` flags. The port, sleep and environment-variable advice is reasonable.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/772178",
+     "https://github.com/GeiserX/tailscale-rs/issues/646",
+     "https://github.com/tailscale/tb/pull/26",
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy",
+     "https://support.apple.com/guide/mac-help/change-firewall-settings-on-mac-mh11783/mac",
+     "home-control/Dockerfile",
+     "home-control/src/main/resources/application.yaml"
+    ],
+    "correction": "Do not set `UserName` to a real user: that daemon loses Local Network access and discovery, WoL and device control fail. Run the LaunchDaemon as root, accepting a root-owned data directory and a root web app. The alternatives are an untested role account, or a LaunchAgent in an auto-login session approved by hand (flaky). Use a literal java path, because launchd does not expand globs (from general knowledge, unchecked). Mark this finding loadBearing=true."
+   },
+   {
+    "id": "H-F13",
+    "verdict": "corrected",
+    "reasoning": "The co-hosting rules are sound:\n- separate ports;\n- no loopback addressing: `OutboundAddressPolicy` blocks loopback unless the source allows it, and `JellyfinSettings` flags loopback as unreachable for TVs;\n- no self-WoL;\n- display sleep rather than system sleep.\n\nThree corrections:\n- The \"same address is merged\" text is in docs/user/devices.md (lines 80, 112, 163), not README.md.\n- The clause \"a LaunchDaemon is exempt from Local Network privacy anyway\" holds only for a root daemon. A `UserName` daemon is blocked (see H-F10 and H-F12). That would also block HC's TCP connection to the MMC's own LAN IP, which TN3179 counts as a local-network address.\n- jmDNS 3.6.3's `shouldIgnorePacket` drops only loopback-source and link-local mismatches. It does not drop packets from its own address, so looped-back mDNSResponder announcements would not be filtered by jmDNS. Whether macOS loops them back at all still needs the hardware test the finding proposes.",
+    "sources": [
+     "home-control/docs/user/devices.md",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/http/OutboundAddressPolicy.java",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinSettings.java",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/impl/HostInfo.java",
+     "https://raw.githubusercontent.com/jmdns/jmdns/v3.6.3/src/main/java/javax/jmdns/impl/SocketListener.java",
+     "https://developer.apple.com/forums/thread/772178"
+    ],
+    "correction": "Replace \"a LaunchDaemon is exempt anyway\" with: only a root LaunchDaemon is reliably exempt. Cite docs/user/devices.md rather than the README for merging by address. The rest stands, including the hardware test for whether HC sees the Mac's own Bonjour adverts."
+   }
+  ],
+  "missedFindings": [
+   "A native install must choose how to get Local Network access, because no path is free. (a) A root LaunchDaemon is the only reliably exempt option. It runs a LAN-facing web app as root, which reverses the Docker image's non-root design. (b) A role-account daemon, for example a `_homecontrol` user, is unconfirmed; Apple DTS only suggested filing feedback. (c) A LaunchAgent in an auto-login GUI session needs someone to approve the Local Network prompt for `java`. That approval is keyed to the java binary's identity, so it is shared by every Java program. (d) System-wide `AllowedEthernetLocalNetworkAddresses` or `AllowedWiFiLocalNetworkAddresses` (macOS 15.5+, sudo, restart) is undocumented for multicast and broadcast. Sources: developer.apple.com/forums/thread/772178, GeiserX/tailscale-rs#646, tailscale/tb#26, TN3179.",
+   "Local Network approval for LaunchAgents is unreliable on macOS 15 through 27.2. BSD-socket connections (which Java uses) failed with EHOSTUNREACH and showed no prompt until Network.framework triggered one. Decisions were sometimes not remembered. Bare executables cannot be added by hand through the \"+\" button (FB25215612). Short-lived processes never prompt (FB16131937). Testing HC from Terminal or SSH is not representative: SSH sessions have been seen allowed and then blocked hours later on macOS 27.0. Sources: developer.apple.com/forums/thread/778457, tailscale/tb#26.",
+   "Apple `container` bridge mode is actively proposed but not shipped. Issue #489 \"Bridge Mode\" (open since 2025-08) and issue #2551 are open. PR #1463 adds bridge mode, citing mDNS and Bonjour. PR #1622 adds helper-based bridging without the `com.apple.vm.networking` entitlement and has had merge conflicts since 2026-09. If either merges, Apple `container` might give LAN presence. Recheck before freezing the design.",
+   "Tart (`--net-bridged`) and UTM bridged VMs are further options for LAN presence on the Mac, alongside Colima and Lima. Users report Home Assistant OS in UTM working for mDNS and HomeKit (orbstack#1491, apple/container#489). Like Colima bridged, this has not been tested with HC.",
+   "`InetAddress.getLocalHost()` on macOS resolves through mDNSResponder, so jmDNS's default bind address is unpredictable on a Mac with bridge100 or utun interfaces. A native Mac install should expose a documented `home-control.discovery.interface` property, or default to the interface of the default route, instead of the undocumented `-Dnet.mdns.interface`.",
+   "OrbStack itself is subject to Local Network privacy: v2.2.4 \"Fixed DNS failures caused by Local Network privacy\". Docker Desktop's `com.docker.backend` likely is too, though Docker does not document it. In container setups, unicast device control can fail until the runtime app is granted access.",
+   "Docker Desktop for Mac has an undocumented \"Use kernel networking for UDP\" (`kernelForUDP`) setting that changes the host UDP path; it is known to clash with mDNSResponder on port 53 (docker/for-mac#7008). No source says it enables multicast. It is untested and unlikely to change the verdict, but it is an unexamined variable.",
+   "The SSDP egress gap in HC also affects the native Mac case. M-SEARCH from the unbound `DatagramSocket(0)` with no multicast interface set follows the macOS default multicast route. On a Mac with an active VPN or a VM bridge, searches can leave on the wrong interface even when jmDNS is pinned. Setting `setNetworkInterface` from the same configured interface would close this gap."
+  ]
+ }
+}

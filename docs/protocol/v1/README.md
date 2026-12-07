@@ -1,0 +1,115 @@
+# Home Control ⇄ Mac Media Center protocol, version 1 (`control.v1`)
+
+**Status:** Draft. It may change freely until the first public MMC release, when it is frozen (design §21). After
+that, each side supports the other's current and previous protocol version (N and N-1).
+**Owner:** this repository. The fixture files in `fixtures/` are the source of truth. Home Control keeps a byte-identical
+copy in `protocols/src/testFixtures/resources/fixtures/mac/v1/`; `scripts/check-fixtures.sh <home-control>` fails when
+the two differ.
+**Design:** `docs/superpowers/specs/2026-12-06-mac-media-center-design.md` §9.3, §13, §15. This version refines design
+§13 in three places: `welcome` carries `mmc.name` and no `macAddress` (there is no Wake-on-LAN in v1); presses are
+written `short`, `startLong`, `endLong`; `ping` and `pong` carry an `id`. Rate-limiting repeated pairing prompts
+(design §9.3) is left to the Mac app (plan 1b); v1 only allows one open prompt at a time.
+
+This version covers Phase 1 (pairing, remote keys, opening links, state). The feed, play requests and Jellyfin
+messages of design §13 are later features; a peer that does not know them ignores them (see Tolerance).
+
+## Transport
+
+- **The MMC is the server; Home Control (HC) is the client.** HC dials `wss://<mac-host>:47800/hc`.
+- **Port 47800, fixed.** The user cannot change it (HC's pairing form has no port field). It is below macOS's ephemeral
+  range (49152–65535). HC reads it from `home-control.mac.port` so tests can point it elsewhere.
+- **TLS only.** There is no plain `ws://` fallback.
+- **Server identity:** a self-signed certificate the MMC generates on first run and keeps: P-256 key, subject and
+  issuer `CN=Mac Media Center`, valid from one day before creation for 20 years.
+- **Fingerprint:** SHA-256 over the certificate's DER encoding, written as 64 uppercase hex characters with no
+  separators (the same form as HC's Android TV pin, `ClientCertificate.fingerprintOf`). HC records it while pairing
+  (trust on first use) and refuses any other certificate afterwards. Host names and validity dates are not checked.
+- **Frames:** one UTF-8 JSON object per WebSocket text frame. A message may be fragmented; receivers reassemble it.
+  Maximum message size 1 MiB (1,048,576 bytes) in both directions. Binary frames are ignored.
+- **Liveness:** HC sends `ping` every 15 s (configurable) and treats a missing `pong` within its request timeout
+  (5 s) as a lost connection. WebSocket-level ping frames are answered by the WebSocket layer and carry no meaning here.
+
+## Messages
+
+Every message has a string field `type`.
+
+### HC → MMC
+
+| type | Fields | When | Fixture |
+|---|---|---|---|
+| `hello` | `protocol` (1), `hc.version`, `features` (string list), `deviceName` (HC's name for this Mac, may be empty), `clientKey` (absent when pairing) | First message on every connection | `hello-paired.json`, `hello-pairing.json` |
+| `key` | `key` (an HC `RemoteKey` name), `press` (`short`, `startLong`, `endLong`) | A remote key | `key.json` |
+| `openLink` | `uri` (absolute URI, sent unchanged) | Open a link in whatever surface claims it | `open-link.json` |
+| `ping` | `id` (integer) | Liveness | `ping.json` |
+
+`key` names are HC's 22 `RemoteKey` values: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT`, `DPAD_CENTER`, `BACK`,
+`HOME`, `MENU`, `POWER`, `WAKEUP`, `VOLUME_UP`, `VOLUME_DOWN`, `VOLUME_MUTE`, `PLAY_PAUSE`, `MEDIA_NEXT`,
+`MEDIA_PREVIOUS`, `MEDIA_STOP`, `REWIND`, `FAST_FORWARD`, `INFO`, `SETTINGS`, `GUIDE`. HC sends every key as it is
+pressed; the MMC decides what each does (POWER toggles display sleep, WAKEUP wakes the display, design §9.7). A key
+the MMC does not know, or that does nothing in the current surface, is ignored silently.
+
+### MMC → HC
+
+| type | Fields | When | Fixture |
+|---|---|---|---|
+| `pairPrompt` | `name` (the Mac's display name) | A `hello` without `clientKey` made the MMC show its "Allow Home Control?" prompt | `pair-prompt.json` |
+| `paired` | `clientKey` (64 lowercase hex characters), `name` | The user pressed OK on the prompt | `paired.json` |
+| `rejected` | `reasonCode`, `reason` (English, for logs only) | See below; the MMC closes the connection after sending it | `rejected-*.json` |
+| `welcome` | `protocol` (1), `mmc.version`, `mmc.name`, `features` | A `hello` with a known `clientKey` | `welcome.json` |
+| `state` | `currentApp` (string or null), `power` (`on`, `off`), `nowPlaying` (optional: `title`, `state`, `position` and `duration` in seconds; numbers may be written with or without a fraction, `596` or `596.0`) | Right after every `welcome` (the MMC always has a current state), then on every change | `state-full.json`, `state-minimal.json` |
+| `pong` | `id` (the ping's id) | Answer to `ping` | `pong.json` |
+
+`reasonCode` values:
+
+| Code | Meaning | HC's reaction |
+|---|---|---|
+| `declined` | The user declined the prompt | Pairing result *Declined* |
+| `timedOut` | The MMC's own prompt timed out | Pairing result *Failed*, try again |
+| `busy` | A prompt is already open for another connection | Pairing result *Failed*, answer the open prompt first |
+| `unpaired` | The `clientKey` is unknown or was revoked; no prompt is shown | Device status UNPAIRED, stop reconnecting until paired again from Setup |
+
+`nowPlaying.state` values: `playing`, `paused`, `buffering`, `idle`. `currentApp` is a stable id per surface (`home`,
+`jellyfin`, `youtube`, `prime`, `dazn`, `netflix`, `web`, `safari`, `steam`, `settings`, …); HC shows it as is.
+
+## Sequences
+
+**Connecting when paired**
+
+```
+HC  → hello {clientKey}
+MMC → welcome            (or: rejected {unpaired}, then close)
+MMC → state              (the current state, at once)
+…   key / openLink / ping ⇄ pong / state on change
+```
+
+**Pairing** (a separate, short connection; HC closes it after `paired` or `rejected`)
+
+```
+HC  → hello              (no clientKey; deviceName = the name typed in HC's Setup, or empty)
+MMC → pairPrompt         (or: rejected {busy} when another prompt is open)
+      … the user answers on the TV with the local remote …
+MMC → paired {clientKey} (or: rejected {declined | timedOut})
+```
+
+## Rules
+
+- **Tolerance.** Unknown `type` values, unknown fields and unknown enum values are ignored. An unknown
+  `nowPlaying.state` reads as `idle`. An unknown `press` reads as `short`. A message that is not a JSON object, or has
+  no string `type`, is ignored. Fixtures `state-newer-mac.json` and `unknown-type.json` cover this.
+- **Order.** Before `welcome`, the MMC ignores `key` and `openLink`; it answers `ping` at any time.
+- **Overlapping connections.** HC opens its control connection right after pairing, while the pairing connection may
+  still be closing. The MMC handles connections independently: any number may be waiting for `hello`; at most one is
+  prompting (see One prompt); and the control connection may be welcomed while a pairing connection is still closing.
+- **One control connection.** At most one connection is *welcomed* at a time. A new `welcome` closes the previous
+  welcomed connection (normal closure, reason `replaced`), so a restarted HC takes over at once.
+- **One prompt.** At most one pairing prompt is open. A second `hello` without `clientKey` while it is open gets
+  `rejected {busy}`. If the prompting connection closes before the user answers (HC gave up), the prompt is withdrawn,
+  the slot is free again, and no key is created even if the user presses OK afterwards.
+- **Unpairing on the Mac** forgets every client key and closes the welcomed connection. HC's next `hello` gets
+  `rejected {unpaired}` and no prompt.
+- **Nothing is queued.** Neither side stores messages for a peer that is not connected (HC's "commands are
+  ephemeral").
+- **Secrets.** Client keys are never logged. The MMC stores only their SHA-256 hashes. Links can carry credentials in
+  their query: neither side logs a link's query, and HC never repeats a link in an error message.
+- **Features.** `hello` and `welcome` list feature names; a side uses a feature only if both list it. Version 1 has
+  one feature, `control.v1`, which both must list; HC refuses a `welcome` without it.

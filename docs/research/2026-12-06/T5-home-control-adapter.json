@@ -1,0 +1,756 @@
+{
+ "topic": "T5-home-control-adapter",
+ "research": {
+  "topic": "T5: How a new \"Mac adapter\" fits into Home Control (Home Control code at commit 0ddaa8cd)",
+  "summary": "I read the Home Control repository at commit 0ddaa8cd (2026-12-06). It can take a Mac adapter as a new module without changing core, as long as the Mac only declares existing capabilities (REMOTE_KEYS, VOLUME, APP_LINK, WAKE_ON_LAN, optionally MEDIA_RENDERER) and receives existing actions (PressKey, OpenAppLink, SetVolume, Mute, optionally PlayMedia/Pause/Resume/Stop). The closest template is webOS: a WebSocket client (TextWebSocket), PromptPairing (\"accept on the TV\"), a client key kept as a device secret under a keyRef, Wake-on-LAN with a learned MAC, a live foreground app, and the session toolkit (SessionLoop, Reconnector, StatePublisher). It is about 11 classes and 930 lines, plus a protocol package of about 430 lines and a fake of about 270 lines. Every existing adapter dials the device, and Home Control has no inbound device API, because its login gate and cross-origin guard cover every path. So the Mac media center should run the server and Home Control the client. Pairing is lopsided. PromptPairing is a list keyed by adapter id and plugs in with no web changes. CodePairing is a single optional bean wired to Android TV, so a second one needs SetupController and template changes. Playback routing comes for free through APP_LINK. YouTube, pinned links, TMDB and sports items arrive as a bare https URI (service and metadata are dropped). Workflows only route to Cast receivers, so they never reach the Mac. Jellyfin reaches the Mac only through an already-open, controllable Jellyfin session matched by explicit link, then by IP, then by device name. Home Control cannot launch Jellyfin on a device without ANDROID_APPS. A direct-stream fallback exists with MEDIA_RENDERER, but it is limited to the Cast-shaped profile (mp4/h264/aac, webm) and puts Home Control's Jellyfin token in the URL. The remote drawer is driven by capabilities. The touchpad maps gestures to D-pad keys only; there is no pointer, text-input or generic launch-app action. Text input is specified for Android TV IME (vNext v0.5) but not implemented. Adding an Action breaks compilation of 7 sessions' exhaustive switches. Adding a RemoteKey breaks every adapter's \"every key decided\" test. A new DeviceKind only shows up in devices.json.",
+  "findings": [
+   {
+    "id": "T5-F1",
+    "claim": "A new device adapter can be added as a self-contained module, with no change to core, device or web, if it uses only existing Capabilities and Actions.",
+    "detail": "An adapter is a @Configuration with @ConditionalOnModule(Module.X) that exposes a bean implementing DeviceAdapter, optionally also AdapterDiscovery on the same class, plus a PromptPairing bean (WebOsConfiguration.java:17-28). HomeControlConfiguration takes every DeviceAdapter bean as a List (HomeControlConfiguration.java:44). Devices.assemble indexes them by id() (Devices.java:40-51). Enrollment picks up discovery by `adapter instanceof AdapterDiscovery` (Enrollment.java:68). Also needed:\n- an entry in config.Module (Module.java:10-24) with its default\n- `home-control.<segment>.enabled` and settings in application.yaml (application.yaml:57-60 for webOS)\n- a validated *Properties record (WebOsProperties.java:22-24)\n- a *Timings record so tests can shorten the waits (WebOsTimings.java:13)\nThe wire protocol goes in protocols/src/main/java/dev/andre/homecontrol/adapters/<device>/protocol/ and must not use Spring or the app (ArchitectureTest.java:178-183). Adapters must not depend on each other except through adapters.net/links/support (ArchitectureTest.java:99-108), nor on sources or web (ArchitectureTest.java:205-209).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsConfiguration.java:17-28",
+     "home-control/src/main/java/dev/andre/homecontrol/HomeControlConfiguration.java:44",
+     "home-control/src/main/java/dev/andre/homecontrol/device/Devices.java:40-51",
+     "home-control/src/main/java/dev/andre/homecontrol/device/Enrollment.java:68",
+     "home-control/src/main/java/dev/andre/homecontrol/config/Module.java:10-24",
+     "home-control/src/test/java/dev/andre/homecontrol/ArchitectureTest.java:99-108,178-183,205-209",
+     "home-control/AGENTS.md:26,37"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F2",
+    "claim": "The DeviceAdapter/DeviceHandle contract: capabilities are computed per query from the device as stored in the registry, connect() returns at once and reconnects by itself, and execute() sends now or throws.",
+    "detail": "DeviceAdapter (DeviceAdapter.java:11-59) defines:\n- id() and kind()\n- capabilities(Device)\n- connect(Device, onChange[, LearnedSettings])\n- foregroundAppReporting(Device), default NONE\n- forget, validate and migrate, which run at startup\nRegisteredDevices.capabilities calls adapter.capabilities(device) on the stored Device every time (RegisteredDevices.java:69-78). So a Mac adapter can switch a capability such as MEDIA_RENDERER on or off from a feature flag the session stored through LearnedSettings (LearnedSettings.java:10-20); that last point is an inference.\nDeviceHandle.execute (DeviceHandle.java:10-15) sends now or throws DeviceOfflineException or UnsupportedActionException; nothing is queued. feature(Class) exposes extras such as InputListing, GroupListing or ReceiverApps.\nDeviceState (DeviceState.java:7-8) carries status, powerOn, currentApp (a free-form string), volume level/max, muted and an optional NowPlaying(title, state, position, duration). StatePublisher publishes only real changes.\nWith several adapters on one device, DeviceStates.compose takes status and power from the first adapter and app, volume and now-playing from the first that reports them (DeviceStates.java:16-33).\nAdapterDiscovery (AdapterDiscovery.java:12-47) provides:\n- discovered()\n- settingsFor(found): empty means pairing is required\n- hostOf and carries\n- credentialsBoundToDeviceId(): true only for Android TV, whose keystore alias is the device id",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceAdapter.java:11-59",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceHandle.java:10-23",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/AdapterDiscovery.java:12-47",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceState.java:7-55",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/NowPlaying.java:8",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceStates.java:16-33",
+     "home-control/src/main/java/dev/andre/homecontrol/device/RegisteredDevices.java:69-78",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/LearnedSettings.java:10-20"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F3",
+    "claim": "Sessions are built from a shared toolkit in adapters.support, and ArchitectureTest forbids an adapter *Session class from creating its own executors.",
+    "detail": "The toolkit:\n- SessionLoop: one virtual thread per session; every call is a no-op after close (SessionLoop.java:20-84).\n- Reconnector: drives connect() and returns CONNECTED, PENDING, RETRY or STOP. STOP ends the attempts for good, which a session uses when it becomes unpaired. Also offers reconnectNow() and retryIn(wait) for a device that was just woken (Reconnector.java:19-21,46,69,83).\n- StatePublisher: publishes a state only when it differs in something the UI shows (StatePublisher.java:17,40,47).\n- Also: ConnectionSlot, DeviceCalls (uniform error messages), WakeOnLanPower, LearnedMac, PairingKeys and SessionRegistry (one session per device id).\nWebOsSession builds exactly this set (WebOsSession.java:96-107) and adds a liveness request every 30 s (WebOsSession.java:107,116), because SSAP has no heartbeat.\nArchitectureTest rule sessionsRunOnTheirSessionLoop (ArchitectureTest.java:249-254): classes named *Session in adapters create no executors.",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/SessionLoop.java:20-84",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/Reconnector.java:19-21,46,69,83",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/StatePublisher.java:17,40,47",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:96-107,116",
+     "home-control/src/test/java/dev/andre/homecontrol/ArchitectureTest.java:249-254",
+     "home-control/docs/dev/architecture.md (package map, adapters row)"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F4",
+    "claim": "adapters.net provides a blocking text WebSocket client and an accept-any-certificate TLS client. A plain ws:// connection has a known close-detection gap, so a Mac protocol needs wss or a liveness ping.",
+    "detail": "Helpers in adapters.net:\n- TextWebSocket.connect(HttpClient, URI, timeout, Listener) (TextWebSocket.java:47): a text-only facade over java.net.http.WebSocket. It reassembles fragments, caps a message at 1 MiB, and runs listener callbacks on the HTTP client's threads, which must never call send.\n- InsecureTls.httpClient (InsecureTls.java:25): trusts any certificate and skips the host-name check. webOS and Tizen use it.\n- WakeOnLan, DeviceUris, and DeviceTimeoutException / DeviceRefusedException.\nSsapConnection tries wss:// first and falls back to ws:// (SsapConnection.java:63-68).\nThe testing guide notes that on plain ws:// the JDK client can lose an orderly close, so a session needs a liveness check or TLS (docs/dev/testing.md:223-226).\nFakeWebSocketServer, a test fixture that is an RFC 6455 server with optional self-signed TLS, can back a Fake Mac server (protocols/src/testFixtures/.../adapters/net/FakeWebSocketServer.java).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/TextWebSocket.java:16-47",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/InsecureTls.java:12-32",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/webos/protocol/SsapConnection.java:63-68",
+     "home-control/docs/dev/testing.md:223-226",
+     "home-control/protocols/src/testFixtures/java/dev/andre/homecontrol/adapters/net/FakeWebSocketServer.java"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F5",
+    "claim": "webOS is the closest template: WebSocket, prompt pairing, a device-secret key, Wake-on-LAN and a live foreground app. Android TV is heavier but has the precedents for certificate pinning and mDNS.",
+    "detail": "webOS, app side (src/main/java/.../adapters/webos), 927 lines in 11 files:\n- WebOsAdapter 134\n- WebOsSession 349\n- WebOsPairing 108\n- WebOsProperties 64\n- WebOsLaunches 63\n- WebOsPayloads 58\n- WebOsSettings 47\n- WebOsKeys 42\n- WebOsConfiguration 32\n- WebOsTimings 23\n- WebOsLaunch 7\nwebOS protocol (protocols/.../webos/protocol), 428 lines: SsapConnection 295, SsapMessages 72, SsapUris 25, plus small exception and option classes.\nwebOS fake and tests: FakeSsapServer 272, SsapConnectionTest 315, and about 1,280 lines of app tests in 8 files (WebOsSessionTest 549, WebOsAdapterTest 212, WebOsKeyMigrationTest 151, WebOsPairingTest 141, WebOsLaunchesTest 103 and others).\nHow webOS works:\n- Capabilities: REMOTE_KEYS, APP_LINK, VOLUME, INPUTS, WAKE_ON_LAN (WebOsAdapter.java:82-85).\n- Foreground app: LIVE (WebOsAdapter.java:77-79).\n- Discovery: SSDP; an SSDP announcement triggers reconnectNow (WebOsAdapter.java:60-62).\nAndroid TV (TLS with a client certificate, CodePairing, mDNS): 1,337 lines in 12 files (AndroidTvSession 362, CertificateStore 207, PairingService 198, AndroidTvAdapter 124, MdnsDiscovery 100, \u2026) plus 955 lines of protocol. It is the only adapter that:\n- keeps a credential in keystore.p12 under the device id (AndroidTvSettings.java:41)\n- pins the server certificate's fingerprint in the adapter settings (AndroidTvSettings.java:11)\n- browses mDNS through the shared MdnsBrowser (MdnsDiscovery.java:25; MdnsBrowser.java:79)",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsAdapter.java:60-85,103-117",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvAdapter.java:25-75",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvSettings.java:11,41",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/MdnsDiscovery.java:25",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/MdnsBrowser.java:36,79",
+     "home-control/protocols/src/testFixtures/java/dev/andre/homecontrol/adapters/webos/protocol/FakeSsapServer.java"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F6",
+    "claim": "Paired-device credentials are device secrets that need no household login. They are named by a non-secret keyRef stored in devices.json, so merging or splitting a device carries them along.",
+    "detail": "DeviceSecrets requires the prefix `device.` (DeviceSecrets.java:13). ADR 0002 makes these secrets encrypted at rest and never subject to the login (0002:33-38).\nPairingKeys (PairingKeys.java:20,53,70,94):\n- storePaired reuses the keyRef of a device already registered at that host, or creates a new one\n- migrate moves a legacy key out of devices.json\n- forget deletes the key unless another device still names it\nwebOS names its secret `device.webos.<keyRef>.client-key` (WebOsSettings.java:34-35). Tizen stores its token the same way, plus `paired=true` (TizenPairing.java:63).\nWhen a stored key is rejected, the session publishes UNPAIRED and returns Reconnector STOP; only re-pairing helps (WebOsSession.java:228-258).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceSecrets.java:11-27",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/PairingKeys.java:20,53,70,94",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSettings.java:15,34-35",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:228-258",
+     "home-control/docs/adr/0002-versioned-data-files-and-device-secrets.md:33-38"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F7",
+    "claim": "Wake-on-LAN is generic: declare WAKE_ON_LAN, keep macAddress in the adapter settings, and the setup page gets a MAC field automatically.",
+    "detail": "WakeOnLanSettings defines the keys macAddress and macAddressManual (WakeOnLanSettings.java:7-9).\nWakeOnLanPower.wake() reads the MAC from the registry when it wakes the device, and throws DeviceOfflineException when none is known (WakeOnLanPower.java:30-33).\nLearnedMac.offer stores a MAC the device reports unless a person typed one in (LearnedMac.java:26-29). webOS reports its MAC from connection info right after connecting (WebOsSession.java:252,302).\nThe setup page shows the MAC form for any device whose adapter declares WAKE_ON_LAN (AdapterSettingsStore.java:127; SetupController.java:193-196; setup.html:166-174).\nThe webOS POWER key either turns the TV off over the protocol when it is on, or sends the packet and calls retryIn(wakeGrace) (WebOsSession.java:212-225).",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/WakeOnLanSettings.java:7-9",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/WakeOnLanPower.java:30-33",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/LearnedMac.java:26-29",
+     "home-control/src/main/java/dev/andre/homecontrol/device/AdapterSettingsStore.java:127",
+     "home-control/src/main/java/dev/andre/homecontrol/web/SetupController.java:193-196",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:212-225,252,302"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F8",
+    "claim": "Module tests pick up a new module automatically, but two hard-coded expectations constrain it: the package name must equal the module segment, and the default context expects exactly 2 PromptPairing beans.",
+    "detail": "ModulesOffTest switches off every Module value (ModulesOffTest.java:39). noSwitchableModuleNeedsAnotherModulesBean maps beans to modules with the regex `^dev\\.andre\\.homecontrol\\.(?:sources|adapters)\\.([a-z]+)\\.` and compares the result with Module.segment (HomeControlApplicationTest.java:33-37,102-103). So the package must be lowercase letters only and equal the segment, for example `adapters.mac` with segment `mac`.\nbothTvModulesAreOnByDefault asserts `getBeansOfType(PromptPairing.class)).hasSize(2)` (HomeControlApplicationTest.java:56-60). A Mac PromptPairing that is on by default breaks it.\nFakes are named Fake\u2026, speak the real protocol, and live in protocols' test fixtures when the app's tests share them (AGENTS.md:50; testing.md:182-198).\nThe browser tests' FakeDeviceAdapter reads its capabilities from configuration (FakeDeviceAdapter.java:52-60) and records every Action (FakeDeviceAdapter.java:132-147). Drawer and touchpad tests (TouchpadE2eTest, RemoteLayoutE2eTest) can therefore cover a REMOTE_KEYS+APP_LINK device without a Mac.",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/src/test/java/dev/andre/homecontrol/HomeControlApplicationTest.java:33-37,56-60,102-103",
+     "home-control/src/test/java/dev/andre/homecontrol/testsupport/ModulesOffTest.java:39",
+     "home-control/docs/dev/testing.md:36-44,182-214",
+     "home-control/src/e2e/java/dev/andre/homecontrol/e2e/FakeDeviceAdapter.java:52-60,132-147"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F9",
+    "claim": "The planner is a pure capability \u00d7 reference matcher with a fixed ladder. Of the Mac's planned capabilities, only APP_LINK (and MEDIA_RENDERER if declared) produce playback routes; REMOTE_KEYS, VOLUME and WAKE_ON_LAN do not.",
+    "detail": "The ladder is NATIVE_APP, APP_LINK, CAST_APP, CAST_MESSAGE, CAST_LOAD, CAST_STREAM, RENDERER, LOCAL_SINK (Rung.java:9-11). PlaybackPlanner sorts the strategies by rung and collects one route per distinct key (PlaybackPlanner.java:23-43).\nCore's strategies (RouteStrategies.java:15-55) each use a RefStrategy that needs a single capability (RefStrategy.java:20-26):\n- AppLink needs APP_LINK\n- CastMessage, CastLoad and StreamUrl-on-Cast need CAST_RECEIVER\n- StreamUrl needs MEDIA_RENDERER (render)\n- an audio StreamUrl needs LOCAL_AUDIO_SINK\nPlaybackService (PlaybackService.java:108-149):\n- runs the PlayableResolvers, which may add references and live capabilities such as JELLYFIN_CLIENT\n- plans the route\n- runs a DeviceRoute through DeviceCommands, or a DelegatedRoute through the RouteExecutor registered for its key\nA failure is final; the play sheet can retry with another route by skipping keys (PlaybackService.java:88-103).\nSources add strategies: Jellyfin NATIVE_APP, YouTube Lounge CAST_APP (YouTubeConfiguration.java:139-140), workflow CAST_APP (WorkflowConfiguration.java:62).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/Rung.java:9-11",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/PlaybackPlanner.java:23-43",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/RouteStrategies.java:15-55",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/RefStrategy.java:20-26",
+     "home-control/src/main/java/dev/andre/homecontrol/playback/PlaybackService.java:88-149",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/youtube/YouTubeConfiguration.java:139-140",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/workflows/WorkflowConfiguration.java:62"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F10",
+    "claim": "How each source routes to a Mac declaring {REMOTE_KEYS, VOLUME, APP_LINK, WAKE_ON_LAN}. YouTube, pinned and the manual link work; TMDB and sports work only for Netflix, Prime and DAZN or a pinned link; workflows never route.",
+    "detail": "- YouTube: the item carries AppLink(`https://www.youtube.com/watch?v=<id>`, youtube) (YouTubeVideo.java:23,28) and becomes Route.OpenAppLink. The Lounge reference is added only for CAST_RECEIVER devices that have the switch on (YouTubeLoungeResolver).\n- TMDB: a pinned title link wins; otherwise the app home of the first configured provider that has one (TmdbContentSource.java:232-247). Only netflix (`https://www.netflix.com/browse`), primevideo (`https://app.primevideo.com/`) and dazn (`https://www.dazn.com/`) have app homes (ServiceLinks.java:34-37). disneyplus, appletvplus, paramountplus, wowtv, joyn and rtlplus (StreamingProviders.java:13-22) give no playable unless pinned, which reads \"This item has nothing playable\".\n- Sports: a pinned link, else the provider's app home, under the same rule (SportsItems.java:41-53).\n- Pinned: ServiceLinks.appLink(pin.url()), any http(s) URL, service `web` when unknown (PinnedContentSource.java:88).\n- Manual \"Open a link\": AppLinks.fromUrl adds an AppLink, plus a StreamUrl when the extension is a media type (AppLinks.java:35-45). APP_LINK ranks above RENDERER.\n- Workflows: items carry only WorkflowCastRef (WorkflowCatalogs.java:76) on the CAST_APP rung, which needs CAST_RECEIVER. The executor also requires CAST_RECEIVER (WorkflowCastRouteExecutor.java:73-77). Workflows are unroutable on the Mac even with MEDIA_RENDERER, unless the workflows source gets a RENDERER or APP_LINK strategy.\n- Jellyfin: see T5-F12.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/sources/youtube/YouTubeVideo.java:23,28",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/youtube/YouTubeLoungeResolver.java",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/tmdb/TmdbContentSource.java:232-247",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/ServiceLinks.java:34-37",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/content/StreamingProviders.java:13-22",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/sports/SportsItems.java:41-53",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/pinned/PinnedContentSource.java:88",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/AppLinks.java:35-45",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/workflows/WorkflowCatalogs.java:76",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/workflows/WorkflowCastRouteExecutor.java:73-77"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F11",
+    "claim": "An app-link route reaches the adapter as a bare URI. The service key and LaunchedMedia are dropped, so the Mac adapter must work out the service from the URL itself, as webOS does.",
+    "detail": "Route.OpenAppLink(uri, service).action() returns `new Action.OpenAppLink(uri)` with media null (Route.java:35,47-48). The route is optimistic: success only means the device accepted it.\nLinks are canonicalised before they reach the adapter (ServiceLinks.java:95-118):\n- Netflix \u2192 `https://www.netflix.com/title/<id>`\n- Prime Video with a GTI \u2192 `https://app.primevideo.com/detail?gti=\u2026` (ServiceLinks.java:66-70), an Android-style link\n- an amazon.* ASIN \u2192 `https://<host>/gp/video/detail/<ASIN>`\nwebOS shows the pattern to copy: WebOsLaunches.forUri switches on AppLinks.serviceOf(host, path) (AppLinks.java:114-128) and uses ContentLinks (adapters.links) to pull out the YouTube or Netflix id (WebOsLaunches.java:27-29). Unknown links fall back to a generic open of the URL.\nSources only ever send http(s) app links. market:// and vlc:// links go only to ANDROID_APPS devices (JellyfinRouteExecutor.java:38,90-92).\nThe deep-link test sends a YouTube URL and watches currentApp change (DeepLinkTestService.java:86-111). A Mac that reports currentApp live therefore passes it.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/Route.java:35-64",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/ServiceLinks.java:66-70,95-118",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/AppLinks.java:114-128",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsLaunches.java:27-29",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/links/ContentLinks.java",
+     "home-control/src/main/java/dev/andre/homecontrol/playback/DeepLinkTestService.java:86-111"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F12",
+    "claim": "JELLYFIN_CLIENT is added by the Jellyfin resolver, never by an adapter. On a non-Android device (the Mac) it is added only when an already-open, controllable Jellyfin session is matched: by explicit link, else by IP, else by device name. Home Control cannot launch Jellyfin on the Mac.",
+    "detail": "Capability.JELLYFIN_CLIENT is documented as \"no adapter declares it\" (Capability.java:26).\nThe resolver's native-app path requires ANDROID_APPS, APP_LINK and REMOTE_KEYS together (JellyfinPlayableResolver.java:50-56). Otherwise openSession (JellyfinPlayableResolver.java:58,76-88) calls JellyfinSessions.sessionFor(device) (JellyfinSessions.java:57).\nSessions are fetched as GET /Sessions?controllableByUserId=\u2026. A session counts only if it is SupportsMediaControl, IsActive and SupportsRemoteControl, has an id, and is not Home Control's own device id (JellyfinSessions.java:41-52).\nmatch() (JellyfinSessions.java:87-104) tries, in order:\n1. The explicit link from Setup \u2192 Jellyfin apps (settings.sessionLinks, keyed by device id), which is authoritative.\n2. A unique RemoteEndPoint among the addresses the device host resolves to; among several, the one with the same DeviceName, else the most recent.\n3. A unique session whose DeviceName equals the Home Control device name, ignoring case.\nOn a match, the session route goes on the NATIVE_APP rung. JellyfinRouteExecutor sends PlayNow straight to the session without waking or launching, because the device lacks ANDROID_APPS (JellyfinRouteExecutor.java:73-77,90-92). JellyfinRoute.App (\"wake and open the app\") is built only on the native-app path.\nWith no session, the note \"no Jellyfin app is open on <device>\" is added. A direct stream is tried only with CAST_RECEIVER, MEDIA_RENDERER or LOCAL_AUDIO_SINK (JellyfinPlayableResolver.java:94-123). For a renderer, the URL is built on deviceServerUrl with a Cast-shaped direct-play profile (mp4/m4v h264+aac/mp3, webm vp8/vp9; no MKV, no HEVC; JellyfinStreams.java:61-66) and Home Control's Jellyfin token as ApiKey. That route gives no resume or progress tracking.\nThe user docs say Docker-bridged Jellyfin reports gateway addresses, so the user must link the session by hand (docs/user/sources.md:234-239).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Capability.java:26",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinPlayableResolver.java:50-123",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinSessions.java:41-52,57,87-104",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinSessionStrategy.java:19-24",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinRouteExecutor.java:73-77,90-92",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinStreams.java:61-66",
+     "home-control/docs/user/sources.md:184-204,234-239"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F13",
+    "claim": "MEDIA_RENDERER commits the adapter to PlayMedia, Pause, Resume and Stop, and brings DLNA-worded UI.",
+    "detail": "MEDIA_RENDERER satisfies these actions:\n- PlayMedia(url, mimeType, title, subtitle), whose URL may carry a credential and is redacted in toString\n- Pause, Resume and Stop (Action.java:115,128,154,167)\nThe drawer shows a Playback section (Pause, Play, Stop, Mute, Unmute, volume slider) whenever MEDIA_RENDERER or LOCAL_AUDIO_SINK is present (DashboardController.java:57-58; dashboard.html:129-145).\nThe route reads \"Stream directly to this device (DLNA/UPnP)\" (Route.java:137).\nIt ranks below APP_LINK, so an item with both an AppLink and a StreamUrl opens as an app link first.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Action.java:115-177",
+     "home-control/src/main/java/dev/andre/homecontrol/web/DashboardController.java:54-64",
+     "home-control/src/main/resources/templates/dashboard.html:115-145",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/Route.java:124-137"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F14",
+    "claim": "The remote drawer is driven by capabilities, but coarsely. REMOTE_KEYS shows a fixed full button set, VOLUME alone gives no slider, and INPUTS is the only list the device supplies.",
+    "detail": "DashboardController sets the template flags (DashboardController.java:54-64):\n- remoteKeys = REMOTE_KEYS\n- castControls = CAST_RECEIVER\n- rendererControls = MEDIA_RENDERER or LOCAL_AUDIO_SINK\n- localAudio\n- speakerTopology\n- inputs\n- canOpenLinks = APP_LINK, CAST, RENDERER or LOCAL\nWith REMOTE_KEYS the drawer always renders (dashboard.html:66-108):\n- the Buttons/Touchpad switch\n- the D-pad\n- Back, Home, Menu, Power\n- Previous, Rewind, Play/Pause, Fast forward, Next\n- Vol\u2212, Mute, Vol+\nIt does this whatever keys the adapter maps; an unmapped key fails with UnsupportedActionException, shown as a toast (for example WebOsSession.java:194-196).\nA volume slider appears only under the Cast or renderer sections (dashboard.html:117-134), so a webOS-like device with VOLUME gets only key buttons.\nInputs listed by a handle's InputListing become buttons that send SelectInput (dashboard.html:110-113).\nThe \"Open a link\" form posts to /devices/{id}/play (dashboard.html:160-172).\nThe drawer also lists keyboard shortcuts: arrows, Enter, Space, H, M (dashboard.html:173).",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/web/DashboardController.java:54-64",
+     "home-control/src/main/resources/templates/dashboard.html:55-174",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:194-196"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F15",
+    "claim": "Touchpad mode emulates the D-pad. It sends remote keys only, never pointer coordinates.",
+    "detail": "The gesture mapping in touchpad-gestures.js:\n- tap within 12 px \u2192 DPAD_CENTER\n- swipe \u2265 24 px \u2192 DPAD_UP, DOWN, LEFT or RIGHT along the dominant axis, repeat = 1 + floor((distance \u2212 24) / 56), capped at 4 (touchpad-gestures.js:2-26)\n- hold 450 ms \u2192 DPAD_CENTER START_LONG, then END_LONG on release, with END always sent after START settles (touchpad.js:37,80)\n- arrow keys and Enter on the focused pad map to D-pad keys (touchpad.js:111)\nThe mode is stored in localStorage (touchpad.js:7).\nTransport: POST /devices/{id}/key/{KEY}?repeat=n&press=start_long|end_long (remote-transport.js:11-16).\nThe server checks repeat \u2264 4 and long press only on navigation keys (RemoteKey.supportsLongPress), then executes PressKey n times (DeviceController.java:37-66; RemoteKey.java:58-63).\nThere is no relative-motion or click channel. Driving a mouse cursor on the Mac would need new UI, a new endpoint and a new Action.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/resources/static/js/touchpad-gestures.js:2-26",
+     "home-control/src/main/resources/static/js/touchpad.js:7,37,80,100-111",
+     "home-control/src/main/resources/static/js/remote-transport.js:11-16",
+     "home-control/src/main/java/dev/andre/homecontrol/web/DeviceController.java:37-66",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/RemoteKey.java:5-63"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F16",
+    "claim": "There is no text-input, pointer or generic launch-app-by-id concept today. Text input is specified only for Android TV IME (vNext v0.5, 2026-08-30) and is not implemented.",
+    "detail": "Action has 13 records: PressKey, OpenAppLink, SelectInput, SetVolume, Mute, Stop, PlayMedia, Pause, Resume, JoinGroup, LeaveGroup, CastLoad, CastMessage (Action.java:11-266). RemoteKey has 22 keys and no ENTER, DEL or characters (RemoteKey.java:5-27).\nLaunching an app by id exists only for ANDROID_APPS, through OpenAppLink(`market://launch?id=\u2026`) (Capability.java:14-15; JellyfinRouteExecutor.java:38). webOS and Tizen map service URLs to app ids inside their adapters (WebOsLaunches.java:27-29).\nThe vNext spec \u00a76 plans:\n- `POST /text` with a JSON body `{\"text\":\u2026}`, capped at 4 KiB of UTF-8\n- ENTER and DEL keys\n- a `textInputAvailable` boolean in the state SSE event and a separate transient error event\n- a rule never to log or persist the text\n- a \"Type on phone\" bottom sheet\n(2026-08-30-shield-remote-vnext-design.md:16,330-430.) A grep finds no sendText, textInputAvailable or /text code in src, core or protocols.\nThis spec is the ready-made shape for a generalised text input that a Mac could also implement.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Action.java:11-266",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/RemoteKey.java:5-27",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Capability.java:7-29",
+     "home-control/docs/superpowers/specs/2026-08-30-shield-remote-vnext-design.md:16-22,330-430"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06); spec dated 2026-08-30"
+   },
+   {
+    "id": "T5-F17",
+    "claim": "Adding an Action record (for example TypeText or PointerMove) breaks compilation of all 7 device sessions until each handles it, and also needs a web endpoint and JavaScript.",
+    "detail": "Action is a sealed interface whose records must say requires() (one or more Capabilities) and purpose() (Action.java:11-21).\nEvery *Session switches over Action exhaustively with no default (`switch (action)` in WebOsSession:151, TizenSession:128, AndroidTvSession:152, CastSession:121, UpnpSession:103, SonosSession:144, BluetoothSpeakerSession:107). Each must add a case that throws UnsupportedActionException, as WebOsSession.java:164-171 does.\nRedaction precedent: OpenAppLink, PlayMedia, CastLoad and CastMessage override toString to keep secrets out (Action.java:53-57,147-150). TypeText must do the same; vNext \u00a76.2 says text is never logged.\nTests to extend: core ActionTest. RouteKeyTest only if a route is added; it pins 9 confirmed routes (RouteKeyTest.java:60-63). The browser tests' FakeDeviceAdapter records any action.\nDeviceCommands routes by acceptedBy(capabilities), with fall-through across a device's adapters (DeviceCommands.java:9-15). ADR 0004 names a new Action as the sanctioned way to add a device step (0004:46).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Action.java:11-21,53-57,147-150",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:150-172",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/tizen/TizenSession.java:128",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvSession.java:152",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/cast/CastSession.java:121",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceCommands.java:9-15",
+     "home-control/docs/adr/0004-device-control-from-sources.md:46",
+     "home-control/src/test/java/dev/andre/homecontrol/playback/RouteKeyTest.java:60-63"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F18",
+    "claim": "Adding a Capability or a DeviceKind is cheap: nothing switches over either enum. A new DeviceKind is only persisted in devices.json; no page or script reads it.",
+    "detail": "Production code has no switch over Capability or DeviceKind; a grep finds only switches over other enums. Capabilities are tested with contains() in the planner, the resolvers and DashboardController.\nA new Capability still needs:\n- UI flags if it should change the drawer\n- a review of tests that use EnumSet.allOf(Capability.class) (PlaybackPlannerTest.java:194, PlaybackPlannerReasonsTest.java:78, JellyfinSessionStrategyTest.java:50, JellyfinPlayableTest.java:17)\n- Planners.LADDER_DEVICE (Planners.java:45-50)\nDeviceKind is documented as \"icons and setup copy \u2014 never for routing decisions\" (DeviceKind.java:3). No template or script reads it; the strip icon is a generic SVG (dashboard.html:27).\nIt is stored as `\"kind\"` in devices.json version 3 and read by Jackson as an enum. A missing kind is rejected (JsonFileDeviceRegistry.java:26,129-139,166-167). Adding a value needs no migration of old files, but an older image cannot read a devices.json with the new kind; downgrades are already unsupported (ADR 0002:46-49).\nThe adapter passes the kind to DeviceEnrollment.attach (WebOsPairing.java:71).",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceKind.java:3-6",
+     "home-control/src/main/java/dev/andre/homecontrol/device/JsonFileDeviceRegistry.java:26,129-139,166-167",
+     "home-control/docs/adr/0002-versioned-data-files-and-device-secrets.md:46-49",
+     "home-control/src/test/java/dev/andre/homecontrol/testsupport/Planners.java:45-50",
+     "home-control/core/src/test/java/dev/andre/homecontrol/core/playback/PlaybackPlannerTest.java:194"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F19",
+    "claim": "Adding a RemoteKey (for example ENTER or DEL from vNext) fails every adapter's \"every key decided\" test until each adapter maps or exempts the key. Adding a DeviceState field touches the composed state and the SSE payload.",
+    "detail": "RemoteKey.label() is an exhaustive switch, so the compiler catches a new key there (RemoteKey.java:30-54), and RemoteKeyTest checks every label.\nThe adapter tests loop over RemoteKey.values() and assert each key is mapped, handled or deliberately buttonless: WebOsKeysTest.java:30, TizenKeysTest.java:24, AndroidTvKeysTest.java:43.\nThe dashboard buttons are hard-coded in dashboard.html.\nDeviceState is an 8-component record with a compatibility constructor; nowPlaying was added later this way (DeviceState.java:7-14). A new field such as textInputAvailable must be carried through sameIgnoringTime, every with* method, DeviceStates.compose (DeviceStates.java:16-33), and the SSE and state-view.js payload.",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/RemoteKey.java:30-63",
+     "home-control/src/test/java/dev/andre/homecontrol/adapters/webos/WebOsKeysTest.java:30",
+     "home-control/src/test/java/dev/andre/homecontrol/adapters/tizen/TizenKeysTest.java:24",
+     "home-control/src/test/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvKeysTest.java:43",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceState.java:7-55",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceStates.java:16-33"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F20",
+    "claim": "Governance: package rules are strict, hard-to-reverse decisions need an ADR, and /data formats must upgrade in place. A Home Control \u2194 Mac wire protocol is the kind of decision that warrants an ADR.",
+    "detail": "AGENTS.md rules:\n- commands are ephemeral (AGENTS.md:23)\n- /data is JSON, written atomically, with secrets encrypted (AGENTS.md:24)\n- existing installs upgrade in place by migrating old formats when they are read (AGENTS.md:25)\n- a change that breaks a package rule changes the code, not the rule (AGENTS.md:37)\n- hard-to-reverse decisions get an ADR (AGENTS.md:39)\nThe ADR index lists \"which library or protocol implementation to use, what a data format promises\" as ADR-worthy (docs/adr/README.md). ADR 0001 (an in-house Cast sender) is the precedent for a protocol decision.\ncore depends only on the JDK, and only adapters speak device protocols (architecture.md package rules).\nWhether a Mac protocol needs an ADR is my inference from these rules. It would be versioned between two independently released products installed by other households.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "home-control/AGENTS.md:23-39",
+     "home-control/docs/adr/README.md",
+     "home-control/docs/adr/0001-cast-sender.md",
+     "home-control/docs/dev/architecture.md (Package rules)"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F21",
+    "claim": "The pairing models are lopsided. PromptPairing is a generic list that a Mac can join with no web changes. CodePairing is a single optional bean tied to Android TV. A third route, the adapter's own SetupSection and controller, exists (Bluetooth).",
+    "detail": "PromptPairing (PromptPairing.java:8-19) has adapterId(), displayName(), instructions() and pair(host, name). pair() blocks until the device answers or the adapter's pairing timeout expires, then registers through DeviceEnrollment.attach. Results are Paired, Declined or Failed (PromptPairingResult.java:3-14).\nSetupController injects List<PromptPairing> and picks one by the posted `adapter` parameter at /setup/prompt-pair (SetupController.java:54,139-163). The page offers every prompt adapter:\n- in the discovered list (setup.html:81-93)\n- in the \"Add another smart TV by address\" select (setup.html:126-146), whose copy speaks of TVs\nCodePairing (CodePairing.java:9-16) is injected as ObjectProvider<CodePairing> and read with getIfAvailable() (SetupController.java:50,172-179). /setup/pair has no adapter parameter, and its errors say \"Android TV pairing\" and \"Android TV is switched off\" (SetupController.java:88-108,176-178). The template has an Android-TV-only manual form and a 6-character code field (setup.html:54-65,112-124).\nA second CodePairing bean would make getIfAvailable() throw NoUniqueBeanDefinitionException. That is Spring's behaviour, not shown in this repo.\nThird route: Bluetooth ships BluetoothSetupSection with its own controller at /setup/bluetooth/* inside the adapter package (BluetoothSetupSection.java; BluetoothSetupController.java:31-90). SetupSection beans are rendered by group (SetupController.java:209-221; SetupSection.java:9-56).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/PromptPairing.java:8-19",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/PromptPairingResult.java:3-14",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/CodePairing.java:9-16",
+     "home-control/src/main/java/dev/andre/homecontrol/web/SetupController.java:50-54,88-163,172-221",
+     "home-control/src/main/resources/templates/setup.html:54-146",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/bluetooth/BluetoothSetupController.java:31-90",
+     "home-control/src/main/java/dev/andre/homecontrol/config/SetupSection.java:9-56"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F22",
+    "claim": "If the Mac adapter discovers devices, it must be a PromptPairing adapter, or pairing-free through settingsFor. Otherwise the setup page would send an Android TV code-pairing attempt to the Mac.",
+    "detail": "Enrollment.pairable() lists every discovered device whose adapter returns no settingsFor (Enrollment.java:228-230,416-417).\nThe discovered list posts to /setup/prompt-pair only when the adapter id is among the PromptPairing ids, and to /setup/pair otherwise (setup.html:83). /setup/pair always starts Android TV pairing on the posted host (SetupController.java:88-97; PairingService.java:32,63-64).\nPairing-free devices (settingsFor present) appear under \"Ready to add\" and are registered without credentials (Enrollment.java:246-277), as Cast and UPnP are.\nDeviceEnrollment.attach merges the new adapter into a registered device at the same host. It also absorbs pairing-free receivers seen at that address or under that name (DeviceMatching.java:33-46; Enrollment.java:196-210).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/device/Enrollment.java:196-277,416-417",
+     "home-control/src/main/resources/templates/setup.html:81-110",
+     "home-control/src/main/java/dev/andre/homecontrol/web/SetupController.java:88-108",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/PairingService.java:29-32,63-64",
+     "home-control/src/main/java/dev/andre/homecontrol/device/DeviceMatching.java:33-46"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F23",
+    "claim": "Every adapter dials the device. Home Control has no inbound device endpoint, and anything inbound would have to pass the login gate and the cross-origin guard. So the Mac must run the server and Home Control the client.",
+    "detail": "All sessions open outbound connections (webOS SsapConnection.open, Tizen, Android TV TLS sockets, Cast, UPnP), driven by Reconnector.\nLoginGateFilter lets only a fixed set of OPEN_PATHS through without a login: /login, /health, static assets and icons (LoginGateFilter.java:33-38,62).\nCrossOriginGuard refuses state-changing requests from other origins (CrossOriginGuard.java:11-29).\njakarta.servlet types may be used only in web, security, controllers and controller advice (ArchitectureTest servletTypesStayAtTheWebEdge, ArchitectureTest.java:241-246).\nHome Control as the client fits the DeviceHandle and Reconnector model, Docker bridge networking (outbound only), and \"commands are ephemeral\". A Mac-initiated connection would need a new authenticated inbound channel and security changes. That last point is an inference from the code shown.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/security/LoginGateFilter.java:33-38,62",
+     "home-control/src/main/java/dev/andre/homecontrol/security/CrossOriginGuard.java:11-29",
+     "home-control/src/test/java/dev/andre/homecontrol/ArchitectureTest.java:241-246",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:228-265"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F24",
+    "claim": "Discovery can use the shared mDNS browser or SSDP, but multicast does not cross a Docker bridge, so entry by address must always work.",
+    "detail": "MdnsBrowser is the application's single jmDNS instance. Adapters register a service type with browse(serviceType, listener) (MdnsBrowser.java:36,79). Android TV registers `_androidtvremote2._tcp.local.` (MdnsDiscovery.java:25). webOS and Tizen use SsdpDiscovery search targets (WebOsAdapter.java:38).\nAn announcement can trigger reconnectNow() for a device that just woke up (WebOsAdapter.java:60-62; AndroidTvAdapter.java:40-41).\nThe setup page says discovery needs `network_mode: host` in Docker (setup.html:75-79). The MdnsBrowser javadoc says the UI always offers manual entry.\nadapters may depend on discovery (architecture.md dependency graph).",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/MdnsBrowser.java:36,79",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/MdnsDiscovery.java:25",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsAdapter.java:38,60-62",
+     "home-control/src/main/resources/templates/setup.html:75-79"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   },
+   {
+    "id": "T5-F25",
+    "claim": "Home Control's rails, search and play preview are HTML fragments and a few text or JSON endpoints behind the login. There is no JSON rails API a Mac 10-foot UI could read.",
+    "detail": "Endpoints:\n- RailController: GET /rails and /rails/{source}/{rail} (Thymeleaf fragments) (RailController.java:28-40)\n- SearchController: GET /search/results (SearchController.java:36)\n- ContentPlayController: /devices/{id}/route (text), /route-preview (JSON), /play-attempt (JSON) (ContentPlayController.java:54-78)\n- EventStreamController: GET /events (SSE) (EventStreamController.java:40)\nAll sit behind LoginGateFilter. This matters only if the Mac media center wants to show Home Control's content rails itself.",
+    "confidence": "high",
+    "loadBearing": false,
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/web/RailController.java:28-40",
+     "home-control/src/main/java/dev/andre/homecontrol/web/ContentPlayController.java:54-78",
+     "home-control/src/main/java/dev/andre/homecontrol/web/EventStreamController.java:40",
+     "home-control/src/main/java/dev/andre/homecontrol/web/SearchController.java:36"
+    ],
+    "appliesTo": "Home Control commit 0ddaa8cd (read 2026-12-06)"
+   }
+  ],
+  "designImplications": [
+   "Build the Home Control side as a new webOS-shaped module: package `dev.andre.homecontrol.adapters.mac`, Module entry `mac` (the package name must equal the segment), and wire protocol in protocols/.../adapters/mac/protocol. Session pieces: MacAdapter (DeviceAdapter + AdapterDiscovery), MacSession (SessionLoop, Reconnector, StatePublisher, ConnectionSlot, WakeOnLanPower, LearnedMac), MacPairing (PromptPairing), MacSettings (keyRef via PairingKeys), MacProperties and MacTimings, and a FakeMacServer on top of FakeWebSocketServer. Expect roughly 1,000 lines of app code, 400 of protocol, 300 of fake and 1,300 of tests, judging by webOS.",
+   "Protocol direction: the Mac media center runs a WebSocket server on the LAN and Home Control connects as a client through adapters.net.TextWebSocket. Prefer wss with a self-signed certificate whose fingerprint is pinned at pairing; Android TV's certificateFingerprint is the precedent. Accept-any TLS as webOS does is the weaker alternative. Send a cheap liveness request because of the JDK close-detection gap. Put a protocol version and a feature list in the handshake, since both sides ship independently to many households. Record the protocol in an ADR.",
+   "Pairing: implement PromptPairing so the Mac needs no web changes. The Mac shows a full-screen 'Allow Home Control at <ip>?' dialog answered with OK on the remote. Its answer returns a client key, which Home Control stores as `device.mac.<keyRef>.client-key` through PairingKeys. A rejected key leads to UNPAIRED and Reconnector STOP. Update HomeControlApplicationTest.bothTvModulesAreOnByDefault (it expects exactly 2 PromptPairing beans). Avoid code pairing unless SetupController and setup.html are generalised; a custom SetupSection with its own controller, as Bluetooth has, is the fallback.",
+   "Declare REMOTE_KEYS, VOLUME, APP_LINK and WAKE_ON_LAN with foregroundAppReporting LIVE. Push currentApp (for example the service or tile id), NowPlaying and volume. Report the Mac's MAC address in the handshake so LearnedMac fills the Wake-on-LAN field. Map all 22 RemoteKeys, or answer 'no such button', because the drawer shows every button. POWER should put the Mac or its display to sleep when connected and send Wake-on-LAN otherwise (the webOS togglePower pattern).",
+   "Handle OpenAppLink as a bare https URI. Work out the service on the Mac or in the adapter with AppLinks.serviceOf and ContentLinks, as WebOsLaunches does, and open it in the right player or browser profile. Expect Android-shaped canonical links (`https://app.primevideo.com/detail?gti=\u2026`, `https://www.netflix.com/title/<id>`, app homes such as `/browse`), and accept any other https link for pinned items. Make app-link launches observable through currentApp, so the setup page's deep-link test reports a change.",
+   "Jellyfin: for rung-1 playback, the Mac must keep a controllable Jellyfin client session alive (SupportsMediaControl, SupportsRemoteControl, IsActive). Its DeviceName should equal the Home Control device name, or users link it under Setup \u2192 Jellyfin apps when Docker or a proxy hides the IP. Home Control cannot launch Jellyfin on a device without ANDROID_APPS, so either the Mac keeps Jellyfin running or a later Home Control change lets JellyfinRoute.App start the client through an OpenAppLink to a Mac-specific URL. Declare MEDIA_RENDERER only if the Mac implements PlayMedia, Pause, Resume and Stop. Even then Jellyfin's direct-stream fallback is limited to mp4/h264/webm, carries Home Control's token, and tracks no progress.",
+   "Later Home Control changes outside the adapter, each touching core or sources:\n(a) text input as a new Action and Capability, a POST /devices/{id}/text endpoint, ENTER and DEL RemoteKeys, and textInputAvailable in DeviceState, following the vNext v0.5 spec, which breaks compilation of 7 sessions and fails 3 KeysTests until they are updated;\n(b) a RENDERER or APP_LINK strategy for workflows, which today route only to Cast;\n(c) APP_HOMES for Disney+, Joyn, RTL+, WOW and others in ServiceLinks, so TMDB and sports items for them become playable;\n(d) optionally a DeviceKind MAC, which is cosmetic and persisted only.",
+   "Do not design a Mac-initiated control channel or a pointer channel into Home Control for v1. Both need security and core changes; the touchpad sends only D-pad keys. The Mac's 10-foot UI must be fully usable with D-pad, OK, Back and Home alone."
+  ],
+  "openQuestions": [
+   "Does a Jellyfin client on macOS (jellyfin-web in WKWebView or Safari, Jellyfin Media Player, or a native MMC client) register a session with SupportsMediaControl=true and SupportsRemoteControl=true, and does it stay IsActive while idle in the background? This decides whether rung-1 Jellyfin works without Home Control changes; it needs web research.",
+   "Where does Jellyfin run in target households? If Jellyfin runs on the Mac itself, RemoteEndPoint is likely loopback. If it runs behind Docker bridge or a reverse proxy, RemoteEndPoint is a gateway. In both cases the IP match fails, so the name match or a manual link is required.",
+   "Does `https://app.primevideo.com/detail?gti=\u2026` (Home Control's canonical Prime link) and `https://app.primevideo.com/` resolve to the title or home in a desktop browser on macOS 26? Are Netflix /title/<id> and the DAZN home usable in the Mac browser player chosen for the MMC?",
+   "Can a Mac mini M4 be woken from sleep by a Wake-on-LAN magic packet (needs 'Wake for network access', and wired vs Wi-Fi matters)? What should POWER map to: display sleep, system sleep or nothing?",
+   "Should the Mac module be on by default? On by default changes HomeControlApplicationTest.bothTvModulesAreOnByDefault. Off by default, like Bluetooth, keeps existing tests and installs unchanged.",
+   "Should the MMC's own 10-foot UI show Home Control's rails? There is no JSON rails API today (rails are login-gated HTML fragments), so that would need a new Home Control API and an authentication model for the Mac as a client.",
+   "Should text input be generalised in core now (a TypeText Action, a TEXT_INPUT Capability, textInputAvailable in DeviceState), given that the only spec (vNext v0.5) is Android-TV-specific and unimplemented? Or should the MMC avoid text entry (for example, sign-in done once on the Mac with a keyboard)?",
+   "How should the Mac's own Jellyfin session be named or registered so it matches the Home Control device automatically? Could the Mac adapter, which may not depend on sources, report a Jellyfin device id that Home Control could use as the link? That would need a cross-module hook that does not exist today."
+  ]
+ },
+ "verification": {
+  "verdicts": [
+   {
+    "id": "T5-F1",
+    "verdict": "corrected",
+    "reasoning": "Most of the wiring is as described. A DeviceAdapter bean list is injected at HomeControlConfiguration.java:44, Devices.assemble indexes it by id (Devices.java:40-51), and Enrollment picks up discovery with instanceof AdapterDiscovery (Enrollment.java:67-71). Module.java:10-24 lists the modules. Three ArchitectureTest rules hold: protocolPackagesStandAlone (177-183), adaptersAreIndependent (98-109) and adaptersDoNotDependOnSourcesOrWeb (204-209). Small fixes: protocol packages may also depend on adapters.net and other protocol packages, not only themselves. WebOsConfiguration spans lines 16-31, and the webOS yaml block is application.yaml:57-71.\n\nThe 'no change to core' part fails. DeviceAdapter.kind() is abstract (DeviceAdapter.java:16-17) and must return a core DeviceKind. That enum is closed, with only ANDROID_TV, CAST, WEBOS, TIZEN, UPNP, SONOS and BLUETOOTH (DeviceKind.java:4-6). Every device persists a kind, and the registry rejects a null kind (JsonFileDeviceRegistry.java:166-168). A Mac adapter therefore needs a new DeviceKind constant in core, or it reuses a wrong kind. The kind is not read by web or templates (grep finds no use), so reusing one is cosmetic but persists a false value in devices.json.\n\nAdding a Mac PromptPairing bean that is on by default also breaks HomeControlApplicationTest.java:57, which asserts exactly 2 PromptPairing beans. The test also requires a module's segment to match its package name (MODULE_PACKAGE regex, HomeControlApplicationTest.java:36-37). Finally, any *Session class in adapters must not create executors (ArchitectureTest.java:248-254). The *Properties and *Timings records are conventions (docs/dev/testing.md:206), not hard requirements.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceKind.java:3-6",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceAdapter.java:16-17",
+     "home-control/src/main/java/dev/andre/homecontrol/device/JsonFileDeviceRegistry.java:166-168",
+     "home-control/src/test/java/dev/andre/homecontrol/HomeControlApplicationTest.java:33-37,55-59",
+     "home-control/src/main/java/dev/andre/homecontrol/HomeControlConfiguration.java:44",
+     "home-control/src/main/java/dev/andre/homecontrol/device/Devices.java:40-51",
+     "home-control/src/main/java/dev/andre/homecontrol/device/Enrollment.java:67-71",
+     "home-control/src/main/java/dev/andre/homecontrol/config/Module.java:10-24",
+     "home-control/src/test/java/dev/andre/homecontrol/ArchitectureTest.java:98-109,177-183,204-209,248-254",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsConfiguration.java:16-31"
+    ],
+    "correction": "Mostly self-contained, with one core change: DeviceAdapter.kind() must return a core DeviceKind, and that enum has no Mac value, so core gains a MAC constant (or a wrong kind is reused). Also needed: a config.Module entry, application.yaml settings, and updates to tests that count modules or PromptPairing beans (HomeControlApplicationTest.java:57 asserts exactly 2). Wire-protocol code may use only its own protocol package, other protocol packages and adapters.net."
+   },
+   {
+    "id": "T5-F2",
+    "verdict": "confirmed",
+    "reasoning": "DeviceAdapter (DeviceAdapter.java:11-59) has id, kind, capabilities, both connect overloads, foregroundAppReporting (default NONE), forget, validate and migrate. connect returns at once and the handle keeps reconnecting (21-25; DeviceHandle.java:5). execute sends now or throws DeviceOfflineException or UnsupportedActionException, with nothing queued (DeviceHandle.java:10-15). feature(Class) is at 17-23.\n\nCapabilities are recomputed on every call. RegisteredDevices.capabilities reads registry.findById and calls adapter.capabilities(device) each time (RegisteredDevices.java:68-78), and CommandRouter.accepts does the same (CommandRouter.java:116-120). LearnedSettings.store merges into the adapter's settings and saves the registry (AdapterSettingsStore.java:42-72). So the inference holds: capabilities could depend on a stored flag. Caveats: every existing adapter returns a constant EnumSet, so this path is untested. The dashboard reads capabilities only when the page renders (DashboardController.java:54-64), so a change shows up only after a reload.\n\nOther details check out:\n- DeviceState holds these fields (DeviceState.java:7-8), and sameIgnoringTime is what the publisher uses to drop repeats.\n- DeviceStates.compose spans lines 16-47, not 16-33. Volume comes from the first state with volumeMax > 0.\n- AdapterDiscovery spans 12-47. credentialsBoundToDeviceId is overridden only in AndroidTvAdapter.java:62.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceAdapter.java:11-59",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceHandle.java:5-26",
+     "home-control/src/main/java/dev/andre/homecontrol/device/RegisteredDevices.java:68-78",
+     "home-control/src/main/java/dev/andre/homecontrol/device/CommandRouter.java:116-120",
+     "home-control/src/main/java/dev/andre/homecontrol/device/AdapterSettingsStore.java:42-72",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/LearnedSettings.java:10-21",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceStates.java:16-47",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/AdapterDiscovery.java:12-47",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvAdapter.java:62",
+     "home-control/src/main/java/dev/andre/homecontrol/web/DashboardController.java:54-64"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F4",
+    "verdict": "corrected",
+    "reasoning": "TextWebSocket is as described (TextWebSocket.java:16-47). Its only public operations are connect, send, isOpen and close (47, 149, 175, 180). It has no ping API and no way to set request headers or subprotocols. The size cap is 1024*1024 characters, not bytes (line 32). InsecureTls (InsecureTls.java:14-40) accepts any certificate and pins nothing. Besides webOS and Tizen it is also used by Cast (CastTls.java). SsapConnection tries wss first and falls back to ws at SsapConnection.java:83-94; lines 63-67 are only the Javadoc.\n\nThe testing note (testing.md:223-226) is narrower than 'a known close-detection gap'. The JDK client loses an orderly FIN that arrives while its listener is still handling a frame, and over TLS that close is reported. TLS does not detect a peer that vanishes silently, such as a sleeping Mac or a pulled cable. That is why webOS runs a liveness check even on wss (application.yaml:70-71: 'SSAP has no heartbeat'). Since TextWebSocket exposes no ping, the liveness check has to be an application-level request. FakeWebSocketServer exists, with optional self-signed TLS and resetAll().",
+    "sources": [
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/TextWebSocket.java:16-47,149,175,180",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/InsecureTls.java:14-44",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/cast/protocol/CastTls.java",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/webos/protocol/SsapConnection.java:63-94",
+     "home-control/docs/dev/testing.md:223-226",
+     "home-control/src/main/resources/application.yaml:70-71",
+     "home-control/protocols/src/testFixtures/java/dev/andre/homecontrol/adapters/net/FakeWebSocketServer.java"
+    ],
+    "correction": "adapters.net provides a blocking, text-only WebSocket client with no ping and no custom headers, and an accept-any TLS client that pins nothing (used by webOS, Tizen and Cast). A Mac protocol needs an application-level liveness check in every case. TLS only fixes the JDK losing an orderly close on plain ws://. It does not detect a peer that drops silently, which is why webOS checks liveness even over wss."
+   },
+   {
+    "id": "T5-F5",
+    "verdict": "corrected",
+    "reasoning": "The line counts are all exact. webOS app side: 927 lines in 11 files. webOS protocol: 428. FakeSsapServer 272, SsapConnectionTest 315, and 1,283 lines of app tests in 8 files. Android TV: 1,337 lines in 12 files plus 955 of protocol. The webOS details hold: capabilities at 82-85, LIVE foreground reporting at 75-79, and SSDP reconnectNow at 58-62. Android TV keeps its keystore alias as the device id (AndroidTvSettings.java:40-43) and pins a certificateFingerprint (AndroidTvSettings.java:11,16; AndroidTvSession.java:98).\n\nThe 'only adapter' claim is wrong for mDNS. Cast also browses through the shared MdnsBrowser (CastConfiguration.java:18; CastDiscovery.java:21,33-35), and it publishes DeviceDiscoveredEvent. Cast is the precedent for a pairing-free mDNS device whose registered entry is re-pointed when it moves to a new address (Enrollment.java:287-330). Android TV's pinning code lives in androidtv.protocol (TlsSockets, ClientCertificate). Another adapter may not depend on that package (ArchitectureTest.java:98-109), so pinning cannot be reused as is.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsAdapter.java:58-85,112-117",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvSettings.java:11,16,40-43",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/MdnsDiscovery.java:25,48",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/cast/CastConfiguration.java:18",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/cast/CastDiscovery.java:21,33-35,62",
+     "home-control/src/main/java/dev/andre/homecontrol/discovery/MdnsBrowser.java:36,79",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/androidtv/protocol/TlsSockets.java",
+     "home-control/src/main/java/dev/andre/homecontrol/device/Enrollment.java:287-330"
+    ],
+    "correction": "webOS is the closest template (WebSocket, prompt pairing, device-secret key, Wake-on-LAN, live foreground app); the line counts are exact. Android TV is the precedent for client-certificate credentials and server-certificate pinning, but its pinning code sits in androidtv.protocol, which a Mac adapter may not depend on. mDNS discovery is not unique to Android TV: Cast also uses the shared MdnsBrowser, and Cast is the precedent for following a device to a new address by a stable mDNS id."
+   },
+   {
+    "id": "T5-F6",
+    "verdict": "confirmed",
+    "reasoning": "DeviceSecrets.PREFIX is 'device.' (DeviceSecrets.java:13). Its Javadoc says device secrets are encrypted at rest and never need the household login (6-10). Per lines 21-27, the keyRef is not secret and is carried along by a merge or split. ADR 0002 says the same at lines 33-38.\n\nPairingKeys (KEY_REF at 20):\n- storePaired reuses the keyRef of a device at the same host (Hosts.same) or makes a new one (53-62)\n- migrate (70-87)\n- forget, unless another device still names the key (94-104)\n\nThe webOS secret name is built at WebOsSettings.java:34-35. Tizen stores PAIRED_KEY=true and keyRef, the token being optional (TizenPairing.java:61-63). WebOsSession publishes UNPAIRED and returns STOP when no key is stored (229-234) or on SsapPairingException (254-258). Nuance: storePaired and attach match by host, so the pairing is tied to the address recorded at pairing time.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceSecrets.java:6-27",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/PairingKeys.java:20,53-62,70-87,94-104",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSettings.java:15,34-35",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/tizen/TizenPairing.java:61-63",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:228-258",
+     "home-control/docs/adr/0002-versioned-data-files-and-device-secrets.md:33-38"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F9",
+    "verdict": "confirmed",
+    "reasoning": "The ladder is at Rung.java:9-11. PlaybackPlanner sorts strategies by rung and keeps one route per distinct key (PlaybackPlanner.java:34-54). Core's six strategies are each a RefStrategy that needs one capability (RouteStrategies.java:15-55; RefStrategy.java:19-26):\n- AppLink \u2192 APP_LINK\n- CastMessage, CastLoad and CastStream \u2192 CAST_RECEIVER\n- Renderer \u2192 MEDIA_RENDERER\n- LocalSink \u2192 LOCAL_AUDIO_SINK, audio over http(s) only\n\nPlaybackService resolves, plans and executes as stated (108-149), and a failure is final with retries via skip keys (88-103). Source strategies: JellyfinSessionStrategy is on NATIVE_APP and needs JELLYFIN_CLIENT (JellyfinSessionStrategy.java:17-25). YouTube Lounge (YouTubeConfiguration.java:139-140) and workflows (WorkflowConfiguration.java:62) are on CAST_APP. REMOTE_KEYS, VOLUME and WAKE_ON_LAN appear in no strategy. The VLC branch also checks APP_LINK+REMOTE_KEYS, but it is reachable only via ANDROID_APPS.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/Rung.java:9-11",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/PlaybackPlanner.java:34-54",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/RouteStrategies.java:15-55",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/RefStrategy.java:10-26",
+     "home-control/src/main/java/dev/andre/homecontrol/playback/PlaybackService.java:88-149",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinSessionStrategy.java:17-43",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/youtube/YouTubeConfiguration.java:139-140",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/workflows/WorkflowConfiguration.java:62"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F10",
+    "verdict": "confirmed",
+    "reasoning": "Each source behaves as claimed:\n- YouTube: the item carries AppLink(watchUrl, youtube) (YouTubeVideo.java:22-28). The Lounge resolver needs CAST_RECEIVER and the device in loungeDevices (YouTubeLoungeResolver.java:33).\n- TMDB: a pinned link wins, else the app home of the first matched provider (TmdbContentSource.java:218-247). Only netflix, primevideo and dazn have app homes (ServiceLinks.java:34-37); the other six providers have none (StreamingProviders.java:13-22). An empty playables list reads 'This item has nothing playable' (PlaybackService.java:130-131).\n- Sports: same rule (SportsItems.java:41-53).\n- Pinned: ServiceLinks.appLink(pin.url()) (PinnedContentSource.java:85-88).\n- Manual link: AppLinks.fromUrl (35-45).\n- Workflows: only WorkflowCastRef (WorkflowCatalogs.java:76), and the executor requires CAST_RECEIVER (WorkflowCastRouteExecutor.java:73-77).\n\nNuance: TMDB and sports items open the service's home page, not the title. Route.describe says 'Open the X app (not this title)' (Route.java:57-63). 'Works' here means a route is planned and an OpenAppLink reaches the Mac. Jellyfin items carry only JellyfinPlayable.Item with no AppLink (JellyfinItemMapper.java:59), so APP_LINK never routes Jellyfin.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/sources/youtube/YouTubeVideo.java:22-28",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/youtube/YouTubeLoungeResolver.java:33",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/tmdb/TmdbContentSource.java:218-247",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/ServiceLinks.java:34-37",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/content/StreamingProviders.java:13-22",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/sports/SportsItems.java:41-53",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/pinned/PinnedContentSource.java:85-88",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/AppLinks.java:35-45",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/workflows/WorkflowCatalogs.java:76",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/workflows/WorkflowCastRouteExecutor.java:73-77",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/Route.java:57-63",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinItemMapper.java:59"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F11",
+    "verdict": "corrected",
+    "reasoning": "Route.OpenAppLink.action() returns new Action.OpenAppLink(uri), so media is null and the service key is dropped (Route.java:35-49). The route is optimistic (41-44). webOS dispatches on AppLinks.serviceOf and ContentLinks, with a generic OPEN fallback (WebOsLaunches.java:27-55; AppLinks.java:113-129).\n\nCanonicalisation is not universal. Only ServiceLinks.appLink() calls canonical() (ServiceLinks.java:117-120). Pinned items, PinnedShortcuts and manual links go through it (PinnedContentSource.java:88; PinnedShortcuts.java:85; AppLinks.java:38). YouTube, the TMDB and sports app homes, and the deep-link test build their links directly (YouTubeVideo.java:28; TmdbContentSource.java:243; SportsItems.java:51-52; DeepLinkTestService.java:86). canonical() also maps a primevideo.com /detail/<id> path to https://www.primevideo.com/detail/<id> (109-111), which the claim omits.\n\nThe deep-link test needs more than live reporting. It succeeds only when a state arrives whose currentApp is non-null and different from before (DeepLinkTestService.java:140-141). A Mac that reports a constant currentApp such as its own app name, or that is already on YouTube, gets NO_CHANGE. The market:// gating is as stated: JellyfinRouteExecutor.java:38,90-92, plus the resolver, which builds App/VLC playables only when ANDROID_APPS is present (JellyfinPlayableResolver.java:50-56).",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/Route.java:35-64",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/ServiceLinks.java:66-70,95-120",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/AppLinks.java:38,113-129",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/pinned/PinnedShortcuts.java:85",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/youtube/YouTubeVideo.java:28",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsLaunches.java:27-55",
+     "home-control/src/main/java/dev/andre/homecontrol/playback/DeepLinkTestService.java:86,99-112,140-141",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinRouteExecutor.java:38,90-92"
+    ],
+    "correction": "An app-link route reaches the adapter as a bare URI; the service key and LaunchedMedia are dropped, so the Mac must classify the URL itself, as webOS does. Only links built through ServiceLinks.appLink (pinned and manual links) are canonicalised; YouTube watch URLs, TMDB and sports app-home URLs, and the deep-link test URL arrive as built. To pass the deep-link test, the Mac must report a currentApp that becomes a different non-null value after the YouTube link opens, for example a per-service id."
+   },
+   {
+    "id": "T5-F12",
+    "verdict": "confirmed",
+    "reasoning": "Capability.java:26 says no adapter declares JELLYFIN_CLIENT. The native path requires ANDROID_APPS, APP_LINK and REMOTE_KEYS (JellyfinPlayableResolver.java:50-56); otherwise openSession runs (58-61, 76-88). The session filter is at JellyfinSessions.java:39-55; IsActive and SupportsRemoteControl count as true when absent. match() orders an explicit link, then address, then name (87-105), and an explicit link is authoritative even when its session is gone (90-92).\n\nThe executor sends PlayNow straight to the session when the device lacks ANDROID_APPS (JellyfinRouteExecutor.java:75-77, 90-92). JellyfinRoute.App comes only from nativeStart (68-73). The direct stream needs CAST_RECEIVER, MEDIA_RENDERER or LOCAL_AUDIO_SINK (94-99); its URL uses deviceServerUrl (117) and the direct-play profile at JellyfinStreams.java:61-66. StartTimeTicks is 0 (48), and the ApiKey token goes in the URL (95-99). The docs say the same (sources.md:184-204, 234-239).\n\nOne more point: when a session matches, the resolver returns only the session playable (82-83), so there is no direct-stream fallback route on that device. The startup orchestration is Android-specific: the package name, the market:// link, and copy that names the Shield (JellyfinRouteExecutor.java:36-38,136-137).",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Capability.java:26",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinPlayableResolver.java:50-123",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinSessions.java:39-61,87-105",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinSessionStrategy.java:17-43",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinRouteExecutor.java:36-38,73-92,136-137",
+     "home-control/src/main/java/dev/andre/homecontrol/sources/jellyfin/JellyfinStreams.java:44-66,95-99",
+     "home-control/docs/user/sources.md:184-204,234-239"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F13",
+    "verdict": "confirmed",
+    "reasoning": "PlayMedia, Pause and Resume require MEDIA_RENDERER or LOCAL_AUDIO_SINK; Stop requires CAST_RECEIVER, MEDIA_RENDERER or LOCAL_AUDIO_SINK (Action.java:115-177). PlayMedia's toString redacts the URL query (146-150). CommandRouter sends Stop to every adapter that accepts it (CommandRouter.java:71-82).\n\nrendererControls is true for MEDIA_RENDERER or LOCAL_AUDIO_SINK (DashboardController.java:57-58). The Playback section shows Pause, Play and, when not a Cast device, a volume slider, Stop, Mute and Unmute (dashboard.html:129-145). The route text is 'Stream directly to this device (DLNA/UPnP)' (Route.java:137), and RENDERER ranks below APP_LINK (Rung.java:10).\n\nOne more point: the only volume sliders sit in the Cast and Playback sections (dashboard.html:117-120, 131-134). A device with VOLUME but neither CAST_RECEIVER nor MEDIA_RENDERER gets only the Vol\u2212/Mute/Vol+ key buttons, which are REMOTE_KEYS PressKey actions (dashboard.html:101-105).",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Action.java:115-177",
+     "home-control/src/main/java/dev/andre/homecontrol/device/CommandRouter.java:71-82",
+     "home-control/src/main/java/dev/andre/homecontrol/web/DashboardController.java:54-64",
+     "home-control/src/main/resources/templates/dashboard.html:101-105,115-145",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/playback/Route.java:123-137"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F15",
+    "verdict": "confirmed",
+    "reasoning": "The gesture constants and mapping are at touchpad-gestures.js:2-26 (tap within 12 px, threshold 24 px, 56 px per step, at most 4 steps, hold 450 ms). The mode is stored in localStorage under MODE_KEY (touchpad.js:6-20). START_LONG is sent at 80, and END_LONG waits for START to settle (35-38). The keyboard map on the pad covers the arrows, Enter and Space (110-116).\n\nTransport is sendKey (remote-transport.js:11-17). The server checks repeat 1-4, refuses a repeated long press, and allows long press only on keys with supportsLongPress (DPAD, BACK, HOME). It then executes PressKey n times (DeviceController.java:37-66; RemoteKey.java:58-63). No pointer or motion endpoint or Action exists.",
+    "sources": [
+     "home-control/src/main/resources/static/js/touchpad-gestures.js:2-26",
+     "home-control/src/main/resources/static/js/touchpad.js:6-20,35-38,77-82,100-116",
+     "home-control/src/main/resources/static/js/remote-transport.js:11-17",
+     "home-control/src/main/java/dev/andre/homecontrol/web/DeviceController.java:37-66",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/RemoteKey.java:5-63"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F16",
+    "verdict": "confirmed",
+    "reasoning": "Action has exactly 13 records (Action.java:24-266). RemoteKey has 22 constants, none of them ENTER, DEL or characters (RemoteKey.java:6-27). The vNext spec \u00a76 (lines 330-430) contains every item listed: POST /text with a JSON body, a 4 KiB cap, ENTER and DEL keys, a textInputAvailable field in the state SSE event, a separate transient error event, the no-logging rule and the 'Type on phone' sheet. A grep of src, core and protocols finds no sendText, textInputAvailable or TypeText. The only hits are the JDK WebSocket.sendText call inside TextWebSocket and an unused RemoteImeBatchEdit message in remotemessage.proto (lines 69 and 452).\n\nCaveats on using this spec as a ready-made shape:\n- It dates from single-device Shield Remote. Its POST /text is not scoped to a device, while today's endpoints are /devices/{id}/\u2026.\n- Availability is defined by Android TV IME counters.\n- The spec's status line says only v0.3 has an implementation plan (line 4).\n- Adding ENTER and DEL changes core: RemoteKey.label() is an exhaustive switch (31-54), and so is AndroidTvKeys (15ff).",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Action.java:24-266",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/RemoteKey.java:6-54",
+     "home-control/docs/superpowers/specs/2026-08-30-shield-remote-vnext-design.md:4,16-22,330-430",
+     "home-control/protocols/src/main/proto/remotemessage.proto:69,452",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvKeys.java:15"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F17",
+    "verdict": "confirmed",
+    "reasoning": "Action is sealed, and each record implements requires() and purpose() (Action.java:11-22). All seven session switches use pattern case labels with no default: WebOsSession:151, TizenSession:128, AndroidTvSession:152, CastSession:121, UpnpSession:103, SonosSession:144 and BluetoothSpeakerSession:107. An enhanced switch statement over a sealed type must be exhaustive, so each fails to compile until it handles a new record. The only 'default ->' hits are the RemoteKey switches at TizenSession:168 and WebOsSession:194. No other 'case Action.' switch exists in src or tests. The e2e FakeDeviceAdapter uses instanceof.\n\nRedaction precedents are at Action.java:53-57, 146-150, 231-235 and 261-265. RouteKeyTest asserts 9 confirmed routes (lines 60-63). DeviceCommands documents the fall-through (DeviceCommands.java:8-15), and CommandRouter implements it (48-64). ADR 0004:46 matches.\n\nNuance: a new Action must name a Capability in requires(). Reusing REMOTE_KEYS would send TypeText to Android TV, webOS and Tizen, which would throw UnsupportedActionException and fall through. A new Capability would let the UI show text input only on devices that support it.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Action.java:11-22,53-57,146-150",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:150-173",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/tizen/TizenSession.java:128",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvSession.java:152",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/cast/CastSession.java:121",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/upnp/UpnpSession.java:103",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/sonos/SonosSession.java:144",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/bluetooth/BluetoothSpeakerSession.java:107",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceCommands.java:8-15",
+     "home-control/src/main/java/dev/andre/homecontrol/device/CommandRouter.java:48-64",
+     "home-control/docs/adr/0004-device-control-from-sources.md:46",
+     "home-control/src/test/java/dev/andre/homecontrol/playback/RouteKeyTest.java:60-63"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F20",
+    "verdict": "confirmed",
+    "reasoning": "The cited rules are all in AGENTS.md:\n- commands are ephemeral (23)\n- /data is JSON, written atomically, with secrets encrypted (24)\n- installs upgrade in place (25)\n- package rules are strict (37-38)\n- hard-to-reverse decisions get an ADR (39)\n\nThe ADR index lists 'which library or protocol implementation to use, what a module may depend on, what a data format promises' as ADR-worthy (docs/adr/README.md:3-5). ADR 0001 records the in-house Cast sender. The architecture package rules say core depends only on the JDK, and that protocol packages depend on neither Spring nor the app (architecture.md:88-107). Whether the Mac protocol needs an ADR remains an inference, but a reasonable one.",
+    "sources": [
+     "home-control/AGENTS.md:23-39",
+     "home-control/docs/adr/README.md:3-9",
+     "home-control/docs/adr/0001-cast-sender.md",
+     "home-control/docs/dev/architecture.md:82-107"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F21",
+    "verdict": "confirmed",
+    "reasoning": "PromptPairing is at PromptPairing.java:8-20 and its results at PromptPairingResult.java:3-15. SetupController injects List<PromptPairing> (54, 76) and selects one by the posted adapter at /setup/prompt-pair (139-163). CodePairing is an ObjectProvider read with getIfAvailable (50, 172-179). /setup/pair takes no adapter parameter and uses Android-TV wording (88-108, 178). The template matches: discovered list 81-93, code form 54-65, Android-only manual form 112-124, 'smart TV' manual select 126-146.\n\nThe third route exists: BluetoothSetupSection.java and BluetoothSetupController (/setup/bluetooth/*). setup.html renders deviceSections generically (210-211) from fragments/<id>-setup.html (SetupSection.java:39-42). An adapter-owned setup section therefore needs a template under src/main/resources/templates/fragments, but no web-package code.\n\nCaveats:\n- pair(host, name) receives no port, so a Mac on a non-fixed port must take it from its own discovery, as WebOsPairing takes SsdpDiscovery.\n- The request blocks until the device answers.\n- HomeControlApplicationTest.java:57 asserts exactly 2 PromptPairing beans.\n- The multiple-CodePairing NoUniqueBeanDefinitionException is Spring behaviour, not shown in this repo.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/PromptPairing.java:8-20",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/PromptPairingResult.java:3-15",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/CodePairing.java:9-17",
+     "home-control/src/main/java/dev/andre/homecontrol/web/SetupController.java:50-54,88-108,139-179,209-221",
+     "home-control/src/main/resources/templates/setup.html:54-146,210-211",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/bluetooth/BluetoothSetupSection.java",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/bluetooth/BluetoothSetupController.java:31-90",
+     "home-control/src/main/java/dev/andre/homecontrol/config/SetupSection.java:9-56",
+     "home-control/src/test/java/dev/andre/homecontrol/HomeControlApplicationTest.java:57"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F22",
+    "verdict": "confirmed",
+    "reasoning": "pairable() keeps every discovered device whose adapter has no settingsFor (Enrollment.java:226-230, 415-418). Each discovered row posts to /setup/prompt-pair only when the adapter id is in promptAdapterIds, and to /setup/pair otherwise (setup.html:82-83). /setup/pair calls CodePairing.begin. That is PairingService.begin(host, 6467, name) (PairingService.java:31,63-64), or a 404 'Android TV is switched off' when that module is off (SetupController.java:176-179). addDiscovered registers pairing-free devices with their settingsFor (Enrollment.java:246-277). attach merges at the same host (DeviceMatching.java:33-46) and then adopts pairing-free receivers (Enrollment.java:190-210).\n\nNuance: an adapter that does its own scan and does not implement AdapterDiscovery (as Bluetooth does with its own setup section) never appears in this list. That is a fourth option.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/device/Enrollment.java:190-277,415-418",
+     "home-control/src/main/resources/templates/setup.html:81-110",
+     "home-control/src/main/java/dev/andre/homecontrol/web/SetupController.java:88-108,176-179",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/PairingService.java:29-32,63-64",
+     "home-control/src/main/java/dev/andre/homecontrol/device/DeviceMatching.java:33-46"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T5-F23",
+    "verdict": "corrected",
+    "reasoning": "The direction holds. Every adapter session dials out. No main code opens a ServerSocket, an HttpServer or a UPnP GENA callback; the only DatagramSockets are SSDP discovery and Wake-on-LAN. So Home Control as the client fits the adapter model.\n\nThe supporting arguments are partly wrong:\n1. The login gate applies only when a household login is set. Without one, every request passes (LoginGateFilter.java:55-58; LoginService.java:71-73).\n2. CrossOriginGuard does not stop a native client. A request with no Origin and no Sec-Fetch-Site header is allowed as 'not a browser' (CrossOriginGuard.java:44-46).\n3. Docker is not outbound-only. compose.yaml defaults to host networking (line 11). The bridge alternative publishes 8080 (31-32), so inbound HTTP works in both modes; only multicast and broadcast fail to cross a bridge (7-10).\n4. Reconnector drives only the Android TV, Cast and webOS sessions; the others poll or use their own loops.\n\nThe real obstacle to a Mac-initiated channel is different. Home Control has no machine or token authentication at all (no Bearer, Authorization or API-token code in security or web). With a login set, only a browser session cookie gets in. Without one, nothing authenticates the caller. servletTypesStayAtTheWebEdge is at ArchitectureTest.java:240-246.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/security/LoginGateFilter.java:33-38,55-66",
+     "home-control/src/main/java/dev/andre/homecontrol/security/LoginService.java:71-73",
+     "home-control/src/main/java/dev/andre/homecontrol/security/CrossOriginGuard.java:32-49",
+     "home-control/compose.yaml:7-11,28-36",
+     "home-control/src/test/java/dev/andre/homecontrol/ArchitectureTest.java:240-246",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/webos/WebOsSession.java:228-265",
+     "home-control/docs/dev/testing.md:211-212"
+    ],
+    "correction": "Every adapter dials its device, and Home Control has no inbound device endpoint, so the Mac should run the server and Home Control the client. The reasons differ from those stated. A native client is not blocked by CrossOriginGuard, which lets requests without Origin or Sec-Fetch-Site through. The login gate only applies when a household login is set. The default Docker setup uses host networking, and bridge mode publishes 8080, so inbound HTTP is possible. What is missing is any machine or token authentication: a Mac-initiated channel would need a new authenticated endpoint. Only Android TV, Cast and webOS use Reconnector; the others poll."
+   }
+  ],
+  "missedFindings": [
+   {
+    "claim": "DeviceKind is a closed core enum with no Mac value, so a Mac adapter cannot be added without touching core (or mislabelling the device).",
+    "detail": "DeviceAdapter.kind() is abstract and must return a DeviceKind. The enum holds only ANDROID_TV, CAST, WEBOS, TIZEN, UPNP, SONOS and BLUETOOTH, and its Javadoc reserves it for icons and setup copy. Device records persist the kind, and the registry rejects a null one. The setup and dashboard pages currently never read it, so adding a MAC constant is a one-line core change with no UI work. Reusing ANDROID_TV, for example, would compile but persist a wrong family in devices.json. The FakeDeviceAdapter in e2e already does this.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceKind.java:3-6",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/DeviceAdapter.java:16-17",
+     "home-control/src/main/java/dev/andre/homecontrol/device/JsonFileDeviceRegistry.java:166-168",
+     "home-control/src/e2e/java/dev/andre/homecontrol/e2e/FakeDeviceAdapter.java:47-48"
+    ]
+   },
+   {
+    "claim": "A paired (prompt- or code-paired) device is not re-pointed when its IP changes. Only pairing-free adapters follow a device to a new address.",
+    "detail": "Enrollment.onDiscovered returns early when settingsFor is empty, so reconnectIfMoved only runs for pairing-free adapters. Today those are Cast, UPnP and Sonos, which publish DeviceDiscoveredEvent. webOS, Tizen and Android TV dial device.host() as stored at pairing, and PairingKeys.storePaired matches by host. The Android TV MdnsDiscovery logs what it finds but never updates a registered host. Hosts.isValid accepts host names as well as IPs. A Mac that gets a new address from DHCP therefore needs one of three things: an address reservation, a stable DNS name as its host, or Mac-adapter logic that re-points by a stable id. Whether a .local name resolves inside the container is not shown in this repo.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/device/Enrollment.java:287-330",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/support/PairingKeys.java:53-62",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/MdnsDiscovery.java:78-81",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/cast/CastDiscovery.java:57-62",
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/Hosts.java:25-30"
+    ]
+   },
+   {
+    "claim": "No reusable TLS pinning or WebSocket ping exists for a new adapter, and an auth token cannot go in a request header.",
+    "detail": "InsecureTls trusts any certificate and pins nothing. Android TV's fingerprint pinning lives in androidtv.protocol (TlsSockets, ClientCertificate) on raw TLS sockets. adaptersAreIndependent forbids a Mac adapter from depending on it, so pinning means new shared code in adapters.net or the Mac's own protocol package. That would be a custom SSLContext with a pinning trust manager for java.net.http. TextWebSocket.connect takes no headers or subprotocols and has no ping. A Mac credential must therefore travel in the URI query or the first message. TextWebSocket.withoutQuery keeps the query out of error messages, and Tizen already puts its token in the query.",
+    "sources": [
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/InsecureTls.java:14-44",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/androidtv/protocol/TlsSockets.java",
+     "home-control/protocols/src/main/java/dev/andre/homecontrol/adapters/net/TextWebSocket.java:47-68,149,175,180",
+     "home-control/src/test/java/dev/andre/homecontrol/ArchitectureTest.java:98-109"
+    ]
+   },
+   {
+    "claim": "What the Mac reports as currentApp and nowPlaying.title drives Home Control's success feedback, so it must change per service and be readable.",
+    "detail": "After an optimistic app-link play, the play sheet watches currentApp and nowPlaying.title for 5 s. If neither changes, it toasts 'the app for this link may not be installed'. The deep-link test needs currentApp to become a different non-null value. The dashboard shows currentApp unmodified when nothing is playing. If the Mac reports one constant value, such as its own app or the browser, Home Control will report false failures. Opening a second title in the same service also needs a nowPlaying title change to avoid the toast.",
+    "sources": [
+     "home-control/src/main/resources/static/js/play-sheet.js:5,135-150",
+     "home-control/src/main/java/dev/andre/homecontrol/playback/DeepLinkTestService.java:99-112,140-141",
+     "home-control/src/main/resources/templates/dashboard.html:33",
+     "home-control/src/main/resources/static/js/state-view.js:44"
+    ]
+   },
+   {
+    "claim": "With the planned capability set {REMOTE_KEYS, VOLUME, APP_LINK, WAKE_ON_LAN}, the remote has no volume slider and no Pause/Play/Stop buttons.",
+    "detail": "Volume sliders exist only in the Cast section (castControls) and the Playback section (rendererControls = MEDIA_RENDERER or LOCAL_AUDIO_SINK). A device with VOLUME alone, as webOS has, gets only the Vol\u2212/Mute/Vol+ key buttons, which are REMOTE_KEYS PressKey actions. So the Mac must map VOLUME_UP, VOLUME_DOWN and VOLUME_MUTE as keys. Without web changes, declaring MEDIA_RENDERER is the only way to get a slider and transport buttons, and it brings the DLNA wording and the PlayMedia commitments of T5-F13.",
+    "sources": [
+     "home-control/src/main/resources/templates/dashboard.html:101-105,115-145",
+     "home-control/src/main/java/dev/andre/homecontrol/web/DashboardController.java:54-64"
+    ]
+   },
+   {
+    "claim": "Home Control has no machine or API-token authentication, so any Mac-to-Home-Control call (for example to show Home Control's rails on the TV) needs new security work.",
+    "detail": "The only authentication is the browser login session, and it is enforced only once a household login is set. A grep of security and web finds no Bearer, Authorization or API-token handling. CrossOriginGuard lets non-browser clients through. If the MMC is ever meant to pull Home Control's content or state, a new authenticated channel is required: a pairing-issued token would need a new filter path and an ADR. This bears on the protocol direction in T5-F23.",
+    "sources": [
+     "home-control/src/main/java/dev/andre/homecontrol/security/LoginGateFilter.java:33-38,55-66",
+     "home-control/src/main/java/dev/andre/homecontrol/security/LoginService.java:71-73",
+     "home-control/src/main/java/dev/andre/homecontrol/security/CrossOriginGuard.java:44-46"
+    ]
+   },
+   {
+    "claim": "Adding ENTER/DEL remote keys, as the vNext text-input spec plans, is a core change and breaks exhaustive key switches.",
+    "detail": "RemoteKey.label() is an exhaustive switch expression in core, and AndroidTvKeys switches over RemoteKey with no default. Both must change for new keys. The webOS and Tizen key switches have a default and would not break. The vNext POST /text endpoint carries no device id, so it would need to become /devices/{id}/text.",
+    "sources": [
+     "home-control/core/src/main/java/dev/andre/homecontrol/core/RemoteKey.java:30-63",
+     "home-control/src/main/java/dev/andre/homecontrol/adapters/androidtv/AndroidTvKeys.java:15",
+     "home-control/docs/superpowers/specs/2026-08-30-shield-remote-vnext-design.md:385-395"
+    ]
+   }
+  ]
+ }
+}

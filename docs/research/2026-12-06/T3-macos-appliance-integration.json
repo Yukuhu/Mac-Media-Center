@@ -1,0 +1,1018 @@
+{
+ "topic": "T3-macos-appliance-integration",
+ "research": {
+  "topic": "T3: Making a Mac Mini M4 behave like a TV appliance from a third-party app's point of view (macOS 15 / 26 / 27)",
+  "summary": "The OS assumption needs correcting. As of 2026-12-06, macOS 27 \"Golden Gate\" is the shipping release (27.0.1 through 27.2.1 are cited), 27.3 is in beta, and macOS 26 Tahoe is the previous release. The most important new constraint comes from Apple's 16 Nov 2026 announcement for 27.3 beta 2. The old Accessibility/\"Device Control and Data Access\" permission is split into \"System & App Protection Override\" and an assistive-only Accessibility setting. Granting Override takes a long, alarming consent flow, which can be limited to chosen apps with \"Ask First\" or \"At Any Time\", and a menu-bar indicator shows while it is in use. Every MMC install is a new install of an unknown app, so the \"existing grants and known apps keep working\" exemptions do not help. Any design that relies on synthetic keystrokes (CGEventPost) or AX control of Safari/Chrome should therefore be a fallback, not the core. PostEvent and ListenEvent work technically inside the App Sandbox, but AX APIs do not. App Review has also rejected CGEvent.post under guideline 2.4.5, and Apple Events to browsers need sandbox exceptions. Realistically MMC ships as a Developer ID, notarized app; Homebrew has disabled official casks that fail Gatekeeper since Sept 2026. Browser control is awkward everywhere. Safari and Chrome both hide \"Allow JavaScript from Apple Events\" behind a manual developer toggle, and Chromium says this will soon be off by default (no date). Safari has no kiosk flag. WebDriver sessions are isolated and block user input, and Chrome 136+ ignores remote debugging on the default profile. A browser extension or an embedded WKWebView is the more durable channel. Boot-to-UI works with SMAppService and launchd KeepAlive, but auto-login is impossible with FileVault, which Tahoe turns on automatically when an Apple Account is used at setup. presentationOptions apply only while MMC is the active app, and cooperative activation (macOS 14+) means MMC cannot be sure of regaining focus from a browser. For power, 2024+ Mac minis on macOS 26.5+ can boot when power is connected, which makes a smart plug a power-on path. Wake-on-LAN is unreliable on Apple silicon (no M4/macOS evidence either way), and scheduled power events need root. The M4 mini's built-in HDMI does CEC display wake/sleep only, with no documented volume or TV-remote passthrough. HDMI volume is fixed in macOS, but Core Audio process taps (14.2+) offer a driver-free software volume path. HDR toggling has no public API, refresh-rate changes do (CGDisplaySetDisplayMode), and macOS has no auto frame-rate matching. Under Local Network privacy (TN3179), MMC's listening server needs no permission, but Bonjour registration and outgoing LAN connections do.",
+  "findings": [
+   {
+    "id": "T3-F1",
+    "claim": "The current OS landscape is macOS 27 'Golden Gate' shipping (27.0.1\u201327.2.x) with 27.3 in beta. macOS 26 Tahoe is the previous release.",
+    "detail": "A developer forum thread reports testing on macOS 27.0.1. iospirit's table requires macOS 27.2.1 for the 2026 Siri Remote. TN3179 (rev. 2026-10-06) describes macOS 27.2 behaviour. Apple's developer news of 16 Nov 2026 announces changes in macOS 27.3 beta 2, and a developer report (29 Nov 2026) cites build 26C5047e. Apple Support pages already list macOS 27 in their version selectors. Designs should target 26 and 27 and treat 15 as the floor (Local Network privacy starts at 15).",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "2026-12; macOS 26, 27.0\u201327.2 shipping, 27.3 beta",
+    "sources": [
+     "https://developer.apple.com/news/?id=oqng0zjk",
+     "https://developer.apple.com/forums/thread/858535?answerId=917678022",
+     "https://www.iospirit.com/support/faqs/remotebuddy/siri-remote/problems-pairing-siri-remote-with-macos",
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md",
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054"
+    ]
+   },
+   {
+    "id": "T3-F2",
+    "claim": "Input injection involves three distinct TCC services. PostEvent covers CGEventPost. ListenEvent covers system-wide CGEventTap and appears as Input Monitoring. Accessibility covers AXUIElement and similar AX APIs that read or control other apps' UI.",
+    "detail": "Apple DTS (Quinn, March 2026) says PostEvent and Accessibility both appear under the Accessibility pane (before 27.3), while ListenEvent appears under Input Monitoring. NSEvent global monitors need the Accessibility privilege, not ListenEvent. 'tccutil reset PostEvent' and 'tccutil reset Accessibility' reset different services. Automation (Apple Events to Safari/Chrome) is a fourth, separate TCC service with its own per-target consent prompt.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 10.15 through 27.2; renamed and restructured in 27.3 beta (see T3-F5)",
+    "sources": [
+     "https://developer.apple.com/forums/thread/820594",
+     "https://developer.apple.com/forums/thread/727984"
+    ]
+   },
+   {
+    "id": "T3-F3",
+    "claim": "Technically, PostEvent and ListenEvent work in App Sandbox (Mac App Store) apps, but AX APIs gated by the Accessibility privilege do not, unless temporary exception entitlements are used.",
+    "detail": "Quinn (DTS, April 2025) regularly tests CGEventTap with Input Monitoring from sandboxed apps. He says it is not possible for a sandboxed app to use the Accessibility privilege, and DTS does not support it. He repeated in March 2026 that PostEvent and ListenEvent are sandbox-compatible and Accessibility-gated APIs are not. This answers the technical question only; App Review is separate (T3-F4).",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 14\u201327 (statements dated 2025-04 and 2026-03)",
+    "sources": [
+     "https://developer.apple.com/forums/thread/780626",
+     "https://developer.apple.com/forums/thread/820594"
+    ]
+   },
+   {
+    "id": "T3-F4",
+    "claim": "Mac App Store review has rejected sandboxed apps that use CGEvent.post to synthesize keystrokes into other apps (Guideline 2.4.5). The issue was still unresolved in Sept 2026.",
+    "detail": "A sandboxed clipboard manager posting Cmd-V was rejected twice (March 2026). Its reviewer said Accessibility features should not be used for non-accessibility purposes. DTS declined to speak for App Review, and other developers reported the same rejection in June and Sept 2026 without resolution. Separately, App Store guidance in a 2026 forum thread says temporary sandbox exceptions may not be used to get around sandbox limits (relevant to Apple Events to browsers). In short, an MAS build whose core function is driving Safari/Chrome with synthetic input or Apple Events is high-risk.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "App Review practice 2026-03 to 2026-09",
+    "sources": [
+     "https://developer.apple.com/forums/thread/820594",
+     "https://developer.apple.com/forums/thread/840990"
+    ]
+   },
+   {
+    "id": "T3-F5",
+    "claim": "macOS 27.3 (beta 2+, announced 16 Nov 2026) splits 'Device Control and Data Access' (formerly Accessibility) into 'System & App Protection Override', for apps that control other apps, and 'Accessibility', reserved for assistive technology. It adds a heavier consent flow, per-target grants, an ask-first mode and a menu-bar indicator.",
+    "detail": "Per Apple's developer news, users add the requesting app from a list and are encouraged to grant access only to specific target apps. They can make an app ask every time, and an indicator shows when one app controls another. Apple's support article (16 Nov 2026) describes two choices. 'Choose Apps' limits control to selected apps, with a per-app 'Ask First' or 'At Any Time' setting. The full grant is labelled 'Bypass System Protections' in Apple's article and 'Override System Protections' in developer reports; it requires confirming a list of risks, entering a password and clicking Modify Settings. Screen readers and voice-control tools that ask for Accessibility get a simple allow/deny prompt. Entitlements that preserve the old experience are promised only for assistive technology and disk backup, with details 'coming soon'. Permissions already granted, and apps Apple already knows, keep their current behaviour, but every MMC install is a new install, so MMC gets the new flow. Developers count about nine clicks and say the warnings make benign apps look like malware. The pane was already renamed in 27.0 with scarier wording. This is beta and labels differ between sources.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 27.3 beta 2/3 (Nov 2026); final behaviour at GA unknown",
+    "sources": [
+     "https://developer.apple.com/news/?id=oqng0zjk",
+     "https://support.apple.com/en-us/149699",
+     "https://www.macrumors.com/2026/11/16/macos-27-3-full-desk-access/",
+     "https://mjtsai.com/blog/2026/11/17/system-app-protection-override/",
+     "https://wojciechkulik.pl/blog/macos-27-3-new-accessibility-permission-warning-is-beyond-ridiculous/"
+    ]
+   },
+   {
+    "id": "T3-F6",
+    "claim": "Early 27.3-beta developer reports suggest that posting keystrokes to a specific target app works with a per-target 'Choose Apps' grant, but a session-wide consuming event tap needs the full Override.",
+    "detail": "Report A (TypeWhisper, 29 Nov 2026, 27.3 beta 2, one VM) covers posting Cmd-V to a target app. It landed only in apps on the Choose Apps list, and only after the user approved under 'Ask First'. CGPreflightPostEventAccess returned false even when posting worked. AXIsProcessTrusted returned true once any app was listed. AXUIElementCreateApplication returned kAXErrorAPIDisabled for apps not on the list. New TCC services were observed: kTCCServicePostEventPerTarget and kTCCServiceAccessibilityPerTarget. Report B (forum thread 860768, beta 2/3) covers a sandboxed app with a session-wide consuming CGEventTap. Neither CGRequestPostEventAccess nor AXIsProcessTrustedWithOptions prompted, and the user had to add the app manually; beta 3 at least lists it under 'Recently Requested'. Only the full Override worked. DTS made no commitment to a narrower grant. Both reports come from single sources on a beta. On a keyboard-less TV, 'Ask First' would put a dialog on screen that nobody can answer.",
+    "confidence": "low",
+    "loadBearing": true,
+    "appliesTo": "macOS 27.3 beta 2\u20133 only",
+    "sources": [
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054",
+     "https://developer.apple.com/forums/thread/860768"
+    ]
+   },
+   {
+    "id": "T3-F7",
+    "claim": "Before 27.3, CGRequestPostEventAccess shows a one-time alert pointing to System Settings. The user must enable the app manually there, and the result usually applies only after a relaunch.",
+    "detail": "Per DTS (Dec 2022), repeated requests silently return the earlier result, and the preflight call reflects the state at launch. Trust changes generally need a relaunch, and System Settings offers one. Revoking access while an event tap is running can make keyboard input unresponsive (also reported in 2025\u201326 threads). This source predates 2025.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 13\u201327.2 (source dated 2022-12; flagged pre-2025)",
+    "sources": [
+     "https://developer.apple.com/forums/thread/720840",
+     "https://developer.apple.com/forums/thread/844416"
+    ]
+   },
+   {
+    "id": "T3-F8",
+    "claim": "Without MDM, every TCC grant is a manual user step. Even with MDM, macOS 27 changed the Accessibility payload, and Local Network privacy cannot be managed at all.",
+    "detail": "Per a developer report on macOS 27.0.1, the PPPC Accessibility key is deprecated in macOS 27 in favour of a declarative 'PermissionDefaults' setting that the user can change. A managed Accessibility grant did not cover PostEvent; the user still got a prompt. TN3179 states that MDM cannot configure Local Network privacy. Households installing MMC will have no MDM, so the setup wizard must walk them through each grant while a keyboard or mouse is attached.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 27.0.x (MDM report); macOS 15+ (Local Network)",
+    "sources": [
+     "https://developer.apple.com/forums/thread/858535?answerId=917678022",
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md"
+    ]
+   },
+   {
+    "id": "T3-F9",
+    "claim": "Distribution outside the App Store effectively requires Developer ID signing and notarization. Homebrew disables official casks that fail Gatekeeper from Sept 2026, and macOS 15+ removed the Control-click override.",
+    "detail": "Homebrew 5.0.0 (12 Nov 2025) deprecated casks without code signing and said it would disable Homebrew/homebrew-cask casks that fail Gatekeeper checks in September 2026. It also deprecated the --no-quarantine and --quarantine flags. Since macOS 15 Sequoia, a non-notarized app can only be opened via System Settings > Privacy & Security > Open Anyway (with admin authentication) on first launch; Control-click > Open no longer works. Non-technical users should not be expected to do this. A stable Developer ID signature also matters for TCC and Local Network privacy identity (T3-F42).",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 15\u201327; Homebrew 5.x, cutoff Sept 2026",
+    "sources": [
+     "https://brew.sh/2025/11/12/homebrew-5.0.0/",
+     "https://developer.apple.com/news/?id=saqachfa",
+     "https://www.macrumors.com/2024/08/06/macos-sequoia-gatekeeper-security-change/"
+    ]
+   },
+   {
+    "id": "T3-F10",
+    "claim": "Safari runs JavaScript sent via AppleScript only if the user enables 'Allow JavaScript from Apple Events'. The setting lives in the Automation section of Safari Settings > Developer, which appears only after web-developer features are shown.",
+    "detail": "Apple's Safari Developer Tools documentation lists three Automation options: Allow remote automation (WebDriver), Allow JavaScript from Smart Search field, and Allow JavaScript from Apple Events. A 2026 forum thread on Tahoe 26.5.1 (read only via search snippet) also places it in Developer settings rather than the Develop menu, and advises fully relaunching Safari after enabling it. No public API exists for an app to enable it; it is a manual step per Mac and per user. The calling app also needs an Automation (Apple Events) consent for Safari.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Safari 17+ on macOS 14\u201327 (Apple doc \u00a9 2026)",
+    "sources": [
+     "https://developer.apple.com/documentation/safari-developer-tools/developer-settings.md",
+     "https://developer.apple.com/forums/thread/836299"
+    ]
+   },
+   {
+    "id": "T3-F11",
+    "claim": "Sending Apple Events to Safari or Chrome triggers a per-target Automation consent. A sandboxed app also needs com.apple.security.automation.apple-events plus a scripting-targets or apple-events temporary-exception entitlement.",
+    "detail": "Apple's sandbox entitlement reference says a sandboxed app cannot send Apple Events unless it has a scripting-targets entitlement or an apple-events temporary exception. Forum reports show that without the automation entitlement and NSAppleEventsUsageDescription, the TCC prompt is suppressed, and that prompts can be unreliable. The App Store does not accept temporary exceptions used to get around the sandbox (T3-F4). For a Developer ID (non-sandboxed, hardened runtime) app, the apple-events entitlement and usage string are enough for the prompt. It is unknown whether 27.3's new 'control other apps' model affects the Automation pane.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 10.14+ through 27.2; 27.3 impact unknown",
+    "sources": [
+     "https://developer.apple.com/library/mac/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/AppSandboxTemporaryExceptionEntitlements.html",
+     "https://developer.apple.com/forums/thread/771769",
+     "https://developer.apple.com/forums/thread/840990"
+    ]
+   },
+   {
+    "id": "T3-F12",
+    "claim": "Chrome's equivalent toggle is View > Developer > Allow JavaScript from Apple Events. Chromium says AppleScript JS injection will soon be off by default (no date) and tells third-party apps to use an extension with Native Messaging instead.",
+    "detail": "The Chromium AppleScript page gives the menu path for re-enabling the feature and recommends that apps needing to inject JavaScript publish a Chrome extension and talk to their native process via Native Messaging. The page is undated, so the timing of the default change is unknown. A forum user reported the menu item failing to stay checked.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Chrome on macOS (undated Chromium page, read 2026-12)",
+    "sources": [
+     "https://www.chromium.org/developers/applescript/",
+     "https://forum.keyboardmaestro.com/t/unable-to-turn-on-allow-javascript-from-apple-events/19560"
+    ]
+   },
+   {
+    "id": "T3-F13",
+    "claim": "Chrome on macOS supports --kiosk (full screen, no address, tab or title bar) and --app=URL (chromeless but resizable window). The flags take effect only when Chrome is not already running.",
+    "detail": "Sources launch the binary directly (/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --kiosk URL) and note that kiosk mode does not lock down macOS (Cmd-Q still quits). A running Chrome instance ignores new launch flags. These are third-party guides, not Google documentation; one Chromium-discuss report (2018) confirms kiosk working on macOS.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "Chrome on macOS; sources 2017\u20132026 (some pre-2025)",
+    "sources": [
+     "https://dev.to/jonas_oliveira_aa5bd76624/chrome-kiosk-mode-the-complete-guide-for-kiosks-digital-signage-dashboards-2026-e3m",
+     "https://www.ghacks.net/2017/08/27/chrome-launch-sites-in-borderless-windows/",
+     "https://groups.google.com/a/chromium.org/g/chromium-discuss/c/hY70qFgTayc"
+    ]
+   },
+   {
+    "id": "T3-F14",
+    "claim": "Since Chrome 136, --remote-debugging-port and --remote-debugging-pipe are ignored for the default user data directory. Controlling Chrome over the DevTools Protocol therefore needs a separate --user-data-dir profile, with its own logins.",
+    "detail": "The Chrome team made this change in March 2025 to stop cookie theft via remote debugging, and recommends a non-standard data directory. A 2026 third-party report confirms the same behaviour on Chrome 151. A CDP-driven MMC would need its own Chrome profile in which the household signs in to each streaming service.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Chrome 136+ (2025\u20132026)",
+    "sources": [
+     "https://developer.chrome.com/blog/remote-debugging-port",
+     "https://github.com/trycua/cua/issues/2916"
+    ]
+   },
+   {
+    "id": "T3-F15",
+    "claim": "Safari WebDriver (safaridriver) is unsuitable for driving logged-in streaming playback. It is off by default and needs a one-time authorization, and sessions run in isolated Automation windows that share no history, AutoFill or settings and block user interaction.",
+    "detail": "Apple's WebDriver documentation says sessions run in special Automation windows (orange Smart Search field) isolated from normal browsing data. A glass-pane overlay blocks mouse, keyboard and resize input to those windows. Only one Safari can be automated at a time, and Apple calls general device automation a non-goal. Enabling it means turning on 'Allow remote automation' and running /usr/bin/safaridriver once with authentication.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Safari 10+ through current (Apple doc \u00a9 2026)",
+    "sources": [
+     "https://developer.apple.com/documentation/webkit/about-webdriver-for-safari.md",
+     "https://developer.apple.com/documentation/safari-developer-tools/webdriver.md",
+     "https://webkit.org/?p=6900"
+    ]
+   },
+   {
+    "id": "T3-F16",
+    "claim": "Safari has no kiosk or full-screen launch option. Full screen means Ctrl-Cmd-F or a menu action, both of which need synthetic input or UI scripting. Safari 'web apps' (macOS 14+, File > Add to Dock) are a semi-chromeless alternative.",
+    "detail": "Kiosk-software documentation says Safari has no kiosk flag. Safari web apps run as separate apps; a site whose manifest uses display: standalone shows no toolbar, otherwise a slim navigation toolbar appears, and the window can go full screen like any app. Web apps are created by the user through Safari's UI; no API for creating them was found.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 14 Sonoma+ (web apps); Safari generally",
+    "sources": [
+     "https://www.screenly.io/docs/anywhere/platforms/browser/guides/run-unattended/",
+     "https://support.apple.com/en-au/104996",
+     "https://developer.apple.com/videos/play/wwdc2023/10120/"
+    ]
+   },
+   {
+    "id": "T3-F17",
+    "claim": "Browser choice matters for DRM quality. Netflix serves 4K/HDR on a Mac only in Safari (Apple silicon or T2, macOS 11+, HDCP 2.2 for external displays). Chrome on Mac is capped at Full HD (one Netflix page says 720p).",
+    "detail": "Netflix's help pages for Mac list the latest Safari for UHD on Apple silicon or T2 Macs. External displays need at least 60 Hz, UHD resolution and an HDCP 2.2 connection. Chrome 117+ is listed at up to 1080p, and the pages contradict each other on Chrome for Mac. This favours Safari or WebKit, which also has the weakest automation story (T3-F10, T3-F15, T3-F16). Other services were not checked here.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "Netflix help pages, 2026",
+    "sources": [
+     "https://help.netflix.com/en/node/23742",
+     "https://help.netflix.com/node/55764"
+    ]
+   },
+   {
+    "id": "T3-F18",
+    "claim": "Automatic login is set in System Settings > Users & Groups > 'Automatically log in as'. It is unavailable when FileVault is on, when the account logs in with an Apple Account password, or when an MDM profile forbids it.",
+    "detail": "Apple Support article 102316 (published 19 May 2026) covers macOS 13+ and lists those three blocking conditions. Apple also warns that automatic login lets anyone use the Mac just by restarting it.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 13\u201327",
+    "sources": [
+     "https://support.apple.com/102316",
+     "https://support.apple.com/guide/mac-help/mchlp1158"
+    ]
+   },
+   {
+    "id": "T3-F19",
+    "claim": "macOS 26 Tahoe turns FileVault on automatically when the user signs in with an Apple Account during setup. A local-account-only setup can skip it. Users report an auto-login/FileVault deadlock after upgrading.",
+    "detail": "TidBITS (17 Sept 2025) reports the automatic enablement and that the Apple Account becomes the recovery method. Apple Community threads describe Users & Groups refusing auto-login because FileVault is on, while FileVault cannot be turned off because auto-login is enabled. Users report fixing it with 'sudo fdesetup disable'; this is unverified forum advice. A TidBITS commenter claims Tahoe allows remote boot with FileVault on; this is unverified.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 26.x (status in 27 not verified)",
+    "sources": [
+     "https://tidbits.com/2025/09/17/macos-26-tahoe-pushes-filevault-use/",
+     "https://discussions.apple.com/thread/256199871",
+     "https://discussions.apple.com/thread/256190872"
+    ]
+   },
+   {
+    "id": "T3-F20",
+    "claim": "SMAppService.mainApp (macOS 13+) registers the app itself as a login item. SMAppService.agent can register a bundled LaunchAgent whose KeepAlive and RunAtLoad keys launchd honours as usual, which gives crash recovery.",
+    "detail": "Apple docs: mainApp is the app service for the main app as a login item (macOS 13.0+). register() is subject to user approval, and users can disable the item in System Settings > General > Login Items. For agents, place the plist in Contents/Library/LaunchAgents and use BundleProgram (a path relative to the bundle). Per DTS, KeepAlive and RunAtLoad behave as for a normal launchd job. Re-register after updating the plist or executable. A launchd agent registered via SMAppService gets the app as its responsible code for Local Network prompts (TN3179).",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "macOS 13\u201327",
+    "sources": [
+     "https://developer.apple.com/documentation/servicemanagement/smappservice/mainapp.md",
+     "https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos.md",
+     "https://developer.apple.com/forums/thread/750528?answerId=786012022",
+     "https://developer.apple.com/forums/thread/745412"
+    ]
+   },
+   {
+    "id": "T3-F21",
+    "claim": "NSApplication.presentationOptions (hideDock, hideMenuBar, disableProcessSwitching, disableForceQuit, disableSessionTermination, disableHideApplication, disableAppleMenu and others) take effect only while the MMC app is active.",
+    "detail": "Apple's property documentation defines these as the options in effect for the system when this app is active. Invalid combinations raise an exception: hideMenuBar requires hideDock, and the disable* options require hideDock or autoHideDock. When Safari or Chrome is frontmost, MMC cannot hide the Dock or menu bar or block Cmd-Tab and Force Quit; only the browser's own full-screen or kiosk mode does that.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 10.6\u201327",
+    "sources": [
+     "https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.property.md",
+     "https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.struct.md"
+    ]
+   },
+   {
+    "id": "T3-F22",
+    "claim": "Since macOS 14, app activation is cooperative. NSApp.activate() is a request the system may refuse, only the active app can yield focus, and activateIgnoringOtherApps is deprecated. MMC cannot be sure of bringing itself back in front of a browser.",
+    "detail": "Apple's AppKit article says the system decides based on context. To hand off focus, the active app calls yieldActivation(to:), then the target activates. NSWorkspace handles the yield automatically when opening URLs or apps, so MMC launching a browser is fine. The reverse, a background MMC reclaiming focus from a full-screen browser, is not guaranteed. DTS (Kevin Elliott) said Sonoma changed activation to stop apps taking focus from each other. Developers report silent failures from background or menu-bar apps (July 2025). Some say the deprecated call still works on 14 and 15, and JavaFX reverted to it. No test from a LAN-triggered request on 26 or 27 was found.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 14\u201327",
+    "sources": [
+     "https://developer.apple.com/documentation/appkit/passing-control-from-one-app-to-another-with-cooperative-activation.md",
+     "https://developer.apple.com/forums/thread/756322",
+     "https://developer.apple.com/forums/thread/793253",
+     "https://mail.openjdk.org/pipermail/openjfx-dev/2025-January/051876.html"
+    ]
+   },
+   {
+    "id": "T3-F23",
+    "claim": "An IOPMAssertion of type kIOPMAssertionTypePreventUserIdleDisplaySleep (IOPMAssertionCreateWithName) prevents idle display sleep for as long as it is held. The Energy setting 'Prevent automatic sleeping when the display is off' keeps the system awake while the display sleeps.",
+    "detail": "This assertion type replaced NoDisplaySleep (deprecated in 10.7) and blocks only idle-triggered display sleep. Chromium's power-save blocker uses it. Whether it also suppresses the screen saver was not verified. A TidBITS thread (April 2026) found the Energy setting a practical way to keep an Apple-silicon Mac reachable on the network.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 10.7\u201327",
+    "sources": [
+     "https://www.winehq.org/pipermail/wine-devel/2013-January/098645.html",
+     "https://chromium.googlesource.com/chromium/src.git/+/20.0.1111.0/content/browser/power_save_blocker_mac.cc",
+     "https://talk.tidbits.com/t/wake-on-lan-with-apple-silicon/33183"
+    ]
+   },
+   {
+    "id": "T3-F24",
+    "claim": "The M4 Mac mini's power button is on the underside, at the rear-left corner. Users must tip the unit or reach underneath to press it.",
+    "detail": "This moved from the rear panel on earlier models. Apple executives said the compact size drove the placement and that the power button is rarely used.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Mac mini M4/M4 Pro (2024)",
+    "sources": [
+     "https://www.macrumors.com/2024/10/29/m4-mac-mini-bottom-power-button/",
+     "https://www.tomsguide.com/computing/apple-desktops/apple-execs-reveal-why-the-redesigned-mac-mini-m4-features-a-hidden-power-button"
+    ]
+   },
+   {
+    "id": "T3-F25",
+    "claim": "On a Mac mini introduced in 2024 or later running macOS 26.5+, System Settings > Energy > 'Start up when power is connected' = Always boots the Mac whenever power is applied. A smart plug can therefore act as a remote power-on.",
+    "detail": "Apple Support article 125517 (15 June 2026) says the Mac turns on when it is plugged in or power is restored, including after a power failure. If it was shut down while still plugged in, wait about 30 seconds between unplugging and replugging. Before 26.5, users report that 'pmset autorestart 1' is unreliable on Apple silicon.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Mac mini 2024+ (M4), macOS 26.5+",
+    "sources": [
+     "https://support.apple.com/125517",
+     "https://forums.macrumors.com/threads/mac-mini-apple-silicon-ignores-autorestartatconnect-no-power-on-after-ac-restore.2482607/"
+    ]
+   },
+   {
+    "id": "T3-F26",
+    "claim": "Wake-on-LAN for a sleeping Apple-silicon Mac is undocumented by Apple and unreliable in user reports. No evidence was found either way for the M4 mini under macOS, and Apple documents no wake from shutdown.",
+    "detail": "Apple's page describes 'Wake for network access' (Energy pane on desktops; pmset womp) as waking when another computer uses the Mac's shared resources, plus periodic wakes. It mentions needing an Apple wireless device (Bonjour Sleep Proxy era) and says nothing about magic packets. TidBITS (April 2026, M1 mini) found no reliable network wake and recommended preventing sleep instead; TeamViewer support called Apple-silicon WoL unreliable. A January 2025 forum report says a magic packet causes only a 30\u201360 second dark wake. Guides advise Ethernet because Wi-Fi drops link in low-power states. The only M4 datapoint is a Linux kernel patch showing Ethernet magic-packet wake working (5/5) on M4 hardware.",
+    "confidence": "low",
+    "loadBearing": true,
+    "appliesTo": "Apple silicon Macs; macOS 13\u201327; M4-specific behaviour under macOS unverified",
+    "sources": [
+     "https://support.apple.com/guide/mac-help/share-your-mac-resources-when-its-in-sleep-mh27905/mac",
+     "https://talk.tidbits.com/t/wake-on-lan-with-apple-silicon/33183",
+     "https://developer.apple.com/forums/thread/771999",
+     "https://macky.dev/blog/mac-mini-wake-on-lan",
+     "https://github.com/aurora-silicon/linux/pull/2297",
+     "https://getmelta.app/blog/wake-mac-remotely-keep-awake-for-ssh/"
+    ]
+   },
+   {
+    "id": "T3-F27",
+    "claim": "Scheduling power events (power-on from shutdown, wake, scheduled shutdown) through IOPMSchedulePowerEvent requires root, and no entitlement allows it. Sandboxed apps cannot do it at all. Putting the Mac to sleep with 'pmset sleepnow' reportedly needs no sudo, but that evidence is old.",
+    "detail": "Kevin Elliott (DTS, Oct 2026) says IOPMSchedulePowerEvent must be called as root, the kernel check cannot be bypassed, and the operations are unsupported under App Sandbox. pmset uses this API. The no-sudo claim for 'pmset sleepnow' comes from a 2008 thread (pre-2025); the subcommand still appears in the Sonoma man page. A privileged helper (SMAppService.daemon) would be needed for scheduled power events.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 10.3\u201327 (DTS reply 2026-10; sleepnow evidence 2008)",
+    "sources": [
+     "https://developer.apple.com/forums/thread/851231",
+     "https://discussions.apple.com/thread/1805421",
+     "https://www.sudo.is/docs/macos/man_pmset.html"
+    ]
+   },
+   {
+    "id": "T3-F28",
+    "claim": "The M4 Mac mini's built-in HDMI port supports HDMI-CEC, but Apple documents only display wake/sleep. The TV wakes when connected to a running Mac and sleeps or wakes with the Mac. Apple lists no volume control or TV-remote passthrough.",
+    "detail": "Apple Support 108928 (published 5 Nov 2026) lists built-in HDMI-CEC on the Mac mini M4/M4 Pro, Mac Studio M4 Max/M3 Ultra, and MacBook Pro M3 Pro/Max through M5 Pro/Max. The USB-C Digital AV Multiport Adapter and Belkin USB-C to HDMI adapter add CEC on any Apple-silicon Mac with macOS 14.4+. The only troubleshooting advice is toggling CEC in the TV's settings. The same page lists 8-channel/24-bit/192 kHz and Dolby 5.1 audio over HDMI. Remote passthrough is not listed; that is not confirmed absent.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Mac mini M4 (2024), macOS 14.4+ for adapters; page dated 2026-11-05",
+    "sources": [
+     "https://support.apple.com/en-us/108928"
+    ]
+   },
+   {
+    "id": "T3-F29",
+    "claim": "Owners report that the M4 mini's CEC turns the TV on and off and switches it to the Mac's input on wake. It sometimes wakes AV receivers at random or puts other HDMI devices into standby, and there is no Mac-side setting to turn CEC off.",
+    "detail": "A MacRumors thread (Nov 2024\u2013Jul 2025) reports Bravia input switching on wake, random AV-receiver wakes, and an Apple TV on the same HDMI port going to standby with the Mac. Workarounds are disabling CEC on the TV or using a CEC blocker that drops the CEC pin. An early hands-on said CEC does not carry volume or mute. No report was found of the TV remote controlling the Mac. A third-party guide recommends letting only the display sleep, not the whole Mac.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "Mac mini M4, macOS 15 era (versions not stated)",
+    "sources": [
+     "https://forums.macrumors.com/threads/mac-mini-m4-pro-hdmi-cec.2442641/",
+     "https://forums.macrumors.com/threads/hands-on-with-apples-new-m4-mac-mini.2442368/page-6",
+     "https://goatremote.com/tv-guide"
+    ]
+   },
+   {
+    "id": "T3-F30",
+    "claim": "macOS gives no system volume control for HDMI or DisplayPort audio outputs. Workarounds are a commercial app (SoundSource), virtual audio drivers with uncertain current status (eqMac, BlackHole), DDC (blocked on built-in HDMI of M1/M2-era Macs, M4 unknown), or controlling the TV or receiver's own volume.",
+    "detail": "Rogue Amoeba's page says HDMI and DisplayPort outputs ignore the Mac volume keys and that SoundSource makes them work; it lists v6.2.0 (11 Nov 2026) for macOS 15\u201327. An Apple Community user says eqMac's HDMI volume stopped working after macOS 13.4.1 (pre-2025), and no current confirmation was found. BlackHole installs as a HAL plug-in in /Library/Audio/Plug-Ins/HAL (admin rights, restart coreaudiod); its use as an HDMI volume shim on 26/27 was not verified. MonitorControl documents DDC over the built-in HDMI port as blocked on M1 Macs and the base M2 mini, but nothing documents the M4 either way.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 13\u201327 (SoundSource 2026-11; eqMac and DDC sources 2021\u20132023)",
+    "sources": [
+     "https://rogueamoeba.com/soundsource/",
+     "https://discussions.apple.com/thread/255083546",
+     "https://github.com/ExistentialAudio/BlackHole",
+     "https://github.com/MonitorControl/MonitorControl",
+     "https://github.com/waydabber/m1ddc"
+    ]
+   },
+   {
+    "id": "T3-F31",
+    "claim": "Core Audio process taps (macOS 14.2+) can capture another process's audio, optionally muting its normal output. That makes a driver-free software volume possible: tap the browser, apply gain, and play to HDMI through a private aggregate device. It requires the System Audio Recording permission.",
+    "detail": "Apple's sample code uses CATapDescription with AudioHardwareCreateProcessTap. muteBehavior can mute the process's normal output so all of its audio goes to the tap. The tap is added to an aggregate device via kAudioAggregateDevicePropertyTapList. Info.plist needs NSAudioCaptureUsageDescription, and the first recording triggers a prompt. Third-party write-ups use this for per-app volume mixers. Caveats: under-documented, one report of level attenuation, and an aggregate device that disappears when the process exits. It is unverified whether FairPlay/Widevine-protected audio can be tapped (see open questions).",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 14.2+ (Apple sample metadata says macOS 26 / Xcode 26)",
+    "sources": [
+     "https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps.md",
+     "https://github.com/insidegui/AudioCap",
+     "https://dev.to/thalesbmc_75/macos-still-has-no-volume-mixer-so-i-built-one-cmb"
+    ]
+   },
+   {
+    "id": "T3-F32",
+    "claim": "macOS has no public API to switch HDR output on or off. Third-party tools such as BetterDisplay reportedly call the private MonitorPanel framework.",
+    "detail": "A Raycast extension's README says macOS has no public HDR API and calls MonitorPanel's private setPreferHDRModes: method, reportedly the same as BetterDisplay and DisplaySync; it warns this could break in any release. BetterDisplay offers a CLI, URL scheme and HTTP interface (v5 supports Tahoe 26.3+ and macOS 27). Some Macs limit HDR above certain resolution and refresh combinations.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 13\u201327",
+    "sources": [
+     "https://www.raycast.com/jjuan/external-hdr",
+     "https://github.com/waydabber/BetterDisplay/wiki/Integration-features,-CLI",
+     "https://github.com/waydabber/BetterDisplay/discussions/2706"
+    ]
+   },
+   {
+    "id": "T3-F33",
+    "claim": "Refresh rate can be changed with public CoreGraphics APIs (CGDisplayCopyAllDisplayModes and CGDisplaySetDisplayMode), but the mode lasts only while the calling program runs. macOS has no automatic frame-rate or dynamic-range matching: AVDisplayManager and AVDisplayCriteria exist only on tvOS and visionOS.",
+    "detail": "Per Apple's docs, CGDisplaySetDisplayMode is synchronous, and the chosen mode reverts to the Displays setting when the program exits. AVDisplayManager is listed for tvOS 11.2+ and visionOS only. A Firecore forum post (Dec 2023, single source) says Infuse on Mac does not auto-switch, and users change rates with BetterDisplay. The Kino player added an off-by-default option that matches the display rate to video on macOS using its own logic. For streams playing inside a browser, MMC would not know the content frame rate.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 10.6\u201327; Infuse evidence 2023",
+    "sources": [
+     "https://developer.apple.com/documentation/coregraphics/cgdisplaysetdisplaymode(_:_:_:).md",
+     "https://developer.apple.com/documentation/avkit/avdisplaymanager.md",
+     "https://community.firecore.com/t/frame-rates-on-macos/46456",
+     "https://github.com/chriscorbell/kino/pull/228"
+    ]
+   },
+   {
+    "id": "T3-F34",
+    "claim": "Overscan/underscan control in Displays settings appears only for some TVs. Apple's advice otherwise is to fix it on the TV (Just Scan / full-pixel / PC mode).",
+    "detail": "Apple Support 102202 says to check the TV's settings if the Mac shows no Underscan option. Users report the slider missing on Apple-silicon Macs and after updates. These are older reports, and no 26/27-specific evidence was found.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 12\u201327 (user reports mostly pre-2025)",
+    "sources": [
+     "https://support.apple.com/102202",
+     "https://discussions.apple.com/thread/254445904"
+    ]
+   },
+   {
+    "id": "T3-F35",
+    "claim": "On macOS, the GameController framework supports DualShock 4, DualSense and Xbox controllers (since Catalina) as well as MFi controllers. With GCController.shouldMonitorBackgroundEvents = true (macOS 11.3+, default false), MMC still receives controller input when it is not the frontmost app.",
+    "detail": "Apple's GameController overview names DualShock 4, DualSense, Xbox, Siri Remote, keyboard, mouse and racing wheels, but its Siri Remote material is framed around tvOS. Without the background flag, input stops while another app such as a full-screen browser is frontmost. A forum thread titled 'macOS 15.4 Game Controller Background Input Capture Broken' exists but could not be read (rate-limited), so its status on 26/27 is unknown.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 11.3\u201327",
+    "sources": [
+     "https://developer.apple.com/documentation/gamecontroller/gccontroller/shouldmonitorbackgroundevents.md",
+     "https://developer.apple.com/documentation/gamecontroller.md",
+     "https://developer.apple.com/forums/thread/683925",
+     "https://developer.apple.com/forums/thread/780929"
+    ]
+   },
+   {
+    "id": "T3-F36",
+    "claim": "An Apple Siri Remote pairs with a Mac over Bluetooth, and an app can read its buttons through IOHIDManager (a BLE HID Consumer Control device), which needs Input Monitoring. Touch input needs the private MultitouchSupport framework, and the Siri button and microphone are not usable.",
+    "detail": "iospirit's compatibility table (updated 13 Nov 2026): 2nd gen (A2540) works on macOS 11.3.1+, 3rd gen USB-C (A2854) on macOS 13+, and the 4th gen 2026 model (A3592) on macOS 27.2.1+. Pairing means holding Back and Volume-up for 5 seconds with the Apple TV unplugged. An open-source menu-bar app (built for macOS 27) reads buttons via IOHIDManager with exclusive access (Input Monitoring) and touch via private MultitouchSupport. It needs Accessibility to turn presses into keys or clicks in other apps. Remote Buddy cannot wake a sleeping Mac with the remote.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 11.3\u201327.2.1+ depending on remote generation",
+    "sources": [
+     "https://www.iospirit.com/support/faqs/remotebuddy/siri-remote/problems-pairing-siri-remote-with-macos",
+     "https://github.com/adriel/siri-remote-control",
+     "https://appleinsider.com/inside/siri-remote/tips/how-to-turn-a-siri-remote-into-a-handy-mac-controller"
+    ]
+   },
+   {
+    "id": "T3-F37",
+    "claim": "Media keys reach only the current Now Playing app, through MPRemoteCommandCenter and MPNowPlayingInfoCenter. On macOS the app must set playbackState explicitly. Since macOS 15.4, the private MediaRemote framework (reading or controlling other apps' now-playing) is closed to third-party apps.",
+    "detail": "A developer forum thread reports that without an explicit playbackState on macOS, media keys launch Music.app. When Safari or Chrome plays video, the browser is the Now Playing app, and MMC's handlers will not fire. BetterTouchTool and Keyboard Maestro users documented the 15.4 MediaRemote break. The only workaround found (mediaremote-adapter) runs /usr/bin/perl, which holds the entitlement, and is fragile. Posting synthetic media-key events with CGEventPost needs PostEvent/Accessibility and is reported to be ignored in the sandbox.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 10.12.2\u201327; MediaRemote lock since 15.4 (Apr 2025)",
+    "sources": [
+     "https://developer.apple.com/forums/thread/685333",
+     "https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter.md",
+     "https://forum.keyboardmaestro.com/t/beware-upgrading-to-macos-15-4-if-you-need-now-playing-data/40285",
+     "https://github.com/ungive/mediaremote-adapter",
+     "https://github.com/electron/electron/pull/24145"
+    ]
+   },
+   {
+    "id": "T3-F38",
+    "claim": "Local Network privacy (macOS 15+) applies to MMC unevenly. Listening for and accepting incoming TCP connections, and receiving unicast UDP, need no permission. Outgoing TCP or UDP to LAN addresses, receiving multicast or broadcast, resolving .local names, and every Bonjour register, browse or resolve operation do need it.",
+    "detail": "Apple's TN3179 (revised 2026-10-06) also states the following. WKWebView, SFSafariViewController and Safari traffic is exempt. There is no API to request or check the permission; the workarounds are NWConnection's localNetworkDenied waiting state, kDNSServiceErr_PolicyDenied for Bonjour, or connecting a UDP socket to trigger the alert. The first operation may be denied before the user answers, so use waitsForConnectivity or retry. State is kept per user. launchd daemons, root processes and Terminal or SSH tools are exempt, but launchd agents are not. Short-lived processes may never show the alert. MDM cannot configure it, and macOS 27.2 added +/- reset buttons. Apps declare NSLocalNetworkUsageDescription and NSBonjourServices; the multicast entitlement is not required on macOS. Admins can exempt specific networks via sudo defaults keys (macOS 15.5+).",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 15\u201327 (TN3179 rev. 2026-10-06)",
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md",
+     "https://eclecticlight.co/2026/01/18/last-week-on-my-mac-local-network-privacy-revealed/"
+    ]
+   },
+   {
+    "id": "T3-F39",
+    "claim": "A Mac app advertises a Bonjour service by setting NWListener.service (Network framework, macOS 10.14+). If sandboxed, it also needs com.apple.security.network.server (and network.client for outbound connections).",
+    "detail": "NWListener.service is documented as the Bonjour service that advertises the listener on the local network. The sandbox entitlements are Booleans for accepting incoming and making outgoing connections, and DTS notes the server entitlement is also required for UDP. Bonjour registration triggers the Local Network prompt (T3-F38), so the service type must be listed in NSBonjourServices.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "macOS 10.14\u201327",
+    "sources": [
+     "https://developer.apple.com/documentation/network/nwlistener/service-swift.property.md",
+     "https://developer.apple.com/documentation/bundleresources/security-entitlements.md",
+     "https://developer.apple.com/forums/thread/836723"
+    ]
+   },
+   {
+    "id": "T3-F40",
+    "claim": "The macOS application firewall has options that automatically allow validly signed built-in software and downloaded signed software to receive incoming connections. A Developer ID-signed MMC is therefore allowed without a prompt when those options are on. The firewall's default state was not confirmed from Apple's page.",
+    "detail": "Apple's firewall help page (macOS 27 version) lists: Block all incoming connections; Add/Remove allowed apps; Automatically allow built-in software; Automatically allow downloaded signed software; Stealth mode. Unsigned or ad-hoc-signed builds would trigger the 'accept incoming connections?' prompt when the firewall is on, which a TV user cannot answer.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "macOS 13\u201327",
+    "sources": [
+     "https://support.apple.com/guide/mac-help/change-firewall-preferences-on-mac-mh11783/mac",
+     "https://support.apple.com/guide/security/seca0e83763f"
+    ]
+   },
+   {
+    "id": "T3-F41",
+    "claim": "TCC and Local Network privacy identify the app by its code signature and executable UUID. Ad-hoc-signed or unsigned builds, or several installed copies, cause erratic permission behaviour.",
+    "detail": "TN3179's build-time section says to sign with an Apple-issued identity, give the main executable a unique UUID, and expect odd System Settings behaviour when several versions are installed (FB15568200). This supports Developer ID signing even for community builds.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "macOS 15\u201327",
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md"
+    ]
+   }
+  ],
+  "designImplications": [
+   "(Inference) Ship MMC as a non-sandboxed, Developer ID-signed, notarized app with hardened runtime, distributed by DMG and/or a Homebrew cask (which must pass Gatekeeper since Sept 2026). Treat the Mac App Store as out of scope while the product depends on Apple Events into browsers, synthetic input, process taps on other apps, or scheduled power events (T3-F3, F4, F9, F11, F27).",
+   "(Inference) Do not base the core remote-control path on CGEventPost or AX. On macOS 27.3+ that path needs the new 'System & App Protection Override' grant: alarming consent screens, an always-on menu-bar indicator, and 'Ask First' dialogs that a keyboard-less TV cannot answer. Order the browser-control channels by robustness: (1) MMC-owned WKWebView windows wherever the service's DRM works there. MMC stays frontmost, JS injection is free, and WKWebView traffic is exempt from Local Network privacy. (2) A browser extension, either a Safari Web Extension bundled in MMC or a Chrome extension with Native Messaging, translating Home Control verbs into DOM actions and reporting now-playing state. (3) Apple Events 'do JavaScript', which needs the user to enable the Developer toggle and Automation consent; Chromium plans to switch it off by default. (4) CGEventPost as a last resort, with a per-target 'Choose Apps' grant for the browser set to 'At Any Time' (T3-F5, F6, F10\u2013F12, F38).",
+   "(Inference) Mapping Home Control's Mac-adapter verbs to mechanisms. D-pad/OK/Back: handled natively in MMC UI, or turned into DOM focus and keyboard events by the extension/JS inside the page, not OS events. Home: MMC must regain the foreground, which is not guaranteed under cooperative activation (macOS 14+); prefer content in MMC-owned windows, or have the extension exit full screen and hand off focus, and test NSApp.activate() from a LAN request on 26/27 (T3-F22). Launch URL: NSWorkspace.open with a browser bundle ID, which handles the focus yield, or load into MMC's own web view. Now playing: from the extension/JS (Media Session / HTMLMediaElement) or MMC's own MPNowPlayingInfoCenter for a native Jellyfin player; MediaRemote is unavailable (T3-F37).",
+   "(Inference) Volume: the adapter should first delegate to Home Control's existing TV or soundbar adapters (LG webOS, Samsung Tizen, Sonos, and so on), because macOS gives no system volume for HDMI and CEC does not carry volume from the Mac. Secondary options: in-page HTMLMediaElement.volume via the extension, or a Core Audio process tap with gain (System Audio Recording consent; DRM compatibility unverified). Avoid shipping HAL/kernel audio drivers (T3-F28\u2013F31).",
+   "(Inference) Power model: 'Off' means display sleep (CEC then turns the TV off) while the Mac stays awake ('Prevent automatic sleeping when the display is off'), keeping the control server reachable. 'On' means waking the display (a user-activity assertion), with CEC turning the TV on and switching input. Do not promise Wake-on-LAN from sleep or shutdown. For a true cold start, document a smart plug plus 'Start up when power is connected' (macOS 26.5+, Mac mini 2024+). Scheduled power events need a root helper (T3-F23, F25\u2013F29).",
+   "(Inference) Boot-to-UI setup needs a one-time setup wizard with keyboard and mouse attached. It should cover: a local account without Apple Account sign-in, or turning FileVault off with the security trade-off explained (auto-login and FileVault are mutually exclusive, and Tahoe enables FileVault automatically); auto-login; Energy settings; Local Network, Automation, Input Monitoring and audio-capture consents; the optional Safari Developer toggle; and the optional Override grant. MMC registers SMAppService.mainApp plus a KeepAlive LaunchAgent watchdog, holds a display-sleep assertion while its UI is shown, and uses presentationOptions (hideDock, hideMenuBar, disableProcessSwitching and others) only while it is active (T3-F18\u2013F21).",
+   "(Inference) Networking: MMC's LAN control server (listening TCP/HTTP/WebSocket) needs no Local Network grant. Advertising via Bonjour (NWListener.service), and MMC's outbound connections to the Home Control or Jellyfin servers, do need it, so trigger the alert in the setup wizard while someone is present, and handle 'waiting' states. Home Control runs in Docker, where mDNS may not cross bridge networking, so keep manual IP entry or a pairing code as a fallback to Bonjour discovery. The Developer ID signature avoids firewall prompts when 'allow signed software' is on (T3-F38\u2013F41).",
+   "(Inference) HDMI/display: rely on CEC only for TV power following the Mac display, and document TV-side CEC settings and the input-switching side effects. Offer no automatic HDR toggling (private API only). Optional refresh-rate matching is limited to MMC's native Jellyfin player via CGDisplaySetDisplayMode, which reverts when MMC exits. Overscan is configured on the TV (T3-F32\u2013F34).",
+   "(Inference) Local input is optional. Game controllers via GameController with shouldMonitorBackgroundEvents work as a local remote even while a browser is frontmost. Siri Remote support via IOHID needs Input Monitoring and is limited to buttons. The primary remote stays the Home Control phone web remote over the LAN, which needs no TCC permission on the receiving side (T3-F35, F36)."
+  ],
+  "openQuestions": [
+   "What does macOS 27.3 look like at general release: does a per-target 'Choose Apps' grant for Safari or Chrome reliably allow CGEventPost into that browser, can 'At Any Time' be preselected, and does the change also affect the Automation (Apple Events) pane?",
+   "On macOS 26 and 27, does NSApp.activate() (or the deprecated activateIgnoringOtherApps) succeed when triggered by a LAN request while Safari or Chrome is full-screen and frontmost? Hardware testing is needed.",
+   "Which streaming services (Netflix, Prime Video, Disney+, DAZN, German services) play, and at what resolution or HDR, in a third-party WKWebView compared with Safari or Chrome? Does Widevine work in a non-default Chrome profile driven by CDP, or with --kiosk/--app?",
+   "Can Core Audio process taps capture and re-emit FairPlay- or Widevine-protected browser audio, or is protected audio excluded or silenced? What about latency and A/V sync?",
+   "Does an M4 Mac mini on macOS 26/27 wake from sleep on a magic packet over Ethernet (or Wi-Fi), and is it a full wake or a short dark wake? Is Bonjour Sleep Proxy relevant with modern Apple TVs or HomePods?",
+   "Does CEC TV-off follow display sleep alone or only system sleep? Does turning the TV on via its own remote wake the Mac over CEC? Does any user-control (remote key) passthrough exist?",
+   "Can Safari's 'Allow JavaScript from Apple Events' be set programmatically (for example, through a defaults key in Safari's container) without a manual click? Has Chrome shipped its default-off change yet?",
+   "Is there a supported way on Tahoe or Golden Gate to keep FileVault on and still boot unattended into the session? A reader comment mentions remote unlock; this is unverified. How should the wake-from-display-sleep password requirement be disabled for a TV setup?",
+   "Is GameController background input on macOS 15.4+ broken (forum thread title only), and does background monitoring need Input Monitoring on 26 and 27?",
+   "Does the kIOPMAssertionTypePreventUserIdleDisplaySleep assertion also suppress the screen saver and the lock screen on 26 and 27?",
+   "Can Bonjour advertisements from the Mac be seen from Home Control's Docker container (host vs bridge networking, mDNS reflector)? This is a Home Control-side question."
+  ]
+ },
+ "verification": {
+  "verdicts": [
+   {
+    "id": "T3-F1",
+    "verdict": "confirmed",
+    "reasoning": "Several independent sources confirm the release landscape. macOS 27 is called Golden Gate and was announced at WWDC on 8 June 2026. 27.2 shipped on 26 Oct 2026 and 27.2.1 on 9 Nov 2026, alongside Tahoe 26.7.3 and Sequoia 15.8.3, so 15 still gets security fixes. Apple's developer news of 16 Nov 2026 refers to 27.3 beta 2. Build 26C5047e is reported as 27.3 beta 2 both in TypeWhisper #2054 and in forum thread 860570. Method note: the shared WebSearch budget ran out after 3 searches, so most later checks are direct WebFetch reads of primary pages, not independent searches.",
+    "sources": [
+     "https://9to5mac.com/2026/06/08/apple-announces-macos-golden-gate-27/",
+     "https://www.macrumors.com/2026/10/26/apple-releases-macos-golden-gate-27-2/",
+     "https://9to5mac.com/2026/11/09/apple-releases-macos-27-2-1-golden-gate-tahoe-26-7-3-and-sequoia-15-8-3/",
+     "https://developer.apple.com/news/?id=oqng0zjk",
+     "https://developer.apple.com/forums/thread/860570"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F2",
+    "verdict": "corrected",
+    "reasoning": "Quinn (DTS, thread 820594, Mar 2026) does define PostEvent, ListenEvent and Accessibility this way, maps PostEvent and Accessibility to the Accessibility pane and ListenEvent to Input Monitoring, and says NSEvent global monitors need Accessibility. Two details are wrong or incomplete. First, in thread 857997 (late 2026) Quinn says Input Monitoring covers only .listenOnly taps; a tap that modifies or consumes events (.defaultTap) is gated by PostEvent. Second, the pane's name depends on the release. Wojciech Kulik and Jeff Johnson (via mjtsai) report it was renamed 'Device Control and Data Access' in 27.0, so 'Accessibility pane' is correct only for macOS 26 and earlier.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/820594",
+     "https://developer.apple.com/forums/thread/857997",
+     "https://wojciechkulik.pl/blog/macos-27-3-new-accessibility-permission-warning-is-beyond-ridiculous/",
+     "https://mjtsai.com/blog/2026/11/17/system-app-protection-override/"
+    ],
+    "correction": "There are three TCC services. PostEvent covers posting events (CGEventPost) and also event taps that modify or consume events (.defaultTap). ListenEvent covers only listen-only system-wide taps and appears as Input Monitoring. Accessibility covers the AX APIs. PostEvent and Accessibility share one System Settings pane: 'Accessibility' on macOS 26 and earlier, 'Device Control and Data Access' on 27.0\u201327.2, and 'System & App Protection Override' (for non-assistive apps) from 27.3 beta."
+   },
+   {
+    "id": "T3-F3",
+    "verdict": "confirmed",
+    "reasoning": "Quinn says in April 2025 (thread 780626) that sandboxed apps can use Input Monitoring with CGEventTap, and that the Accessibility privilege is not possible in the sandbox without temporary exceptions and is not supported by DTS. He repeats in March 2026 (thread 820594) that PostEvent and ListenEvent APIs are sandbox-compatible and Accessibility-gated APIs are not. Kulik (Nov 2026) likewise says sandboxed apps can simulate input but have only limited ability to interact with other apps. One caveat for 27.3 beta: a sandboxed app with a consuming tap needed the full Override grant (thread 860768).",
+    "sources": [
+     "https://developer.apple.com/forums/thread/780626",
+     "https://developer.apple.com/forums/thread/820594",
+     "https://wojciechkulik.pl/blog/macos-27-3-new-accessibility-permission-warning-is-beyond-ridiculous/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F4",
+    "verdict": "corrected",
+    "reasoning": "Thread 820594 matches the claim. A sandboxed clipboard manager that posts Cmd-V via CGEvent.post was rejected twice under 2.4.5. DTS declined to speak for App Review. Follow-ups in June and Sept 2026 got no resolution. The page does not give rejection dates beyond the thread being created in March 2026. The attribution for thread 840990 needs fixing. It is not App Store guidance: it is a DTS engineer's statement (Aug 2026) about Apple Events to Notes, and it says temporary exceptions may not be used to circumvent the sandbox. In practice the effect is the same.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/820594",
+     "https://developer.apple.com/forums/thread/840990"
+    ],
+    "correction": "App Review rejected a sandboxed app twice under Guideline 2.4.5 for posting Cmd-V with CGEvent.post (thread created Mar 2026), and other developers reported the same rejection, unresolved, in June and Sept 2026. Separately, a DTS engineer (not App Review) said in Aug 2026, in a thread about scripting Notes, that temporary exceptions may not be used to circumvent sandbox restrictions. An MAS build whose core function is driving browsers with synthetic input or Apple Events remains high-risk."
+   },
+   {
+    "id": "T3-F5",
+    "verdict": "confirmed",
+    "reasoning": "Apple's developer news (16 Nov 2026) confirms the split into System & App Protection Override and Accessibility, granting by picking from a list, guidance toward specific apps, an ask-every-time option and a transparency indicator. It also confirms entitlements only for disk backup and assistive technology, with details 'coming soon', and that existing grants and known apps are unaffected. Apple Support 149699 (16 Nov 2026) confirms Choose Apps, a per-app Ask First / At Any Time menu, and the path 'Bypass System Protections' > 'Allow System & App Protection Override' > password > Modify Settings. Developers report the dialog option as 'Override System Protections' and five risk categories to accept, and Kulik counts nine clicks. TypeWhisper notes that beta 2 still showed 'Device Control and Data Access' in places. The final behaviour at release is unknown.",
+    "sources": [
+     "https://developer.apple.com/news/?id=oqng0zjk",
+     "https://support.apple.com/en-us/149699",
+     "https://www.macrumors.com/2026/11/16/macos-27-3-full-desk-access/",
+     "https://mjtsai.com/blog/2026/11/17/system-app-protection-override/",
+     "https://wojciechkulik.pl/blog/macos-27-3-new-accessibility-permission-warning-is-beyond-ridiculous/",
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F6",
+    "verdict": "uncertain",
+    "reasoning": "The two reports are mostly relayed accurately. TypeWhisper #2054 (29 Nov 2026, 27.3 beta 2, build 26C5047e) found that a posted Cmd-V landed only in listed apps and only after Ask First approval. In that test CGPreflightPostEventAccess was always false, AXIsProcessTrusted was true once any app was listed, AXUIElementCreateApplication returned -25211 for unlisted apps, and the PostEventPerTarget and AccessibilityPerTarget services appeared. Details the claim misses or states loosely: 1) The Ask First alert offers only 'Not Now' and 'Allow Until Tomorrow'. 2) Only an AX call triggers that alert; a posted keystroke alone is silently dropped. 3) In thread 860768, CGRequestPostEventAccess was not tested in beta 2; it was tested in beta 3 and did not prompt. The reliability of both reports is the bigger issue. Quinn says beta 2 has a bug affecting PostEvent users (FB25626409, acknowledged, fix not yet seeded) and that beta 3 'changes a number of things in this space'. The beta-2 results may therefore not reflect intended behaviour.",
+    "sources": [
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054",
+     "https://developer.apple.com/forums/thread/860768",
+     "https://developer.apple.com/forums/thread/857997",
+     "https://developer.apple.com/forums/thread/858535?answerId=917678022"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F7",
+    "verdict": "corrected",
+    "reasoning": "In thread 720840 (Dec 2022), DTS says only two of the claim's points. Repeated requests silently return the previous result. System Settings offers to relaunch the app because some TCC-gated APIs see changes only after a relaunch, though 'there's definitely some wiggle room'. The 'one-time alert' and 'preflight reflects the state at launch' come from the original poster, not DTS. Newer data contradicts the claim on 27.3 beta. CGRequestPostEventAccess shows no prompt at all there (thread 860768, beta 3). TypeWhisper saw a grant take effect without a restart. The revoke-while-tapping thread (844416) could not be fetched because of rate limiting (HTTP 429).",
+    "sources": [
+     "https://developer.apple.com/forums/thread/720840",
+     "https://developer.apple.com/forums/thread/860768",
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054"
+    ],
+    "correction": "On macOS 13\u201327.2, DTS (Dec 2022, pre-2025) says CGRequestPostEventAccess can be called only once per process and later calls silently return the earlier result. Some TCC changes need a relaunch, and System Settings offers one. Developer reports, not DTS, say the alert appears once and that preflight reflects launch-time state. On 27.3 beta, CGRequestPostEventAccess shows no prompt and the user must add the app manually; per one report, grants can apply without a restart."
+   },
+   {
+    "id": "T3-F8",
+    "verdict": "confirmed",
+    "reasoning": "TN3179 states that device managers cannot configure Local Network privacy with MDM. Thread 858535 (macOS 27.0.1) reports three things: the PPPC Accessibility key is deprecated in favour of the user-changeable DDM 'PermissionDefaults', a managed Accessibility grant still produced a PostEvent prompt, and 27.0 moved managed grants into a new managed_overrides table. All of this comes from one developer and Apple did not respond on these points. I could not verify the deprecation on Apple's PPPC documentation page. Quinn did acknowledge a related 27.3 beta 2 bug (FB25626409): once a profile is removed, PostEvent can no longer be re-granted through the UI. The conclusion that households without MDM need a manual setup wizard stands.",
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md",
+     "https://developer.apple.com/forums/thread/858535?answerId=917678022"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F9",
+    "verdict": "confirmed",
+    "reasoning": "Homebrew 5.0.0 (12 Nov 2025) says casks without code signing are deprecated and that all Homebrew/homebrew-cask casks failing Gatekeeper checks will be disabled in September 2026. It also deprecates --no-quarantine and --quarantine. I did not verify whether the disabling has actually happened. Apple's developer news (6 Aug 2024, pre-2025 but still current policy) says Sequoia removed the Control-click override and that users must go to System Settings > Privacy & Security; the page does not use the words 'Open Anyway'. TN3179 confirms that Local Network privacy relies on a stable Apple-issued signing identity.",
+    "sources": [
+     "https://brew.sh/2025/11/12/homebrew-5.0.0/",
+     "https://developer.apple.com/news/?id=saqachfa",
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F10",
+    "verdict": "confirmed",
+    "reasoning": "Apple's Safari Developer Tools page (\u00a9 2026) lists exactly the three Automation options and says the Developer pane appears once web-developer features are shown. In thread 836299 (July 2026), DTS tested on macOS 26.5.1 with Safari 26.5. The setting is in Settings > Developer, not the Develop menu. Safari needs a full relaunch after enabling it, and Automation consent for Safari is also required. That no API exists to enable it is consistent with the sources, but I cannot prove the absence.",
+    "sources": [
+     "https://developer.apple.com/documentation/safari-developer-tools/developer-settings.md",
+     "https://developer.apple.com/forums/thread/836299"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F11",
+    "verdict": "confirmed",
+    "reasoning": "Apple's sandbox temporary-exception reference says a sandboxed app cannot send Apple Events to other apps without scripting-targets or an apple-events temporary exception. That page is archived and dated 2017-03-27, so it is pre-2025. Apple's apple-events entitlement page (\u00a9 2026) says the entitlement lets an app prompt for permission to send Apple Events, is set under Hardened Runtime, and is not needed for same-team targets. Thread 771769 (Jan 2025, Sonoma) shows how fragile the sandboxed route is. Even with the automation entitlement, a temporary exception, scripting-targets and the usage string, tccd logged 'Policy disallows prompt' and no consent prompt appeared. The impact of 27.3 on the Automation pane is still unknown; Tsai only notes that its wording also uses 'control'.",
+    "sources": [
+     "https://developer.apple.com/library/mac/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/AppSandboxTemporaryExceptionEntitlements.html",
+     "https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.automation.apple-events.md",
+     "https://developer.apple.com/forums/thread/771769"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F12",
+    "verdict": "confirmed",
+    "reasoning": "The Chromium AppleScript page (read 2026-12) says JavaScript injection via AppleScript 'will soon be disabled by default in Chrome stable' and gives View > Developer > Allow JavaScript from Apple Events as the way to re-enable it. It recommends that apps publish an extension and use Native Messaging. The page has no date, and with the search budget exhausted I could not check whether current Chrome has already flipped the default. Treat the toggle as possibly off by default already.",
+    "sources": [
+     "https://www.chromium.org/developers/applescript/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F13",
+    "verdict": "uncertain",
+    "reasoning": "I could not verify the cited sources. The dev.to guide returns HTTP 404 and ghacks returns HTTP 403, and I did not fetch the 2018 chromium-discuss post. The claim fits general knowledge that --kiosk and --app exist on macOS and that a running Chrome forwards new invocations to the existing process. One nuance matters: a launch with a different --user-data-dir starts a separate Chrome instance that honours its flags even while the user's normal Chrome is running. That is the same setup T3-F14 already requires for CDP.",
+    "sources": [
+     "https://dev.to/jonas_oliveira_aa5bd76624/chrome-kiosk-mode-the-complete-guide-for-kiosks-digital-signage-dashboards-2026-e3m",
+     "https://www.ghacks.net/2017/08/27/chrome-launch-sites-in-borderless-windows/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F14",
+    "verdict": "confirmed",
+    "reasoning": "The Chrome blog (17 Mar 2025) says that from Chrome 136, --remote-debugging-port and --remote-debugging-pipe are ignored for the default data directory and need --user-data-dir pointing to a non-standard directory. That directory uses a different encryption key. For automation the blog recommends Chrome for Testing, which keeps the old behaviour. I did not re-verify the third-party report about Chrome 151.",
+    "sources": [
+     "https://developer.chrome.com/blog/remote-debugging-port"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F15",
+    "verdict": "confirmed",
+    "reasoning": "Apple's 'About WebDriver for Safari' page (\u00a9 2026) confirms the points. Sessions run in isolated Automation windows with an orange Smart Search field, start from a clean slate, and cannot reach history or AutoFill. A glass pane catches mouse, keyboard and resize input. Only one Safari instance and one session can be active at a time. 'Allow remote automation' is listed in Safari's Developer settings.",
+    "sources": [
+     "https://developer.apple.com/documentation/webkit/about-webdriver-for-safari.md",
+     "https://developer.apple.com/documentation/safari-developer-tools/developer-settings.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F16",
+    "verdict": "corrected",
+    "reasoning": "Apple Support 104996 confirms that web apps need macOS 14+ and are created with File > Add to Dock. It also says they share no browsing history, cookies, website data or settings with Safari, so every streaming service needs its own login inside each web app. Toolbar visibility is controlled by a per-web-app 'Show navigation controls' setting, not only by the site's manifest. The page says nothing about full screen. I could not verify the Screenly kiosk-flag source, though Safari's lack of a kiosk flag fits Apple's documentation.",
+    "sources": [
+     "https://support.apple.com/en-au/104996"
+    ],
+    "correction": "Safari has no documented kiosk or full-screen launch option. Safari web apps (macOS 14+, File > Add to Dock) run as separate apps that share no cookies or website data with Safari, so each needs its own sign-ins. A per-web-app 'Show navigation controls' setting decides whether the slim toolbar appears. No API for creating them was found, and full-screen behaviour is not documented on Apple's page."
+   },
+   {
+    "id": "T3-F17",
+    "verdict": "corrected",
+    "reasoning": "Netflix node/23742 lists Mac browsers as Safari up to 2160p, Chrome up to 1080p, Firefox and Opera up to 1080p, and Edge up to 720p. The 720p figure is Edge's, not Chrome's. Node/55764 does not mention Chrome, so the pages do not contradict each other. UHD in Safari requires the latest Safari, an Apple silicon or T2 Mac, macOS 11+, and a built-in UHD-capable display. External displays must be 60 Hz UHD and connected 'using a HDCP 2.2 rated video cable'. HDR needs macOS 10.15.4+, an HDR display and an HDR-capable cable or adapter. The wording about a 'built-in UHD-capable display' is ambiguous for a Mac mini, which has none, so test UHD on a mini with a TV.",
+    "sources": [
+     "https://help.netflix.com/en/node/23742",
+     "https://help.netflix.com/node/55764"
+    ],
+    "correction": "Netflix on a Mac serves UHD/HDR only in Safari (Apple silicon or T2, macOS 11+; external displays must be 60 Hz UHD and connected with an HDCP 2.2-rated cable). Chrome on Mac is listed at up to 1080p and Edge at up to 720p. The Netflix pages do not contradict each other on Chrome. Whether a monitor-less Mac mini on a TV qualifies under the 'built-in UHD-capable display' wording needs a real test."
+   },
+   {
+    "id": "T3-F18",
+    "verdict": "confirmed",
+    "reasoning": "Apple Support 102316 (published 19 May 2026) gives the Users & Groups > 'Automatically log in as' path for macOS 13+. It lists three blocking conditions: FileVault on, the account using an Apple Account password, or a supervising profile that prohibits auto-login. It adds that a user with an encrypted home folder cannot log in automatically.",
+    "sources": [
+     "https://support.apple.com/102316"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F19",
+    "verdict": "corrected",
+    "reasoning": "TidBITS (17 Sept 2025) confirms that signing in with an Apple Account during Tahoe setup turns FileVault on automatically and uses that account for recovery. With a local-only account, FileVault can be skipped. The article itself does not cover auto-login. A commenter believes macOS blocks FileVault when auto-login is on, and another says, citing Jeff Geerling, that with Remote Access on you can SSH in before login and enter an admin password to finish booting; it worked over Ethernet but not reliably over Wi-Fi. Apple Community thread 256199871 now redirects to the support homepage, so I could not verify the deadlock or the 'sudo fdesetup disable' fix. Status on macOS 27 is unverified.",
+    "sources": [
+     "https://tidbits.com/2025/09/17/macos-26-tahoe-pushes-filevault-use/",
+     "https://discussions.apple.com/thread/256199871"
+    ],
+    "correction": "On macOS 26, signing in with an Apple Account during setup enables FileVault automatically, while a local-only setup can decline it. Auto-login is unavailable while FileVault is on (Apple 102316). Reports of an upgrade deadlock and of the 'fdesetup disable' fix could not be verified (one cited thread is gone). TidBITS commenters report pre-login SSH unlock of FileVault on Tahoe, reliable over Ethernet but not Wi-Fi; this is unverified."
+   },
+   {
+    "id": "T3-F21",
+    "verdict": "corrected",
+    "reasoning": "Apple's documentation confirms that presentationOptions are 'in effect for the system when this app is active', that invalid combinations raise an exception, and that hideMenuBar requires hideDock. The dependency rule is narrower than claimed. Only disableProcessSwitching, disableForceQuit, disableSessionTermination and disableMenuBarTransparency require hideDock or autoHideDock. disableHideApplication and disableAppleMenu are not in that list. A newer option, disableScreenCornerInteractions, also exists.",
+    "sources": [
+     "https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.property.md",
+     "https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.struct.md"
+    ],
+    "correction": "NSApplication.presentationOptions apply only while MMC is the active app. hideMenuBar requires hideDock. disableProcessSwitching, disableForceQuit, disableSessionTermination and disableMenuBarTransparency require hideDock or autoHideDock. Other options such as disableHideApplication and disableAppleMenu have no such requirement. When a browser is frontmost, MMC's options do not apply."
+   },
+   {
+    "id": "T3-F22",
+    "verdict": "confirmed",
+    "reasoning": "Apple's cooperative-activation article (\u00a9 2026) makes activation a request that 'doesn't guarantee your app gains focus'. Only the active app can yield, and NSWorkspace yields automatically when it opens URLs or apps. Kevin Elliott (DTS, June 2024) says Sonoma changed activation to stop apps stealing focus. Thread 793253 (July 2025) reports that yieldActivation and activateFromApplication fail silently when called from a non-frontmost utility. I could not verify the JavaFX mailing-list item (HTTP 403). No test triggered by a LAN request on 26 or 27 was found.",
+    "sources": [
+     "https://developer.apple.com/documentation/appkit/passing-control-from-one-app-to-another-with-cooperative-activation.md",
+     "https://developer.apple.com/forums/thread/756322",
+     "https://developer.apple.com/forums/thread/793253"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F23",
+    "verdict": "corrected",
+    "reasoning": "I could not open Apple's page for kIOPMAssertionTypePreventUserIdleDisplaySleep; my guessed URL returned 404, so the assertion's semantics rest on the researcher's sources. The Chromium part is wrong. Both the cited Chromium 20 file and current main (services/device/wake_lock/power_save_blocker_mac.cc) use the deprecated kIOPMAssertionTypeNoDisplaySleep for display-sleep blocking and kIOPMAssertionTypeNoIdleSleep for system sleep, not PreventUserIdleDisplaySleep. TidBITS (Mar 31\u2013Apr 1 2026) confirms that 'Prevent automatic sleeping when the display is off' was a working way to keep an M1 mini reachable.",
+    "sources": [
+     "https://chromium.googlesource.com/chromium/src.git/+/20.0.1111.0/content/browser/power_save_blocker_mac.cc",
+     "https://chromium.googlesource.com/chromium/src/+/main/services/device/wake_lock/power_save_blocker/power_save_blocker_mac.cc",
+     "https://talk.tidbits.com/t/wake-on-lan-with-apple-silicon/33183"
+    ],
+    "correction": "Holding an IOPMAssertion of type kIOPMAssertionTypePreventUserIdleDisplaySleep is the documented way to block idle display sleep (not re-verified here). Chromium does not use it: Chrome uses the older kIOPMAssertionTypeNoDisplaySleep. A browser playing video therefore already holds its own display-sleep assertion. The Energy setting 'Prevent automatic sleeping when the display is off' keeps the Mac awake and reachable while the display sleeps."
+   },
+   {
+    "id": "T3-F25",
+    "verdict": "confirmed",
+    "reasoning": "Apple Support 125517 (published 15 June 2026) confirms the details. Mac mini 2024 or later (plus Mac Studio 2025+ and iMac 2024+) on macOS 26.5 or later offers System Settings > Energy > 'Start up when power is connected' = Always. The Mac turns on when power is restored, including after an outage. There is about a 30-second wait if it was shut down while still plugged in. Apple explicitly says 'restoring power through an external power switch' turns it on, which supports the smart-plug idea. I did not re-check the forum report about pmset before 26.5.",
+    "sources": [
+     "https://support.apple.com/125517"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F26",
+    "verdict": "confirmed",
+    "reasoning": "Apple's 'Wake for network access' page, which links to macOS 27 paths, describes waking when another computer accesses shared resources and periodic wakes. It requires an Apple 802.11n wireless device and does not mention magic packets or Ethernet. The TidBITS thread (Mar\u2013Apr 2026, M1 mini) found magic-packet WoL did not work and quotes TeamViewer saying Apple-silicon WoL is unreliable; keeping the Mac awake was the workaround. I did not re-fetch the M4 Linux-patch or January 2025 forum datapoints.",
+    "sources": [
+     "https://support.apple.com/guide/mac-help/share-your-mac-resources-when-its-in-sleep-mh27905/mac",
+     "https://talk.tidbits.com/t/wake-on-lan-with-apple-silicon/33183"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F27",
+    "verdict": "confirmed",
+    "reasoning": "Kevin Elliott (DTS, Oct 2026, thread 851231) says pmset calls IOPMSchedulePowerEvent, system-wide APIs require root, and no entitlement exists because the API predates the entitlement system. The kernel authorization check 'simply cannot be bypassed', and the operations are not supported in the standard App Sandbox. DTS did not suggest SMAppService.daemon; that is the researcher's reasonable inference. The no-sudo evidence for 'pmset sleepnow' is still pre-2025 (2008).",
+    "sources": [
+     "https://developer.apple.com/forums/thread/851231"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F28",
+    "verdict": "confirmed",
+    "reasoning": "Apple Support 108928 (published 5 Nov 2026) says that when connected to a Mac that is on, the display wakes automatically and sleeps or wakes with the Mac. It lists built-in CEC on Mac mini M4/M4 Pro, Mac Studio M4 Max/M3 Ultra, and MacBook Pro M4 / M3 Pro-Max through M5 Pro-Max; base M4 MacBook Pro is also included. The two Apple and Belkin adapters provide CEC on any Apple-silicon Mac with macOS 14.4+. Troubleshooting is to toggle CEC on the TV. HDMI audio supports 8-channel/24-bit/192 kHz and Dolby 5.1. The page does not mention volume or remote passthrough, which fits the claim; their absence is not proven.",
+    "sources": [
+     "https://support.apple.com/en-us/108928"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F29",
+    "verdict": "confirmed",
+    "reasoning": "The MacRumors thread (Nov 2024\u2013Jul 2025) reports Bravia input switching on wake (11 Nov 2024) and the mini taking over a receiver 'randomly' (3 Dec 2024). An Apple TV on the same TV went to standby with the mini (31 Jan 2025). Workarounds were a CEC blocker, removing the CEC pin, or tape. No Mac-side setting to disable CEC was reported, and the thread never mentions volume or TV-remote control. I did not re-verify the hands-on claim that CEC carries no volume or mute, or the goatremote guide.",
+    "sources": [
+     "https://forums.macrumors.com/threads/mac-mini-m4-pro-hdmi-cec.2442641/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F30",
+    "verdict": "confirmed",
+    "reasoning": "Rogue Amoeba's page says HDMI and DisplayPort outputs do not support the volume keys and that SoundSource fixes this. It lists version 6.2.0 (11 Nov 2026) for macOS 15\u201327. MonitorControl's README says DDC is blocked on the built-in HDMI of all M1 Macs and the entry-level M2 mini, does not mention M4, and needs v4.4.0+ for macOS 27. I tried to refute the claim with 27.2, which MacRumors says 'overhauls the brightness and volume sliders'. Neither the 27.2 release notes nor the 9to5Mac or MacRumors write-ups mention volume control for HDMI or DisplayPort, so I found no evidence that native HDMI volume arrived. I did not re-check the eqMac or BlackHole status.",
+    "sources": [
+     "https://rogueamoeba.com/soundsource/",
+     "https://github.com/MonitorControl/MonitorControl",
+     "https://developer.apple.com/documentation/macos-release-notes/macos-27_2-release-notes.md",
+     "https://www.macrumors.com/2026/10/26/apple-releases-macos-golden-gate-27-2/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F31",
+    "verdict": "confirmed",
+    "reasoning": "Apple's sample 'Capturing system audio with Core Audio taps' (metadata says macOS 26 / Xcode 26, while the text says it runs on 14.2+) covers the main points. It uses CATapDescription with AudioHardwareCreateProcessTap, taps can mute the process so 'all process output will go to the tap', and taps are added to an aggregate device via kAudioAggregateDevicePropertyTapList. Info.plist needs NSAudioCaptureUsageDescription, and the first recording prompts for system-audio recording permission. Nothing on the page addresses DRM-protected audio, so whether such audio can be tapped stays unverified.",
+    "sources": [
+     "https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F32",
+    "verdict": "confirmed",
+    "reasoning": "The Raycast External HDR extension says 'macOS has no public API for HDR'. It calls the private MonitorPanel framework's setPreferHDRModes:, which it says BetterDisplay and DisplaySync also use, and warns this could break. The BetterDisplay wiki page is retired, so I could not verify the version support (Tahoe 26.3+, macOS 27) or the CLI details. The absence of a public API fits the sources but cannot be proven.",
+    "sources": [
+     "https://www.raycast.com/jjuan/external-hdr",
+     "https://github.com/waydabber/BetterDisplay/wiki/Integration-features,-CLI"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F33",
+    "verdict": "corrected",
+    "reasoning": "CGDisplaySetDisplayMode is synchronous, and the mode does revert when the program exits. But Apple documents CGConfigureOption for CGCompleteDisplayConfiguration with .forAppOnly, .forSession and .permanently. So the public API can make a mode last for the session or permanently, and 'the mode lasts only while the calling program runs' is wrong as a general statement. AVDisplayManager is tvOS 11.2+ and visionOS only. AVDisplayCriteria lists tvOS, visionOS and iOS/iPadOS, but not macOS. So there is still no system frame-rate or HDR matching on macOS. I did not re-check the Infuse and Kino evidence.",
+    "sources": [
+     "https://developer.apple.com/documentation/coregraphics/cgdisplaysetdisplaymode(_:_:_:).md",
+     "https://developer.apple.com/documentation/coregraphics/cgconfigureoption.md",
+     "https://developer.apple.com/documentation/avkit/avdisplaymanager.md",
+     "https://developer.apple.com/documentation/avfoundation/avdisplaycriteria.md"
+    ],
+    "correction": "Public CoreGraphics APIs can change refresh rate and resolution. CGDisplaySetDisplayMode lasts only for the life of the calling program, but CGBeginDisplayConfiguration, CGConfigureDisplayWithDisplayMode and CGCompleteDisplayConfiguration with .forSession or .permanently can keep the mode. macOS has no system frame-rate or dynamic-range matching: AVDisplayManager is tvOS/visionOS only, and AVDisplayCriteria is not available on macOS."
+   },
+   {
+    "id": "T3-F34",
+    "verdict": "confirmed",
+    "reasoning": "Apple Support 102202 (published 6 Apr 2026) tells users to use the Underscan setting 'if available for your TV'. If it is missing, it suggests the TV's zoom, screen-fit or aspect-ratio controls, or changing the Mac's resolution. I did not re-verify the user reports of the slider disappearing on Apple silicon.",
+    "sources": [
+     "https://support.apple.com/102202"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F35",
+    "verdict": "confirmed",
+    "reasoning": "Apple's shouldMonitorBackgroundEvents page lists macOS 11.3+, says the default became false in 11.3, and says that when false no input is forwarded until the app is frontmost. Thread 780929, which the researcher could not read, is now resolved. Apple engineer Justin (Apr 2025) said the 15.4 change, in which the property read back as false, was unintentional, and that it is fixed in macOS 15.5 beta 3 (24F5053j). No later regression on 26 or 27 was found.",
+    "sources": [
+     "https://developer.apple.com/documentation/gamecontroller/gccontroller/shouldmonitorbackgroundevents.md",
+     "https://developer.apple.com/forums/thread/780929"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F36",
+    "verdict": "corrected",
+    "reasoning": "iospirit's table (updated 13 Nov 2026) confirms A2540 on 11.3.1+, A2854 on 13+, and A3592 (2026) on 27.2.1+. The page does not give Back plus Volume-up pairing steps; it links a video, and its only button combination is TV/Control Center plus Volume-down to restart the remote. The GitHub app (built with Xcode 27.1 on macOS 27) reads buttons via IOHIDManager with exclusive access and Input Monitoring, reads touch via private MultitouchSupport, and needs Accessibility to post events. It uses the Siri side button as a mode toggle, so the Siri button is readable. Microphone support is not mentioned. I did not re-check the Remote Buddy wake limitation.",
+    "sources": [
+     "https://www.iospirit.com/support/faqs/remotebuddy/siri-remote/problems-pairing-siri-remote-with-macos",
+     "https://github.com/adriel/siri-remote-control"
+    ],
+    "correction": "The Siri Remote (A2540 on macOS 11.3.1+, A2854 on 13+, A3592 on 27.2.1+) pairs over Bluetooth. Its buttons, including the Siri side button, can be read via IOHIDManager, which needs Input Monitoring. Touch needs the private MultitouchSupport framework. The microphone is not supported by known tools. Turning presses into input for other apps needs PostEvent/Accessibility, which on 27.3 means System & App Protection Override."
+   },
+   {
+    "id": "T3-F37",
+    "verdict": "confirmed",
+    "reasoning": "Thread 685333 does report that media keys launch Music.app and that playbackState must be set explicitly on macOS. It is a Mac Catalyst thread from 2021\u20132023 (pre-2025), and keyboard play/pause stayed unresolved there. The Keyboard Maestro thread quotes BetterTouchTool: 15.4 'doesn't allow third party apps to access the system's Now Playing information anymore'. mediaremote-adapter works through /usr/bin/perl, which counts as com.apple.perl. Its README badge shows it last tested on Fri 4 Sep 2026 on macOS 27.0 (26A5425a), so it still worked then but remains fragile.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/685333",
+     "https://forum.keyboardmaestro.com/t/beware-upgrading-to-macos-15-4-if-you-need-now-playing-data/40285",
+     "https://github.com/ungive/mediaremote-adapter"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F38",
+    "verdict": "confirmed",
+    "reasoning": "I read the full text of TN3179 (rev. 2026-10-06). Accepting incoming TCP and receiving unicast UDP need no permission. Outgoing TCP and UDP, connecting UDP sockets, receiving multicast or broadcast, resolving .local names, and every Bonjour register, browse or resolve all need it. Safari, WKWebView and SFSafariViewController traffic is exempt. There is no request or check API; the workarounds are the localNetworkDenied waiting state, kDNSServiceErr_PolicyDenied, or connecting a UDP socket. State is kept per user. launchd daemons, root and Terminal/SSH tools are exempt; agents are not. Short-lived processes miss the alert (FB16131937), and MDM cannot configure it. macOS 27.2 added +/- buttons. The multicast entitlement is not required on macOS, and the AllowedEthernet/WiFiLocalNetworkAddresses defaults (15.5+, need sudo and a restart) exist.",
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T3-F40",
+    "verdict": "confirmed",
+    "reasoning": "Apple's firewall help page for macOS 27 lists 'Block all incoming connections', 'Automatically allow built-in software to receive incoming connections', 'Automatically allow downloaded signed software to receive incoming connections', and 'Enable stealth mode'. It does not state the default firewall state, which matches the researcher's caveat.",
+    "sources": [
+     "https://support.apple.com/guide/mac-help/change-firewall-preferences-on-mac-mh11783/mac"
+    ],
+    "correction": ""
+   }
+  ],
+  "missedFindings": [
+   {
+    "claim": "On 27.3 beta, no API puts the app into the permission list. The user must add MMC manually with the + button, and an 'Ask First' grant is temporary.",
+    "detail": "On 27.3 beta 2 (26C5047e), AXIsProcessTrustedWithOptions with the prompt option shows no alert and does not add the app to System & App Protection Override; the new kAXTrustedCheckOptionTargetBundleIdentifier key behaves the same. CGRequestPostEventAccess also does not prompt on beta 3, though beta 3 lists the app under 'Recently Requested' in the + menu. After a manual add with Choose Apps, the default per-app mode is Ask First. Its approval dialog offers only 'Not Now' and 'Allow Until Tomorrow' (or 'temporarily control'). Only an AX call triggers that dialog; a posted keystroke alone is silently dropped. An unattended TV appliance therefore needs each browser set to 'At Any Time' during setup, or the full override, and the onboarding has to walk the user through the + flow with a keyboard or mouse.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/860570",
+     "https://developer.apple.com/forums/thread/860768",
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054",
+     "https://support.apple.com/en-us/149699"
+    ]
+   },
+   {
+    "claim": "The 27.3 SDK adds per-target AX trust keys, and AXUIElementCreateApplication can serve as a per-app probe.",
+    "detail": "The 27.3 SDK includes kAXTrustedCheckOptionTargetBundleIdentifier and kAXTrustedCheckTargetAllApplications. AXIsProcessTrusted() returns true once any app is listed, so it cannot tell whether a given browser is controllable. AXUIElementCreateApplication(pid) returns -25211 (kAXErrorAPIDisabled) for apps that are not allowed, and it triggers the Ask First alert. CGPreflightPostEventAccess stayed false even when posting worked. MMC's permission health check must test each target and must not rely on the old preflight calls.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/860570",
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054"
+    ]
+   },
+   {
+    "claim": "27.3 beta results are unstable. Apple acknowledges a beta-2 PostEvent bug, and the Input Monitoring request path also changed.",
+    "detail": "Quinn (DTS) says 27.3 beta 2 has a bug affecting apps that rely on PostEvent (FB25626409, acknowledged, fix not yet seeded) and that beta 3 'changes a number of things in this space'. A developer found that CGRequestListenEventAccess shows the Input Monitoring dialog on 26.6.2 but no dialog on 27.3 beta 2, and Quinn suspects that is deliberate. Quinn also says Input Monitoring covers only listen-only taps; consuming or modifying taps need PostEvent. MMC should prefer listen-only taps or HID/GameController input, and re-test on each 27.3 seed and at release.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/857997",
+     "https://developer.apple.com/forums/thread/858535?answerId=917678022"
+    ]
+   },
+   {
+    "claim": "Chrome, unlike Safari or WKWebView, needs its own Local Network permission to reach LAN services such as Jellyfin or Home Control.",
+    "detail": "TN3179 exempts only traffic from Safari, WKWebView and SFSafariViewController. Chrome is an ordinary third-party app, so on macOS 15+ it must be granted Local Network access, per user, before it can load a LAN Jellyfin web client or call the Home Control server. A WKWebView-hosted UI inside MMC is exempt for its web traffic, but MMC's native code calling Home Control (outgoing TCP) or advertising itself over Bonjour is not. The setup wizard must cover each browser's Local Network prompt.",
+    "sources": [
+     "https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy.md"
+    ]
+   },
+   {
+    "claim": "Sandboxed Apple Events to other apps may never show a consent prompt, even with every entitlement.",
+    "detail": "In a January 2025 thread (Sonoma, Developer ID), a sandboxed app had com.apple.security.automation.apple-events, the apple-events temporary exception, scripting-targets and NSAppleEventsUsageDescription. tccd still logged 'Policy disallows prompt \u2026 kTCCServiceAppleEvents denied'. The only workaround was to install an unsandboxed build first so the newer one inherited the grant. Together with DTS's Aug 2026 statement that temporary exceptions may not be used to circumvent the sandbox, this makes an MAS build that scripts Safari or Chrome impractical. Use Developer ID distribution.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/771769",
+     "https://developer.apple.com/forums/thread/840990"
+    ]
+   },
+   {
+    "claim": "Safari web apps keep their own cookie jar, so logins do not carry over from Safari.",
+    "detail": "Apple says a Safari web app 'shares no browsing history, cookies, website data or settings' with Safari. If MMC launches services as Safari web apps for a chromeless look, the household must sign in to Netflix, Prime and others inside each web app separately. The 'Show navigation controls' toggle per web app decides whether the toolbar shows.",
+    "sources": [
+     "https://support.apple.com/en-au/104996"
+    ]
+   },
+   {
+    "claim": "Display mode changes can be made persistent through a public API.",
+    "detail": "CGCompleteDisplayConfiguration accepts CGConfigureOption .forSession or .permanently. MMC can therefore set a TV-friendly resolution and refresh rate once during setup without the change reverting when MMC exits, or deliberately use .forAppOnly for temporary rate switching.",
+    "sources": [
+     "https://developer.apple.com/documentation/coregraphics/cgconfigureoption.md"
+    ]
+   },
+   {
+    "claim": "The GameController background-input regression in 15.4 was fixed in 15.5.",
+    "detail": "Apple engineer Justin said the 15.4 behaviour, in which shouldMonitorBackgroundEvents read back as false, was unintentional and fixed in macOS 15.5 beta 3 (24F5053j). Background controller input is a supported route for MMC to keep receiving remote or gamepad input while a browser is frontmost, without Accessibility or PostEvent. MMC should still re-check after each OS update.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/780929"
+    ]
+   },
+   {
+    "claim": "The setup wizard's wording must depend on the macOS release, because the privacy pane has three different names.",
+    "detail": "The pane that holds PostEvent and Accessibility grants is 'Accessibility' on macOS 15\u201326, 'Device Control and Data Access' on 27.0\u201327.2, and 'System & App Protection Override' (non-assistive apps) on 27.3 beta. Even 27.3 beta 2 setup screens still showed the old 27.0 name in places. The Accessibility deep link x-apple.systempreferences:\u2026?Privacy_Accessibility was never documented, and one report says its button 'does nothing' in a Golden Gate beta.",
+    "sources": [
+     "https://wojciechkulik.pl/blog/macos-27-3-new-accessibility-permission-warning-is-beyond-ridiculous/",
+     "https://mjtsai.com/blog/2026/11/17/system-app-protection-override/",
+     "https://developer.apple.com/forums/thread/857997",
+     "https://github.com/TypeWhisper/typewhisper-mac/issues/2054"
+    ]
+   }
+  ]
+ }
+}

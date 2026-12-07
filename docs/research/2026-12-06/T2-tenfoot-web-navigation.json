@@ -1,0 +1,624 @@
+{
+ "topic": "T2-tenfoot-web-navigation",
+ "research": {
+  "topic": "T2: Remote-only (D-pad) operation of streaming websites on a Mac connected to a TV",
+  "summary": "As of 2026-12-06, YouTube's TV interface (youtube.com/tv, the TVHTML5 \"leanback\" client, version 7.20261202) still loads in a non-TV client that presents a smart-TV or Cobalt user-agent string. A desktop user agent gets a \"you're being redirected\" page instead. Loading is not the risky part: since mid-2026 YouTube has been cutting off leanback playback after roughly 30\u201350 s with SABR \"ATTESTATION_REQUIRED\" (PO token / BotGuard) on some accounts. That hits VacuumTube, plain youtube.com/tv in a browser, and even rooted LG TVs, and no durable fix is confirmed, so leanback should be an optional, best-effort route and not a pillar of the product. I found no public TV-style web app for Prime Video, Netflix, Disney+ or DAZN. Their living-room apps are packaged per device (Prime is Rust compiled to WebAssembly; Disney+ uses its ADK), and their desktop sites document mostly player shortcuts: only Disney+ documents Tab/Enter browsing, and DAZN documents only F11. None of them gives a TV-like 2-D grid on the web, so an injected navigation layer plus a virtual pointer fallback is needed. The best current prior art is couchbox (Nov\u2013Dec 2026). It runs Chromium with the still-present `--enable-spatial-navigation` switch and a content script that makes pointer-style elements focusable, clicks them on Enter and maps Back to Esc/history. WebKit has a spatial-navigation preference, but I found it exposed only in the GTK/WPE API, not in Cocoa. The WICG polyfill repo was archived in March 2026 (last npm release 2019). Safari web extensions and Chrome extensions can inject into all sites, but both need user interaction to install and enable: Safari asks per site or for all sites from the toolbar, and Chrome off-store installs must point to the Web Store and be confirmed. An app that owns its own web view (WKUserScript / WKWebExtensionController on macOS 15.4+, or embedded Chromium) avoids both. Device-code or QR sign-in exists only in the services' TV apps (YouTube leanback is the one web exception), so Netflix, Prime Video, Disney+ and DAZN web logins need real text entry. Typing on the phone through Home Control is the main path, with a D-pad on-screen keyboard as fallback.",
+  "findings": [
+   {
+    "id": "T2-F1",
+    "claim": "youtube.com/tv still serves the full leanback (TVHTML5) app when the user agent identifies a TV or Cobalt device; desktop user agents get a redirect page.",
+    "detail": "I fetched https://www.youtube.com/tv over HTTP on 2026-12-06 with curl. A macOS Chrome user agent got a ~5.7 KB page titled 'YouTube TV' with a countdown. Its German-locale text said the user is being redirected to youtube.com and should use the official app, and window.location.assign sent it to https://www.youtube.com/?app=desktop. A Cobalt 22 string and a Samsung Tizen 6 'SMART-TV' string, sent without any UA client-hint headers, each got the full ~215\u2013230 KB leanback shell (ytlr/kevlar code, clientName TVHTML5, clientVersion 7.20261202.16.00). So the load gate is the user-agent string. The 2026 guides (unfoldingbytes, Sept/Oct 2026) and the VacuumTube README describe the same gate. The Chrome user-agent-switcher route has to beat the redirect timer.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://www.youtube.com/tv (direct HTTP probe with desktop, Cobalt and Tizen user agents, 2026-12-06)",
+     "https://github.com/shy1132/VacuumTube",
+     "https://unfoldingbytes.com/2026/09/10/how-to-run-youtubes-tv-interface-on-your-laptop/"
+    ],
+    "appliesTo": "Server-side behaviour observed 2026-12-06; TVHTML5 client 7.20261202"
+   },
+   {
+    "id": "T2-F2",
+    "claim": "Leanback playback outside certified TV apps is unreliable in 2026: YouTube's SABR stream-attestation (PO token / BotGuard) cutoff stops videos after about 30\u201350 s on affected accounts and devices, and no durable fix is known.",
+    "detail": "VacuumTube issue #189 was opened 2026-05-30. Playback stops about 45 s in as STREAM_PROTECTION_STATUS goes from ATTESTATION_PENDING to ATTESTATION_REQUIRED, and the reporter reproduced it on plain youtube.com/tv in a browser. The maintainer closed it on 2026-07-30 saying 1.8.2 should fix it: a consistent Cobalt identity across YouTube, googlevideo and BotGuard requests. On 2026-09-26 a contributor reported that an enforced account failed again a few hours later with no client change, and concluded that identity consistency is not a durable fix. The same symptom hit the homebrew youtube-webos app on real LG TVs (issue #143, Jul\u2013Aug 2026), and its analysis says the old WebView cannot complete the current attestation flow. VacuumTube v2.0.0 (2026-10-10) claims improved playback reliability 'to make a bot check less likely'. couchbox replaced its VacuumTube-based YouTube in Nov 2026 with its own TVHTML5/InnerTube client using yt-dlp and a PO-token provider. That is an unofficial client and carries more ToS risk. Every source is a developer report; Google has published nothing about this.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/shy1132/VacuumTube/issues/189",
+     "https://github.com/NicholasBly/youtube-webos/issues/143?timeline_page=1",
+     "https://github.com/shy1132/VacuumTube/releases",
+     "https://github.com/Supermaxman/couchbox/pull/97",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/docs/design/youtube.md"
+    ],
+    "appliesTo": "Reports dated May\u2013Nov 2026; server-side and account-dependent, so it can change at any time"
+   },
+   {
+    "id": "T2-F3",
+    "claim": "The leading desktop leanback wrapper (VacuumTube, Electron) now presents a full Cobalt 27 identity, user-agent string plus UA client hints, to every Google host, and ships macOS builds.",
+    "detail": "src/ua.js on main (latest release v2.1.1, 2026-11-17; repo pushed 2026-11-19) builds a Cobalt user agent in this form: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Cobalt/27.lts.3.1040976-gold (unlike Gecko) v8/13.8.258.54-jit gles Starboard/18, VacuumTube_DESKTOP_<chipset>_<year>/<ver> (VacuumTube, macOS) <appId>/<ver>'. It sets matching sec-ch-ua client hints through the Chrome DevTools Protocol (Emulation.setUserAgentOverride with userAgentMetadata) on the page and every iframe, and sends the spoofed identity only to Google hosts. A code comment says leanback 'decides a lot based on' the user agent: UI quality, thumbnails, player build. macOS DMGs exist for Apple Silicon, Intel and Universal, but are unsigned and do not auto-update. It is Electron/Chromium only. WebKit does not implement UA client hints (general knowledge, not verified here), so whether a WKWebView with only customUserAgent gets an equally good player, or passes attestation, is untested.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/ua.js",
+     "https://github.com/shy1132/VacuumTube",
+     "https://github.com/shy1132/VacuumTube/releases"
+    ],
+    "appliesTo": "VacuumTube main branch / v2.1.1, Nov 2026"
+   },
+   {
+    "id": "T2-F4",
+    "claim": "Leanback is the TV client, so it brings TV-style sign-in (code entered at youtube.com/activate, or QR) and is driven by key events (arrows, Enter, Back), which suits a remote. The keyboard mapping in a browser-loaded leanback is only partly documented.",
+    "detail": "couchbox's YouTube design doc (Nov 2026) and PR #97 (2026-11-04/05) implement sign-in with the TVHTML5 device code for youtube.com/activate, a QR code, and 'Link with TV code' casting. VacuumTube requires an account sign-in and has a 'Default Guest Mode'. Its controller support works by emitting the key codes leanback already maps for gamepads (32768 + button index). It documents Shift+Enter to simulate a long-press of Enter and right-click for Back. Arrow, Enter and Escape/Backspace handling are not written down in these sources; I infer them from the Cobalt key model. My HTTP probe did not confirm the activate flow; I am relying on the couchbox and VacuumTube sources for it.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/docs/design/youtube.md",
+     "https://github.com/Supermaxman/couchbox/pull/97",
+     "https://github.com/shy1132/VacuumTube",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/preload/modules/controller-support.js"
+    ],
+    "appliesTo": "Nov 2026"
+   },
+   {
+    "id": "T2-F5",
+    "claim": "Shipping a spoofed leanback to other households carries ToS and stability risk: YouTube deliberately blocks non-TV browsers, certifies living-room devices itself, and its ToS forbids circumventing security features.",
+    "detail": "The YouTube ToS page I fetched (German locale, effective 5 Jan 2022, so a pre-2025 version) forbids circumventing or disabling the Service's security features and accessing it by automated means. I found no clause that explicitly requires an official client. YouTube runs a device-partner certification programme for living-room YouTube apps: Cobalt/Starboard test suites are required, and approval comes only after YouTube's own review. A Mac pretending to be a Cobalt device is uncertified by definition. The VacuumTube README says YouTube 'intentionally' blocks browsers. In #189, users report being flagged as bots. The risks are sudden breakage from user-agent or attestation changes, possible bot-flagging of the user's own Google account, and the legal exposure of distributing a spoofing client in a product. I found no report of Google taking action against VacuumTube itself.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://www.youtube.com/static?template=terms",
+     "https://developers.google.com/youtube/devices",
+     "https://developers.google.com/youtube/devices/living-room",
+     "https://github.com/shy1132/VacuumTube",
+     "https://github.com/shy1132/VacuumTube/issues/189"
+    ],
+    "appliesTo": "ToS version effective 2022-01-05 (pre-2025; check for a newer version); certification pages current at time of search"
+   },
+   {
+    "id": "T2-F6",
+    "claim": "I found no publicly reachable TV-style ('living room') web app for Prime Video, Netflix, Disney+ or DAZN; their TV clients are packaged per device.",
+    "detail": "Prime Video rebuilt its living-room UI as a Rust UI SDK compiled to WebAssembly and shipped inside the device app (QCon SF talk, Nov 2024, plus InfoQ coverage; pre-2025 source). Disney+ living-room apps are built on its own ADK (Native Client Platform, per a Disney Streaming engineering post). Netflix and DAZN TV apps sign in through device flows (see T2-F14) and expose no documented browser URL. This is a conclusion from not finding anything, not a test result. Undocumented hosted TV builds might exist (for example Tizen/webOS web packages), but using one would be fragile and probably unauthorised.",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://www.infoq.com/presentations/prime-video-rust",
+     "https://medium.com/disney-streaming/introducing-the-disney-application-development-kit-adk-ad85ca139073",
+     "https://help.netflix.com/en/node/311830241325668"
+    ],
+    "appliesTo": "Prime Rust/Wasm: Nov 2024 talk (pre-2025); others as of Dec 2026 searches"
+   },
+   {
+    "id": "T2-F7",
+    "claim": "The desktop sites officially document player keys (Space, F, Esc, arrows, M, and so on); only Disney+ documents keyboard browsing (Tab/Shift+Tab/Enter), and DAZN documents almost nothing.",
+    "detail": "Netflix help (current) lists: Enter or Space play/pause, F full screen, Esc exit full screen, Left/Right 10 s, Up/Down volume, M mute, S skip intro. It describes no browse navigation. Prime Video help, which covers web browsers and the Windows/macOS apps, lists: Space, F (fn+F on macOS), Esc exits full screen or playback, Left/Right 10 s, Up/Down volume, M, C subtitles, A audio tracks/Dialogue Boost. It also describes no browse navigation. Disney+ help lists Tab/Shift+Tab between items, Enter select, Up/Down to scroll, Space to jump to the next section, and player keys Space, Left/Right 10 s, Up/Down volume 10%, F, Esc, M, S skip intro/recap, noting that availability 'varies by platform and browser'. DAZN help only suggests F11 for full screen, and third-party shortcut extensions exist because DAZN ships none. Esc has different meanings across services (Prime uses it to leave playback), so a single global Back=Esc mapping is risky.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://help.netflix.com/en/node/24855",
+     "https://digprjsurvey.amazon.com/csad/help/node/GH5GWCRVQCKEEFM8",
+     "https://help.disneyplus.com/article/disneyplus-en-ca-accessibility",
+     "https://www.dazn.com/en-JP/help/articles/how-do-i-watch-dazn-on-full-screen-jp",
+     "https://chromewebstore.google.com/detail/keyboard-shortcuts-for-da/dhocfhccijjbcbmigjajjkdjigkgjdaj"
+    ],
+    "appliesTo": "Help pages as served Dec 2026"
+   },
+   {
+    "id": "T2-F8",
+    "claim": "Keyboard-only browsing of the streaming sites is poor: focus order is often confusing, and Prime Video has historically been the worst. Without a navigation layer, a remote cannot practically browse Prime Video or DAZN, and Netflix only partly.",
+    "detail": "A peer-reviewed Universal Access in the Information Society article (2025; data collected Sept\u2013Oct 2023, so pre-2025 data) found significant keyboard-navigation problems on Prime Video, Disney+, Netflix and YouTube, including focus order that is 'often incomprehensible'. Netflix had the fewest automated errors. Older audits (about 2021\u201322) flag Prime Video for disabled zoom and scrollable regions with no keyboard access. With D-pad keys mapped to Tab, walking through hundreds of tiles is impractical. The per-service ranking (Disney+ best, then Netflix, with Prime Video and DAZN worst) is my inference from the documentation and audits, not a hands-on test on macOS 26.",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://link.springer.com/article/10.1007/s10209-025-01219-1",
+     "https://uxdesign.cc/accessibility-analysis-why-amazon-prime-video-is-the-worst-streaming-service-cfd95c2ed7cc",
+     "https://business.scope.org.uk/best-video-on-demand-streaming-services-for-accessibility/"
+    ],
+    "appliesTo": "Study data 2023 (pre-2025); audits 2021\u201322 (pre-2025); sites may have changed"
+   },
+   {
+    "id": "T2-F9",
+    "claim": "Chromium still ships built-in spatial navigation behind the `--enable-spatial-navigation` switch, and a current open-source TV box combines it with an injected helper script to make desktop websites usable with a remote.",
+    "detail": "Chromium main on 2026-12-06 still defines kEnableSpatialNavigation = 'enable-spatial-navigation' in content/public/common/content_switches.cc. Blink's runtime_enabled_features still carries spatial-navigation features such as SpatNavUsesCursorInheritance. Embedded Chromium (Electron/CEF) can pass the switch. couchbox (repo pushed 2026-12-04; preview status; very small project) runs its web apps this way, plus an MV3 content script (system/web-extension: <all_urls>, document_start). The script: (1) adds tabindex=0 to visible elements with cursor:pointer or role=button/link/tab, so the arrow keys reach div/img cards; (2) clicks them on Enter; (3) on Back/Esc leaves a text field, otherwise lets the page close a dialog or menu, and falls back to history.back(). This is close to the pattern MMC needs.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://raw.githubusercontent.com/chromium/chromium/main/content/public/common/content_switches.cc",
+     "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/platform/runtime_enabled_features.json5",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/system/web-extension/remote.js",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/system/web-extension/manifest.json",
+     "https://github.com/Supermaxman/couchbox",
+     "https://blogs.igalia.com/jaragunde/2019/08/spatial-navigation-operations-for-the-webview-tag/"
+    ],
+    "appliesTo": "Chromium main as of 2026-12-06; couchbox Dec 2026"
+   },
+   {
+    "id": "T2-F10",
+    "claim": "No maintained, injectable JavaScript spatial-navigation library exists: the WICG polyfill is archived and stale, js-spatial-navigation is dormant, and Norigin is React-only, meant for building your own UI.",
+    "detail": "WICG/spatial-navigation was archived on 2026-03-23. The spec moved to the CSSWG css-nav-1 draft, which 'hasn't been implemented in any browser'. The npm spatial-navigation-polyfill's last release is 1.3.1 (2019-11-29, pre-2025). It listens for keydown on window, so pages that consume keys or use iframes or shadow DOM break it. luke-chang/js-spatial-navigation was last pushed 2024-05 (pre-2025). @noriginmedia/norigin-spatial-navigation 3.4.0 (2026-10-23) is active but built on React hooks and needs components to register as focusable. It suits MMC's own launcher UI, not injection into Netflix or Prime.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/WICG/spatial-navigation",
+     "https://registry.npmjs.org/spatial-navigation-polyfill",
+     "https://github.com/luke-chang/js-spatial-navigation",
+     "https://github.com/NoriginMedia/norigin-spatial-navigation",
+     "https://registry.npmjs.org/@noriginmedia/norigin-spatial-navigation"
+    ],
+    "appliesTo": "Repo and npm state as of 2026-12-06"
+   },
+   {
+    "id": "T2-F11",
+    "claim": "WebKit has a spatial-navigation engine preference, but I found it exposed only in the GTK/WPE API, not in the Cocoa WKWebView API, so a WKWebView-based MMC would need a JavaScript navigation layer.",
+    "detail": "WebKit's UnifiedWebPreferences.yaml defines SpatialNavigationEnabled (status 'embedder', default false). WebKitGTK/WPE expose it as WebKitSettings:enable-spatial-navigation. It was not found in Source/WebKit/UIProcess/API/Cocoa/WKPreferencesPrivate.h or in WKPreferencesRefPrivate.h. That is not proof it is unreachable on macOS (a generic private feature-toggle SPI might reach it), but there is no public macOS switch. Related: WKPreferences.tabFocusesLinks (macOS 10.12.4+) decides whether Tab moves to links as well as form controls, and Option reverses it. Safari's default Tab behaviour skips links (general knowledge).",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml",
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp",
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/UIProcess/API/Cocoa/WKPreferencesPrivate.h",
+     "https://developer.apple.com/documentation/webkit/wkpreferences/tabfocuseslinks"
+    ],
+    "appliesTo": "WebKit main as of 2026-12-06 (macOS 26-era WebKit)"
+   },
+   {
+    "id": "T2-F12",
+    "claim": "A Safari web extension can inject content scripts into every site, but only after the user turns it on and grants website access through Safari's UI. That step needs a pointer or keyboard once, and the containing Mac app cannot do it for the user.",
+    "detail": "Safari web extensions ship inside a containing macOS app, distributed through the Mac App Store or signed with Developer ID and notarized. Apple's 2026 docs cover Developer ID distribution; a developer-forum reply dates support to Safari 18.4. Even with <all_urls> or content_scripts 'matches', Safari shows a badge and the user must pick an option from the toolbar button: once, for the day, or for all websites ('Always Allow on Every Website'), or deny. Access is managed under Settings > Websites as Ask/Allow/Deny. Since Safari 17, a per-site grant covers all profiles and private browsing. Forum reports say 'always allow on this site' does not cover cross-origin iframes. The pattern this describes is a separate Safari window that MMC would have to drive, with extension setup done by hand once.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://developer.apple.com/tutorials/data/documentation/safariservices/managing-safari-web-extension-permissions.md",
+     "https://developer.apple.com/documentation/safariservices/distributing-your-safari-web-extension.md",
+     "https://developer.apple.com/forums/thread/720885",
+     "https://developer.apple.com/forums/thread/659061",
+     "https://support.apple.com/guide/safari/ibrw56d804bd/mac"
+    ],
+    "appliesTo": "Safari 17\u201326 on macOS 14\u201326"
+   },
+   {
+    "id": "T2-F13",
+    "claim": "A Chrome extension can request <all_urls>, but MMC cannot silently bundle it into Google Chrome: off-store installs on macOS must point to the Chrome Web Store and the user must confirm them, and `--load-extension` no longer works in branded Chrome since version 137.",
+    "detail": "Chrome's external-extension preferences JSON (~/Library/Application Support/Google/Chrome/External Extensions/<id>.json, or /Library/... for all users) must use the Web Store update URL on macOS. Chrome shows a confirmation dialog, and local CRX installs have been blocked on Mac since Chrome 44. The --load-extension flag was removed from branded Chrome builds in Chrome 137 (announced April 2025) but still works in Chromium and Chrome for Testing. Enterprise force-install policies exist but assume a managed Mac. Host permissions granted at install can later be narrowed by the user (general knowledge).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions",
+     "https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY"
+    ],
+    "appliesTo": "Chrome 137+ (2025) through Dec 2026"
+   },
+   {
+    "id": "T2-F14",
+    "claim": "Device-code or QR sign-in is offered only by the services' TV apps; their desktop websites need typed credentials (Netflix offers an emailed or texted one-time code). YouTube leanback is the exception because it is the TV client.",
+    "detail": "Netflix (official help, current): TVs sign in by QR or by a code at netflix.com/tv2 (netflix.com/atv for Apple TV). The web browser uses email or phone plus a 4-digit code sent by email or SMS (expires in 15 min), or a password. There is no option to approve a computer sign-in from another device. Prime Video: TVs register with a code or QR at amazon.com/mytv; I found no web equivalent. Disney+: TVs show an 8-digit code entered at disneyplus.com/begin; I found no web equivalent. DAZN: TV apps offer QR or 'Sign in with your device', then email and password on the phone (Japan help); partner flows use a 6-digit pin at dazn.com/tv (docomo) or QR (BT/EE); the web uses email and password. YouTube leanback: TV code at youtube.com/activate (T2-F4). For Prime, Disney+ and DAZN, 'no web code flow' means none was found, not that one was confirmed absent.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://help.netflix.com/en/node/311830241325668",
+     "https://help.netflix.com/en/node/529303577956964",
+     "https://digprjsurvey.amazon.com/csad/help/node/GWX36LKK4FFEHMWA",
+     "https://help.disneyplus.com/en-GB/article/disneyplus-en-de-log-in",
+     "https://www.dazn.com/en-JP/help/articles/16308876071581",
+     "https://www.dazn.com/en-JP/help/articles/what-is-the-serial-code-jp",
+     "https://www.bt.com/help/tv/learn-about-tv/channels-and-packages/dazn-on-bt-tv"
+    ],
+    "appliesTo": "Help pages as served Dec 2026"
+   },
+   {
+    "id": "T2-F15",
+    "claim": "Passkey or phone-QR (WebAuthn hybrid) sign-in is not a reliable shortcut inside a custom MMC web view: arbitrary-site WebAuthn in a macOS WKWebView or Electron app needs Apple's restricted browser entitlement.",
+    "detail": "Embedded web views can only use passkeys for the app's own associated domains unless the app holds com.apple.developer.web-browser.public-key-credential. Developers report that this restricted entitlement takes months to get approved, and some saw it work only intermittently after approval (macOS 15.x reports). Electron apps without it never show the system passkey sheet. Inside the real Safari or Chrome apps, passkeys work for sites that support them.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "https://developer.apple.com/forums/thread/829169",
+     "https://developer.apple.com/forums/thread/852550",
+     "https://passkeys.dev/docs/reference/macos/",
+     "https://forum.cursor.com/t/built-in-browser-never-opens-the-macos-passkey-sheet/179023",
+     "https://bugzilla.mozilla.org/show_bug.cgi?id=1856067"
+    ],
+    "appliesTo": "macOS 15\u201326, forum reports 2025\u20132026"
+   },
+   {
+    "id": "T2-F16",
+    "claim": "If MMC owns the web view, it can inject a navigation and remote helper into every page with no extension install and no per-site prompt. On macOS 15.4+, WKWebView can even host WebExtensions with app-controlled permission prompts.",
+    "detail": "WKUserContentController/WKUserScript lets the host app inject scripts into all pages, including subframes when forMainFrameOnly is false (standard API; doc page not fetched). WKWebExtensionController, WKWebExtension and WKWebExtensionContext (macOS 15.4 / iOS 18.4) let a WKWebView app load MV2/MV3 web extensions. The app's delegate answers permission requests (promptForPermissions, promptForPermissionMatchPatterns, promptForPermissionToAccess), so the app can grant them itself. A 2024 WebKit commit had made the WKWebViewConfiguration property private, so check that it is public in the macOS 26 SDK. Embedded Chromium (Electron/CEF) has equivalents: preload scripts or bundled extensions, which is how couchbox and VacuumTube work.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://developer.apple.com/documentation/webkit/wkwebextensioncontroller.md",
+     "https://developer.apple.com/tutorials/data/documentation/webkit/wkwebextensioncontrollerdelegate.md",
+     "https://developer.apple.com/documentation/webkit/wkwebextensioncontrollerdelegate/webextensioncontroller(_:promptforpermissions:in:for:completionhandler:).md",
+     "https://developer.apple.com/documentation/webkit/wkuserscript",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/system/web-extension/manifest.json"
+    ],
+    "appliesTo": "macOS 15.4+ (WKWebExtension); WKUserScript on all supported macOS"
+   },
+   {
+    "id": "T2-F17",
+    "claim": "Existing TV and HTPC products handle mouse-only sites with a virtual cursor driven by the D-pad, often alongside a spatial or element-jump mode, and text entry stays the weak spot.",
+    "detail": "Fire TV Silk: the D-pad moves an on-screen cursor and centre selects; settings offer cursor speed (unsupported on some Fire TV smart TVs) and screen calibration. 2017-era coverage (pre-2025) describes a toggle between spatial (element-to-element) and cursor navigation. Android TV / Fire TV 'Mouse Toggle' and the open-source MATVT draw a cursor overlay through an AccessibilityService, toggled by double-pressing play/pause, and break after some firmware updates. KDE Plasma Bigscreen's Aura browser has a virtual mouse cursor. A July 2025 KDE post said it had no arrow-navigable virtual keyboard and recommended a Bluetooth keyboard and mouse or an air remote, and a Sept 2026 forum post still says the browser needs a touchpad. Steam Big Picture's browser (2012\u20132013 sources, pre-2025) used a large controller-driven cursor and its own on-screen keyboard, and was reported unreliable with Netflix. couchbox (2026) combines spatial navigation with a phone page for typing, dictation and sending links. LG webOS relies on the Magic Remote's air pointer (general knowledge).",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl",
+     "https://digprjsurvey.amazon.com/csad/help/node/T0KC6MtUZYTMa4X1U0",
+     "https://www.groovypost.com/howto/browse-the-web-amazon-silk-browser-on-fire-tv/",
+     "https://www.github.com/virresh/matvt",
+     "https://troypoint.com/install-mouse-toggle-fire-tv/",
+     "https://planet.kde.org/devin-lin-espidev-2025-07-10-diving-into-plasma-bigscreen/",
+     "https://aur.archlinux.org/pkgbase/aura-browser",
+     "https://store.steampowered.com/news/8824",
+     "https://github.com/Supermaxman/couchbox"
+    ],
+    "appliesTo": "Silk: 2017 launch coverage plus current help pages; Bigscreen: Jul 2025 and Sep 2026; Steam: 2012\u201313 (pre-2025)"
+   },
+   {
+    "id": "T2-F18",
+    "claim": "On macOS, a system-wide virtual pointer (moving the real cursor and clicking in Safari, Chrome or other apps) needs the Accessibility (post-event) permission and cannot run sandboxed. A pointer confined to MMC's own web view avoids both.",
+    "detail": "Apple developer-forum answers say CGEventPost and CGEventPostToPid need the user to allow the app under Privacy & Security > Accessibility (kTCCServicePostEvent), and that posting events is not allowed from sandboxed apps, which rules out the Mac App Store for that design. On Sequoia, AXIsProcessTrusted and CGPreflightPostEventAccess have been reported to disagree. Inside its own process, the app can send synthesized NSEvents to its own window and web view. A 2024 forum thread notes that NSApplication.postEvent highlights controls but does not move the visible cursor, so MMC would draw its own cursor sprite. JavaScript element.click() produces untrusted events that may not count as user activation for fullscreen or unmuted playback (untested).",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://developer.apple.com/forums/thread/724603",
+     "https://developer.apple.com/forums/thread/103992",
+     "https://developer.apple.com/forums/thread/758554",
+     "https://developer.apple.com/forums/thread/820594",
+     "https://developer.apple.com/forums/thread/744492"
+    ],
+    "appliesTo": "macOS 10.14\u201326 (forum reports through 2025\u20132026)"
+   },
+   {
+    "id": "T2-F19",
+    "claim": "macOS's built-in on-screen keyboard (Accessibility Keyboard) is built for pointer, dwell or switch input, not D-pad grids. MMC needs its own remote-navigable keyboard plus phone-typed text.",
+    "detail": "Apple describes the Accessibility Keyboard as an onscreen keyboard for using the Mac without a physical keyboard, operated with the pointer, Dwell (eye or head tracking) or Switch Control panels. Nothing documents D-pad grid navigation. Other TV platforms solve text entry with a phone: couchbox's phone page for typing and dictation, Netflix's TV QR and code flows. Logins on the four web services need email or password entry (T2-F14), although Netflix's 4-digit emailed or texted code is easy on any keyboard.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://support.apple.com/en-vn/guide/mac-help/mchlc74c1c9f/mac",
+     "https://support.apple.com/en-au/guide/mac-help/mchl437b47b0/mac",
+     "https://github.com/Supermaxman/couchbox"
+    ],
+    "appliesTo": "macOS 14\u201326"
+   },
+   {
+    "id": "T2-F20",
+    "claim": "Prime Video has a native macOS app (it shares the web player's keyboard shortcuts), which could replace the website route for Prime.",
+    "detail": "Amazon's Prime Video keyboard-shortcut help explicitly covers 'web browsers' and 'the Prime Video apps for Windows and macOS', with the same keys (Space, F, Esc, arrows, M, C, A). I did not research or test how well the Mac app works without a pointer, how it signs in (code or not) or how it handles DRM.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "https://digprjsurvey.amazon.com/csad/help/node/GH5GWCRVQCKEEFM8"
+    ],
+    "appliesTo": "Help page as served Dec 2026"
+   }
+  ],
+  "designImplications": [
+   "Have MMC host the streaming sites in its own web view, either embedded Chromium or WKWebView, and not drive the stock Safari or Chrome. Owning the view lets MMC inject a remote-helper script into every page and frame with no extension install, no per-site Safari grant and no Accessibility permission, which suits a remote-only first run (T2-F12, T2-F13, T2-F16, T2-F18). The engine choice still depends on DRM support for each service, which belongs to another topic.",
+   "Build navigation in three layers, each one a fallback for the one above. (a) Per-service adapters: a selector or key map per site for Netflix, Prime, Disney+, DAZN and YouTube, shipped as updatable data and not compiled into the app. (b) Generic spatial navigation: Chromium's `--enable-spatial-navigation` plus couchbox-style tabindex tagging of cursor:pointer elements, or a forked spatial-navigation polyfill on WebKit, since Cocoa exposes no switch. (c) A virtual pointer toggled by a remote key or driven from the Home Control phone touchpad (T2-F9, T2-F10, T2-F11, T2-F17).",
+   "Map remote media and transport keys to each service's documented player shortcuts: Space, F, arrows for \u00b110 s and volume, M, S for skip intro, C and A for subtitles and audio on Prime. Treat Back per service, because Esc exits playback on Prime but only full screen on others. Do not hard-wire Back to Esc (T2-F7).",
+   "Treat YouTube leanback as an optional 'TV mode' behind a feature flag. Keep the user-agent and identity string updatable at runtime, detect the attestation cutoff (playback dying after about 30\u201360 s) and fall back automatically to Home Control's other YouTube paths or desktop youtube.com with the navigation layer. Never let core YouTube depend on it. Its big plus is TV-code sign-in at youtube.com/activate, which needs no typing (T2-F1\u2013F5).",
+   "If leanback is offered, run it in Chromium with a full Cobalt identity, including client hints, the way VacuumTube does. WKWebView cannot send UA client hints, and leanback-in-WebKit is unproven (T2-F3).",
+   "Document the ToS and stability risk of spoofing leanback for the users who install it, and consider making it opt-in in settings, not the default, because MMC is distributed to other households (T2-F5).",
+   "Plan the sign-in experience around typed credentials. Netflix, Prime, Disney+ and DAZN web logins offer no TV-style device code. The Home Control phone web-remote should therefore have a 'type on phone' field that sends text, plus a submit or Enter action, to the focused field in MMC, using a method that works with React-controlled inputs: a native value setter plus input events, or trusted key events. Add a D-pad on-screen keyboard as fallback (T2-F14, T2-F19).",
+   "Do not count on passkeys or phone-QR WebAuthn inside MMC's own web view unless MMC obtains Apple's restricted browser public-key-credential entitlement (T2-F15).",
+   "Run the virtual pointer inside MMC's own window: draw the cursor sprite in MMC and send events to MMC's own web view. This keeps the app sandbox-compatible and avoids the Accessibility permission. Check that native-event clicks count as user activation for fullscreen and play on each service (T2-F18).",
+   "Home Control's new Mac adapter should expose at least these commands: D-pad, OK, Back, Home, the media keys, a pointer-mode toggle with relative moves and clicks, and 'send text' / 'submit'. That gives the phone remote the same power as the TV remote and covers the text-entry gap (T2-F17, T2-F19).",
+   "Consider launching Prime Video's native macOS app for Prime if testing shows it is remote-friendly, as an alternative to primevideo.com (T2-F20)."
+  ],
+  "openQuestions": [
+   "Does youtube.com/tv load and play past the attestation cutoff in a WKWebView whose only change is customUserAgent (no UA client hints), on macOS 26? This needs a hands-on test.",
+   "Is YouTube's SABR attestation enforcement spreading to all accounts and regions, and will Google act against distributed leanback wrappers? There is no official statement; watch VacuumTube and youtube-webos issues.",
+   "How well do Netflix, Prime Video, Disney+ and DAZN actually work with Chromium spatial navigation plus tabindex tagging, and with a WebKit polyfill, on macOS 26? This needs a per-service hands-on test with a remote, covering browse rows, the player overlay, profile pickers and login forms.",
+   "Which web engine can play each service's DRM at acceptable quality on a Mac (Widevine in embedded Chromium such as castlabs ECS, versus FairPlay in WKWebView)? This decides where the injection layer lives and belongs to another topic.",
+   "Do natively synthesized NSEvents in MMC's own web view count as user activation for requestFullscreen and unmuted playback on each service? Do JavaScript .click() calls fail there?",
+   "Is the WKWebViewConfiguration webExtensionController property public in the macOS 26 SDK? What does WKPreferences.tabFocusesLinks default to in WKWebView?",
+   "Do German services (Joyn, RTL+, ARD/ZDF Mediatheken or their HbbTV apps, WOW/Sky, MagentaTV, waipu.tv) offer TV-style web UIs or code-based web logins? Not researched here.",
+   "Do the Prime Video macOS app, and the iPad apps of other services running on Apple Silicon, support remote or keyboard-only use and code-based sign-in?",
+   "Are Netflix, Disney+ and DAZN web keyboard behaviours (focus visibility, row scrolling) unchanged since the 2023 audit data? Current hands-on verification is needed."
+  ]
+ },
+ "verification": {
+  "verdicts": [
+   {
+    "id": "T2-F1",
+    "verdict": "confirmed",
+    "reasoning": "I ran my own curl probes on 2026-12-06. Desktop macOS Chrome 142 and Safari 26 user agents each got a 5,711-byte page titled 'YouTube TV'. Its setTimeout calls window.location.assign('https://www.youtube.com/?app=desktop&sbb=1&feature=...'). Three TV-type user agents got the 'YouTube on TV' leanback shell (about 200\u2013219 KB, clientVersion 7.20261202.16.00, TVHTML5 strings): a Linux Cobalt 25 string, a Tizen 6 SMART-TV string, and a VacuumTube-style macOS Cobalt 27 string. Client hints do not affect the server's first response. A Chrome user agent plus Chrome sec-ch-ua headers was still redirected (5,752 bytes). A Cobalt user agent plus desktop-Chrome sec-ch-ua/platform 'macOS' headers still got leanback (214 KB). So the user-agent string is the gate for the initial HTML. I did not test whether the client-side JavaScript or attestation later checks navigator.userAgentData.",
+    "sources": [
+     "https://www.youtube.com/tv (own curl probes 2026-12-06 with macOS Chrome 142, Safari 26, Cobalt 25, Tizen 6, Cobalt 27/VacuumTube user agents, with and without sec-ch-ua headers)",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/README.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F2",
+    "verdict": "corrected",
+    "reasoning": "VacuumTube #189 checks out as described. It was opened 2026-05-30 and closed 2026-07-30 by the maintainer with 'should be fixed in 1.8.2'. On 2026-09-26 Aisakachan reported a re-failure: CDP showed only the protected initplayback request completing, QoE reported drm=1 'streaming,protected', and the conclusion was that 'a durable fix still requires a valid SABR attestation / PO-token path'. PR #258 (the identity-consistency patch) was closed. youtube-webos #143 was opened 2026-07-01, is still open, and has 106 comments. Commenters there narrow the failures to old webOS 6.x WebViews; a build on the official Cobalt runtime fixed it. VacuumTube v2.0.0 (2026-10-10) says 'Improved playback reliability (should be less likely to get bot check)'. Newer evidence the researcher lacked: in VacuumTube #317 (2026-11-19) one account failed with 'couldn't be decoded' while another account on the same setup played. It recovered the next day with no client change, and the maintainer suspects YouTube serves encrypted streams to accounts that look like bots. #312 (2026-11-16) is another stop at about 30 s, resolved after an update and restart. Correction to one detail: the couchbox PO-token claim is not supported. PR #94 ('PO tokens from the bgutil provider') and the cited PR #97 were both closed unmerged (#98 merged), and the current docs/design/youtube.md does not mention PO tokens, bgutil or BotGuard. It only says yt-dlp handles a guest's videos. The GitHub search budget ran out, so I could not check couchbox main for bgutil code.",
+    "sources": [
+     "https://github.com/shy1132/VacuumTube/issues/189",
+     "https://github.com/shy1132/VacuumTube/pull/258",
+     "https://github.com/shy1132/VacuumTube/issues/317",
+     "https://github.com/shy1132/VacuumTube/issues/312",
+     "https://github.com/NicholasBly/youtube-webos/issues/143",
+     "https://github.com/shy1132/VacuumTube/releases",
+     "https://github.com/Supermaxman/couchbox/pull/94",
+     "https://github.com/Supermaxman/couchbox/pull/98",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/docs/design/youtube.md"
+    ],
+    "correction": "Leanback playback outside certified apps is unreliable in a server-side, account- and experiment-bucket-dependent way. The reports run from May to November 2026: stops at about 30\u201360 s via SABR STREAM_PROTECTION_STATUS ATTESTATION_REQUIRED, or an immediate 'couldn't be decoded' on protected streams. Client-side identity fixes give only temporary relief, and failures sometimes clear on their own within a day (VacuumTube #317, Nov 2026). On webOS the failure was tied to old WebViews and fixed by moving to a real Cobalt runtime. couchbox did replace VacuumTube with its own TVHTML5/InnerTube client (QML + mpv, yt-dlp for guests), but its PO-token work (PR #94) is not confirmed merged."
+   },
+   {
+    "id": "T2-F3",
+    "verdict": "confirmed",
+    "reasoning": "src/ua.js on main matches the claim. The user agent is 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Cobalt/27.lts.3.1040976-gold (unlike Gecko) v8/13.8.258.54-jit gles Starboard/18, VacuumTube_DESKTOP_<chipset>_<current year>/<ver> (VacuumTube, macOS) <appId>/<ver>'. userAgentMetadata (brand 'VacuumTube', platform 'Starboard') is applied with CDP Emulation.setUserAgentOverride on the page and auto-attached iframes. The spoofed headers go only to Google hosts; every other host gets 'VacuumTube/<ver>'. The comment says leanback 'decides a lot based on it (ui quality, thumbnails, player build, etc)'. Release v2.1.1 (2026-11-17) ships VacuumTube-arm64.dmg, -x64.dmg and -universal.dmg. The README says 'macOS builds are not yet signed, so they do not auto-update'. Repo pushed 2026-11-19. Note that the device fields name VacuumTube itself rather than a real TV brand. I did not verify the WebKit UA client hints point myself.",
+    "sources": [
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/ua.js",
+     "https://github.com/shy1132/VacuumTube/releases",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/README.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F4",
+    "verdict": "corrected",
+    "reasoning": "Leanback being key-driven is confirmed and better documented than the claim says. VacuumTube's controller-support.js and mouse.js drive leanback by dispatching synthetic, untrusted `new Event('keydown'/'keyup')` with keyCode set on document. They use leanback's gamepad codes: BACK=32769, UP=32780, DOWN=32781, LEFT=32782, RIGHT=32783 (generally 32768 + button index), and leanback accepts them. The README documents Shift+Enter for long-press and Right Click for Back. On sign-in, the leanback shell I fetched contains 'DEVICE_CODE' and 'enable_direct_sign_in':true. VacuumTube's disable-direct-sign-in.js turns off 'Sign in with your remote' as 'very buggy and broken in VacuumTube', so the code/QR device flow is what remains. I could not see youtube.com/activate text in the shell, because the app bundle loads dynamically. Three details in the claim are wrong. VacuumTube does not require sign-in: it has guest mode and a 'Default Guest Mode' setting. couchbox is not browser leanback; it is a native InnerTube client (QML + mpv), so its 'TV code' sign-in is its own implementation. Its design doc does not mention QR or activate. couchbox PR #97 was closed unmerged; #98 merged the same work.",
+    "sources": [
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/preload/modules/controller-support.js",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/preload/modules/mouse.js",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/preload/modules/disable-direct-sign-in.js",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/README.md",
+     "https://www.youtube.com/tv (own probe 2026-12-06, Cobalt user agent)",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/docs/design/youtube.md",
+     "https://github.com/Supermaxman/couchbox/pull/97"
+    ],
+    "correction": "Leanback is driven by key events and accepts synthetic, untrusted keydown/keyup events with its gamepad keyCodes (Back 32769, D-pad 32780\u201332783), so a host app can map remote keys to leanback from injected JavaScript. TV-style device-code/QR sign-in comes with leanback. 'Sign in with your remote' (direct sign-in) exists but is disabled by VacuumTube as broken. Guest mode works without sign-in. couchbox's TV-code sign-in belongs to its own native client and is not evidence about browser-loaded leanback."
+   },
+   {
+    "id": "T2-F5",
+    "verdict": "corrected",
+    "reasoning": "The YouTube ToS is versioned by region. The researcher's 2022-01-05 text is not merely stale: it is still the version served for gl=DE on 2026-12-06. The US version is dated 2023-12-15. A search result reported a GB version dated 2025-03-17; I did not fetch it. The DE and US texts share the relevant clauses: do not 'circumvent, disable, fraudulently engage with, or otherwise interfere with' the Service, including security-related features; no automated access. Neither has a clause requiring official clients, and neither mentions ad blocking. developers.google.com/youtube/devices and /living-room describe a certification process that devices 'must comply with in order to carry YouTube Applications'. Neither page mentions Cobalt, Starboard, test suites or a review step, so that detail is unverified. VacuumTube enables ad blocking, SponsorBlock and similar by default, which adds to the 'interfere with the Service' exposure if MMC bundles it. In #317 (Nov 2026) the maintainer suspects YouTube serves encrypted streams to accounts that look like bots. My search budget ran out, so I could not look for enforcement against VacuumTube.",
+    "sources": [
+     "https://www.youtube.com/static?template=terms&gl=DE&hl=en",
+     "https://www.youtube.com/static?template=terms&hl=en&gl=US",
+     "https://developers.google.com/youtube/devices",
+     "https://developers.google.com/youtube/devices/living-room",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/README.md",
+     "https://github.com/shy1132/VacuumTube/issues/317"
+    ],
+    "correction": "The ToS forbids circumventing or interfering with the Service, including security features, and forbids automated access. It does not explicitly require official clients. The 2022-01-05 text is still the version served for Germany in Dec 2026; the US version is dated 2023-12-15. YouTube runs a living-room certification programme that devices must comply with, but the cited pages do not say it requires Cobalt/Starboard test suites. Shipping VacuumTube would also mean shipping a default-on YouTube ad blocker, which raises the risk further."
+   },
+   {
+    "id": "T2-F6",
+    "verdict": "uncertain",
+    "reasoning": "This is a negative claim. My own two extended searches also found no publicly reachable TV-style web app for Prime Video, Netflix, Disney+ or DAZN; they only found the youtube.com/tv user-agent gate and user-agent lists. That does not prove none exists. The search budget then ran out, so I could not check specific candidates such as Tizen/webOS hosted packages. I did not re-check the Prime Rust/Wasm and Disney ADK background facts.",
+    "sources": [
+     "https://unfoldingbytes.com/2026/09/10/how-to-run-youtubes-tv-interface-on-your-laptop/",
+     "https://www.infoq.com/presentations/prime-video-rust",
+     "https://medium.com/disney-streaming/introducing-the-disney-application-development-kit-adk-ad85ca139073"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F7",
+    "verdict": "corrected",
+    "reasoning": "Netflix help 24855 lists exactly Enter/Space, F, Esc, Left/Right 10 s, Up/Down volume, M and S, with no browse keys. Prime help covers web browsers and the Windows/macOS apps with Space, F (fn+F on macOS), Esc ('exit full screen or exit playback'), arrows, M, C and A, with no browse keys. The Disney+ accessibility page lists Tab, Shift+Tab, Enter, Up/Down scroll and Space for next section ('Applies on DisneyPlus.com'), plus player keys, with 'Availability varies by platform and browser'. The DAZN source URL the researcher cited now returns HTTP 404. I found no official DAZN shortcut list; only third-party extensions and help pages about on-screen controls. The F11 suggestion is unverified.",
+    "sources": [
+     "https://help.netflix.com/en/node/24855",
+     "https://digprjsurvey.amazon.com/csad/help/node/GH5GWCRVQCKEEFM8",
+     "https://help.disneyplus.com/article/disneyplus-en-ca-accessibility",
+     "https://www.dazn.com/en-JP/help/articles/how-do-i-watch-dazn-on-full-screen-jp (HTTP 404 on 2026-12-06)",
+     "https://chromewebstore.google.com/detail/keyboard-shortcuts-for-da/dhocfhccijjbcbmigjajjkdjigkgjdaj"
+    ],
+    "correction": "Netflix, Prime Video (web and Mac/Windows apps) and Disney+ officially document player shortcuts. Only Disney+ documents keyboard browsing (Tab/Shift+Tab/Enter, Up/Down, Space). DAZN publishes no official keyboard shortcut list that I could find, and the cited DAZN full-screen help URL now returns 404. Esc means 'exit full screen or exit playback' on Prime, so a global Back=Esc mapping is risky."
+   },
+   {
+    "id": "T2-F8",
+    "verdict": "uncertain",
+    "reasoning": "The study is real: 'Web accessibility gaps in online video platforms: video services ahead of the European Accessibility Act (EAA)', Universal Access in the Information Society, published 2025-04-29. It evaluated Prime Video, Disney+, Netflix and YouTube in Austria and found 'significant accessibility issues across all platforms, particularly keyboard navigation'. DAZN was not in the study, so DAZN's 'worst' ranking has no study behind it. The data is from 2023, before the EAA took effect in June 2025 (the abstract says the EAA applies to companies operating in the EU), so EU sites may have improved since. No hands-on test on current sites exists. The per-service ranking is the researcher's inference. Search budget exhausted.",
+    "sources": [
+     "https://api.crossref.org/works/10.1007/s10209-025-01219-1",
+     "https://link.springer.com/article/10.1007/s10209-025-01219-1"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F9",
+    "verdict": "confirmed",
+    "reasoning": "Chromium main on 2026-12-06 has kEnableSpatialNavigation = 'enable-spatial-navigation' in content_switches.cc (line 391). web_contents_impl.cc sets prefs.spatial_navigation_enabled from that switch, and runtime_enabled_features.json5 has SpatNavUsesCursorInheritance (status stable). chrome/browser/about_flags.cc has no spatial-navigation entry, so in branded Chrome the only way in is the command-line switch. The couchbox manifest is MV3 with matches <all_urls> and run_at document_start. remote.js does what the claim says: tabindex=0 on cursor:pointer or role elements, Enter calls click(), Esc blurs a text field or lets the page close a dialog, falling back to history.back(). Caveats: all_frames is false, so iframes are not covered. couchbox is a 0-star Raspberry Pi 5 / Plasma Bigscreen project created 2026-10-25.",
+    "sources": [
+     "https://raw.githubusercontent.com/chromium/chromium/main/content/public/common/content_switches.cc",
+     "https://raw.githubusercontent.com/chromium/chromium/main/content/browser/web_contents/web_contents_impl.cc",
+     "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/platform/runtime_enabled_features.json5",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/system/web-extension/manifest.json",
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/system/web-extension/remote.js",
+     "https://github.com/Supermaxman/couchbox"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F10",
+    "verdict": "corrected",
+    "reasoning": "WICG/spatial-navigation was archived on March 23, 2026 (repo banner). npm spatial-navigation-polyfill's latest is 1.3.1, published 2019-11-29. The js-spatial-navigation npm package was last modified 2022-05; I could not check its GitHub push date because the API limit was hit. Norigin is no longer React-only. @noriginmedia/norigin-spatial-navigation 3.4.0 (2026-10-23) now depends on @noriginmedia/norigin-spatial-navigation-core, described as 'framework-agnostic' and 'Core spatial navigation logic for web and TV'. Core was first published 2026-03-19, latest 4.2.1 on 2026-11-17, MIT, depends only on lodash-es. Its API (init, addFocusable({focusKey, node, ...}), navigateByDirection) still needs explicit registration of each focusable node, so it is not a drop-in auto-scanner for third-party sites.",
+    "sources": [
+     "https://github.com/WICG/spatial-navigation",
+     "https://registry.npmjs.org/spatial-navigation-polyfill",
+     "https://registry.npmjs.org/@noriginmedia/norigin-spatial-navigation",
+     "https://registry.npmjs.org/@noriginmedia/norigin-spatial-navigation-core",
+     "https://unpkg.com/@noriginmedia/norigin-spatial-navigation-core@4.2.1/dist/SpatialNavigation.d.ts",
+     "https://github.com/luke-chang/js-spatial-navigation"
+    ],
+    "correction": "No maintained JavaScript spatial-navigation library automatically makes arbitrary third-party sites navigable. The WICG polyfill is archived (2026-03-23) and its last release was in 2019, and js-spatial-navigation is dormant. Norigin now has a framework-agnostic core (norigin-spatial-navigation-core 4.2.1, Nov 2026, MIT), usable in a non-React MMC launcher, but it needs every focusable node registered explicitly. Injecting it into Netflix or Prime would mean writing your own DOM scanner to feed it."
+   },
+   {
+    "id": "T2-F11",
+    "verdict": "corrected",
+    "reasoning": "UnifiedWebPreferences.yaml has SpatialNavigationEnabled with status embedder and default false, and there is no dedicated Cocoa property. However, WebKit's GeneratePreferences.rb marks every WebKit-frontend preference as exposed, and the features template emits every exposed bool preference into WebPreferences::features() (API::Feature with key 'SpatialNavigationEnabled'). WKPreferencesPrivate.h exposes those through private SPI: +[WKPreferences _features] (macOS 13.3+), -_setEnabled:forFeature: (macOS 10.12+), and _WKFeature.key. So a WKWebView host can most likely turn on WebCore spatial navigation with private SPI. That is not App Store-safe, and I did not test how well it works on macOS. tabFocusesLinks is public on macOS 10.12.4+ (WKPreferences.h, '!TARGET_OS_IPHONE' block); the private-header line is the iOS/visionOS 26 entry.",
+    "sources": [
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml",
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WTF/Scripts/GeneratePreferences.rb",
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/Scripts/PreferencesTemplates/WebPreferencesFeatures.cpp.erb",
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/UIProcess/API/Cocoa/WKPreferencesPrivate.h",
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/UIProcess/API/Cocoa/_WKFeature.h",
+     "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/UIProcess/API/Cocoa/WKPreferences.h"
+    ],
+    "correction": "WebKit has no public macOS switch for spatial navigation. The embedder-status SpatialNavigationEnabled preference is reachable on macOS through private WKPreferences SPI (_features plus _setEnabled:forFeature:, macOS 13.3+), which is not allowed in the App Store and is untested. So a WKWebView-based MMC should plan on a JavaScript navigation layer and treat the private toggle as an experiment."
+   },
+   {
+    "id": "T2-F12",
+    "verdict": "corrected",
+    "reasoning": "Apple's 'Managing Safari web extension permissions' doc confirms: Safari shows a badge, and the user clicks the toolbar button and picks 'a single use, for the day, or for all websites, or to deny'. Settings > Websites offers Ask/Allow/Deny. In Safari 17+ a grant for a site covers all profiles and private browsing. The distribution doc confirms Developer ID-signed, notarized distribution outside the Mac App Store. The 'Safari 18.4' date is not in either cited forum thread. Thread 720885 (Nov 2022) is about 'Always allow on this site' not covering iframes with all_frames. Thread 659061 (Sept 2020, Apple staff) says per-domain time-of-use granting 'is by design', and the suggested workaround is browser.permissions.request(), which still prompts. The researcher missed one thing: on macOS 15+, declarative device management (com.apple.configuration.safari.extensions.settings) can set an extension to AlwaysOn with AllowedDomains and PrivateBrowsing. It only works on supervised (MDM-enrolled) Macs, which households normally are not.",
+    "sources": [
+     "https://developer.apple.com/tutorials/data/documentation/safariservices/managing-safari-web-extension-permissions.md",
+     "https://developer.apple.com/documentation/safariservices/distributing-your-safari-web-extension.md",
+     "https://developer.apple.com/forums/thread/720885",
+     "https://developer.apple.com/forums/thread/659061",
+     "https://raw.githubusercontent.com/apple/device-management/release/declarative/declarations/configurations/safari.extensions.settings.yaml"
+    ],
+    "correction": "A Safari web extension needs the user to enable it and grant website access through Safari's own UI: per use, per day, or 'all websites'. The containing app cannot grant this, and Apple says the per-site granting is by design. Grants made per site do not cover cross-origin iframes. Developer ID plus notarization is a documented distribution route; the 'Safari 18.4' date is unsupported. Only a supervised, MDM-managed Mac (macOS 15+ declarative configuration) can force the extension on and pre-grant domains."
+   },
+   {
+    "id": "T2-F13",
+    "verdict": "confirmed",
+    "reasoning": "Chrome's install doc says: 'On Windows and macOS, the update_URL must point to the Chrome Web Store'; 'Windows and macOS users will have to enable the extension using the following confirmation dialog'; and 'As of Chrome 44, no external installs are allowed from a path to a local CRX file on Mac OS.' The chromium-extensions announcement of 2025-04-04 says 'Starting in Chrome 137, we will remove the ability to load extensions via the --load-extension command-line flag' for branded Chrome only; it keeps working in Chromium and Chrome for Testing.",
+    "sources": [
+     "https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions",
+     "https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F14",
+    "verdict": "confirmed",
+    "reasoning": "Netflix help: TVs sign in by QR or a code at netflix.com/tv2 (netflix.com/atv for Apple TV), or by an emailed sign-in link. Computers sign in with email or phone plus a 4-digit code by email or text ('The code will expire in 15 minutes'), or a password for the primary account only. No approve-from-another-device option is described for computers. Amazon's help lists four ways to register devices: a phone notification on the same network, QR, a code at amazon.com/mytv, or account sign-in. It lists TVs, consoles, streaming devices and so on, but not computers. Disney+: an 8-digit code at DisneyPlus.com/begin for TVs. DAZN Japan help: on TVs, QR or 'Sign in with your device', then email and password; on the web, email and password.",
+    "sources": [
+     "https://help.netflix.com/en/node/311830241325668",
+     "https://digprjsurvey.amazon.com/csad/help/node/GWX36LKK4FFEHMWA",
+     "https://help.disneyplus.com/en-GB/article/disneyplus-en-de-log-in",
+     "https://www.dazn.com/en-JP/help/articles/16308876071581"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F15",
+    "verdict": "confirmed",
+    "reasoning": "passkeys.dev says that in WKWebView 'only passkeys for the linked web domain (RP ID) can be created or used'. Forum thread 829169 (June 2026, Apple DTS) says com.apple.developer.web-browser.public-key-credential uses a dedicated request form that only the Account Holder can submit. I did not verify the 'months to approve' and 'intermittent' reports. Not load-bearing.",
+    "sources": [
+     "https://passkeys.dev/docs/reference/macos/",
+     "https://developer.apple.com/forums/thread/829169"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F16",
+    "verdict": "confirmed",
+    "reasoning": "Apple's documentation shows WKWebViewConfiguration.webExtensionController as a public instance property (`var webExtensionController: WKWebExtensionController? { get set }`) on macOS 15.4+ and iOS 18.4+. That settles the researcher's concern that the property might be private. WKWebExtensionControllerDelegate has promptForPermissions, promptForPermissionMatchPatterns and promptForPermissionToAccess, whose completion handlers return the granted set. So the host app decides grants itself. It must also implement the tab and window delegate methods (openNewTabUsing, openWindowsFor, focusedWindowFor) for extensions that use them.",
+    "sources": [
+     "https://developer.apple.com/tutorials/data/documentation/webkit/wkwebviewconfiguration/webextensioncontroller.md",
+     "https://developer.apple.com/tutorials/data/documentation/webkit/wkwebextensioncontrollerdelegate.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F17",
+    "verdict": "uncertain",
+    "reasoning": "I confirmed only the KDE part. Devin Lin's post of 2025-07-10 says 'There isn't a virtual keyboard to input text with that supports arrow navigation' and recommends 'a bluetooth keyboard and mouse for now, or an air remote'. That post does not mention Aura's virtual cursor. The search budget ran out before I could re-check the Fire TV Silk cursor and its settings, MATVT/Mouse Toggle, the Sept 2026 forum post or the Steam sources. The overall pattern is plausible and widely known, but I did not re-verify it here.",
+    "sources": [
+     "https://planet.kde.org/devin-lin-espidev-2025-07-10-diving-into-plasma-bigscreen/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F18",
+    "verdict": "corrected",
+    "reasoning": "The researcher's own source contradicts the sandbox claim. In forum thread 820594 (Mar 2026, Recommended), Apple DTS (Quinn) says: 'The APIs gated by the Accessibility privileged are not compatible with the App Sandbox', but the APIs gated by PostEvent and ListenEvent '_are_ compatible with the App Sandbox'. He adds that both PostEvent and Accessibility appear under Accessibility in System Settings, which is 'a clear source of confusion'. In thread 708652 (Jun 2022), Quinn said the explicit user approval introduced in 10.15 means 'it's now allowed in the App Sandbox' (hedged). The 'not allowed from a sandboxed app' line comes from a user quoting the archived App Sandbox Design Guide in 2018 (thread 103992). App Review is a separate risk: developers in 820594 report rejections under guideline 2.4.5, unresolved as of Sept 2026. The Sequoia mismatch between AXIsProcessTrusted and CGPreflightPostEventAccess (thread 758554, Jul 2024) is confirmed.",
+    "sources": [
+     "https://developer.apple.com/forums/thread/820594",
+     "https://developer.apple.com/forums/thread/708652",
+     "https://developer.apple.com/forums/thread/103992",
+     "https://developer.apple.com/forums/thread/724603",
+     "https://developer.apple.com/forums/thread/758554"
+    ],
+    "correction": "A system-wide virtual pointer using CGEventPost needs a one-time user approval of the PostEvent privilege, shown under Privacy & Security > Accessibility. Apple DTS says (Mar 2026) that PostEvent is compatible with the App Sandbox; only the AX Accessibility APIs are not. Mac App Store acceptance is still uncertain because App Review has rejected such apps under guideline 2.4.5. A pointer confined to MMC's own web view needs neither the approval nor App Review's blessing."
+   },
+   {
+    "id": "T2-F19",
+    "verdict": "confirmed",
+    "reasoning": "Apple's current Mac Help page now defaults to macOS 27 'Golden Gate'. It describes operating the Accessibility Keyboard with Dwell (eye or head tracking, countdown on the pointer) and says nothing about arrow-key or D-pad grid navigation. I did not re-check the Switch Control companion page or whether keyboard keys can be Switch Control switches; that route would be scanning, not grid navigation. The conclusion that MMC needs its own remote-navigable keyboard plus phone text entry is consistent with the evidence.",
+    "sources": [
+     "https://support.apple.com/en-au/guide/mac-help/mchl437b47b0/mac",
+     "https://planet.kde.org/devin-lin-espidev-2025-07-10-diving-into-plasma-bigscreen/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T2-F20",
+    "verdict": "confirmed",
+    "reasoning": "The App Store listing (id545519333) shows Mac compatibility, 'Requires macOS 14.0 or later', version 10.159 released about 5 days before 2026-12-06, and offline downloads. Amazon's shortcut help covers 'the Prime Video app for macOS'. Pointer-free usability and the Mac app's sign-in flow were not tested.",
+    "sources": [
+     "https://apps.apple.com/us/app/amazon-prime-video/id545519333?platform=mac",
+     "https://digprjsurvey.amazon.com/csad/help/node/GH5GWCRVQCKEEFM8"
+    ],
+    "correction": ""
+   }
+  ],
+  "missedFindings": [
+   {
+    "claim": "The current macOS is macOS 27 'Golden Gate' (27.2.1), not macOS 26 Tahoe.",
+    "detail": "Apple's 'Which macOS is your Mac using' page lists macOS 27 Golden Gate 27.2.1 as newest, then Tahoe 26.7.3. Apple Mac Help pages now default to macOS 27. Every finding scoped 'macOS 14\u201326' or 'macOS 26-era WebKit' is untested on macOS 27 and its Safari/WebKit. MMC should target the macOS 27 SDK and re-check WebKit/Safari behaviour there.",
+    "sources": [
+     "https://support.apple.com/en-us/109033",
+     "https://support.apple.com/en-au/guide/mac-help/mchl437b47b0/mac"
+    ]
+   },
+   {
+    "claim": "Leanback accepts synthetic, untrusted key events with gamepad keyCodes, so MMC can map remote buttons to YouTube from injected JavaScript.",
+    "detail": "VacuumTube's controller-support.js and mouse.js dispatch `new Event('keydown'/'keyup')` with keyCode set on document. The codes are BACK=32769, UP=32780, DOWN=32781, LEFT=32782, RIGHT=32783 (32768 + gamepad button index), and leanback acts on them. MMC therefore needs no OS-level event injection or trusted input for YouTube; this works in either an Electron or a WKWebView host. Whether the page also loads in WKWebView with a Cobalt user agent and no client hints is still untested.",
+    "sources": [
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/preload/modules/controller-support.js",
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/src/preload/modules/mouse.js"
+    ]
+   },
+   {
+    "claim": "Netflix and Disney+ have no macOS app at all, while Prime Video has a current Mac App Store app.",
+    "detail": "In the App Store listings, Netflix (id363590051, v26.7.0) shows only iPhone, iPad and Apple TV compatibility, and Disney+ (id1446075923) shows iPhone, iPad, Vision and Apple TV. Neither offers its iPad app on Apple Silicon Macs. Prime Video lists Mac (macOS 14+, v10.159, Dec 2026). So Netflix and Disney+ (and DAZN unless checked separately) must run through a browser engine on MMC; only Prime has a native-app alternative.",
+    "sources": [
+     "https://apps.apple.com/us/app/netflix/id363590051",
+     "https://apps.apple.com/us/app/disney/id1446075923",
+     "https://apps.apple.com/us/app/amazon-prime-video/id545519333?platform=mac"
+    ]
+   },
+   {
+    "claim": "Bundling VacuumTube means shipping an unsigned app with a default-on YouTube ad blocker.",
+    "detail": "The README lists 'Ad Block: Seamlessly blocks video and feed ads, not subject to YouTube's methods of preventing blockers', alongside SponsorBlock and DeArrow. It also says 'macOS builds are not yet signed, so they do not auto-update'. Issue #311 ('Fix macOS bundle signing and verify packages before release', opened 2026-11-16) is still open. For a product installed by other households this means Gatekeeper friction and manual updates. Distributing an ad blocker also raises the ToS risk ('interfere with the Service') above that of plain leanback with a spoofed user agent. If MMC wraps leanback itself, it can leave the ad blocking out.",
+    "sources": [
+     "https://raw.githubusercontent.com/shy1132/VacuumTube/main/README.md",
+     "https://github.com/shy1132/VacuumTube/issues/311"
+    ]
+   },
+   {
+    "claim": "Account-level YouTube playback failures in unofficial leanback wrappers were still happening in late November 2026 and sometimes cleared on their own on the server side.",
+    "detail": "VacuumTube #317 (2026-11-19): one account failed every video with 'couldn't be decoded' while another account on the same setup played. It recovered the next day with no change on the user's side, and the maintainer suspects YouTube serves encrypted content to accounts that look like bots. #312 (2026-11-16): stops at about 30 s, resolved after an update and restart. MMC's YouTube path needs clear error handling and a fallback, such as desktop youtube.com in the same engine, or casting from the phone via Home Control.",
+    "sources": [
+     "https://github.com/shy1132/VacuumTube/issues/317",
+     "https://github.com/shy1132/VacuumTube/issues/312"
+    ]
+   },
+   {
+    "claim": "Under the European Accessibility Act (in force June 2025), keyboard operability of EU streaming sites may have changed since the 2023 audit data.",
+    "detail": "The 2025 UAIS study was explicitly framed as 'ahead of the EAA' and used 2023 data. The EAA requires companies serving EU users to make their digital services accessible, and that includes Netflix, Prime, Disney+ and DAZN for German users. Before designing per-service navigation layers, the current EU sites should be tested by hand on macOS 27 with Safari/WKWebView and Chromium.",
+    "sources": [
+     "https://api.crossref.org/works/10.1007/s10209-025-01219-1"
+    ]
+   },
+   {
+    "claim": "The couchbox injected-helper pattern runs only in the top frame, and in branded Chrome spatial navigation can be turned on only by command-line switch.",
+    "detail": "The couchbox manifest sets all_frames:false, so content in iframes (embedded players, some sign-in or consent dialogs) gets no tabindex tagging and no Enter handling. Chromium's about_flags.cc has no spatial-navigation entry; the only way in is --enable-spatial-navigation, which web_contents_impl.cc turns into prefs.spatial_navigation_enabled. With branded Chrome, MMC would have to launch Chrome itself with that switch. An embedded Chromium (Electron/CEF) can set it directly.",
+    "sources": [
+     "https://raw.githubusercontent.com/Supermaxman/couchbox/main/system/web-extension/manifest.json",
+     "https://raw.githubusercontent.com/chromium/chromium/main/content/browser/web_contents/web_contents_impl.cc",
+     "https://raw.githubusercontent.com/chromium/chromium/main/chrome/browser/about_flags.cc"
+    ]
+   }
+  ]
+ }
+}

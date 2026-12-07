@@ -1,0 +1,844 @@
+{
+ "topic": "T1-service-playback",
+ "research": {
+  "topic": "T1: How each streaming service can be played on a Mac mini M4 in late 2026, per route (native app, iPad-on-Mac, Safari, Chrome/Edge/Firefox, WKWebView/Tauri, Electron/ECS/CEF, kiosk/HDCP)",
+  "summary": "Synthesis (research date 2026-12-06; sources are dated in each finding). A Mac mini M4 cannot match an NVIDIA Shield on premium streaming quality. Vendor documentation shows 4K HDR on a Mac in only two cases: Netflix in real Safari, and Apple TV (the TV app, or tv.apple.com in Safari). Netflix UHD also needs every connected display to be 4K, at least 60 Hz and HDCP 2.2. Elsewhere the caps are low. Disney+ allows 720p in every computer browser. Prime Video is 'up to HD' and stereo in browsers and in its native Mac app. DAZN reaches 1080p. WOW's Full HD and 5.1 are apparently not offered on PC/Mac (secondary source). No Mac route has documented 5.1 or Atmos from Netflix, Disney+ or Prime. Dolby Vision and HLG are converted to HDR10 on non-Apple external displays, including TVs. On engines: real Safari is the reference (FairPlay). Chrome and Firefox use software Widevine L3 (Netflix: Chrome and Firefox 1080p, Edge 720p). Stock Electron has no Widevine, so it can play only DRM-free sources (YouTube, ARD/ZDF, Jellyfin). castlabs ECS with the free EVS VMP signing is the only practical Chromium route for Widevine services. Netflix plays in it after VMP signing, but its resolution is unverified and probably \u22641080p, and it must keep its real user agent. CEF needs a Google Widevine or castlabs 3PL agreement. WKWebView in an AppKit app (also the engine Tauri uses on macOS) appears to expose FairPlay EME without special entitlements, according to 2026 hobby-project reports. Services reportedly require a Safari-style user-agent token. However, there is no proof that signed-in Netflix or other services play, or at what resolution, and Tauri's issue #7400 (2023) reports failure. Mac Catalyst WKWebView has no FairPlay EME. The Mac mini M4's HDCP version is not documented by Apple. Netflix's Terms of Use (2026-04-10) forbid automated access and inserting code into the service. safaridriver sessions are isolated, start with no cookies and block user input, so they cannot drive a logged-in kiosk. Native and iPad-on-Mac apps: Prime Video has a native Mac app, Apple TV is built into macOS, and the DAZN and ARD iPad apps are installable on Apple Silicon Macs. The Netflix, Disney+, YouTube, WOW, Joyn, RTL+ and ZDF iPad apps are not offered on Mac. Note: the YouTube App Store fetch reported embedded instruction text in the page; it was ignored.\n\nMATRIX (Native/iPad-on-Mac | Safari | Chrome/Edge/Firefox | WKWebView-Tauri | ECS+VMP | notes):\n- Netflix: no Mac app; iPad app not on Mac | Safari 14+: up to 2160p, Dolby Vision/HDR10 (all displays 4K60 + HDCP 2.2); audio: no documented 5.1/Atmos on Mac | Chrome 117+ 1080p, Firefox 129+ 1080p, Edge 118+ 720p, Opera 1080p | FairPlay probably available, needs Safari UA token; signed-in playback and resolution NOT verified | works after EVS VMP signing (E100 without); resolution unverified (one report says 720p) | ToU forbids automated means and code insertion.\n- Prime Video: native Mac app (listing: macOS 14.0+; Amazon help: 11.4+), up to HD, stereo; there is no separate iPad app on Mac | Safari up to HD, stereo | Chrome/Firefox/Edge/Opera up to HD, stereo | user-reported working in a WebKit-based browser (unverified) | reported working (low confidence) | no 4K/HDR/5.1 on Mac anywhere documented.\n- Disney+: no Mac app; iPad app not on Mac | Safari supported (macOS 11+), max 720p, no 4K | Chrome/Edge/Firefox same 720p cap | user-reported working (unverified) | not verified | no Atmos documented.\n- YouTube: no Mac app; iPad app not on Mac | regular videos are DRM-free; 4K via VP9 since Big Sur (2020 source); HDR/AV1 in Safari on macOS 26 not verified | Chrome 4K+ | works for DRM-free video; TV UI (youtube.com/tv) blocks browsers unless spoofed | not needed (VacuumTube Electron wrapper provides the TV UI) | purchased films are DRM.\n- Apple TV+: TV app built into macOS (4K HDR/DV in app on compatible Mac) | tv.apple.com Safari up to 4K HDR | Chrome/Firefox/Edge up to 1080p | reportedly rejects default WKWebView UA; not verified | not verified | DV converted to HDR10 on TVs.\n- DAZN: no native Mac app; iPad app IS installable on M1+ (macOS 12+), playback not verified | Safari 12+ up to 1080p | Chrome 103+/Firefox 102+ up to 1080p (Edge not listed for Mac) | not verified | not verified.\n- WOW (Sky): no Mac app; iPad app not on Mac | Safari 17.3+ (secondary source) | Chrome 125+/Edge 125+/Firefox 127+ (secondary) | not verified | not verified | Full HD + DD5.1 only on 'supported devices' (TVs/consoles/Apple TV/Fire TV), apparently not PC/Mac \u2014 secondary source, medium.\n- Joyn: no Mac app; iPad app not on Mac | latest Safari on macOS 14+ (page says 'macOS 14 (Monterey)', sic) | latest Chrome/Firefox (Edge listed only for Windows) | not verified | not verified | HD only with Joyn PLUS+; multi-DRM (PlayReady/Widevine/FairPlay).\n- RTL+: no Mac app; iPad app not on Mac | browser support NOT verified (official help unreachable) | NOT verified | not verified | not verified.\n- ARD Mediathek: iPad app IS installable on M1+ (macOS 14+) | official browser requirements NOT verified; content believed mostly DRM-free (low confidence) | NOT verified | likely works if DRM-free (inference) | not needed if DRM-free | some content geo-restricted to Germany.\n- ZDF Mediathek: iPad app not on Mac | NOT verified; believed mostly DRM-free (low confidence) | NOT verified | likely works if DRM-free (inference) | not needed if DRM-free.\n- HDMI/HDCP (Mac mini M4): HDMI does 8K60 or 4K240 and multichannel audio; Apple does not state the HDCP version (2.2/2.3 unverified). Users report HDCP being unreliable on Apple Silicon (black screens or a drop to 1080p), especially with mirroring or more than one display.",
+  "findings": [
+   {
+    "id": "T1-F1",
+    "claim": "Netflix on Mac browsers: Safari 14+ up to 2160p; Chrome 117+ up to 1080p; Firefox 129+ up to 1080p; Edge 118+ up to 720p; Opera 92+ up to 1080p. Macs need macOS 10.15.5+, UHD needs macOS 11+, and live events need Safari 15+.",
+    "detail": "Fetched from Netflix's English 'supported browsers' page. Other regional copies of the page show slightly different tables, for example Firefox 111+ or Chrome 2160p on Windows. The Mac Chrome 1080p, Edge 720p and Safari 2160p values agree across the copies seen. A Chromium-based engine is therefore never better than 1080p for Netflix, and only real Safari is documented for 4K.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://help.netflix.com/en/node/23742",
+     "https://help.netflix.com/en/node/100",
+     "https://help.netflix.com/en/node/2493"
+    ],
+    "appliesTo": "Netflix help page as fetched 2026-12-06; macOS 10.15.5+ / Safari 14+"
+   },
+   {
+    "id": "T1-F2",
+    "claim": "Netflix UHD on Mac needs an Apple-processor (or T2) Mac, macOS 11+, the latest Safari, Auto/High quality and a UHD plan. Every connected external display must be 4K/UHD, at least 60 Hz and connected with HDCP 2.2. HDR (Dolby Vision/HDR10) needs an HDR display with the HDR setting enabled.",
+    "detail": "Netflix's 'How to use Netflix on your Mac' page says 'each connected display must have a minimum 60Hz refresh rate and UHD/4K resolution' and 'connected using a HDCP 2.2 rated video cable'. Inference, not verified: a TV set to 1080p, or to 4K at 50/24 Hz (e.g., for frame-rate matching), or a second or dummy display, may disqualify UHD. 2020 coverage required a T2 chip; the current page adds Apple processors.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://help.netflix.com/en/node/55764",
+     "https://www.macrumors.com/2020/10/01/macs-need-t2-security-chip-4k-netflix-big-sur/"
+    ],
+    "appliesTo": "Netflix help page as fetched 2026-12-06; macOS 11+; Apple Silicon Macs"
+   },
+   {
+    "id": "T1-F3",
+    "claim": "Netflix has no macOS app, and its iPhone/iPad app is not offered on Apple Silicon Macs. The App Store listing lists compatibility for iPhone (iOS 26+), iPad and Apple TV only.",
+    "detail": "The US App Store listing (version 26.7.0, about Dec 2026) has no Mac line. Netflix's Mac help page only says 'Go to netflix.com'. Treating a missing Mac line as the publisher opting out is an inference (see T1-F19).",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://apps.apple.com/us/app/netflix/id363590051",
+     "https://help.netflix.com/en/node/55764"
+    ],
+    "appliesTo": "App Store listing as fetched 2026-12-06"
+   },
+   {
+    "id": "T1-F4",
+    "claim": "No Netflix documentation promises 5.1 or Atmos on a Mac. A search snippet says Netflix's 5.1 support on computers is Windows Edge or the Netflix Windows app only, and Mac users report stereo (or spatialized stereo) in Safari.",
+    "detail": "Netflix's 5.1 page as fetched only says 'A Netflix-capable device with 5.1 surround sound support'. The Windows-only wording comes from a search snippet of the help page, not a full fetch. Apple Community and MacRumors threads (2021\u20132025) report stereo only from Safari, including on a Mac mini running Sequoia. A third-party 'Boom 3D' Safari extension claims 5.1 (unverified).",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "https://help.netflix.com/en/node/110881",
+     "https://help.netflix.com/node/14163",
+     "https://discussions-jp-prz.apple.com/thread/256077696",
+     "https://forums.macrumors.com/threads/netflix-on-safari-with-dolby-atmos.2329766"
+    ],
+    "appliesTo": "2021\u20132025 user reports; Netflix help as of 2026-12"
+   },
+   {
+    "id": "T1-F5",
+    "claim": "Netflix's Terms of Use (last updated 2026-04-10) prohibit using 'any robot, spider, scraper or other automated means to access the Netflix service' (\u00a71.8(iv)) and inserting 'any code' or manipulating the content of the service (\u00a71.8(vi)). \u00a71.10 limits Netflix software to 'Netflix supported devices'.",
+    "detail": "This bears directly on injecting JavaScript into Netflix pages for remote control or now-playing scraping, and on automated playback started by Home Control. Mapping remote buttons to ordinary key presses is a grey area; DOM injection is plainly against the terms. The terms of Disney+, Amazon, DAZN, WOW, Joyn and RTL+ were not checked.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://help.netflix.com/legal/termsofuse"
+    ],
+    "appliesTo": "Netflix Terms of Use, last updated 2026-04-10"
+   },
+   {
+    "id": "T1-F6",
+    "claim": "Netflix plays in castlabs ECS (Electron with Widevine) on macOS only with a production VMP signature from EVS; without it, Netflix shows error E100. A custom or spoofed user agent also breaks Netflix playback in ECS.",
+    "detail": "castlabs/electron-releases issue #199 (Apr\u2013Oct 2025): Netflix played after VMP signing and gave E100 without it. Two users fixed failures by removing a custom user agent, and the issue was labelled 'external-service'. The Google-TV launcher README (2026, ECS 39.8.10+wvcus, macOS arm64) also says 'On macOS the application must also be VMP-signed, or Netflix returns error E100' and warns that spoofing a Chrome version breaks DRM silently.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/castlabs/electron-releases/issues/199",
+     "https://github.com/Bharathshiva24/Google-TV"
+    ],
+    "appliesTo": "ECS v35\u2013v39 (2025\u20132026), macOS arm64"
+   },
+   {
+    "id": "T1-F7",
+    "claim": "Prime Video has a native Mac App Store app, but Amazon documents both the Mac app and every Mac browser (Chrome, Firefox, Edge, Safari, Opera) as 'up to HD' video with 'Stereo' sound. No 4K, HDR or 5.1 is documented on Mac.",
+    "detail": "Amazon's supported-browsers page says 'Amazon Prime Video for Mac (Running macOS 11.4 Big Sur or Higher)' and 'Streaming Video Quality - up to HD', 'Sound quality - Stereo'. The App Store listing (version 10.160.1, Dec 2026) says 'Erfordert macOS 14.0 oder neuer', which conflicts with Amazon's 11.4. The listing does not mention 4K/HDR; a third-party guide's claim that the listing advertises 4K could not be confirmed. Forum users dispute whether 'HD' means 720p or 1080p.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://primevideo.com/supported-browsers",
+     "https://apps.apple.com/de/app/amazon-prime-video/id545519333",
+     "https://www.amazonforum.com/s/question/0D56Q0000D3TJdxSQG/"
+    ],
+    "appliesTo": "Amazon help and App Store listing as fetched 2026-12-06"
+   },
+   {
+    "id": "T1-F8",
+    "claim": "Disney+ supports the latest Chrome, Firefox, Edge and Safari on macOS 11+, but '4K streaming is not available on computer browsers, which are limited to 720p'. There is no Mac app, and the iPad app is not offered on Mac.",
+    "detail": "Disney+'s browser-requirements and video-quality help pages say this. The App Store listing (version 5.23.0, Dec 2026) lists iPhone, iPad, Apple Vision and Apple TV, with no Mac line. No Atmos or HDR is documented for browsers. Older Apple Community threads (2022) report Safari playback problems.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://help.disneyplus.com/en-GB/article/disneyplus-computer-browser-requirements",
+     "https://help.disneyplus.com/article/disneyplus-video-quality",
+     "https://apps.apple.com/us/app/disney/id1446075923"
+    ],
+    "appliesTo": "Disney+ help and App Store listing as fetched 2026-12-06"
+   },
+   {
+    "id": "T1-F9",
+    "claim": "DAZN in Mac browsers: Safari 12+, Chrome 103+ and Firefox 102+, all 'Up to 1080p (Full HD)'. The DAZN iPad app is installable on Apple Silicon Macs ('Entwickelt f\u00fcr iPad', macOS 12.0+, M1 or later).",
+    "detail": "DAZN's en-DE help article provides the browser table; Edge is not listed for Mac there, and no page date is shown. The German App Store listing (version 2.45.96, about Dec 2026) includes the Mac line. Whether the iPad app actually plays DRM video on a Mac and can be driven by a remote or keyboard was NOT verified. Nothing on 50 fps or HDCP was found.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://www.dazn.com/en-DE/help/articles/16271409386269",
+     "https://apps.apple.com/de/app/id1129523589"
+    ],
+    "appliesTo": "DAZN help and App Store listing as fetched 2026-12-06"
+   },
+   {
+    "id": "T1-F10",
+    "claim": "YouTube has no Mac app, and its iPad app is not offered on Mac. Regular YouTube videos are DRM-free, so any engine can play them, including WKWebView and stock Electron. Safari has supported 4K (VP9) since macOS Big Sur; whether current Safari plays HDR or AV1 from YouTube on macOS 26 was not verified.",
+    "detail": "The German App Store listing (version 21.47.6) lists iPhone, iPad and Apple TV only. Big Sur beta 4 (2020) added VP9 4K and HDR in Safari. Users in 2020\u20132023 called Safari's YouTube HDR flaky, and one 2024 user claimed Safari 18 dropped VP9 (unverified; the thread did not load). Bitmovin says M3 and later have AV1 hardware decode. Purchased YouTube films are DRM-protected; one report says they play at 480p in non-VMP Chromium. Most codec sources are pre-2025.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "https://apps.apple.com/de/app/youtube/id544007664",
+     "https://appleinsider.com/articles/20/08/05/fourth-macos-big-sur-beta-adds-support-for-4k-youtube-playback-in-safari",
+     "https://bitmovin.com/av1-playback-support/",
+     "https://discussions.apple.com/thread/255799224",
+     "https://github.com/VictorKildahl/cra/blob/f84c345df86a574d7c04d0fd713cb4f3dd692a73/docs/protected-media.md"
+    ],
+    "appliesTo": "App Store listing 2026-12; codec facts mostly from 2020\u20132024"
+   },
+   {
+    "id": "T1-F11",
+    "claim": "YouTube's TV ('Leanback') interface at youtube.com/tv blocks desktop browsers unless the client identifies as a TV or console. VacuumTube, an Electron wrapper with macOS builds, works by 'pretending to be the YouTube app'; plain user-agent spoofing gives a lesser experience.",
+    "detail": "The VacuumTube README says YouTube intentionally blocks browsers unless it is one of their console or TV apps. It ships Apple Silicon, Intel and Universal macOS builds, which are not signed. A Firefox add-on page (as summarized in search results) said non-whitelisted desktops and Macs were restricted from October 2019. A third-party download page dated Nov 2026 lists VacuumTube 2.1.1 for Mac. This is relevant to any 10-foot YouTube UI and carries YouTube terms-of-service risk (spoofing, and VacuumTube's ad-blocker).",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/shy1132/VacuumTube",
+     "https://addons.mozilla.org/en-US/firefox/addon/youtube-for-tv/"
+    ],
+    "appliesTo": "2019 restriction; VacuumTube as of late 2026"
+   },
+   {
+    "id": "T1-F12",
+    "claim": "Apple TV (formerly Apple TV+) on Mac: the TV app is built into macOS. On tv.apple.com, Safari on the latest macOS plays 'up to 4K HDR', while Chrome, Firefox or Edge on a Mac play 'up to 1080p (HD)'.",
+    "detail": "Apple Support article 119599 (published 2025-02-27) gives the browser figures and requires the latest macOS and 'a device capable of playing high-quality video content'. A Nov 2026 expo/exact issue says FairPlay sites such as Netflix and Apple TV+ reject default WKWebView user agents. The native TV app avoids the browser route entirely, but it is a separate app that MMC would have to launch and control.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://support.apple.com/en-mide/119599",
+     "https://support.apple.com/HT207949",
+     "https://github.com/expo/exact/issues/1414"
+    ],
+    "appliesTo": "Apple Support 2025-02-27; macOS latest"
+   },
+   {
+    "id": "T1-F13",
+    "claim": "HDR video on a Mac needs the latest macOS, a compatible Mac (Mac mini 2018 or later) and an HDR10-compatible display or TV. 'Dolby Vision and HLG are converted to HDR10 when viewed on other HDR10-compatible external displays', so a TV on the Mac mini gets HDR10, not Dolby Vision.",
+    "detail": "Apple Support 102205 (published 2026-03-10). Only the built-in display and the Pro Display XDR receive Dolby Vision or HLG natively. This is a Shield-parity gap: a Shield sends Dolby Vision to the TV. A Yahoo Tech article (seen only as a search snippet; fetch blocked) also says the M4 mini's HDMI gives 'old-fashioned HDR10' and only 5.1 Dolby Surround, with no Atmos.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://support.apple.com/102205",
+     "https://tech.yahoo.com/home-entertainment/articles/apples-best-streaming-device-isnt-153716570.html"
+    ],
+    "appliesTo": "Apple Support 2026-03-10; current macOS"
+   },
+   {
+    "id": "T1-F14",
+    "claim": "WOW (Sky) has no Mac app, and its iPad app is not offered on Mac. Mac and PC playback is browser-only: Chrome 125+, Edge 125+, Firefox 127+ or Safari 17.3+. Full HD and Dolby Digital 5.1 reportedly come only with WOW Premium on 'supported devices' (smart TVs, consoles, Apple TV, Fire TV), not on PC or Mac.",
+    "detail": "Browser versions and the Full HD/5.1 rule come from a secondary article (monsterdealz, 2026-09-17) that cites WOW's help pages. The WOW help pages themselves were not retrieved. The fetched article is softer on PC/Mac ('nicht zwingend die h\u00f6here Bildqualit\u00e4t'), while its search snippet stated outright that there is no Full HD or 5.1 on PC/Mac. Coverage from 2023\u20132024 (ComputerBase, teltarif) also said browser playback had no Full HD or surround. The App Store listing (version 70.11.21) lists iPhone, iPad, Vision and Apple TV, with no Mac line.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://www.monsterdealz.de/magazin/wow-login",
+     "https://www.computerbase.de/news/apps/wow-streaming-sky-schafft-laestige-player-software-ab.84848/",
+     "https://www.teltarif.de/wow-streaming-browser/news/92439.html",
+     "https://apps.apple.com/de/app/wow/id929190059"
+    ],
+    "appliesTo": "Secondary source dated 2026-09; listing 2026-12"
+   },
+   {
+    "id": "T1-F15",
+    "claim": "Joyn on Mac: 'die aktuellste Version von Safari, Google Chrome und Mozilla Firefox' on 'macOS 14 (Monterey) und h\u00f6her' (sic; Monterey is macOS 12). Joyn mentions PlayReady, Widevine and FairPlay. HD is reserved for Joyn PLUS+, and the free tier is SD. The iPad app is not offered on Mac.",
+    "detail": "Joyn's community requirements page was last updated 2026-03-30; Edge is listed only for Windows. The HD-for-PLUS+ point comes from Verivox (secondary). The App Store listing (version 2026.8.0) lists iPhone, iPad, Vision and Apple TV, with no Mac line. Joyn community users report a roughly 10-minute live delay in Safari that clearing cookies fixes. Teltarif reports a technical rebuild of Joyn from January 2027.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "sources": [
+     "https://community.joyn.de/geraete-voraussetzungen-36/technische-voraussetzungen-fuer-web-269",
+     "https://www.verivox.de/streaming/anbieter/joyn/",
+     "https://apps.apple.com/DE/app/id826510222",
+     "https://community.joyn.de/web-46/live-programm-in-safari-immer-10min-verzoegert-16199"
+    ],
+    "appliesTo": "Joyn page updated 2026-03-30; listing 2026-12"
+   },
+   {
+    "id": "T1-F16",
+    "claim": "RTL+: no official browser or resolution requirements could be retrieved, because plus.rtl.de could not be fetched and searches returned no help page. There is no official Mac app, and the RTL+ iPad app is not offered on Mac.",
+    "detail": "The App Store listing (version 7.20.3) lists iPhone, iPad, Vision and Apple TV, with no Mac line. A third-party blog says RTL+ has no Mac app and is browser-only. Safari support, the maximum resolution and the DRM systems remain unverified and should be tested by hand.",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://apps.apple.com/de/app/rtl/id1057991212"
+    ],
+    "appliesTo": "Listing 2026-12; browser support unknown"
+   },
+   {
+    "id": "T1-F17",
+    "claim": "The ARD Mediathek iPad app is installable on Apple Silicon Macs (macOS 14.0+, M1 or later). ARD's official browser requirements were not found. ARD content is believed to be mostly DRM-free, so it could play in any engine or natively, but this is an inference.",
+    "detail": "The App Store listing (version 11.2.0, Nov 2026) includes the Mac line. The DRM-free inference rests on the long-running MediathekView downloader ecosystem; the only DRM case found in its forum involved SRF, not ARD or ZDF. Some ARD content is geo-restricted to Germany for licensing reasons. macgadget (2025-11-04) notes the app now requires iOS/tvOS 17 and still runs on macOS 14 on Apple Silicon.",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://apps.apple.com/DE/app/id981496660",
+     "https://www.macgadget.de/News/2025/11/04/ARD-Neue-Version-der-Mediathek-App-erhoeht-Systemanforderungen",
+     "https://forum.mediathekview.de/post/32198"
+    ],
+    "appliesTo": "Listing 2026-11/12; DRM status unverified"
+   },
+   {
+    "id": "T1-F18",
+    "claim": "The ZDF app ('ZDFmediathek') is not offered on Mac. Its listing shows iPhone, iPad, Apple Vision and Apple TV only. ZDF's browser requirements and DRM use were not verified; ZDF is believed to be mostly DRM-free like ARD (low confidence).",
+    "detail": "The App Store listing for id437025413 (version 6.10.2, Nov 2026) has no Mac line. No ZDF help page on browsers, resolution or DRM was retrieved.",
+    "confidence": "low",
+    "loadBearing": false,
+    "sources": [
+     "https://apps.apple.com/app/id437025413"
+    ],
+    "appliesTo": "Listing 2026-11/12"
+   },
+   {
+    "id": "T1-F19",
+    "claim": "Among the iPad/iPhone apps, only DAZN and ARD Mediathek show a Mac compatibility line, meaning they are installable on Apple Silicon. Netflix, Disney+, YouTube, Joyn, RTL+, WOW and ZDF do not. Prime Video ships its own Mac version, and Apple TV is built into macOS.",
+    "detail": "Inference: the App Store shows a Mac line when an iPad app is available on Apple Silicon, as it does for DAZN and ARD, so a missing line means the publisher opted out. The listings were fetched in Dec 2026 from mixed storefronts (US for Netflix and Disney+, DE for the rest), and availability can vary by storefront. iPad apps on a Mac run windowed or full-screen and are designed for touch, so control with a TV remote is doubtful.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://apps.apple.com/de/app/id1129523589",
+     "https://apps.apple.com/DE/app/id981496660",
+     "https://apps.apple.com/us/app/netflix/id363590051",
+     "https://apps.apple.com/us/app/disney/id1446075923",
+     "https://apps.apple.com/de/app/youtube/id544007664",
+     "https://apps.apple.com/DE/app/id826510222",
+     "https://apps.apple.com/de/app/rtl/id1057991212",
+     "https://apps.apple.com/de/app/wow/id929190059",
+     "https://apps.apple.com/app/id437025413"
+    ],
+    "appliesTo": "App Store listings fetched 2026-12-06"
+   },
+   {
+    "id": "T1-F20",
+    "claim": "FairPlay EME inside an AppKit WKWebView on macOS appears to be available, but the evidence conflicts and nobody has shown signed-in Netflix (or other services) playing, or what resolution a WKWebView gets.",
+    "detail": "For: the 'cra' project docs (2026) say an ad-hoc-signed test app with no entitlements played EZDRM's public FairPlay stream end to end at 720p. They also say Disney+ and Prime Video were user-reported working in WebKit, and that on 2026-11-04 Netflix, Disney+, Max, Apple TV and Prime opened logged-out without a 'browser not supported' message; signed-in playback is still to be checked. Bam 0.15.2's notes (Oct 2026) say 'A bare WKWebView already exposes Apple's FairPlay key systems', but signed-in playback was 'not exercised'. Against: Tauri issue #7400 (2023, macOS 12.6.7) reports FairPlay failing in a Tauri WKWebView while Safari worked; it is still open and untriaged. Clicker for Netflix, a 2019 web wrapper, was capped at 1080p (pre-2025). WebKit bug 255902 (2023) fixed a Cocoa Netflix playback failure. All of this is self-reported hobby-project evidence.",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/VictorKildahl/cra/blob/f84c345df86a574d7c04d0fd713cb4f3dd692a73/docs/protected-media.md",
+     "https://github.com/aridutilh/bam/releases/tag/v0.15.2",
+     "https://github.com/tauri-apps/tauri/issues/7400",
+     "https://9to5mac.com/2019/04/14/netflix-app-mac-clicker/",
+     "https://bugs.webkit.org/show_bug.cgi?id=255902"
+    ],
+    "appliesTo": "macOS 12 (2023 failure report) to macOS 15/26 (2026 reports)"
+   },
+   {
+    "id": "T1-F21",
+    "claim": "Services sniff the user agent to pick a DRM path, and the right answer is opposite per engine. WKWebView reportedly needs Safari's 'Version/x Safari/605.1.15' token; Netflix, Disney+, Spotify and Apple TV+ reportedly refuse the default WKWebView user agent. In castlabs ECS, a custom or spoofed user agent breaks Netflix DRM.",
+    "detail": "Bam 0.15.2 and cra append Safari's token. The expo/exact issue #1414 (2026-11-23) says the Safari user agent is required by FairPlay sites such as Netflix and Apple TV+, and its maintainer notes that a rewritten user agent failed Cloudflare Turnstile. castlabs issue #199 (2025) and the Google-TV README (2026) say to keep the real Chromium user agent in ECS.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/aridutilh/bam/releases/tag/v0.15.2",
+     "https://github.com/expo/exact/issues/1414",
+     "https://github.com/castlabs/electron-releases/issues/199",
+     "https://github.com/Bharathshiva24/Google-TV"
+    ],
+    "appliesTo": "2025\u20132026 reports"
+   },
+   {
+    "id": "T1-F22",
+    "claim": "WKWebView in a Mac Catalyst app does not support FairPlay EME, while iOS WKWebView does. An MMC built with Catalyst (or as an iPad app on Mac) would lose FairPlay web playback.",
+    "detail": "WebKit bug 284841 ('macCatalyst WKWebView FairPlay Not Supported') was filed 2024-12-17 against macOS 15.1.1 on an M1, with status NEW and rdar://142003101; no fix was found. Native AppKit WKWebView was not tested in that report (see T1-F20).",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://bugs.webkit.org/show_bug.cgi?id=284841"
+    ],
+    "appliesTo": "macOS 15.1.1 (Dec 2024); status as of fetch 2026-12-06"
+   },
+   {
+    "id": "T1-F23",
+    "claim": "Tauri on macOS uses the system WKWebView, so it can do no more for DRM than a native AppKit WKWebView. Its macOS DRM issue (#7400) has been open since July 2023 with no workaround.",
+    "detail": "A Tauri maintainer said DRM support depends on the webview, not Tauri, and that 'there's no simple setting to toggle'. Any FairPlay success would depend on the T1-F20/T1-F21 factors, such as the user agent. Tauri adds a Rust layer without adding DRM capability.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/tauri-apps/tauri/issues/7400"
+    ],
+    "appliesTo": "Tauri issue state as of 2026-12 (last comment July 2023)"
+   },
+   {
+    "id": "T1-F24",
+    "claim": "Stock Electron ships no Widevine CDM, so it cannot play Widevine-only services (Netflix, Prime, Disney+, DAZN, WOW, Joyn, RTL+, Apple TV web in Chromium). It can play DRM-free sources: YouTube, likely ARD/ZDF, and Jellyfin.",
+    "detail": "castlabs ECS exists 'to facilitate the use of Google's Widevine Content Decryption Module (CDM)' in Electron, which implies stock Electron lacks it. Parachord's tests: Apple Music gives only a 30-second preview in stock Electron and full tracks in EVS-signed ECS.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/castlabs/electron-releases",
+     "https://github.com/Parachord/parachord/issues/988"
+    ],
+    "appliesTo": "Electron/ECS as of 2026"
+   },
+   {
+    "id": "T1-F25",
+    "claim": "castlabs ECS is MIT-licensed. EVS production VMP signing is 'a free service, but requires signup' and replaces the former Google Widevine licence agreement.",
+    "detail": "Constraints and limits from the castlabs README and EVS wiki: VMP covers macOS and Windows, not Linux. The default builds are development-signed and only work with UAT servers (production servers return DEVELOPMENT_CERTIFICATE_NOT_ALLOWED). On macOS, VMP signing must happen BEFORE Apple code signing; EVS signs the directory containing the .app, and notarized, Gatekeeper-accepted ECS apps are reported (Parachord v0.9.8, Oct 2026). EVS authorization tokens expire about monthly. Persistent licences were removed from the browser CDM in ECS v42, so offline downloads are not possible. Custom Chromium/Electron builds need commercial Widevine 3PL certification through castlabs. Software and service are provided 'AS IS', with security updates on a 'best-effort basis'. The signing is done once per build by the MMC publisher, so redistributing the signed app to other Home Control users is the normal use. Pricing beyond 'free' and any per-service restrictions are not documented.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/castlabs/electron-releases",
+     "https://github.com/castlabs/electron-releases/wiki/EVS",
+     "https://pypi.org/project/castlabs-evs",
+     "https://github.com/Parachord/parachord/issues/988"
+    ],
+    "appliesTo": "ECS v39\u2013v46 (2025\u20132026)"
+   },
+   {
+    "id": "T1-F26",
+    "claim": "Which services accept EVS-signed ECS on macOS, and at what resolution, is only partly known. Netflix is reported to play after VMP signing, and Amazon Music and Apple Music grant licences. No source shows any 4K or HDR path. One project says Netflix is limited to 720p, while Netflix documents 1080p for Chrome on Mac.",
+    "detail": "Netflix: castlabs #199 (2025) and the Google-TV README (2026) report it working. The README says 'Browser-based Widevine is limited to 720p on Netflix and similar on other services'; Netflix's own table gives Chrome on Mac 1080p (T1-F1), and whether ECS qualifies as Chrome is unknown. Prime Video and Netflix are reported playing in a Japanese write-up (seen only as a search snippet; low confidence). Disney+, DAZN, WOW, Joyn and RTL+ in ECS were not verified. Expect at best Widevine L3 software-level resolution (\u22641080p) and stereo.",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://github.com/castlabs/electron-releases/issues/199",
+     "https://github.com/Bharathshiva24/Google-TV",
+     "https://ocat.vercel.app/blog/drm-netflix-primevideo/",
+     "https://github.com/Parachord/parachord/issues/988"
+    ],
+    "appliesTo": "2025\u20132026 community reports, macOS arm64"
+   },
+   {
+    "id": "T1-F27",
+    "claim": "CEF (Chromium Embedded Framework) can load Widevine, but services that enforce VMP (e.g., Netflix on macOS) need .sig files made with a Google-issued certificate. That requires a Google Widevine agreement or castlabs commercial 3PL certification (priced by quote). The free EVS signing is documented only for castlabs' own ECS builds.",
+    "detail": "From the CEF issue tracker (#3404) as summarized in search results: the macOS VMP setup needs 'Chromium Embedded Framework.sig' and '<AppName> Helper.sig', which 'require a signing certificate from Google'. The issue page itself returned 404 when fetched. koan (a Chromium fork, Nov 2026) reports Netflix failing without VMP and expects EVS to refuse non-ECS binaries (untested). Syrinx (Oct 2026) notes that castlabs licensing 'can take months and may be no'. Brave obtained its own VMP signing (2019, pre-2025).",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://bitbucket.org/chromiumembedded/cef/issues/3404/widevine-enable-support-for-persistent",
+     "https://github.com/koan-browser/koan/issues/483",
+     "https://github.com/Fledge-Software/Syrinx-app/issues/204",
+     "https://github.com/brave/brave-core/pull/2023"
+    ],
+    "appliesTo": "2019\u20132026; CEF issue page could not be fetched"
+   },
+   {
+    "id": "T1-F28",
+    "claim": "Mac mini (2024, M4/M4 Pro) HDMI: 'one display with up to 8K resolution at 60Hz or 4K resolution at 240Hz', and the 'HDMI port supports multichannel audio output'. Apple's spec page states no HDCP version and no HDMI version, so HDCP 2.2/2.3 support is undocumented and unverified.",
+    "detail": "Apple's HDMI support page says Safari (macOS Sierra or later) supports HDCP-encrypted playback for FairPlay content delivered through MSE or HLS. It also says 'To play HDCP content on an external display, HDCP playback requires an HDCP-compatible display', and lists HDMI audio as '8-channel/24-bit audio at 192 kHz, Dolby Surround 5.1 and traditional stereo'. EveryMac (third-party) lists HDMI 2.1 for M2 Pro and does not name a version for M4. Netflix's Apple-processor 4K support over external displays with HDCP 2.2 (T1-F2) implies Apple Silicon can do HDCP 2.2 on some outputs, but this is not confirmed for the M4 mini's HDMI port.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://support.apple.com/en-us/121555",
+     "https://support.apple.com/en-sg/108928",
+     "https://everymac.com/systems/apple/mac_mini/mac-mini-silicon-faq/mac-mini-silicon-display-support-video-options-television.html"
+    ],
+    "appliesTo": "Mac mini 2024 (M4/M4 Pro) tech specs as fetched 2026-12-06"
+   },
+   {
+    "id": "T1-F29",
+    "claim": "Apple Silicon users report unreliable HDCP: black screens, HDCP errors, UHD dropping to HD (Netflix at 1080p in Safari, Apple TV+ at 720p in the TV app), often tied to mirroring or multiple displays, and sometimes fixed by sleep/wake.",
+    "detail": "MacRumors and Apple Community reports from 2022\u20132024 (some pre-2025) involve an M1 Max MacBook Pro and an M1 mini. One M1 mini user could not get 4K with a display claiming HDCP 2.2. This is anecdotal. Inference: MMC should drive exactly one display (the TV) directly over HDMI, avoid mirroring, dummy HDMI plugs and capture devices, and expose a diagnostics screen.",
+    "confidence": "low",
+    "loadBearing": true,
+    "sources": [
+     "https://forums.macrumors.com/threads/hdcp-doesnt-work-with-external-monitors-on-mbp-m1-max.2374018",
+     "https://forums.macrumors.com/threads/does-base-m1-mini-support-hdcp-2-2.2394701",
+     "https://discussions.apple.com/thread/254861645"
+    ],
+    "appliesTo": "2022\u20132024 user reports (M1-era, pre-2025)"
+   },
+   {
+    "id": "T1-F30",
+    "claim": "Dolby Atmos passthrough over the Mac mini M4's HDMI is disputed and unverified. Apple's spec lists Atmos among supported playback formats and says HDMI carries multichannel audio. Yahoo Tech (snippet only) says there is no Atmos or Dolby Vision over HDMI, only 5.1 Dolby Surround.",
+    "detail": "Combined with T1-F4 and T1-F7 (Netflix and Prime stereo in browsers), MMC should not promise Atmos for any streaming service on Mac. Jellyfin passthrough was not researched in this topic.",
+    "confidence": "low",
+    "loadBearing": false,
+    "sources": [
+     "https://support.apple.com/en-us/121555",
+     "https://tech.yahoo.com/home-entertainment/articles/apples-best-streaming-device-isnt-153716570.html",
+     "https://www.pocket-lint.com/is-a-mac-suited-to-being-a-tv-media-streamer/"
+    ],
+    "appliesTo": "Mac mini 2024; reports 2024\u20132026"
+   },
+   {
+    "id": "T1-F31",
+    "claim": "Safari's WebDriver (safaridriver) cannot drive a logged-in kiosk. Its automation windows are isolated from normal browsing, start fresh with no history or AutoFill, cannot see pre-existing cookies and discard session cookies, and a 'glass pane' blocks user input during the session.",
+    "detail": "From Apple's WebDriver documentation (summarized from search results) and WebKit bug 229284 (2021) on cookies. Some sources say there is one session per browser instance (secondary). Control of real Safari would instead need Apple Events/AppleScript, a Safari Web Extension, or OS-level synthetic key events; those routes were not researched here, and see T1-F5 on terms of use.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "sources": [
+     "https://developer.apple.com/documentation/webkit/about-webdriver-for-safari",
+     "https://bugs.webkit.org/show_bug.cgi?id=229284",
+     "https://developer.apple.com/forums/thread/688160"
+    ],
+    "appliesTo": "Safari WebDriver (docs current as of 2026; cookie bug 2021)"
+   },
+   {
+    "id": "T1-F32",
+    "claim": "Safari web apps ('File > Add to Dock', macOS 14 Sonoma+) give each site its own windowed app that shares cookies with Safari. Whether FairPlay playback and 4K work inside these web apps was not verified.",
+    "detail": "Secondary sources (How-To Geek and guides) describe setup and cookie sharing. A web app could be a kiosk-like per-service window without building a custom WebView, but this needs a hands-on test.",
+    "confidence": "low",
+    "loadBearing": false,
+    "sources": [
+     "https://www.howtogeek.com/how-to-turn-safari-websites-into-mac-apps/"
+    ],
+    "appliesTo": "macOS 14+"
+   },
+   {
+    "id": "T1-F33",
+    "claim": "Chrome, Edge and Firefox on macOS use software Widevine (L3-class), which services cap well below 4K: Netflix 1080p (Chrome, Firefox) and 720p (Edge), Disney+ 720p, Prime 'up to HD', Apple TV web 1080p, DAZN 1080p. No 4K or HDR is documented for any non-Safari browser on Mac.",
+    "detail": "Taken together from T1-F1, T1-F7, T1-F8, T1-F9 and T1-F12. Industry blogs (2026) give software-level Widevine caps of about 480p\u20131080p, depending on the service.",
+    "confidence": "high",
+    "loadBearing": true,
+    "sources": [
+     "https://help.netflix.com/en/node/23742",
+     "https://help.disneyplus.com/article/disneyplus-video-quality",
+     "https://primevideo.com/supported-browsers",
+     "https://support.apple.com/en-mide/119599",
+     "https://www.dazn.com/en-DE/help/articles/16271409386269",
+     "https://www.forasoft.com/learn/ott/articles-ott/widevine-playready-fairplay"
+    ],
+    "appliesTo": "Vendor help pages as fetched 2026-12-06"
+   }
+  ],
+  "designImplications": [
+   "Shield parity: say up front that MMC cannot match a Shield on premium services. Vendor docs show 4K HDR only for Netflix (real Safari) and Apple TV (TV app or Safari). Disney+ is 720p in every browser; Prime is 'up to HD', stereo, including its Mac app; DAZN is 1080p; WOW apparently has no Full HD or 5.1 on Mac. TVs get HDR10, not Dolby Vision, and no service documents Atmos or 5.1 on Mac. The service tiles in the MMC UI and in Home Control should show realistic quality badges.",
+   "Make real Safari the reference playback engine for Netflix and Apple TV, the only route to 4K. MMC then becomes a launcher that opens the service's deep link in full-screen Safari, with a remote-to-keyboard mapping layer. safaridriver is unusable here (isolated, cookie-less, input-blocking), so control must go through OS-level key events, Apple Events or a Safari Web Extension. Each needs a spike and a terms-of-use review.",
+   "Build MMC as an AppKit app with WKWebView, NOT Mac Catalyst, which has no FairPlay EME. Treat WKWebView FairPlay playback as a hypothesis to test in a spike with real accounts for each service (Netflix, Disney+, Prime, DAZN, WOW, Joyn, RTL+), recording the resolution reached. Send a Safari-style user agent that mirrors the installed Safari version, and keep a per-service fallback to opening real Safari.",
+   "Tauri brings no DRM benefit over a native WKWebView: it uses the same engine and its macOS DRM issue has been open since 2023. Choose Tauri only for non-DRM reasons. Stock Electron is fine for DRM-free content (YouTube, Jellyfin, probably ARD/ZDF) and useless for Widevine services.",
+   "Use castlabs ECS plus free EVS signing only as an optional fallback for Widevine-only services or services that refuse WKWebView. Expect 720p\u20131080p stereo at best. Integrate VMP signing BEFORE codesigning and notarization in CI, refresh the EVS token roughly monthly, keep the real Chromium user agent, and plan for no offline downloads (ECS v42+). Avoid CEF and custom Chromium forks: they need a Google or castlabs 3PL Widevine agreement.",
+   "Make the engine pluggable per service in a service registry: launch URL or deep link, engine (Safari / WKWebView / ECS / native app / iPad app), required user agent, key map and expected maximum quality. Per-service behaviour differs and will change over time.",
+   "Native apps: hand off to the built-in TV app for Apple TV, and offer the Prime Video Mac app as optional, since it is no better than the browser. The DAZN and ARD iPad apps install on Apple Silicon but are touch-oriented, so test remote control and playback before relying on them.",
+   "Play DRM-free sources (Jellyfin, YouTube regular videos, probably ARD/ZDF) natively or in any engine. This gives the best 10-foot UX and is a good fit for Home Control's 'play this item on that device' with real playback state. YouTube's TV UI needs client impersonation (VacuumTube approach), which carries terms-of-service risk; consider a native YouTube rail with the standard player instead.",
+   "HDMI/HDCP: drive exactly one display (the TV) directly over HDMI, with no mirroring, dummy plugs or capture devices. Use 4K at 60 Hz or more when Netflix UHD is wanted: Netflix requires 4K, 60 Hz+ and HDCP 2.2 on every display, and 50/24 Hz modes may disqualify UHD (inference). Include an HDCP and display-mode diagnostics screen, and document TV and AVR requirements for installers.",
+   "Home Control Mac adapter: for DRM services, 'play on MMC' should mean 'open this deep link in the chosen engine', not in-page automation. Netflix's terms (\u00a71.8) forbid automated access and inserting code, so the adapter should not scrape or inject into Netflix pages for status. Expose only coarse state (which app/service is active, plus system volume and media keys)."
+  ],
+  "openQuestions": [
+   "Do Netflix, Disney+, Prime Video, DAZN, WOW, Joyn and RTL+ actually play with a signed-in account inside an AppKit WKWebView with a Safari user agent on macOS 26, and at what resolution? In particular, does Netflix grant 4K/HDR to a non-Safari WKWebView? This needs a hands-on spike on a Mac mini M4.",
+   "Which HDCP version does the Mac mini M4's HDMI port support (2.2 or 2.3)? Does Netflix UHD actually play from Safari directly to a 4K TV over HDMI, including at 4K 50 Hz and with an AV receiver in the chain?",
+   "Can any Mac route deliver 5.1 or Atmos from Netflix, Disney+, Prime, DAZN or WOW over HDMI to an AVR? Does the Mac mini M4 pass through Atmos at all?",
+   "What are RTL+, ZDF and ARD's official browser, Safari and resolution requirements, and which of their content is DRM-protected? Primary sources were not retrievable.",
+   "What is WOW's official policy on Full HD and 5.1 for Mac browsers? Only a secondary source citing WOW help was found.",
+   "Do the DAZN and ARD iPad apps on an Apple Silicon Mac play DRM video, and can they be operated full-screen with keyboard or remote input?",
+   "Do Safari 'Add to Dock' web apps play FairPlay content at the same quality as Safari? They could serve as a per-service kiosk window.",
+   "What resolution does each service give to EVS-signed castlabs ECS on macOS, and do any services block ECS or Electron?",
+   "Do the terms of use of Disney+, Amazon Prime Video, DAZN, WOW, Joyn and RTL+ restrict automated control or code injection, as Netflix's \u00a71.8 does? Is OS-level synthetic key input to Safari acceptable?",
+   "What YouTube resolution, HDR and AV1 support does Safari offer on macOS 26 on an M4, compared with Chrome? Current sources are 2020\u20132024.",
+   "How viable is controlling real Safari from MMC through Apple Events ('Allow JavaScript from Apple Events'), a Safari Web Extension or Accessibility key events, and what do these imply for distribution to other Home Control users (permissions prompts, notarization)?"
+  ]
+ },
+ "verification": {
+  "verdicts": [
+   {
+    "id": "T1-F1",
+    "verdict": "confirmed",
+    "reasoning": "I re-fetched Netflix's supported-browsers page in English and German on 2026-12-06, and both give the same Mac table. Safari 14+ plays up to 2160p, Chrome 117+ 1080p, Edge 118+ 720p, Firefox 129+ 1080p and Opera 92+ 1080p. Macs need macOS 10.15.5+, Safari 14 needs macOS 11, UHD needs macOS 11+, macOS 10.15 is capped at Full HD, and live events need Safari 15+. The page shows no date. By contrast, the Windows table now lists Chrome 117+ and Edge 118+ at 2160p (Firefox and Opera stay at 1080p), so the Chromium cap applies only on Mac and Linux. Limitation: WebSearch was refused for the whole run (budget exhausted), so every check in this report is a direct fetch of a known URL. I could not search for news of 2025\u20132026 changes.",
+    "sources": [
+     "https://help.netflix.com/en/node/23742",
+     "https://help.netflix.com/de/node/23742"
+    ]
+   },
+   {
+    "id": "T1-F2",
+    "verdict": "corrected",
+    "reasoning": "Netflix's Mac page (fetched 2026-12-06) lists these UHD requirements: a Mac with an Apple processor or T2 chip 'and built-in UHD-capable display', macOS 11+, the latest Safari, a UHD plan, 15 Mbps or faster, and quality set to Auto/High. If one or more external displays are connected, each must run at 60 Hz or more at UHD/4K over an HDCP 2.2 cable. The researcher left out the built-in display wording. A Mac mini has no built-in display, so read literally the current page does not clearly cover a Mac mini connected only to a TV. MacRumors (2020) quoted Netflix's older wording, which explicitly listed the 2018 Mac mini and applied the 60 Hz/4K/HDCP 2.2 rule to every connected monitor. HDR has its own section: macOS 10.15.4+, the latest Safari, an HDR display, the HDR checkbox or XDR preset turned on, and HDR-capable cables. I found no evidence either way that a Mac mini gets 4K Netflix today. It needs a hands-on test on an M4 mini connected only to a 4K60 HDCP 2.2 TV.",
+    "sources": [
+     "https://help.netflix.com/en/node/55764",
+     "https://www.macrumors.com/2020/10/01/macs-need-t2-security-chip-4k-netflix-big-sur/"
+    ],
+    "correction": "Netflix UHD on Mac (help page as of 2026-12): an Apple-processor or T2 Mac 'and built-in UHD-capable display', macOS 11+, the latest Safari, a UHD plan, 15 Mbps+ and Auto/High quality. Every connected external display must be 4K, at least 60 Hz and on HDCP 2.2. The built-in-display wording makes a display-less Mac mini's eligibility ambiguous on the current page, although Netflix's 2020 wording explicitly included the 2018 Mac mini. HDR (Dolby Vision/HDR10) needs macOS 10.15.4+, an HDR display with HDR enabled, and HDR-capable cables. Mac mini 4K Netflix must be tested by hand."
+   },
+   {
+    "id": "T1-F3",
+    "verdict": "confirmed",
+    "reasoning": "I checked the US and German App Store listings for Netflix (version 26.7.0, Dec 2026). Both list iPhone (iOS 26+), iPad (iPadOS 26+) and Apple TV (tvOS 18+), with no Mac or Vision line. Netflix's Mac help page describes only netflix.com in a browser and mentions no Mac app.",
+    "sources": [
+     "https://apps.apple.com/us/app/netflix/id363590051",
+     "https://apps.apple.com/de/app/netflix/id363590051",
+     "https://help.netflix.com/en/node/55764"
+    ]
+   },
+   {
+    "id": "T1-F4",
+    "verdict": "confirmed",
+    "reasoning": "This can now rest on a full fetch rather than a search snippet. Netflix help node/14163 (fetched 2026-12-06) says 5.1 on computers is supported only on Windows 10 or later, through Edge or the Netflix app. Its Atmos steps cover only Windows (Dolby Access, then Edge or the Netflix app). Node/110881 is generic, and the Mac page mentions no surround or Atmos. Mac browsers should therefore be treated as stereo for Netflix. I did not re-open the forum threads or the Boom 3D claim.",
+    "sources": [
+     "https://help.netflix.com/node/14163",
+     "https://help.netflix.com/en/node/110881",
+     "https://help.netflix.com/en/node/55764"
+    ]
+   },
+   {
+    "id": "T1-F5",
+    "verdict": "confirmed",
+    "reasoning": "The Netflix Terms of Use (last updated 2026-04-10) contain all three clauses. \u00a71.8(iv) bans robots, spiders, scrapers or other automated access. \u00a71.8(vi) bans inserting any code or product, or manipulating the service's content. \u00a71.10 says Netflix software may be used only through Netflix supported devices. I did not check the other services' terms.",
+    "sources": [
+     "https://help.netflix.com/legal/termsofuse"
+    ]
+   },
+   {
+    "id": "T1-F6",
+    "verdict": "corrected",
+    "reasoning": "castlabs issue #199 was opened on Windows on 2025-04-02 and is still open. It got the 'external-service' label on 2025-12-14. The ECS maintainer said commercial services need a production VMP signature and reproduced E100 without VMP on macOS and Windows (v35.1.5). On macOS, one user fixed E100 by keeping 'Electron Framework.sig', which had been stripped during a universal build; Netflix on Mac then worked (2025-07-30). Windows was still unresolved in Oct 2025. The custom user-agent failures were reported on Linux, where VMP does not exist at all and Netflix plays without it. One user said Netflix worked on macOS without a custom UA, and the maintainer called the UA issue a moving target. The Google-TV README does say VMP signing is required on macOS and that spoofing a Chrome version breaks DRM silently. It also says E100 usually means the title is unavailable in your region, so E100 is not a unique VMP signal. Both sources are community reports.",
+    "sources": [
+     "https://github.com/castlabs/electron-releases/issues/199",
+     "https://github.com/Bharathshiva24/Google-TV"
+    ],
+    "correction": "On macOS, Netflix in castlabs ECS needs a production VMP signature from EVS. Without it, ECS users and the maintainer saw E100 (2025). Universal macOS builds must keep Electron Framework.sig, or the VMP check fails. Netflix in ECS on Windows was still intermittently broken as of Oct 2025, and the issue is open. Custom-UA breakage was reported on Linux, not shown on macOS. The ECS maintainer calls the UA question a moving target, and one README says spoofing breaks DRM. E100 can also mean region unavailability."
+   },
+   {
+    "id": "T1-F7",
+    "verdict": "confirmed",
+    "reasoning": "Amazon's supported-browsers page (fetched 2026-12-06) says Prime Video for Mac needs macOS 11.4+ and plays 'up to HD' video with stereo sound. Browsers get one combined 'Web Browsers' entry rather than per-browser rows, also up to HD and stereo. The page never mentions 4K, UHD, HDR, 5.1 or Dolby. The German App Store listing (10.160.1) says the Mac app requires macOS 14.0, which conflicts with Amazon's 11.4, and mentions no 4K, HDR or Dolby.",
+    "sources": [
+     "https://primevideo.com/supported-browsers",
+     "https://apps.apple.com/de/app/amazon-prime-video/id545519333"
+    ]
+   },
+   {
+    "id": "T1-F8",
+    "verdict": "confirmed",
+    "reasoning": "The Disney+ video-quality page (dated 2026-12-01) says 4K is not available on computer browsers, which are limited to 720p, and mentions no Atmos. The browser-requirements page (dated 2026-04-03) lists the latest Chrome, Firefox, Edge and Safari on macOS 11+. The US App Store listing (5.23.0) has iPhone, iPad, Vision and Apple TV lines and no Mac line. The 720p cap applies to Safari as well, so Safari gives no advantage for Disney+.",
+    "sources": [
+     "https://help.disneyplus.com/article/disneyplus-video-quality",
+     "https://help.disneyplus.com/en-GB/article/disneyplus-computer-browser-requirements",
+     "https://apps.apple.com/us/app/disney/id1446075923"
+    ]
+   },
+   {
+    "id": "T1-F9",
+    "verdict": "confirmed",
+    "reasoning": "DAZN's en-DE help article (undated, fetched 2026-12-06) lists Safari 12+, Chrome 103+ and Firefox 102+ on Mac, all up to 1080p. Edge is listed only for Windows, and the article says nothing about 50 fps or HDCP. The German App Store listing (2.45.96) has a Mac line requiring macOS 12.0+ and an M1 or later. Whether the iPad app plays DRM video on a Mac or can be driven by a remote is still unverified. The 1080p cap also applies to Safari.",
+    "sources": [
+     "https://www.dazn.com/en-DE/help/articles/16271409386269",
+     "https://apps.apple.com/de/app/id1129523589"
+    ]
+   },
+   {
+    "id": "T1-F10",
+    "verdict": "confirmed",
+    "reasoning": "The German App Store listing for YouTube has iPhone, iPad and Apple TV lines and no Mac line (I did not see the version number). I did not re-check the codec history or the 480p report for purchased films; the cra doc does say purchased films play at 480p in its Chromium. One addition: Apple's Mac mini (2024) tech specs list AV1 among the supported video playback formats, so the M4 mini has AV1 decode on Apple's own authority, not only Bitmovin's. Whether Safari on macOS 26/27 gets HDR or AV1 from YouTube is still unverified.",
+    "sources": [
+     "https://apps.apple.com/de/app/youtube/id544007664",
+     "https://support.apple.com/en-us/121555",
+     "https://github.com/VictorKildahl/cra/blob/f84c345df86a574d7c04d0fd713cb4f3dd692a73/docs/protected-media.md"
+    ]
+   },
+   {
+    "id": "T1-F11",
+    "verdict": "confirmed",
+    "reasoning": "The VacuumTube README calls the project an unofficial Electron wrapper of YouTube Leanback that pretends to be the YouTube app. It says YouTube intentionally blocks browsers from youtube.com/tv unless the client is a console or TV app, and that UA spoofing works but gives a lesser experience. Its macOS builds, including Apple Silicon, are not signed and do not auto-update. It has a built-in ad blocker and game-controller support, but no TV-remote support is mentioned. The README shows no release version or date, and I did not re-check the 2019 Firefox add-on claim.",
+    "sources": [
+     "https://github.com/shy1132/VacuumTube"
+    ]
+   },
+   {
+    "id": "T1-F12",
+    "verdict": "confirmed",
+    "reasoning": "Apple Support 119599 (published 2025-02-27) says Safari on a Mac with the latest macOS can play compatible tv.apple.com content in up to 4K HDR, while the latest Chrome, Firefox or Edge play up to 1080p. It does not address Atmos on the web. The expo/exact issue (opened 2026-11-23, closed 2026-11-24) does say Netflix and Apple TV+ reject default WKWebView UAs and need Safari's UA. 'Latest macOS' now means macOS 27 (see missed findings).",
+    "sources": [
+     "https://support.apple.com/en-mide/119599",
+     "https://github.com/expo/exact/issues/1414"
+    ]
+   },
+   {
+    "id": "T1-F13",
+    "verdict": "confirmed",
+    "reasoning": "Apple Support 102205 (published 2026-03-10) says HDR needs the latest macOS, a compatible Mac (Mac mini 2018 or later) and an HDR10-compatible display, TV or projector. Dolby Vision and HLG are converted to HDR10 on other HDR10-compatible external displays. The Mac mini 2024 tech specs list Dolby Vision, HDR10+/HDR10 and HLG as playback formats, but a TV still receives HDR10 per 102205. I could not open the Yahoo Tech article; its Atmos claim is handled under T1-F30.",
+    "sources": [
+     "https://support.apple.com/102205",
+     "https://support.apple.com/en-us/121555"
+    ]
+   },
+   {
+    "id": "T1-F14",
+    "verdict": "confirmed",
+    "reasoning": "WOW's own help article 'Was ist WOW Premium?' (undated, fetched 2026-12-06) now settles the key point: Full HD and Dolby Digital 5.1 via WOW Premium are not available on phone, tablet, PC or Mac. Premium costs \u20ac6/month and needs 12 Mbps per stream for Full HD. The browser versions (Chrome/Edge 125+, Firefox 127+, Safari 17.3+) still come only from MonsterDealz (2026-09-17), which names no WOW help URL. The German App Store listing (70.11.21, seller Sky Deutschland) has no Mac line. Design consequence: WOW on the MMC is limited to HD-or-lower and stereo in any engine.",
+    "sources": [
+     "https://www.wowtv.de/hilfe/artikel/was-ist-wow-premium",
+     "https://www.monsterdealz.de/magazin/wow-login",
+     "https://apps.apple.com/de/app/wow/id929190059"
+    ]
+   },
+   {
+    "id": "T1-F15",
+    "verdict": "confirmed",
+    "reasoning": "Joyn's web-requirements page (last updated 2026-03-30) is as described: the latest Safari, Chrome and Firefox on 'macOS 14 (Monterey) und h\u00f6her' (sic), and Edge only for Windows 11+. It also says the latest PlayReady is required and that Widevine and FairPlay are supported on many devices. It gives no resolutions, only bitrates of up to 5 Mbit/s for SD and 9 Mbit/s for HD. The German App Store listing ('Joyn | deine Streaming App', 2026.8.0) has no Mac line. I did not re-verify that HD is PLUS+-only, the Safari live delay or the January 2027 rebuild.",
+    "sources": [
+     "https://community.joyn.de/geraete-voraussetzungen-36/technische-voraussetzungen-fuer-web-269",
+     "https://apps.apple.com/DE/app/id826510222"
+    ]
+   },
+   {
+    "id": "T1-F16",
+    "verdict": "confirmed",
+    "reasoning": "The German App Store listing for RTL+ (7.20.3, 23 Nov) has iPhone, iPad, Vision and Apple TV lines and no Mac line. The fetch tool also refused plus.rtl.de, so RTL+ browser support, maximum resolution and DRM on Mac stay unknown. Note that RTL+ is now sold bundled with HBO Max in Germany (see missed findings).",
+    "sources": [
+     "https://apps.apple.com/de/app/rtl/id1057991212"
+    ]
+   },
+   {
+    "id": "T1-F17",
+    "verdict": "confirmed",
+    "reasoning": "The German App Store listing for ARD Mediathek (11.2.0, 11 Nov) has a Mac line requiring macOS 14.0+ and an M1 or later. I did not verify the claim that ARD content is mostly DRM-free; it remains an inference, as the researcher said. I did not re-open the macgadget or MediathekView sources.",
+    "sources": [
+     "https://apps.apple.com/DE/app/id981496660"
+    ]
+   },
+   {
+    "id": "T1-F18",
+    "verdict": "corrected",
+    "reasoning": "The listing for id437025413 (default US storefront, 6.10.2, Nov 9) is titled 'ZDF', not 'ZDFmediathek'. It has iPhone, iPad, Vision and Apple TV lines (iOS, iPadOS and tvOS 17+) and no Mac line. A guessed URL for ZDF's browser help page returned 404, so ZDF's browser and DRM details remain unverified.",
+    "sources": [
+     "https://apps.apple.com/app/id437025413"
+    ],
+    "correction": "The ZDF iOS app (App Store name 'ZDF', 6.10.2, Nov 2026) lists iPhone, iPad, Apple Vision and Apple TV, with no Mac line. ZDF's browser requirements and DRM use were not verified."
+   },
+   {
+    "id": "T1-F19",
+    "verdict": "confirmed",
+    "reasoning": "I re-fetched every listing on 2026-12-06. Only DAZN (macOS 12+, M1+) and ARD Mediathek (macOS 14+, M1+) have a Mac line. Netflix (US and DE), Disney+ (US), YouTube, Joyn, RTL+, WOW and ZDF have none. Prime Video's Mac listing requires macOS 14.0. Reading a missing Mac line as the publisher opting out is still an inference, and I did not check other storefronts.",
+    "sources": [
+     "https://apps.apple.com/de/app/id1129523589",
+     "https://apps.apple.com/DE/app/id981496660",
+     "https://apps.apple.com/us/app/netflix/id363590051",
+     "https://apps.apple.com/de/app/netflix/id363590051",
+     "https://apps.apple.com/us/app/disney/id1446075923",
+     "https://apps.apple.com/de/app/youtube/id544007664",
+     "https://apps.apple.com/DE/app/id826510222",
+     "https://apps.apple.com/de/app/rtl/id1057991212",
+     "https://apps.apple.com/de/app/wow/id929190059",
+     "https://apps.apple.com/app/id437025413",
+     "https://apps.apple.com/de/app/amazon-prime-video/id545519333"
+    ]
+   },
+   {
+    "id": "T1-F20",
+    "verdict": "uncertain",
+    "reasoning": "The cited sources say what the researcher reports, but no Apple or WebKit primary documentation confirms FairPlay EME in AppKit WKWebView. cra's doc says an ad-hoc-signed test app with no entitlements played EZDRM's FairPlay stream at 720p, with a re-test on 2026-11-04. It also says users confirmed signed-in Disney+ and Prime Video on cra 0.1.31, but cra runs both Chromium and WebKit and the doc does not unambiguously tie those reports to WebKit, so the headline 'nobody has shown signed-in services' is too strong. Signed-in Netflix in a WKWebView remains unshown, and so does the resolution a WKWebView gets. Bam 0.15.2 says a bare WKWebView exposes FairPlay key systems, but signed-in playback was not exercised. Tauri #7400 (macOS 12.6.7, 2023) is open and untriaged. In it, a Tauri contributor said Tauri should support FairPlay as Safari does, while the reporter saw it fail. WebKit bug 284841 confirms FairPlay works in iOS WKWebView. All of this is self-reported hobby evidence, so a hands-on test on macOS 27 is required.",
+    "sources": [
+     "https://github.com/VictorKildahl/cra/blob/f84c345df86a574d7c04d0fd713cb4f3dd692a73/docs/protected-media.md",
+     "https://github.com/aridutilh/bam/releases/tag/v0.15.2",
+     "https://github.com/tauri-apps/tauri/issues/7400",
+     "https://bugs.webkit.org/show_bug.cgi?id=284841"
+    ]
+   },
+   {
+    "id": "T1-F21",
+    "verdict": "corrected",
+    "reasoning": "Bam 0.15.2 (24 Oct) appends Safari's 'Version/\u2026 Safari/\u2026' token and names Netflix, Spotify and Disney+ as sites that read it and can refuse playback without it; it does not name Apple TV+. The expo/exact issue (2026-11-23) names Netflix and Apple TV+ as rejecting default WKWebView UAs, and notes that a rewritten UA failed Cloudflare Turnstile. cra also uses Safari's UA. For ECS, the UA failures in castlabs #199 were on Linux. On macOS, one user played Netflix without a custom UA, and the maintainer called the UA question a moving target. The Google-TV README says the UA must stay truthful. The overall point holds, that the right UA is opposite per engine, but the ECS evidence is not macOS-specific.",
+    "sources": [
+     "https://github.com/aridutilh/bam/releases/tag/v0.15.2",
+     "https://github.com/expo/exact/issues/1414",
+     "https://github.com/castlabs/electron-releases/issues/199",
+     "https://github.com/Bharathshiva24/Google-TV"
+    ],
+    "correction": "WKWebView reportedly needs Safari's 'Version/x Safari/605.1.15' token. Bam names Netflix, Spotify and Disney+, and expo/exact names Netflix and Apple TV+, as refusing default WKWebView UAs; rewriting the UA can fail Cloudflare Turnstile. In ECS, keep the real Chromium UA. The custom-UA DRM failures in castlabs #199 were reported on Linux, and on macOS Netflix worked with the default UA (2025)."
+   },
+   {
+    "id": "T1-F22",
+    "verdict": "confirmed",
+    "reasoning": "WebKit bug 284841, 'macCatalyst WKWebView FairPlay Not Supported', was filed 2024-12-17. It is still NEW, P2/Major, unassigned and InRadar (rdar://142003101), and was last modified 2024-12-24. It was tested on macOS 15.1.1 on an M1 MacBook Pro. The reporter says Catalyst WKWebView shows no EME, while iOS WKWebView and Safari on macOS do. I found no fix.",
+    "sources": [
+     "https://bugs.webkit.org/show_bug.cgi?id=284841"
+    ]
+   },
+   {
+    "id": "T1-F23",
+    "verdict": "corrected",
+    "reasoning": "Tauri issue #7400 (opened 2023-07-11, macOS 12.6.7) is open with labels platform: macOS, status: needs triage and type: bug. The last comment is from 2023-07-20, and no workaround was offered. Member FabianLars said Widevine is outside Tauri's control and WKWebView itself must support DRM. His wording was that there isn't really a simple setting to turn it on or off; the phrase quoted in the claim does not appear. Contributor pewsheen added that Tauri should support FairPlay as Safari does. The substance holds: Tauri on macOS can do no more than WKWebView.",
+    "sources": [
+     "https://github.com/tauri-apps/tauri/issues/7400"
+    ],
+    "correction": "Tauri on macOS uses WKWebView and adds no DRM capability. Issue #7400 (macOS 12.6.7) has been open and untriaged since July 2023 with no workaround. A maintainer said there isn't really a simple setting to enable it and WKWebView must support it, and a contributor said FairPlay should work as in Safari."
+   },
+   {
+    "id": "T1-F24",
+    "verdict": "confirmed",
+    "reasoning": "Parachord issue #988 (Oct 2026) says stock Electron has no Widevine at all. In its tests, Apple Music via MusicKit JS gave only 30-second previews and Amazon Music fell back to previews until EVS production signing on ECS v39.8.10. The castlabs ECS README describes the Widevine CDM being installed at runtime in ECS. Electron's old 'Testing Widevine CDM' doc page now returns 404. DRM-free sources are unaffected.",
+    "sources": [
+     "https://github.com/Parachord/parachord/issues/988",
+     "https://github.com/castlabs/electron-releases"
+    ]
+   },
+   {
+    "id": "T1-F25",
+    "verdict": "confirmed",
+    "reasoning": "The castlabs README states the MIT licence, says VMP is not available on Linux, and says builds are VMP-signed for development (UAT) only. It also says EVS replaces the Widevine licence agreement, the software is provided AS IS, and security updates are best-effort. The EVS wiki says EVS is free but requires signup. On macOS, VMP signing must happen before code signing, and tokens need refreshing monthly. Persistent licence support was removed from the browser CDM as of ECS v42. EVS signs packages derived from official ECS releases; custom Chromium/Electron builds need 3PL certification (contact 3pl@castlabs.com, no pricing). Parachord v0.9.8 reports notarized, Gatekeeper-accepted arm64 and x64 builds. I did not re-verify the exact DEVELOPMENT_CERTIFICATE_NOT_ALLOWED string, which the fetched summary did not show. I saw no redistribution restriction. The README's install example is v46.0.0-alpha.15+wvcus.",
+    "sources": [
+     "https://github.com/castlabs/electron-releases",
+     "https://github.com/castlabs/electron-releases/wiki/EVS",
+     "https://github.com/Parachord/parachord/issues/988"
+    ]
+   },
+   {
+    "id": "T1-F26",
+    "verdict": "uncertain",
+    "reasoning": "The cited reports hold as reports. castlabs #199 shows Netflix playing on macOS after VMP signing (2025). Parachord shows Amazon Music and Apple Music licences granted with an EVS production signature. The Google-TV README says browser Widevine is limited to 720p on Netflix, which conflicts with Netflix's own 1080p figure for Chrome on Mac. The README lists integrated services but does not say which actually work. No source gives a measured resolution, and I did not open the Japanese ocat blog post. No primary evidence exists for Disney+, DAZN, WOW, Joyn, RTL+ or HBO Max in ECS on macOS.",
+    "sources": [
+     "https://github.com/castlabs/electron-releases/issues/199",
+     "https://github.com/Bharathshiva24/Google-TV",
+     "https://github.com/Parachord/parachord/issues/988",
+     "https://help.netflix.com/en/node/23742"
+    ]
+   },
+   {
+    "id": "T1-F27",
+    "verdict": "confirmed",
+    "reasoning": "The CEF issue now lives on GitHub as chromiumembedded/cef#3404, 'widevine: Enable support for persistent licenses (VMP)'. It was opened 2022-10-04 and closed as completed on 2022-10-05. It says CDM host verification exists only on Windows and macOS and needs 'Chromium Embedded Framework.sig' and a Helper .sig, which require a signing certificate from Google. The EVS wiki says EVS signs only packages derived from official ECS releases, and custom builds need castlabs 3PL certification (by quote). koan #483 (2026-11-27) reports Netflix failing without VMP with error M7121, not E100. It expects EVS to refuse a Chromium fork with 'Binary signature denied', which is untested, and calls castlabs' paid route cost unknown. I did not open the Syrinx or Brave sources.",
+    "sources": [
+     "https://github.com/chromiumembedded/cef/issues/3404",
+     "https://github.com/castlabs/electron-releases/wiki/EVS",
+     "https://github.com/koan-browser/koan/issues/483"
+    ]
+   },
+   {
+    "id": "T1-F28",
+    "verdict": "confirmed",
+    "reasoning": "The Mac mini (2024) tech specs say HDMI drives one display at up to 8K60 or 4K240, and that the HDMI port supports multichannel audio. Supported formats include Dolby Atmos (audio) and HEVC, H.264, AV1, ProRes, Dolby Vision, HDR10+/HDR10 and HLG (video). HDMI version and HDCP appear nowhere. Apple's HDMI page (published 2026-11-05/08) says Safari supports HDCP playback for FairPlay content via MSE or HLS, and that HDCP content needs an HDCP-compatible display. It lists HDMI audio as 8-channel/24-bit at 192 kHz, Dolby Surround 5.1 and stereo, and recommends a 48 Gbps cable for 8K, but names no HDMI version. HDCP 2.2 on the M4 mini's HDMI port is still undocumented.",
+    "sources": [
+     "https://support.apple.com/en-us/121555",
+     "https://support.apple.com/en-us/108928",
+     "https://support.apple.com/en-sg/108928"
+    ]
+   },
+   {
+    "id": "T1-F29",
+    "verdict": "uncertain",
+    "reasoning": "I could not re-verify any of this. The MacRumors thread on M1 mini HDCP 2.2 returned 403, the other threads were not re-fetched, and WebSearch was unavailable. The reports are anecdotal and pre-2025, from the M1 era. The design inference (exactly one directly connected display, no mirroring, dummy plugs or capture devices, plus a diagnostics screen) is reasonable but unconfirmed.",
+    "sources": []
+   },
+   {
+    "id": "T1-F30",
+    "verdict": "confirmed",
+    "reasoning": "The claim that this is disputed holds, and Apple's own pages lean against Atmos over HDMI. The M4 mini specs list Dolby Atmos as a playback format and say HDMI supports multichannel audio. Apple's HDMI page lists HDMI audio formats as 8-channel LPCM, Dolby Surround 5.1 and stereo, with no Atmos. Apple's Apple Music Atmos page (2025-04-04) lists automatic Atmos only for Apple or Beats headphones and the built-in speakers of certain MacBooks, iMac and Studio Display, and says nothing about HDMI. Streaming services document stereo on Mac (Netflix, Prime), and WOW explicitly excludes 5.1 on Mac. I could not open the Yahoo snippet.",
+    "sources": [
+     "https://support.apple.com/en-us/121555",
+     "https://support.apple.com/en-us/108928",
+     "https://support.apple.com/HT212182",
+     "https://help.netflix.com/node/14163"
+    ]
+   },
+   {
+    "id": "T1-F31",
+    "verdict": "confirmed",
+    "reasoning": "Apple's 'About WebDriver for Safari' page, read via its JSON endpoint, confirms the core claims. Tests run in automation windows isolated from normal browsing, and each session starts clean, like private browsing, with no history or AutoFill. A transparent 'glass pane' catches mouse and keyboard input during the session. Only one Safari instance and one WebDriver session can be active at a time; this comes from Apple itself, not a secondary source. On cookies, WebKit bug 229284 (2021, closed INVALID 2022-02-10) says cookies set before the session are not accessible and cookies created during a session are not visible afterwards. It does not single out 'session cookies'. Login therefore cannot persist through safaridriver.",
+    "sources": [
+     "https://developer.apple.com/tutorials/data/documentation/webkit/about-webdriver-for-safari.json",
+     "https://developer.apple.com/documentation/webkit/about-webdriver-for-safari",
+     "https://bugs.webkit.org/show_bug.cgi?id=229284"
+    ]
+   },
+   {
+    "id": "T1-F32",
+    "verdict": "uncertain",
+    "reasoning": "I did not re-verify this. WebSearch was unavailable, and I did not fetch the How-To Geek page or any source on FairPlay or 4K inside Safari web apps. It needs a hands-on test.",
+    "sources": []
+   },
+   {
+    "id": "T1-F33",
+    "verdict": "corrected",
+    "reasoning": "The caps are right per the vendor pages fetched 2026-12-06. Netflix allows Chrome and Firefox 1080p and Edge 720p on Mac. Disney+ caps all computer browsers at 720p. Prime caps all browsers and the Mac app at 'up to HD'. Apple TV web gives 1080p in Chrome, Firefox and Edge. DAZN gives 1080p. Two adjustments are needed. First, vendors never say 'Widevine L3'; that label is an inference. Second, the framing implies Safari fixes these caps, but Safari is capped the same for Disney+ (720p), Prime (HD), DAZN (1080p) and WOW (no Full HD on PC or Mac at all). Only Netflix and Apple TV document 4K for Safari, and HBO Max lists no computers among its 4K, HDR10 or Dolby Vision devices.",
+    "sources": [
+     "https://help.netflix.com/en/node/23742",
+     "https://help.disneyplus.com/article/disneyplus-video-quality",
+     "https://primevideo.com/supported-browsers",
+     "https://support.apple.com/en-mide/119599",
+     "https://www.dazn.com/en-DE/help/articles/16271409386269",
+     "https://www.wowtv.de/hilfe/artikel/was-ist-wow-premium",
+     "https://help.hbomax.com/de/Answer/Detail/000002523"
+    ],
+    "correction": "Non-Safari browsers on Mac are documented at: Netflix 1080p (Chrome, Firefox, Opera) and 720p (Edge); Disney+ 720p; Prime 'up to HD'; Apple TV web 1080p; DAZN 1080p. None documents 4K or HDR. Safari does not lift these caps except for Netflix (2160p, subject to T1-F2) and Apple TV (4K HDR). Disney+, Prime, DAZN, WOW and (by its device list) HBO Max are equally capped in Safari, and 'L3' is an inference, not vendor wording."
+   }
+  ],
+  "missedFindings": [
+   {
+    "claim": "The current macOS is macOS 27 (27.2.1), not macOS 26 Tahoe, and Apple's HDMI page already lists newer Mac minis (M5 Pro, M6).",
+    "detail": "Apple's 'which macOS' page (published 2026-11-20) lists macOS 27 at 27.2.1 and Tahoe 26 at 26.7.3. Several requirements say 'latest macOS', including Apple TV 4K HDR in Safari (T1-F12), Mac HDR (T1-F13) and the latest Safari for Netflix UHD (T1-F2). The MMC should therefore target and test on macOS 27 and track yearly releases. Apple's HDMI support page (Nov 2026) names Mac mini models with M5 Pro and M6 chips, so the design should not hard-code the M4.",
+    "sources": [
+     "https://support.apple.com/en-us/109033",
+     "https://support.apple.com/en-us/108928"
+    ]
+   },
+   {
+    "claim": "HDMI-CEC on the M4 Mac mini only wakes and sleeps the TV together with the Mac. Apple documents no TV-remote key input over CEC.",
+    "detail": "Apple's HDMI page (Nov 2026) lists HDMI-CEC for Mac mini M4/M4 Pro, MacBook Pro M3 Pro/Max and later, and Mac Studio 2025. The documented features are waking the display when connected and sleeping or waking it with the Mac. Two Apple and Belkin adapters add CEC on Apple silicon with macOS 14.4+. Nothing says the TV remote's D-pad or OK keys reach macOS, so the MMC cannot plan on the TV's own remote through CEC. It needs a BT/HID/IR remote or the Home Control phone remote. This needs a hands-on check.",
+    "sources": [
+     "https://support.apple.com/en-us/108928"
+    ]
+   },
+   {
+    "claim": "Safari raises the resolution cap for only two services: Netflix and Apple TV.",
+    "detail": "Per the vendor pages fetched 2026-12-06, Disney+ is 720p on all computer browsers, Prime is 'up to HD' in every browser and the Mac app, and DAZN is 1080p including Safari. WOW's own help says Full HD and 5.1 are not available on PC or Mac at all, and HBO Max lists no computers for 4K, HDR or Dolby Vision. A Chromium/ECS engine therefore loses only Netflix 4K (itself ambiguous on a Mac mini, see T1-F2) and Apple TV web 4K, and Apple TV has a native app. The engine choice for most services is about DRM acceptance and maintenance, not picture quality.",
+    "sources": [
+     "https://help.disneyplus.com/article/disneyplus-video-quality",
+     "https://primevideo.com/supported-browsers",
+     "https://www.dazn.com/en-DE/help/articles/16271409386269",
+     "https://www.wowtv.de/hilfe/artikel/was-ist-wow-premium",
+     "https://help.hbomax.com/de/Answer/Detail/000002523",
+     "https://help.netflix.com/en/node/23742",
+     "https://support.apple.com/en-mide/119599"
+    ]
+   },
+   {
+    "claim": "HBO Max is live in Germany, including an RTL+ bundle, and is a German service the topic did not cover.",
+    "detail": "hbomax.com/de/de offers plans from \u20ac5.99 (Basis with ads), \u20ac11.99 (Standard) and \u20ac16.99 (Premium, with 4K UHD and Atmos subject to availability). It also offers RTL+ bundles at \u20ac11.99 and \u20ac17.99. HBO Max help says you can stream on PC or Mac at HBOMax.com with the latest Chrome, Firefox, Edge for Windows or Safari, and gives no macOS version. Its 4K/HDR10/Dolby Vision device lists contain only TVs, sticks and consoles, so expect at most HD on a Mac. I did not check its Mac App Store availability or whether it enforces VMP in Chromium (cra reports that Max without VMP refuses to play or plays in low quality).",
+    "sources": [
+     "https://www.hbomax.com/de/de",
+     "https://help.hbomax.com/de/Answer/Detail/000002506",
+     "https://help.hbomax.com/de/Answer/Detail/000002523",
+     "https://github.com/VictorKildahl/cra/blob/f84c345df86a574d7c04d0fd713cb4f3dd692a73/docs/protected-media.md"
+    ]
+   },
+   {
+    "claim": "ECS pitfalls on macOS: universal builds must keep Electron Framework.sig, Windows Netflix was still broken, and E100 is ambiguous.",
+    "detail": "In castlabs #199 (2025), Netflix on macOS failed with E100 until a user stopped stripping Electron Framework.sig during universal (arm64+x64) packaging. The maintainer added this to the FAQ. Windows Netflix in ECS still showed intermittent spinners or E100 in Oct 2025, and the issue is open with the 'external-service' label. sign-pkg must receive the package directory, not the executable. The Google-TV README notes that E100 usually means the title is unavailable in your region, so a diagnostics screen should not report E100 as a VMP failure. This affects the MMC's packaging pipeline and error handling if it chooses ECS.",
+    "sources": [
+     "https://github.com/castlabs/electron-releases/issues/199",
+     "https://github.com/Bharathshiva24/Google-TV"
+    ]
+   },
+   {
+    "claim": "Joyn's web page says the latest PlayReady is required, alongside FairPlay and Widevine 'on many devices'.",
+    "detail": "Joyn's requirements page (updated 2026-03-30) says the latest PlayReady access technology is needed. It also says Widevine and FairPlay are supported on many devices, and gives HD at up to 9 Mbit/s. macOS has no PlayReady in Safari or Chromium, so which DRM Joyn actually uses on Mac (FairPlay in Safari or Widevine in Chrome) has to be tested. It also determines whether Joyn works in a WKWebView, ECS, or both.",
+    "sources": [
+     "https://community.joyn.de/geraete-voraussetzungen-36/technische-voraussetzungen-fuer-web-269"
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,760 @@
+{
+ "topic": "T4-jellyfin-on-mac",
+ "research": {
+  "topic": "T4: Jellyfin playback on a Mac Mini M4 connected to a TV (state as of 2026-12-06)",
+  "summary": "The current macOS is macOS 27 \"Golden Gate\", released 14 Sept 2026, not Tahoe 26. Jellyfin 12.0 (7 Sept 2026, now at 12.4) turned off the old ways of signing in, so a client must use the `Authorization: MediaBrowser ...` header or the `ApiKey` query parameter, including on the `/socket` WebSocket. The official Jellyfin Desktop (Qt 6 + QtWebEngine + libmpv) is alive but has no stable Mac release: the newest is the v2.1.0-pre2 prerelease (20 Nov 2026), Apple Silicon only, with ad-hoc signing and no notarization, and with open macOS bugs (black video on macOS 27.2, washed-out or SDR HDR). The CEF rewrite announced in May 2026 left the Jellyfin organisation in July 2026 and continues unofficially as \"jellium-desktop\". Any host of jellyfin-web, including Jellyfin Desktop and a WKWebView, automatically registers a remote-controllable session (SupportsMediaControl=true, MoveUp/Select/Back/GoHome and more). However, D-pad navigation only works in TV layout, and Safari/WebKit cannot direct-play MKV or decode DTS/TrueHD, so the server has to remux or transcode. The M4 hardware-decodes H.264, HEVC (including 10-bit) and AV1. HDR goes to a TV as HDR10 only: macOS converts Dolby Vision and HLG to HDR10 on external displays. Officially, macOS passes through only AC-3/E-AC-3/E-AC-3 Atmos, and only in Apple's own apps; TrueHD Atmos passthrough in mpv exists only as an unmerged PR, so multichannel LPCM is the realistic baseline. macOS has no \"Match Content\" API (AVDisplayManager is tvOS/visionOS only), so frame-rate matching must be built by hand with CGDisplaySetDisplayMode. To be a \"Shield-like\" Jellyfin target, a third-party player authenticates, opens `/socket?ApiKey=\u2026&deviceId=\u2026`, posts `/Sessions/Capabilities/Full` with SupportsMediaControl=true, handles Play/Playstate/GeneralCommand messages, and reports `/Sessions/Playing*`. Home Control can then send PlayNow through `/Sessions/{id}/Playing`. Quick Connect (6-digit code, valid 10 minutes, on by default) lets the TV sign in without a keyboard, and any signed-in client, potentially Home Control itself, can approve the code.",
+  "findings": [
+   {
+    "id": "T4-F1",
+    "claim": "The current macOS is macOS 27 \"Golden Gate\" (released 14 Sept 2026, 27.2.x by November 2026), not macOS 26 Tahoe.",
+    "detail": "Apple announced at WWDC (8 June 2026) that macOS 27 is named Golden Gate and released it on 14 Sept 2026. Point releases (27.2.1) followed in November. Apple's Mac User Guide version selector now lists macOS 27, Tahoe 26 and Sequoia 15. Several Jellyfin and mpv bug reports cited below already come from macOS 27.x, for example the jellyfin-desktop black-video bug on macOS 27.2. The MMC test matrix should therefore cover macOS 26 and 27.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "macOS 27.0 to 27.2, Sept to Dec 2026",
+    "sources": [
+     "https://www.macrumors.com/2026/09/10/macos-27-golden-gate-release-date/",
+     "https://macrumors.com/2026/06/08/apple-announces-macos-golden-gate",
+     "https://support.apple.com/guide/mac-help/mchle3a1461c/mac"
+    ]
+   },
+   {
+    "id": "T4-F2",
+    "claim": "Jellyfin 12.0 (released 7 Sept 2026) turns off legacy authorization by default. Only the `Authorization: MediaBrowser ...` header and the `ApiKey` query parameter still work. X-Emby-Token, X-MediaBrowser-Token, X-Emby-Authorization and `api_key` are rejected.",
+    "detail": "The release notes say deprecated authorization is disabled by default, including on servers that were upgraded. The /emby/ and /mediabrowser/ URL prefixes were removed, and \"very old third-party clients will stop working\". PR #15559 (merged 27 Nov 2025) set EnableLegacyAuthorization=false; admins can set it back to true in system.xml as a stopgap. PR #16754, \"Keep legacy authorization enabled\" (3 May 2026), was a temporary revert during prereleases, and the final 12.0 shipped with it disabled. The maintainer's auth gist gives the header format `Authorization: MediaBrowser Client=\"..\", Device=\"..\", DeviceId=\"..\", Version=\"..\", Token=\"..\"` and says the server allows only one access token per DeviceId. The OpenAPI generator moved to Swashbuckle v10, so generated SDKs must be regenerated, and GetItems recursive semantics changed. Server 12.4.0 is referenced in a 22 Nov 2026 bug report; its release date of 26 Oct 2026 comes only from secondary sources.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin server 12.0.0 (7 Sept 2026) to 12.4.x (late 2026); 10.8 to 10.11 also accept the header and ApiKey",
+    "sources": [
+     "https://jellyfin.org/posts/jellyfin-release-12.0",
+     "https://github.com/jellyfin/jellyfin/pull/15559",
+     "https://gist.github.com/nielsvanvelzen/ea047d9028f676185832e51ffaf12a6f",
+     "https://jellyfin.org/posts/state-of-the-fin-2026-05-24/",
+     "https://github.com/jellyfin/jellyfin-tizen/issues/441"
+    ]
+   },
+   {
+    "id": "T4-F3",
+    "claim": "The official Jellyfin Desktop (formerly Jellyfin Media Player) is Qt 6 + QtWebEngine + libmpv and is actively developed, but has no stable, notarized Mac build. The newest is the v2.1.0-pre2 prerelease (20 Nov 2026), and it ships only a macos-arm64 zip.",
+    "detail": "jellyfin/jellyfin-desktop master has commits through 5 Dec 2026, including a Qt 6.11 bump, an mpvqt merge and passthrough fixes. Prerelease v2.1.0-pre1 (3 Nov 2026) dropped Intel macOS CI builds; the pre2 assets are linux-appimage-x86_64, macos-arm64, and Windows installer and portable builds. The release GitHub still marks \"Latest\" is v1.12.0 (20 Mar; the year 2025 is inferred, since v2.0.0 is dated 14 Dec 2025 elsewhere), which dropped macOS 12. The README offers macOS only as nightly.link development builds. Notarization: v1.12.0-pre1 needed approval in Privacy & Security or `xattr` removal, and draft PR #1241 (13 Sept 2026) to add Developer ID signing and notarization is still unmerged. The PR says current builds are ad-hoc signed and that Gatekeeper reports the prerelease \"may harm your Mac\". The licence is GPL-2.0. v2.0.0 added MPRIS (Linux D-Bus media control), which does not apply to macOS.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "jellyfin-desktop v2.1.0-pre2 / master as of 5 Dec 2026; macOS arm64",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop",
+     "https://github.com/jellyfin/jellyfin-desktop/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/releases/expanded_assets/v2.1.0-pre2",
+     "https://github.com/jellyfin/jellyfin-desktop/commits/master",
+     "https://github.com/jellyfin/jellyfin-desktop/pull/1241"
+    ]
+   },
+   {
+    "id": "T4-F4",
+    "claim": "The CEF-based rewrite of Jellyfin Desktop is no longer official. It continues as the unofficial \"jellium-desktop\" (CEF + mpv), whose Mac builds are not notarized.",
+    "detail": "The 24 May 2026 State of the Fin announced a complete rewrite that replaced Qt/QtWebEngine with CEF and moved to the standalone-mpv rendering pipeline, enabling native HDR on Wayland, macOS and Windows. It was \"not yet ready for a stable v3.0.0\". On 17 July 2026 the developer (Andrew Rabert) declared it no longer an official Jellyfin project (IT-Connect, 23 July 2026). It now lives at andrewrabert/jellium-desktop with nightly.link builds for macOS Apple Silicon and Intel, and the README tells Mac users to run `sudo xattr -cr` to remove quarantine. Its README says nothing about TV mode, remote control or HDR. Some search summaries say the official repo is now CEF/SDL3 and the Qt client was archived; the official repo's Qt commits through Dec 2026 contradict that, so treat those summaries as stale or wrong.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "May to Dec 2026",
+    "sources": [
+     "https://jellyfin.org/posts/state-of-the-fin-2026-05-24/",
+     "https://www.it-connect.tech/jellyfin-faces-three-major-departures-amid-burnout-and-ai-tensions/",
+     "https://github.com/andrewrabert/jellium-desktop",
+     "https://github.com/jellyfin/jellyfin-desktop/commits/master"
+    ]
+   },
+   {
+    "id": "T4-F5",
+    "claim": "Jellyfin Desktop has a TV mode: the command-line flags `--tv` and `--fullscreen` start it in jellyfin-web's TV layout, full screen, which is what enables remote/D-pad, gamepad and media-key navigation.",
+    "detail": "main.cpp defines --desktop, --tv (\"Start in TV mode\"), --windowed, --fullscreen, --disable-gpu, --scale-factor, --remote-debugging-port, --config-dir, --log-level and profile options. The 2021 JMP launch post says remote controls, game controllers and media keys work through jellyfin-web's TV display mode, alongside remote control from the Jellyfin mobile apps (a pre-2025 source). Gamepad support information was added in PR #1334 (Nov 2026). The source tree has src/display/osx, a display manager inherited from Plex Media Player and presumably used for refresh-rate switching on macOS. I have not checked how well it works on macOS 26 or 27.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "jellyfin-desktop master, Nov to Dec 2026 (flags); 2021 blog post for the TV-mode behaviour",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop/blob/master/src/main.cpp",
+     "https://jellyfin.org/posts/client-jmp/",
+     "https://github.com/jellyfin/jellyfin-desktop/pull/1334",
+     "https://github.com/jellyfin/jellyfin-desktop/tree/master/src/display"
+    ]
+   },
+   {
+    "id": "T4-F6",
+    "claim": "Jellyfin Desktop on macOS has open playback bugs in late 2026: HDR looks washed out or plays as SDR, video is black on macOS 27.2, the home screen stays over playback in pre2, and the app crashes when the audio device changes.",
+    "detail": "Open issues: #972 \"MacOS HDR Playback with washed out colours / low brightness\" (opened Aug 2025, updated 30 Nov 2026); #1367 \"[v2.1.0-pre2] HDR play as SDR\" (2 Dec 2026); #1307 \"macOS 27.2 arm64 (M2) \u2014 black video (audio plays)\u2026 libmpv render loop stuck; web player works\" (6 Nov 2026); #1357, home screen and spinner stay visible over libmpv playback (pre2, macOS); #1247, EXC_BAD_ACCESS when a new audio output device appears during playback (relevant when an AVR is switched on mid-session); #1359, very high RAM with large libraries. #1225, a launch failure with \"Failed loading SDL3\" on Apple Silicon, is closed. A TV appliance that depends on this app inherits these bugs.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "jellyfin-desktop v2.0 to v2.1.0-pre2 on macOS 15 to 27.2, issue states as of 30 Nov to 2 Dec 2026",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop/issues/972",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1367",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1307",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1357",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1247",
+     "https://github.com/jellyfin/jellyfin-desktop/issues?q=is%3Aissue+macOS+sort%3Aupdated-desc"
+    ]
+   },
+   {
+    "id": "T4-F7",
+    "claim": "Any client running jellyfin-web, including a plain browser, Jellyfin Desktop or a WKWebView, registers a remote-controllable session automatically, with SupportsMediaControl=true and a full list of navigation and playback commands.",
+    "detail": "jellyfin-web's `capabilities()` (src/utils/dashboard.js) reports PlayableMediaTypes ['Audio','Video'] and SupportsMediaControl: true. Its SupportedCommands are MoveUp, MoveDown, MoveLeft, MoveRight, PageUp, PageDown, PreviousLetter, NextLetter, ToggleOsd, ToggleContextMenu, Select, Back, SendKey, SendString, GoHome, GoToSettings, VolumeUp, VolumeDown, Mute, Unmute, ToggleMute, SetVolume, SetAudioStreamIndex, SetSubtitleStreamIndex, DisplayContent, GoToSearch, DisplayMessage, SetRepeatMode, SetShuffleQueue, ChannelUp, ChannelDown, PlayMediaSource and PlayTrailers. Since v1.11.0, Jellyfin Desktop always loads the web client from the server instead of a bundled copy, so it gets the server's current jellyfin-web (12.x), which uses `ApiKey` on the socket. `AppFeature.RemoteControl` in apphost.js is the controller-side feature (the \"cast to\" menu), not the target capability.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "jellyfin-web master / 12.x (Dec 2026); jellyfin-desktop since v1.11.0",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-web/blob/master/src/utils/dashboard.js",
+     "https://github.com/jellyfin/jellyfin-web/blob/master/src/components/apphost.js",
+     "https://github.com/jellyfin/jellyfin-desktop/releases"
+    ]
+   },
+   {
+    "id": "T4-F8",
+    "claim": "A client that bundles an old jellyfin-web or apiclient opens its WebSocket with `api_key`. On 12.x that gets a 403, so the session shows SupportsRemoteControl=false, and remote commands return 204 but do nothing.",
+    "detail": "jellyfin-tizen issue #441 (22 Nov 2026, server 12.4.0 with legacy auth off): the bundled web client's `ws://<server>/socket?api_key=<token>&deviceId=<id>` returns 403, while current jellyfin-web's `socket?ApiKey=<token>` returns 101. The server logs \"Token is required\" and playback still works. jellyrock PR #920 (merged 15 Sept 2026) tested servers 10.7.7 to 12.0.0. A header-less `ApiKey=` connection got 101 on all six; `api_key=` got 101 up to 10.11.11 and 403 on 12.0.0. 10.7 needs `api_key` to bind the session.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin server 12.0 to 12.4 with default EnableLegacyAuthorization=false",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-tizen/issues/441",
+     "https://github.com/jellyrock/jellyrock/pull/920"
+    ]
+   },
+   {
+    "id": "T4-F9",
+    "claim": "jellyfin-web handles D-pad/arrow navigation only in TV layout. Jellyfin 12 makes the Modern layout the default on desktop browsers, so an embedded jellyfin-web must be forced into TV layout to be usable with a remote.",
+    "detail": "In keyboardNavigation.js, ArrowUp/Down/Left/Right, Find and BrowserHome are ignored unless `layoutManager.tv` is set, and Escape maps to back only in TV layout. The TV-remote Back key (keyCodes 461 and 10009) maps to back on all platforms. Media keys (MediaPlayPause, MediaTrackNext/Previous, MediaStop, MediaRewind/FastForward) are mapped but ignored on non-TV browsers that have mediaSession. Gamepad support is optional (an appSettings toggle; A selects, B goes back, the D-pad acts as arrows). layoutManager.js reads a saved appSetting 'layout'. Without one it calls autoLayout(): TV if `browser.tv` is detected, otherwise the app default (Modern). The choice is saved when the user picks a Display mode, and the class `layout-<mode>` is set on <html>. Jellyfin 12.0 notes: Modern is the default on desktop and mobile, and \"TV devices continue to use the TV layout, which still runs on the legacy app\".",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "jellyfin-web master / 12.x, Dec 2026",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-web/blob/master/src/scripts/keyboardNavigation.js",
+     "https://github.com/jellyfin/jellyfin-web/blob/master/src/components/layoutManager.js",
+     "https://jellyfin.org/posts/jellyfin-release-12.0"
+    ]
+   },
+   {
+    "id": "T4-F10",
+    "claim": "Jellyfin web in Safari/WebKit on a Mac direct-plays H.264, HEVC 8/10-bit, VP9 and AV1 (via fMP4 HLS), plus AC-3/E-AC-3 and HDR10/Dolby Vision/HLG. It cannot direct-play MKV, DTS or TrueHD, so the server remuxes to HLS or transcodes the audio. ASS and PGS subtitles are rendered in the browser.",
+    "detail": "The Jellyfin codec docs mark Safari as: MKV not supported; DTS not supported; AC3/EAC3 and ALAC supported; HEVC 8/10-bit supported; H.264 10-bit only via a manual setting; AV1 partial; Opus only in CAF and up to 2 channels. Safari has \"the most complete\" HDR support (HDR10, Dolby Vision including P5, HLG). browserDeviceProfile.js accepts HEVC only with hvc1/dvh1 tags at 60 fps or below, and only in fMP4 HLS (\"safari doesn't support hevc in TS-HLS\"). It enables DV and HDR10 for Safari on macOS, excludes H.264 Hi10P on Safari, and offers AV1 and VP9 to Safari through HLS-fMP4. TrueHD is enabled only by an app setting. Subtitles are delivered as External: ASS/SSA are rendered by libass-wasm (JavascriptSubtitlesOctopus) and PGS by an experimental in-browser renderer (a setting, since 10.10); otherwise the server burns them in. An MKV file with HEVC + E-AC-3 therefore costs only a remux, but DTS/TrueHD audio or burned-in PGS forces a transcode. Whether a WKWebView reports the same canPlayType results and is detected as `browser.safari` (user-agent based) is not verified. The docs' footnote \"AV1 is disabled by default for Native (AVKit)\" most likely refers to Swiftfin's player, not Safari.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "jellyfin-web master / 12.x; Safari on macOS 15 to 27",
+    "sources": [
+     "https://jellyfin.org/docs/general/clients/codec-support/",
+     "https://github.com/jellyfin/jellyfin-web/blob/master/src/scripts/browserDeviceProfile.js",
+     "https://www.npmjs.com/package/@jellyfin/libass-wasm",
+     "https://forum.jellyfin.org/t-native-pgs-support?page=2"
+    ]
+   },
+   {
+    "id": "T4-F11",
+    "claim": "The M4 Mac mini hardware-decodes H.264, HEVC (including 10-bit HDR), AV1 and ProRes. VP9 is not in Apple's hardware list, and whether Apple Silicon decodes VP9 in hardware is disputed.",
+    "detail": "Apple's tech specs list a media engine with hardware-accelerated H.264, HEVC, ProRes and ProRes RAW plus an AV1 decode block. Video playback covers HEVC, H.264, AV1 and ProRes with HDR in Dolby Vision, HDR10+/HDR10 and HLG. The HDMI port drives one display at up to 8K60 or 4K240, and \"HDMI port supports multichannel audio output\". Audio formats listed: AAC, MP3, ALAC, FLAC, Dolby Digital, Dolby Digital Plus, Dolby Atmos. For VP9, an Apple Developer Forums test reported \"Hardware decoder not available\", and FFmpeg trac #10963 reports VideoToolbox VP9 slower than software on Apple Silicon. These are 2021 to 2024 sources, so VP9 should be treated as software decode, which an M4 handles easily (my inference).",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Mac mini (2024, M4); VP9 evidence pre-2025",
+    "sources": [
+     "https://support.apple.com/en-us/121555",
+     "https://developer.apple.com/forums/thread/722933",
+     "https://fftrac-bg.ffmpeg.org/ticket/10963"
+    ]
+   },
+   {
+    "id": "T4-F12",
+    "claim": "Over HDMI, macOS sends HDR10 only. Dolby Vision and HLG are converted to HDR10 on external displays, so a Mac cannot send a Dolby Vision signal to the TV the way a Shield or Apple TV can.",
+    "detail": "Apple's \"Play HDR video on Mac\" (published 10 Mar 2026) says the built-in display and Pro Display XDR support DV, HDR10 and HLG. On other HDR10-compatible external displays, Dolby Vision and HLG are converted to HDR10. To use it, turn on \"High Dynamic Range\" for the external display in System Settings > Displays (the toggle appears only for third-party HDR10 displays). The HDMI cable, any adapter and any AVR in the path must support HDR10, and some TVs allow HDR only on certain inputs. A 2023 TechRadar review of the M2 Pro mini also said DV is not output over HDMI (a pre-2025 source).",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Mac mini 2018 and later including M4; Apple page dated 10 Mar 2026 (macOS 26/27)",
+    "sources": [
+     "https://support.apple.com/en-us/102205",
+     "https://www.techradar.com/news/4k-hdr-support-means-the-mac-mini-m2-pro-might-be-ideal-for-your-home-theater"
+    ]
+   },
+   {
+    "id": "T4-F13",
+    "claim": "HDR from libmpv/mpv on macOS works through gpu-next with EDR, but needs `target-colorspace-hint=yes` and currently has an EDR activation race bug. All evidence comes from XDR laptop panels, none from HDMI TVs.",
+    "detail": "mpv issue #18445 (opened 4 Sept 2026, open, milestone v0.43.0): with mpv 0.41 (default vo gpu-next, macvk/MoltenVK), `target-colorspace-hint=yes` turns on EDR (`auto` stays off with macvk). EDR sometimes activates only after a window resize or leaving fullscreen. The cause is that MoltenVK sets HDR layer properties on the VO thread, which has no run loop, and the fix (PR #18936) is still open. Reports come from macOS 26.0, 27.0 and 27.2. The AetherEngine README says libmpv tone-maps Dolby Vision itself rather than letting the display handle it. Combined with T4-F12, that means an mpv-based player sends HDR10 (or tone-mapped output) to the TV.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "mpv 0.41.x on macOS 15.7 to 27.2, Sept to Dec 2026",
+    "sources": [
+     "https://github.com/mpv-player/mpv/issues/18445",
+     "https://github.com/neurekadev/AetherEngine"
+    ]
+   },
+   {
+    "id": "T4-F14",
+    "claim": "macOS has no system or AVKit frame-rate matching (\"Match Content\"). An app must switch the display mode itself with CoreGraphics, and 23.976 Hz is available only if the TV's EDID offers it.",
+    "detail": "AVDisplayManager (Match Content) is available only on tvOS 11.2+ and visionOS 1.0+, and AVAsset.preferredDisplayCriteria is marked API_UNAVAILABLE(macos). CGDisplaySetDisplayMode (macOS 10.6+, not deprecated) switches modes synchronously; the mode lasts only while the calling process runs and reverts when it exits. Enumerate modes with CGDisplayCopyAllDisplayModes. Older reports (2023, before 2025) say macOS offers non-integer rates only if the display's EDID lists them, and one user could not set 23.976 Hz on an M2 Max. Jellyfin Desktop has an OS X display manager (src/display/osx), probably for refresh switching; how well it works on macOS 27 is unverified.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "macOS 26/27 APIs (Apple docs, Dec 2026); EDID behaviour from pre-2025 reports",
+    "sources": [
+     "https://developer.apple.com/documentation/avkit/avdisplaymanager",
+     "https://developer.apple.com/documentation/coregraphics/cgdisplaysetdisplaymode(_:_:_:)",
+     "https://www.provideocoalition.com/betterdisplay-unlocks-non-integer-rates-for-apple-silicon-macs/",
+     "https://forums.macrumors.com/threads/23-976-fps-hdr-and-atmos-with-mac-studio-m2-max.2410775",
+     "https://github.com/jellyfin/jellyfin-desktop/tree/master/src/display"
+    ]
+   },
+   {
+    "id": "T4-F15",
+    "claim": "Apple officially supports HDMI passthrough only for Dolby Digital (AC-3), Dolby Digital Plus (E-AC-3) and Dolby Atmos in E-AC-3 JOC, and only in Apple Music, QuickTime Player and the Apple TV app. TrueHD and DTS-HD MA are not supported.",
+    "detail": "\"About HDMI Passthrough\" in the Mac User Guide (versions for macOS 27, 26 and 15) requires an Apple silicon Mac with built-in HDMI or a supported USB-C to HDMI adapter and the \"Prefer HDMI Passthrough\" setting. It sends the original encoded bitstream for those three formats. It does not say whether third-party AVPlayer or CoreAudio apps get the same behaviour. Older Firecore forum posts (2024 and 2025) say Infuse on Mac could not pass through even lossy Atmos the way the TV app does.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "macOS 15 to 27 on Apple silicon (Apple guide current Dec 2026); Infuse reports 2024 to 2025",
+    "sources": [
+     "https://support.apple.com/guide/mac-help/mchle3a1461c/mac",
+     "https://community.firecore.com/t/audio-limitations-on-apple-tv-so-what-about-macos/48014.md"
+    ]
+   },
+   {
+    "id": "T4-F16",
+    "claim": "In mpv, TrueHD Atmos and E-AC-3 Atmos bitstreaming on macOS is experimental and unmerged. DTS-HD MA bitstreaming is untested. Decoding to multichannel LPCM over HDMI is the realistic baseline, and it loses Atmos height channels.",
+    "detail": "mpv issue #18783 and IINA issue #6597 (both 8 Nov 2026) report that undocumented CoreAudio physical formats ('cac3' AC-3 48 kHz; 'cc+3' E-AC-3+Atmos 192 kHz; 'mtc+'/'mtct' TrueHD 768 kHz) make an eARC soundbar decode Atmos. The setup was one reporter's Apple silicon MacBook Pro feeding an HDMI 2.1 monitor feeding a soundbar, not a Mac mini to an AVR. mpv PR #18801 (opened 10 Nov 2026, last updated 3 Dec 2026) is open. A maintainer said it \"generally looks sensible\" but had not tested it; results depend on the adapter, and one dongle failed with \"can't start audio device\". There are no DTS or DTS-HD test results. jellyfin-desktop pre2 fixed S/PDIF passthrough (legacy AC-3/DTS core). The M4's HDMI supports multichannel audio output (Apple specs).",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "mpv 0.41 master / IINA 1.5.1 on macOS 26 to 27.2, Nov to Dec 2026",
+    "sources": [
+     "https://github.com/mpv-player/mpv/issues/18783",
+     "https://github.com/mpv-player/mpv/pull/18801",
+     "https://github.com/iina/iina/issues/6597",
+     "https://support.apple.com/en-us/121555",
+     "https://github.com/jellyfin/jellyfin-desktop/releases"
+    ]
+   },
+   {
+    "id": "T4-F17",
+    "claim": "MPVKit, the libmpv package for Swift, is current: 1.0.0 (25 July 2026) ships mpv 0.41.0 with FFmpeg 8.1.2, and a 9.0.2 prerelease came out in October. Its README warns it is \"only suitable for learning libmpv\" and points production users to AetherEngine.",
+    "detail": "Releases: 1.0.0 \"Latest\" (25 Jul 2026; mpv v0.41.0, FFmpeg n8.1.2, MoltenVK 1.4.2; minimum macOS 12) and the 1.1.0-n9.0.2 prerelease (7 Oct 2026; FFmpeg n9.0.2). The default build is LGPL; MPVKit-GPL adds Samba and is GPLv3. Metal rendering is \"only a patch version\" and not officially supported, so the realistic render paths are MoltenVK/Vulkan (gpu-next) or the OpenGL render API. The README says it \"will not be maintained too frequently\". Several app-specific forks exist (for example GRCSAC, Starmine), which shows other developers ship macOS players on it.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "mpvkit/MPVKit 1.0.0 to 1.1.0-n9.0.2, Jul to Oct 2026",
+    "sources": [
+     "https://github.com/mpvkit/MPVKit",
+     "https://github.com/mpvkit/MPVKit/releases"
+    ]
+   },
+   {
+    "id": "T4-F18",
+    "claim": "AetherEngine is an alternative Swift playback engine: AVPlayer where possible, otherwise FFmpeg + VideoToolbox/dav1d. It claims HDR10/HDR10+/Dolby Vision/HLG, E-AC-3 Atmos passthrough and bitmap subtitles on macOS 15+, but it is a young project with one maintainer.",
+    "detail": "The README describes an LGPL-3.0 engine (with an App Store/DRM exception) for iOS/tvOS 18, macOS 15 and visionOS. It uses AVPlayerLayer on the native path and AVSampleBufferDisplayLayer on the FFmpeg/dav1d fallback. Stream-copied audio includes AC3, EAC3 and EAC3+JOC; TrueHD and DTS:X need optional build traits. On macOS the host must assert a Dolby Vision panel, because AVPlayer.availableHDRModes does not exist there. Match Content is tvOS only. PGS/DVB/DVD subtitles arrive as CGImage. Version numbers differ between mirrors (7.15 vs 7.56), the benchmarks are the author's own (M1, macOS 27.0: about 323 MB vs about 933 MB for libmpv on a 4K HDR10 MKV), and the README says it was written in pair-programming with Claude.",
+    "confidence": "low",
+    "loadBearing": false,
+    "appliesTo": "AetherEngine 7.x README as of late 2026 (fork mirror)",
+    "sources": [
+     "https://github.com/neurekadev/AetherEngine"
+    ]
+   },
+   {
+    "id": "T4-F19",
+    "claim": "A native AVPlayer client must have Jellyfin remux or transcode anything that is not HLS/MP4-compatible (MKV, DTS/TrueHD, PGS/ASS). Jellyfin 12 improved this path with a dvh1 HLS variant for Dolby Vision Profile 5 and an HLS A/V-sync fix. A libmpv client can direct-play almost everything.",
+    "detail": "The client declares what it can play by POSTing a DeviceProfile (plus MaxStreamingBitrate, EnableDirectPlay/DirectStream/Transcoding, AllowVideo/AudioStreamCopy) to `/Items/{itemId}/PlaybackInfo`. The server answers with media sources and either direct-play or a TranscodingUrl (HLS). Jellyfin 12.0 adds \"a spec-compliant dvh1 HLS variant for Dolby Vision Profile 5\", fixes A/V desync in HLS when transcoding video while remuxing audio, and moves to FFmpeg 8.1. AVPlayer's limits are inferred from the Safari profile (T4-F10) and from AetherEngine's benchmark, in which AVPlayer refused Matroska files.",
+    "confidence": "medium",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin 12.x server; AVFoundation on macOS 15 to 27",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/MediaInfoController.cs",
+     "https://jellyfin.org/posts/jellyfin-release-12.0",
+     "https://github.com/jellyfin/jellyfin-web/blob/master/src/scripts/browserDeviceProfile.js",
+     "https://github.com/neurekadev/AetherEngine"
+    ]
+   },
+   {
+    "id": "T4-F20",
+    "claim": "To become a remote-controllable Jellyfin session, a client posts its capabilities with SupportsMediaControl=true and keeps a WebSocket open. The server's SupportsRemoteControl is true only when both are present. A session is identified by app name + DeviceId + user.",
+    "detail": "`POST /Sessions/Capabilities/Full` (optional `id`, defaulting to the caller's session) takes a ClientCapabilitiesDto body: PlayableMediaTypes (Audio/Video/Book/Photo), SupportedCommands (GeneralCommandType[]), SupportsMediaControl (default false), SupportsPersistentIdentifier (default true), DeviceProfile, AppStoreUrl and IconUrl. There is also a query-string variant, `POST /Sessions/Capabilities`. SessionInfo.SupportsMediaControl/SupportsRemoteControl return false unless Capabilities.SupportsMediaControl is true and a controller reports support. For the WebSocketController that means at least one socket in Open state. The session key is appName + deviceId + userId (so another user cannot take over a client/device pair), and the server allows only one access token per DeviceId. The MMC therefore needs a stable DeviceId of its own.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin server master / 12.x (also 10.9+), Dec 2026",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/SessionController.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Session/ClientCapabilities.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Controller/Session/SessionInfo.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/WebSocketController.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/SessionManager.cs",
+     "https://gist.github.com/nielsvanvelzen/ea047d9028f676185832e51ffaf12a6f"
+    ]
+   },
+   {
+    "id": "T4-F21",
+    "claim": "The session WebSocket is `/socket?ApiKey=<token>&deviceId=<id>` (or the same with an Authorization header). It is authenticated before the server accepts it and needs keep-alive messages within 60 seconds. It carries Play, Playstate and GeneralCommand messages as {MessageType, MessageId, Data}.",
+    "detail": "WebSocketManager authenticates the HTTP upgrade request and throws \"Token is required\" before accepting. SessionWebSocketListener then attaches the socket to the session from RequestHelpers.GetSession (client, version, deviceId and device taken from the auth claims). Keep-alive: the lost timeout is 60 s, the watcher runs every 12 s, sockets idle for more than 45 s get a ForceKeepAlive (Data = 60), and a socket is disposed at 60 s or more, which ends the session controller. The client should send {\"MessageType\":\"KeepAlive\"} regularly; about every 30 s is my suggestion, not verified from the jellyfin-web source. Server-to-client message types include ForceKeepAlive, GeneralCommand, UserDataChanged, Sessions, Play, SyncPlayCommand, SyncPlayGroupUpdate, Playstate, RestartRequired, ServerShuttingDown, ServerRestarting, LibraryChanged and others; KeepAlive goes both ways. Play's Data is a PlayRequest {ItemIds[], StartPositionTicks, PlayCommand (PlayNow/PlayNext/PlayLast), ControllingUserId, SubtitleStreamIndex, AudioStreamIndex, MediaSourceId, StartIndex}. Playstate commands: Stop, Pause, Unpause, NextTrack, PreviousTrack, Seek, Rewind, FastForward, PlayPause. GeneralCommand names (Name plus an Arguments map): MoveUp/Down/Left/Right, PageUp/Down, PreviousLetter, NextLetter, ToggleOsd, ToggleContextMenu, Select, Back, TakeScreenshot, SendKey, SendString, GoHome, GoToSettings, VolumeUp/Down, Mute, Unmute, ToggleMute, SetVolume, SetAudioStreamIndex, SetSubtitleStreamIndex, ToggleFullscreen, DisplayContent, GoToSearch, DisplayMessage, SetRepeatMode, ChannelUp/Down, Guide, ToggleStats, PlayMediaSource, PlayTrailers, SetShuffleQueue, PlayState, PlayNext, ToggleOsdMenu, Play, SetMaxStreamingBitrate, SetPlaybackOrder. The Playstate and GeneralCommand payload field names are as commonly implemented; I verified only PlayRequest field by field.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin server master / 12.x; ApiKey socket parameter works 10.8 to 12.x",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/HttpServer/WebSocketManager.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/SessionWebSocketListener.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Session/SessionMessageType.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Session/PlayRequest.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Session/PlaystateCommand.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Session/GeneralCommandType.cs",
+     "https://github.com/jellyrock/jellyrock/pull/920"
+    ]
+   },
+   {
+    "id": "T4-F22",
+    "claim": "On the controller side (Home Control), find the session with GET /Sessions and send PlayNow with POST /Sessions/{id}/Playing. A caller with an API key and no user may control any session. A 204 reply does not prove the command was delivered.",
+    "detail": "Endpoints: `GET /Sessions?controllableByUserId=&deviceId=&activeWithinSeconds=`; `POST /Sessions/{id}/Playing?playCommand=PlayNow&itemIds=..&startPositionTicks=&mediaSourceId=&audioStreamIndex=&subtitleStreamIndex=&startIndex=`; `POST /Sessions/{id}/Playing/{PlaystateCommand}?seekPositionTicks=`; `POST /Sessions/{id}/Command/{GeneralCommandType}` or `POST /Sessions/{id}/Command` with a JSON GeneralCommand body (Arguments); `/System/{cmd}`, `/Message`, `/Viewing`. Permissions (AssertCanControl): allowed if the controlling user id is empty (API key), the target session has no user, or it contains that user; otherwise the controller needs EnableRemoteControlOfOtherUsers. GetSessions with a controllable user keeps only sessions with SupportsRemoteControl and hides userless sessions unless EnableSharedDeviceControl is set. SendPlayCommand does not check SupportsRemoteControl, and WebSocketController.SendMessage silently returns when no socket is open, so a 204 is not proof of delivery.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin server master / 12.x, Dec 2026",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/SessionController.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/SessionManager.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/WebSocketController.cs",
+     "https://github.com/jellyfin/jellyfin-tizen/issues/441"
+    ]
+   },
+   {
+    "id": "T4-F23",
+    "claim": "A client reports playback with POST /Sessions/Playing, /Sessions/Playing/Progress and /Sessions/Playing/Stopped, and keeps transcodes alive with /Sessions/Playing/Ping. The server marks playback stopped after 5 minutes without a check-in.",
+    "detail": "The bodies are PlaybackStartInfo, PlaybackProgressInfo and PlaybackStopInfo. PlaybackProgressInfo fields: CanSeek, Item, ItemId, SessionId, MediaSourceId, AudioStreamIndex, SubtitleStreamIndex, IsPaused, IsMuted, PositionTicks, PlaybackStartTimeTicks, VolumeLevel (int), Brightness, AspectRatio, PlayMethod, LiveStreamId, PlaySessionId, RepeatMode, PlaybackOrder, NowPlayingQueue, PlaylistItemId. `POST /Sessions/Playing/Ping?playSessionId=` pings a playback session. The /PlayingItems/* and /Users/{id}/PlayingItems/* routes are obsolete. SessionManager runs an idle check every 5 minutes and calls OnPlaybackStopped for sessions whose last playback check-in is more than 5 minutes old; an optional InactiveSessionThreshold stops long-paused sessions. jellyfin-desktop issue #1209 shows that a non-integer VolumeLevel gets HTTP 400 and the watch history is silently lost.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Jellyfin server master / 12.x, Dec 2026",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/PlaystateController.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Session/PlaybackProgressInfo.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/SessionManager.cs",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1209"
+    ]
+   },
+   {
+    "id": "T4-F24",
+    "claim": "Quick Connect lets the TV sign in without a keyboard: the client shows a 6-digit code (valid 10 minutes), the user approves it on any signed-in device, and the client exchanges the secret for a token. Quick Connect is on by default, and 12.0 made Initiate POST-only.",
+    "detail": "Client flow: `GET /QuickConnect/Enabled`, then `POST /QuickConnect/Initiate` (12.0 removed the GET alias), sent with the `Authorization: MediaBrowser Client=..,Device=..,DeviceId=..,Version=..` header and no token. The server stores the request against the caller's device info, and Navidrome's docs say these fields are required. The response is a QuickConnectResult with Code and Secret; show the Code and keep the Secret. Poll `GET /QuickConnect/Connect?secret=` (the Kotlin SDK recommends about every 5 s) until it is authenticated, then `POST /Users/AuthenticateWithQuickConnect` with body {\"Secret\":\"..\"}, which returns an AuthenticationResult with AccessToken. A 401 from Initiate means Quick Connect is disabled. Approval is `POST /QuickConnect/Authorize?code=&userId=` with [Authorize]; an optional userId needs access to that user. In the UI, approval is under Settings > Quick Connect in Jellyfin Web, Android, iOS, WebOS and Xbox. The code is 6 digits and the timeout constant is 10 minutes (QuickConnectManager). The docs say Quick Connect is enabled by default and admins can turn it off under Dashboard > General.",
+    "confidence": "high",
+    "loadBearing": true,
+    "appliesTo": "Jellyfin server 12.x (POST-only Initiate); flow unchanged since 10.7+",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/QuickConnectController.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/QuickConnect/QuickConnectManager.cs",
+     "https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/UserController.cs",
+     "https://jellyfin.org/docs/general/server/quick-connect/",
+     "https://kotlin-sdk.jellyfin.org/guide/authentication.html",
+     "https://www.navidrome.org/docs/developers/jellyfin-api/",
+     "https://jellyfin.org/posts/jellyfin-release-12.0"
+    ]
+   },
+   {
+    "id": "T4-F25",
+    "claim": "Swiftfin has no native Mac app. Since May 2026 the iPhone/iPad app runs on Apple silicon Macs as \"Designed for iPad\", with no TV or 10-foot mode on Mac.",
+    "detail": "The maintainer closed Swiftfin issue #965 on 16 May 2026: \"now available on macOS App Store via 'Designed for iPad'\". The App Store listing shows v1.7.1 (16 Nov; year 2026 inferred), requiring macOS 15.6+ and an M1 or later. The tvOS build cannot run on a Mac. The May 2026 State of the Fin notes Swiftfin tvOS needed legacy authentication for 12.0, which affects Apple TV, not Mac.",
+    "confidence": "high",
+    "loadBearing": false,
+    "appliesTo": "Swiftfin 1.7.x, May to Nov 2026",
+    "sources": [
+     "https://github.com/jellyfin/Swiftfin/issues/965",
+     "https://apps.apple.com/us/app/swiftfin/id1604098728?platform=mac",
+     "https://jellyfin.org/posts/state-of-the-fin-2026-05-24/"
+    ]
+   },
+   {
+    "id": "T4-F26",
+    "claim": "Infuse for Mac can be launched with a URL scheme and has a read-only \"Now Playing\" HTTP API, but no documented remote-command API, no Jellyfin session/cast-target support and no Quick Connect.",
+    "detail": "Firecore's \"API for Third-Party Apps & Services\" (updated 23 Oct 2026) lists Mac among supported platforms. URL scheme (Infuse 8.4.7+): `infuse://x-callback-url/play?url=..&position=<sec>&sub=..&filename=..&x-success=..&x-error=..`, plus `save`, and deep links `infuse://movie/{tmdb_id}?play` and `infuse://series/{tmdb_id}-{s}-{e}?play`. Now Playing API (8.5.9+, off by default): a LAN service where `GET /nowplaying` returns state, position, duration and IDs; no commands are documented. The Jellyfin Quick Connect feature request (May 2024) had no staff reply as of Sept 2026. The vendor blog of a competing player (Sept 2026, secondary) lists Infuse 8.5.5 requiring macOS 15+.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "Infuse 8.4.7 to 8.5.9+ for Mac, Oct 2026",
+    "sources": [
+     "https://support.firecore.com/hc/en-us/articles/215090997-API-for-Third-Party-Apps-Services",
+     "https://community.firecore.com/t/add-jellyfin-quickconnect-login-feature/49024.md",
+     "https://swiftlyplayer.com/blog/best-jellyfin-client-mac/"
+    ]
+   },
+   {
+    "id": "T4-F27",
+    "claim": "Jellyfin MPV Shim is an existing open-source \"cast target\" built on mpv that works the way the MMC would need to, but macOS is not officially supported.",
+    "detail": "Its README describes a client that other Jellyfin apps cast to, and that stays in the system tray \"as a cast target\". From a Jellyfin remote, the arrows, OK, Back and Home navigate it. \"MacOS is not officially supported or released by this project\"; unsigned macOS builds come from CI on a best-effort basis. It is a useful reference implementation for the session/WebSocket protocol in T4-F20 to T4-F23. A secondary source mentions v3.0.0 in Sept 2026.",
+    "confidence": "medium",
+    "loadBearing": false,
+    "appliesTo": "jellyfin-mpv-shim, late 2026",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-mpv-shim",
+     "https://swiftlyplayer.com/blog/best-jellyfin-client-mac/"
+    ]
+   }
+  ],
+  "designImplications": [
+   "Do not make the official Jellyfin Desktop the MMC's main Jellyfin player. It is a prerelease, it is not notarized (installing it means stripping quarantine on users' machines), its HDR is broken on Mac, and it has black video on macOS 27.2. At most, offer it as an optional external player launched with `--tv --fullscreen`. It would then appear as a remote-controllable session on its own.",
+   "Fastest MVP: host the user's server-served jellyfin-web in a WKWebView inside the MMC, with the 'layout' app setting forced to 'tv'. That gives D-pad navigation and a Jellyfin session that accepts PlayNow, Playstate and MoveUp/Select/Back without extra work. The cost is WebKit's codec limits: MKV is remuxed, DTS/TrueHD audio and PGS burn-in are transcoded, and HDR is limited to HDR10. Always load the web client from the server rather than bundling one, to avoid the `api_key` socket 403 seen on Tizen.",
+   "Shield-quality target: build a native player (libmpv via MPVKit or a fork for direct play of MKV/ASS/PGS/TrueHD decode, or an AVPlayer-first engine for system HDR and E-AC-3 Atmos) behind the MMC's own 10-foot UI. It should implement the full session protocol: Authorization header, `/socket?ApiKey=&deviceId=`, capabilities with SupportsMediaControl=true, handlers for Play/Playstate/GeneralCommand, and `/Sessions/Playing*` reporting with integer VolumeLevel, plus Ping while transcoding. Phone Jellyfin apps and Home Control's existing Jellyfin 'play on device' path then treat the Mac like a Shield.",
+   "Home Control's Mac adapter has two routes. It can drive Jellyfin playback through the Jellyfin session API (find the session with GET /Sessions?deviceId=<MMC DeviceId>, require SupportsRemoteControl=true, then POST /Sessions/{id}/Playing?playCommand=PlayNow), which an admin API key may do for any session. Or it can call the MMC's own LAN API directly. Either way, treat a 204 as 'sent', not 'played': confirm through the session's NowPlayingItem or a progress event.",
+   "Give each MMC install a stable DeviceId of its own (and include the user in the session identity). Never reuse Home Control's DeviceId or token, because the server allows one token per DeviceId. Support only the Authorization header and ApiKey, which work from 10.8 through 12.x.",
+   "Make Quick Connect the default onboarding: show the 6-digit code large, optionally with a QR code, poll about every 5 seconds, and restart after 10 minutes. Home Control can push the code to the phone web remote, which approves it in Jellyfin; if Home Control holds a user token, it can call POST /QuickConnect/Authorize itself. Fall back to username and password typed on the phone through Home Control, not on the TV.",
+   "Audio defaults: decode to multichannel LPCM (5.1/7.1) over HDMI. Offer AC-3 and E-AC-3 (Atmos) passthrough as an option, and TrueHD/DTS-HD MA bitstreaming only as an experimental option once mpv PR #18801 or an equivalent lands and has been tested on Mac mini M4 HDMI. Tell users plainly that lossless Atmos/DTS-HD bitstreaming, which a Shield can do, is not guaranteed on a Mac.",
+   "Video defaults: the Mac sends HDR10 only, and Dolby Vision/HLG are converted to HDR10. The MMC setup wizard should check that 'High Dynamic Range' is enabled for the TV. With libmpv, set `target-colorspace-hint=yes` and verify EDR actually turns on in full screen (mpv EDR race bug). Frame-rate matching, if wanted, must be built in the MMC with CGDisplaySetDisplayMode and offered as an opt-in setting, with fallback when the TV's EDID lacks 23.976, 24 or 50 Hz modes.",
+   "Minimum server: target Jellyfin 10.11 and 12.x and run CI against 12.4. Regenerate any OpenAPI-derived SDK for 12.x (Swashbuckle v10) and avoid GET /QuickConnect/Initiate and the /emby/ prefixes."
+  ],
+  "openQuestions": [
+   "Does the macOS 'Prefer HDMI Passthrough' setting also apply to third-party AVPlayer or CoreAudio apps on macOS 26/27, or only to Apple Music, QuickTime and the TV app? This decides whether an AVPlayer-based player gets E-AC-3 Atmos bitstreaming without hacks.",
+   "Do mpv's undocumented CoreAudio formats (cc+3, mtc+, mtct) work on the Mac mini M4's built-in HDMI into a typical AVR, and does DTS-HD MA bitstreaming work at all? Needs a hardware test on Mac mini M4 + TV + AVR.",
+   "How does HDR10 look from embedded libmpv (gpu-next/MoltenVK, target-colorspace-hint=yes) on an HDMI TV compared with AVPlayer? All the mpv evidence found comes from XDR laptop panels.",
+   "Which refresh rates (23.976, 24, 25, 50, 59.94) does CGDisplayCopyAllDisplayModes offer on the M4's HDMI port with common LG/Samsung/Sony TVs on macOS 27? The available evidence is from before 2025.",
+   "Can an admin API key, which has no user, call POST /QuickConnect/Authorize with a userId so Home Control can approve TV sign-ins without holding a user token? Not verified in source.",
+   "When jellyfin-web runs inside a WKWebView rather than Safari, does it detect `browser.safari` (from the user agent) and get the same canPlayType answers for HEVC, AV1, Dolby Vision and E-AC-3? A custom user agent might be needed.",
+   "Does the macOS 27.2 libmpv render-loop or black-video bug in jellyfin-desktop (#1307) also affect MPVKit-based embedding, or only Qt's OpenGL integration?",
+   "Will jellyfin-desktop v2.1.0 final ship signed and notarized (draft PR #1241)? Will jellium-desktop add a TV mode or remote-control session and macOS HDR?",
+   "What keep-alive interval does current jellyfin-web use (assumed to be about half the ForceKeepAlive value)? And what exactly do the Playstate and GeneralCommand WebSocket payloads look like in 12.x? Field-by-field verification was done only for PlayRequest.",
+   "Note: the GitHub page for mpv PR #18801 contained an embedded comment telling the reader to adopt a different persona. It was ignored and had no effect on these findings."
+  ]
+ },
+ "verification": {
+  "verdicts": [
+   {
+    "id": "T4-F2",
+    "verdict": "confirmed",
+    "reasoning": "Checked against primary sources (Dec 2026). Web search was unavailable (budget exhausted), so this is a re-read of primary sources, not an independent search. (1) The 12.0 release post (7 Sep 2026) says deprecated authorization mechanisms are disabled by default, including on existing servers, and that the /emby/ and /mediabrowser/ prefixes are removed. (2) GitHub Releases dates the 12.0 tag 8 Sep, one day after the blog post (probably a time-zone difference). It also confirms 12.1 (15 Sep), 12.2 (5 Oct), 12.3 (23 Oct) and 12.4 (26 Oct, 'Latest'), so the 12.4 date is now primary-sourced. (3) PR #15559 was merged 27 Nov 2025 and sets EnableLegacyAuthorization=false. (4) PR #16754 (merged 5 May 2026) reverted that; the follow-up PR #16992 'Re-disable legacy authorization methods by default' is linked as merged around 31 May 2026, though I know it only by title. (5) AuthorizationContext.cs on master gates X-Emby-Authorization, X-Emby-Token, X-MediaBrowser-Token, api_key and the 'Emby' header scheme behind EnableLegacyAuthorization. Only `Authorization: MediaBrowser ...` and `ApiKey` are ungated. (6) The gist (last active 28 Sep 2026) gives the same list and the 'one token per deviceId' rule; see T4-F20 for what the code actually does. Small addition: the `Authorization: Emby ...` scheme is also rejected.",
+    "sources": [
+     "https://jellyfin.org/posts/jellyfin-release-12.0",
+     "https://github.com/jellyfin/jellyfin/releases",
+     "https://github.com/jellyfin/jellyfin/pull/15559",
+     "https://github.com/jellyfin/jellyfin/pull/16754",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Server.Implementations/Security/AuthorizationContext.cs",
+     "https://gist.github.com/nielsvanvelzen/ea047d9028f676185832e51ffaf12a6f",
+     "https://jellyfin.org/posts/state-of-the-fin-2026-05-24/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F3",
+    "verdict": "corrected",
+    "reasoning": "Checked 6 Dec 2026. Confirmed: master has commits through 5 Dec 2026, including the mpvqt merge (#1313, 30 Nov), a Qt >= 6.11.1 fix and the passthrough PR #1316. v2.1.0-pre2 (20 Nov 2026) ships linux-appimage-x86_64, macos-arm64 (278 MB zip) and Windows installer and portable builds. pre1 (3 Nov) disabled Intel macOS CI and bundled SDL3. The README describes the app as Qt WebEngine + libmpv and offers macOS only as nightly.link builds (it still lists Intel too). PR #1241 (13 Sep 2026) is an unmerged draft; it says current Apple Silicon prereleases are rejected with 'may harm your Mac'. Licence GPL-2.0. Corrections: (a) v1.12.0, the release GitHub marks 'Latest' (20 Mar, year not shown; 2025 inferred), is a stable release with Mac DMGs: JellyfinMediaPlayer-1.12.0-AppleSilicon.dmg and -Intel.dmg. Its notes say nothing about notarization. Only the pre1 notes said 'The prerelease build is not notarized', so whether the stable DMG is notarized is unverified. It is not a usable stable option, though: it predates Qt 6, #972 reports washed-out HDR on it, and #1307 reports black video with it on macOS 27.2. (b) v2.0.0 (14 Dec) is itself marked pre-release on GitHub, so the whole 2.x line is prerelease. (c) v1.10.0 already added macOS 'now playing' support, so MPRIS is not the only media-session integration. I could not independently check notarization beyond these pages, because web search was unavailable.",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop",
+     "https://github.com/jellyfin/jellyfin-desktop/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/releases/expanded_assets/v2.1.0-pre2",
+     "https://github.com/jellyfin/jellyfin-desktop/releases/tag/v1.12.0",
+     "https://github.com/jellyfin/jellyfin-desktop/releases/expanded_assets/v1.12.0",
+     "https://github.com/jellyfin/jellyfin-desktop/releases/tag/v1.12.0-pre1",
+     "https://github.com/jellyfin/jellyfin-desktop/releases/tag/v2.0.0",
+     "https://github.com/jellyfin/jellyfin-desktop/commits/master",
+     "https://github.com/jellyfin/jellyfin-desktop/pull/1241"
+    ],
+    "correction": "Official Jellyfin Desktop (Qt 6 + QtWebEngine + libmpv, GPL-2.0) is actively developed (commits through 5 Dec 2026). The only non-prerelease Mac build is the old Jellyfin Media Player v1.12.0 (20 Mar, probably 2025): Apple Silicon and Intel DMGs whose notarization status is not stated, and which have known HDR and macOS 27.2 black-video bugs. The current 2.x line is all prerelease: v2.0.0 (14 Dec) and v2.1.0-pre2 (20 Nov 2026). pre2 ships only an ad-hoc-signed macos-arm64 zip, which Gatekeeper rejects. The notarization PR #1241 is an unmerged draft."
+   },
+   {
+    "id": "T4-F4",
+    "verdict": "confirmed",
+    "reasoning": "Checked Dec 2026. The State of the Fin (24 May 2026) describes the CEF rewrite, the standalone-mpv pipeline (vo=gpu-next) with native HDR on Wayland, macOS and Windows, and says it is 'not yet ready for a stable v3.0.0'. IT-Connect (23 Jul 2026) reports that on 17 Jul 2026 Andrew Rabert opened 'Rename the app', saying it is no longer an official Jellyfin project, and that it became jellium-desktop. The jellium-desktop README calls itself 'An unofficial Jellyfin desktop client built on CEF and mpv' (GPL-2.0). It offers nightly.link macOS builds for Apple Silicon and Intel and says to run `sudo xattr -cr /Applications/Jellium\\ Desktop.app`. It does not mention TV mode, remote control, HDR or notarization; 'not notarized' is inferred from the xattr instruction. The official repo's README still says Qt WebEngine + libmpv, it is not archived, and its master commits run through 5 Dec 2026. That contradicts the 'archived / now CEF' summaries. Side note: #1247 mentions '3.0.0-dev' builds on macOS 27, which are presumably the CEF line.",
+    "sources": [
+     "https://jellyfin.org/posts/state-of-the-fin-2026-05-24/",
+     "https://www.it-connect.tech/jellyfin-faces-three-major-departures-amid-burnout-and-ai-tensions/",
+     "https://github.com/andrewrabert/jellium-desktop",
+     "https://github.com/jellyfin/jellyfin-desktop",
+     "https://github.com/jellyfin/jellyfin-desktop/commits/master"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F5",
+    "verdict": "confirmed",
+    "reasoning": "Checked against master, Dec 2026. main.cpp registers --desktop, --tv ('Start in TV mode'), --windowed, --fullscreen and the other flags listed. SettingsComponent::setCommandLineValues maps tv to main/layout='tv', desktop to main/layout='desktop', fullscreen to main/fullscreen=true and windowed to main/fullscreen=false, and saves the change (setValue persists the section). native/nativeshell.js returns jmpInfo.mode from AppHost.getDefaultLayout(). It also declares the features remotecontrol, displaymode, fullscreenchange, exitmenu and screensaver. Caveat: jellyfin-web's layoutManager applies a saved 'layout' appSetting before getDefaultLayout(), so --tv sets the default layout. A layout the user has already saved in the web client can override it. The 2021 JMP post (18 Apr 2021, pre-2025) confirms remote, game-controller and media-key control in TV mode, mobile-app remote control and refresh-rate switching. src/display/osx exists. PR #1334 (15 Nov 2026) only added hardware-support info (gamepad) to the Flathub metadata; it is not a gamepad feature. Evidence on the macOS display manager: #1307 (macOS 27.2) logs 'DisplayManager unable to retrieve current video mode'.",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop/blob/master/src/main.cpp",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-desktop/master/src/main.cpp",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-desktop/master/src/settings/SettingsComponent.cpp",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-desktop/master/native/nativeshell.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/components/layoutManager.js",
+     "https://jellyfin.org/posts/client-jmp/",
+     "https://github.com/jellyfin/jellyfin-desktop/pull/1334",
+     "https://github.com/jellyfin/jellyfin-desktop/tree/master/src/display",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1307"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F6",
+    "verdict": "corrected",
+    "reasoning": "I read each issue (states as of 30 Nov to 2 Dec 2026). #972 (macOS, opened 18 Aug 2025, last comment 30 Nov 2026) is open. A user comment on it says v2.1.0-pre2 fixes the washed-out colours but still shows HDR as SDR; no maintainer has replied, and the display type is not stated. #1367 'HDR play as SDR' (2 Dec 2026) is a Windows 11 report, not macOS. #1307 (6 Nov 2026, macOS 27.2, M2 MacBook Pro) is open: black video with audio, and the libmpv render loop is stuck. It affects both stable 1.12.0 and the 2.0.0-dev snapshot, and Safari plays the same titles fine. #1357 (24 Nov 2026, macOS 26.6.2, pre2) is open: the home screen and spinner stay over libmpv playback. #1247 (28 Sep 2026, macOS 27.0/27.0.1) is open: EXC_BAD_ACCESS when the CoreAudio device list changes. It was reported on 2.0.0-dev and 3.0.0-dev builds and on M4/M5 Macs, and one report is an idle Mac mini M1 that crashed after about 9 h. The reporter attributes it to an mpv 0.41 hotplug use-after-free fixed by mpv PR #18383 (they say it shipped in 0.42.0; I did not verify that). #1359 (high RAM) is Windows 11 with an AMD GPU, fixed with a Chromium flag, not macOS. #1225 (SDL3 load failure, macOS Apple Silicon) was closed on 13 Aug 2026 by PR #1226.",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop/issues/972",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1367",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1307",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1357",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1247",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1359",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1225"
+    ],
+    "correction": "Jellyfin Desktop on macOS has open playback bugs in late 2026. #972: HDR is washed out, and a 30 Nov 2026 user comment says pre2 still shows HDR as SDR. #1307: black video with libmpv on macOS 27.2, in both stable 1.12.0 and 2.0.0-dev. #1357: the home screen stays over libmpv playback (pre2, macOS 26.6). #1247: EXC_BAD_ACCESS on any CoreAudio device-list change, reported on 2.0/3.0-dev builds on macOS 27, including an idle Mac mini. The reporter blames an mpv 0.41 hotplug bug fixed upstream. #1367 (HDR as SDR) and #1359 (RAM) are Windows reports and say nothing about macOS."
+   },
+   {
+    "id": "T4-F7",
+    "verdict": "confirmed",
+    "reasoning": "Checked against jellyfin-web master (Dec 2026). capabilities() in src/utils/dashboard.js hard-codes PlayableMediaTypes ['Audio','Video'], SupportsMediaControl: true and exactly the 33 SupportedCommands the researcher listed. The list does not include ToggleFullscreen, TakeScreenshot, Guide, ToggleStats or SetMaxStreamingBitrate. None of this depends on layout or appHost. Only SupportsPersistentIdentifier depends on window.appMode, and host push-token info is merged in. ServerConnections.js passes Dashboard.capabilities(appHost) into the ConnectionManager. In apphost.js, AppFeature.RemoteControl is added only when the browser is not a TV, Xbox or PS4, and it controls the controller-side cast menu. That matches the researcher. The v1.11.0 release is titled 'External Web Client', which is consistent with the server-loaded web client. Caveat: 'registers a remote-controllable session' also needs the socket to open with an accepted token (see T4-F8 and T4-F20).",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/utils/dashboard.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/components/apphost.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/lib/jellyfin-apiclient/ServerConnections.js",
+     "https://github.com/jellyfin/jellyfin-desktop/releases"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F8",
+    "verdict": "confirmed",
+    "reasoning": "jellyfin-tizen #441 (opened 22 Nov 2026, open, no maintainer reply) uses server 12.4.0 with EnableLegacyAuthorization=false. Socket results: ?api_key= gets 403 and the X-Emby-Token header gets 403; ?ApiKey= and `Authorization: MediaBrowser` both get 101. The server logs 'Token is required'. The session reports SupportsRemoteControl and SupportsMediaControl false and is missing from GET /Sessions?ControllableByUserId, and Pause returns 204 with no effect. The fix proposed in community PRs is to rebuild against jellyfin-web 12.4. jellyrock PR #920 (merged 15 Sep 2026) tested 10.7.7, 10.8.13, 10.9.11, 10.10.7, 10.11.11 and 12.0.0. ApiKey got 101 on all six; api_key got 403 only on 12.0.0. 10.7.7 cannot bind a session via ApiKey. WebSocketManager.cs authenticates before AcceptWebSocketAsync and throws SecurityException('Token is required').",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-tizen/issues/441",
+     "https://github.com/jellyrock/jellyrock/pull/920",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/HttpServer/WebSocketManager.cs"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F9",
+    "verdict": "confirmed",
+    "reasoning": "Checked against jellyfin-web master (Dec 2026). In keyboardNavigation.js, ArrowUp/Down/Left/Right, BrowserHome and Find are ignored unless layoutManager.tv is set. Escape and GamepadB map to back only when layoutManager.tv is set. The Back keyCodes 461 and 10009 map to back on all platforms. Media keys are skipped when `!browser.tv && hasMediaSession`, so they go to the OS media session instead. Gamepad support loads only if appSettings.enableGamepad() is on. layoutManager.js uses a valid saved 'layout' appSetting first, then autoLayout(): browser.tv, then the host default, then TV. It adds a `layout-<mode>` class to <html>. apphost.getDefaultLayout() returns Modern unless window.NativeShell overrides it. The 12.0 notes (7 Sep 2026) say Modern is the default and TV devices keep the TV layout on the legacy app. Additional point: Enter (13) is not handled in keyboardNavigation.js, so OK/Select relies on native activation of the focused element.",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/scripts/keyboardNavigation.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/components/layoutManager.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/components/apphost.js",
+     "https://jellyfin.org/posts/jellyfin-release-12.0"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F10",
+    "verdict": "corrected",
+    "reasoning": "Checked the codec docs and browserDeviceProfile.js (master, Dec 2026). The docs table for Safari shows MKV not supported (remuxed), DTS not supported, AC3/EAC3 supported (footnote: only EAC3 2.0 tested), HEVC 8/10-bit supported, H.264 10-bit manual only (macOS 14+ on Apple silicon), AV1 partial, and HDR10/DV including P5/HLG supported. The docs also say that on non-Apple displays other HDR formats are tone-mapped to HDR10. Opus: CAF only, plus stereo Opus in MP4 on macOS 14+ and Opus/Vorbis in OGG on macOS 15.4+, so 'only CAF' is outdated. In the code: the HEVC direct-play rule for Safari is hvc1/dvh1 at 60 fps or below. HEVC is excluded from TS-HLS for Safari and allowed in fMP4 HLS. DV/HDR10 are enabled for Safari on macOS (P5 via dvh1.05.06 and P8 via dvh1.08.06 canPlayType checks). Hi10P is excluded unless the app setting is on. AV1 and VP9 are offered to Safari only as HLS-fMP4 targets, which is server-side remux or transcode, not direct play. The VP9 comment says only iOS Safari's native HLS player handles VP9 in fMP4. TrueHD and DTS depend on settings or canPlayType. The MKV profile is added only if canPlayType reports matroska. ASS/SSA are delivered External (libass-wasm). PGS is delivered External only with the opt-in setting, otherwise burned in. Unverified and load-bearing: whether a WKWebView reports the same canPlayType results and user-agent detection as Safari.",
+    "sources": [
+     "https://jellyfin.org/docs/general/clients/codec-support/",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/scripts/browserDeviceProfile.js"
+    ],
+    "correction": "Safari/WebKit on macOS direct-plays H.264 8-bit and HEVC (hvc1/dvh1, 60 fps or below) in MP4/fMP4, with HDR10, HLG and Dolby Vision P5/P8 (DV P5 is the only profile the docs name). AV1 and VP9 are only offered as HLS-fMP4 targets, which means a server remux or transcode, and VP9-in-fMP4 is commented as working only on iOS. AC-3/E-AC-3 work if canPlayType allows them, but the docs say only E-AC-3 2.0 was tested. Opus plays in CAF, in MP4 as stereo on macOS 14+, and in OGG on 15.4+. MKV and DTS are not supported, and TrueHD only with a setting. ASS/SSA render in the browser; PGS renders in the browser only with an opt-in setting, otherwise it is burned in. Parity for an embedded WKWebView is unverified."
+   },
+   {
+    "id": "T4-F12",
+    "verdict": "confirmed",
+    "reasoning": "Apple's 'Play HDR video on Mac' (published 10 Mar 2026) says the built-in display and Pro Display XDR support Dolby Vision, HDR10 and HLG. These are 'converted to HDR10 when viewed on other HDR10-compatible external displays'. The High Dynamic Range toggle appears only on third-party HDR10 displays. Mac mini 2018 or later is listed, with a 1080p HDR caveat for Intel Mac minis only. The Jellyfin codec docs likewise say other HDR formats are tone-mapped to HDR10 on non-Apple displays. I did not re-fetch the 2023 TechRadar piece; the Apple page alone is enough.",
+    "sources": [
+     "https://support.apple.com/en-us/102205",
+     "https://jellyfin.org/docs/general/clients/codec-support/"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F13",
+    "verdict": "corrected",
+    "reasoning": "mpv #18445 (opened 4 Sep 2026, open, milestone v0.43.0) is titled 'Most (maybe all) HDR playback fails using gpu or gpu-next, works robustly using libmpv'. The reporter says HDR plays normally with vo=libmpv in mpv's own app (probably cocoa-cb, which got EDR support in 0.39), and fails with gpu/gpu-next on macvk/MoltenVK. target-colorspace-hint=yes is needed because 'auto' stays off with macvk. The EDR race (MoltenVK sets HDR metadata on the VO thread, which has no run loop) is confirmed, and fix PR #18936 is open (tested on an M4 with macOS 27.2). It was reproduced on mpv 0.42.0-dev (libplacebo 7.387) as well as 0.41.0. mpv 0.42.0 was released 5 Nov 2026, so the claim's 'mpv 0.41.x' scope is too narrow. Every report is on a built-in XDR laptop panel on macOS 15.7 to 27.2; none uses an external HDMI TV. The 'works with vo=libmpv' result applies to mpv's own host app. It should not be generalised to apps that embed the libmpv render API, which must configure EDR themselves; Jellyfin Desktop's render-API path still shows HDR as SDR or washed out (#972). The AetherEngine README's table lists libmpv's DV handling as 'Tone-maps, no DV display'.",
+    "sources": [
+     "https://github.com/mpv-player/mpv/issues/18445",
+     "https://github.com/mpv-player/mpv/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/972",
+     "https://github.com/neurekadev/AetherEngine"
+    ],
+    "correction": "On macOS, mpv's gpu/gpu-next output via MoltenVK (macvk) needs target-colorspace-hint=yes for EDR. It has an open EDR activation race: issue #18445, reproduced on mpv 0.41.0 and 0.42-dev, with fix PR #18936 still open. The reporter says HDR plays reliably with mpv's own vo=libmpv (cocoa-cb) path. Apps that embed libmpv must set up EDR themselves; Jellyfin Desktop's embedding still shows HDR as SDR or washed out. All evidence is from built-in XDR laptop panels, none from HDMI TVs. libmpv tone-maps Dolby Vision, so a Mac sends HDR10 or tone-mapped output to the TV."
+   },
+   {
+    "id": "T4-F14",
+    "verdict": "confirmed",
+    "reasoning": "Apple's documentation JSON (Dec 2026) lists AVDisplayManager for tvOS 11.2+ and visionOS 1.0+ only, with no macOS or Mac Catalyst. The AVAsset.preferredDisplayCriteria JSON was ambiguous: metadata.platforms lists tvOS and visionOS only, but the ObjC declaration block lists macOS, so I rely on AVDisplayManager for the 'no Match Content on macOS' point. CGDisplaySetDisplayMode is available from macOS 10.6 and Mac Catalyst 13.1 and is not deprecated. The switch is synchronous, the mode lasts for the life of the calling program, and it reverts to the Displays setting when the program exits. For mirrored displays Apple recommends the CGBegin/CGConfigureDisplayWithDisplayMode/CGComplete sequence. The EDID/23.976 part rests only on pre-2025 reports, which I did not re-check (web search was unavailable). Evidence on Jellyfin Desktop's osx DisplayManager: #1307 (macOS 27.2) logs 'unable to retrieve current video mode'.",
+    "sources": [
+     "https://developer.apple.com/tutorials/data/documentation/avkit/avdisplaymanager.json",
+     "https://developer.apple.com/tutorials/data/documentation/coregraphics/cgdisplaysetdisplaymode(_:_:_:).json",
+     "https://developer.apple.com/tutorials/data/documentation/avfoundation/avasset/preferreddisplaycriteria.json",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1307"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F15",
+    "verdict": "confirmed",
+    "reasoning": "The Mac User Guide's 'About HDMI Passthrough' page (current Dec 2026; version selector lists macOS 27 'Golden Gate', 26 Tahoe and 15 Sequoia) says passthrough is supported for Dolby Digital (AC-3), Dolby Digital Plus (EAC-3) and Dolby Atmos (EAC-3 JOC). It names Apple Music, QuickTime Player and the Apple TV app only. It requires Apple silicon with a built-in HDMI port or a supported USB-C to HDMI adapter, and the 'Prefer HDMI Passthrough' setting. TrueHD and DTS are not mentioned. Correction to the Firecore detail: the thread is from Mar\u2013Apr 2024, not 2025. Staff said 'Audio passthrough is not available on macOS at this time', meaning Infuse for Mac had no passthrough at all, not only a lossy-Atmos limitation. I could not check whether that changed in 2025\u20132026 because web search was unavailable.",
+    "sources": [
+     "https://support.apple.com/guide/mac-help/mchle3a1461c/mac",
+     "https://community.firecore.com/t/audio-limitations-on-apple-tv-so-what-about-macos/48014.md"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F16",
+    "verdict": "confirmed",
+    "reasoning": "mpv #18783 and IINA #6597 (both opened 8 Nov 2026, open; IINA 1.5.1, macOS 26/27.2) document the undocumented FourCCs: cac3 (48 kHz), cec3/cc+3/cd+3 (192 kHz) and mtct/mtc+ (768 kHz, 2 ch). The setup is the reporter's own Apple silicon MacBook Pro (M3 Max) feeding an HDMI 2.1 monitor feeding an eARC soundbar, tested with a single Atmos demo file. mpv PR #18801 (opened 10 Nov 2026, rebased 3 Dec 2026) is open. kasper93 said it 'generally looks sensible now' but had not tested it. Test results were mixed across USB-C adapters, and a MacBook Air M2 feeding a Denon X1800H receiver through a dongle failed with 'can't start audio device'. For DTS, only stream initialisation over cac3 was confirmed, with no audible output (the soundbar cannot decode DTS). There are no DTS-HD results. jellyfin-desktop master merged 'Make passthrough really passthrough' and #1316 in Nov 2026, consistent with the S/PDIF fix. mpv 0.42.0 (5 Nov 2026) adds only DoP passthrough, nothing for CoreAudio HDMI bitstreaming.",
+    "sources": [
+     "https://github.com/mpv-player/mpv/issues/18783",
+     "https://github.com/mpv-player/mpv/pull/18801",
+     "https://github.com/iina/iina/issues/6597",
+     "https://github.com/mpv-player/mpv/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/commits/master"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F17",
+    "verdict": "confirmed",
+    "reasoning": "MPVKit releases (checked Dec 2026): 1.0.0 'Latest' (25 Jul 2026) has mpv v0.41.0, FFmpeg n8.1.2, libplacebo 7.360.1 and MoltenVK 1.4.2. The 1.1.0-n9.0.2 prerelease (7 Oct 2026) moves to FFmpeg n9.0.2 but keeps mpv v0.41.0. The README says MPVKit 'is only suitable for learning libmpv and will not be maintained too frequently' and recommends AetherEngine for production. It describes Metal support as 'only a patch version', calls the default package LGPL, and says MPVKit-GPL and -GPL binaries are GPLv3 and add Samba. I did not see the minimum macOS 12 in the README. Additional finding: mpv 0.42.0 came out 5 Nov 2026 and no MPVKit release ships it, so MPVKit users stay on 0.41 bugs (for example the CoreAudio hotplug crash blamed in jellyfin-desktop #1247).",
+    "sources": [
+     "https://github.com/mpvkit/MPVKit/releases",
+     "https://github.com/mpvkit/MPVKit",
+     "https://github.com/mpv-player/mpv/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1247"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F18",
+    "verdict": "confirmed",
+    "reasoning": "README of the fork mirror (late 2026): an embeddable engine for iOS/tvOS 18, macOS 15 and visionOS 1.0, built with Swift 6.4 and Xcode 27. Licence LGPL-3.0 with an App Store/DRM exception; FFmpeg is linked dynamically under LGPL-2.1+. The native path uses AVPlayer with hardware decode for HEVC, H.264 and AV1; other codecs use dav1d/libavcodec into AVSampleBufferDisplayLayer. On macOS the host must set panelPresentsDolbyVision (default false), because AVPlayer.availableHDRModes does not exist there. EAC3+JOC is stream-copied. TrueHD and DTS:X are decoded to PCM (up to 9.1.6) behind opt-in build traits, not bitstreamed. PGS, DVB and DVD subtitles arrive as images. Match Content is tvOS-only. The author's own benchmark (M1 MacBook Air, 4K HDR10 HEVC MKV) shows about 323 MB vs about 933 MB for libmpv, and AVPlayer refused the MKV files. Install snippets say 7.56.0 and the benchmark says 7.15.2. The README says it was 'vibe-coded' with Claude, and names one person. This repo is a fork of Silo-Server/AetherEngine, and the README links superuser404notfound/AetherEngine as the project's home.",
+    "sources": [
+     "https://github.com/neurekadev/AetherEngine"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F19",
+    "verdict": "confirmed",
+    "reasoning": "The 12.0 notes (7 Sep 2026) confirm 'a spec-compliant dvh1 HLS variant for Dolby Vision Profile 5', the fix for A/V desync in HLS when transcoding video while remuxing audio, and FFmpeg 8.1. The DeviceProfile mechanism is confirmed indirectly: jellyfin-web and Jellyfin Desktop's nativeshell.js both build a DeviceProfile and supply it to the server. Jellyfin Desktop's profile has a force_transcode_dovi switch. I did not re-read MediaInfoController.cs, and web search was unavailable. The limits of a native AVPlayer client remain an inference from the Safari profile and the docs (MKV remuxed, DTS unsupported) plus AetherEngine's benchmark, in which AVPlayer refused MKV. I found no primary source saying AVFoundation on macOS 26/27 gained MKV support.",
+    "sources": [
+     "https://jellyfin.org/posts/jellyfin-release-12.0",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/scripts/browserDeviceProfile.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-desktop/master/native/nativeshell.js",
+     "https://jellyfin.org/docs/general/clients/codec-support/",
+     "https://github.com/neurekadev/AetherEngine"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F20",
+    "verdict": "corrected",
+    "reasoning": "Checked against server master / 12.x (Dec 2026). Endpoints: POST /Sessions/Capabilities/Full takes an optional `id` query (defaulting to the caller's session) and a ClientCapabilitiesDto body. POST /Sessions/Capabilities is the query-string variant (supportsMediaControl default false, supportsPersistentIdentifier default true). ClientCapabilities fields and defaults match the claim. SessionInfo.SupportsMediaControl and SupportsRemoteControl use identical logic: false unless Capabilities.SupportsMediaControl is set and some controller's SupportsMediaControl is true. For WebSocketController that means HasOpenSockets. GetSessionKey = appName + deviceId + userId. Correction on tokens, from my reading of SessionManager.cs: GetAuthorizationToken looks up existing devices by DeviceId AND UserId and calls Logout on each. Logout(Device) deletes that token and ends every active session with that DeviceId, whatever the user or app. So the code enforces one token per (DeviceId, user), and a new login also ends other sessions on the same DeviceId. The gist's 'one token per deviceId' is a simplification. LogSessionActivity throws unless appName, appVersion and deviceId are all non-empty.",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Api/Controllers/SessionController.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/MediaBrowser.Model/Session/ClientCapabilities.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/MediaBrowser.Controller/Session/SessionInfo.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/WebSocketController.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/SessionManager.cs",
+     "https://gist.github.com/nielsvanvelzen/ea047d9028f676185832e51ffaf12a6f"
+    ],
+    "correction": "A client becomes remote-controllable by posting capabilities with SupportsMediaControl=true (POST /Sessions/Capabilities/Full) and keeping a session WebSocket open. SupportsRemoteControl and SupportsMediaControl are computed the same way, and both need the two conditions. The session key is appName + DeviceId + userId. The server keeps one token per (DeviceId, user): a new login revokes the previous token for that DeviceId and user and ends every session with that DeviceId, whichever user owns it. The MMC therefore needs a stable DeviceId that no other component on the same Mac shares."
+   },
+   {
+    "id": "T4-F21",
+    "verdict": "confirmed",
+    "reasoning": "Checked against server master (Dec 2026). WebSocketManager authenticates the upgrade request and throws SecurityException('Token is required') before AcceptWebSocketAsync. SessionWebSocketListener resolves the session through RequestHelpers.GetSession, which calls LogSessionActivity with the client, version, deviceId and device claims, then attaches a WebSocketController. Constants: WebSocketLostTimeout = 60 s, IntervalFactor 0.2 (12 s timer), ForceKeepAliveFactor 0.75 (45 s), and ForceKeepAlive carries 60. WebSocketConnection intercepts inbound KeepAlive, updates LastKeepAliveDate and replies with KeepAlive. Only KeepAlive messages refresh LastKeepAliveDate; other traffic updates only LastActivityDate. The GeneralCommandType enum (43 members, ending in SetMaxStreamingBitrate and SetPlaybackOrder) and the PlaystateCommand enum (9 members) match the claim exactly. The 30 s client interval is still an unverified suggestion.",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/HttpServer/WebSocketManager.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/SessionWebSocketListener.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/HttpServer/WebSocketConnection.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Api/Helpers/RequestHelpers.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/MediaBrowser.Model/Session/GeneralCommandType.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/MediaBrowser.Model/Session/PlaystateCommand.cs",
+     "https://github.com/jellyrock/jellyrock/pull/920"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F22",
+    "verdict": "confirmed",
+    "reasoning": "Checked against server master (Dec 2026). The routes match: GET /Sessions with controllableByUserId, deviceId and activeWithinSeconds; POST /Sessions/{id}/Playing with playCommand, itemIds, startPositionTicks, mediaSourceId, audio and subtitle stream indexes and startIndex; POST /Sessions/{id}/Playing/{command} with seekPositionTicks and controllingUserId; POST /Sessions/{id}/Command/{command}, /Command with a GeneralCommand body, /System/{command}, /Message and /Viewing. AssertCanControl passes when the controlling user is empty, the session has no user, or the session contains that user; otherwise EnableRemoteControlOfOtherUsers is required. GetSessions with a controllable user keeps only SupportsRemoteControl sessions and drops userless ones without EnableSharedDeviceControl. SendPlayCommand does not check SupportsRemoteControl or SupportsMediaControl, and WebSocketController.SendMessage returns Task.CompletedTask when no socket is open, so 204 is not proof of delivery (matches tizen #441). API-key callers work: AuthorizationContext sets Client to the key's name and fills DeviceId (server SystemId), Device (server name) and Version (server version) when the request omits them, so LogSessionActivity's non-empty checks pass and the caller's controlling session gets created.",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Api/Controllers/SessionController.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/SessionManager.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/WebSocketController.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Server.Implementations/Security/AuthorizationContext.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Api/Helpers/RequestHelpers.cs",
+     "https://github.com/jellyfin/jellyfin-tizen/issues/441"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F24",
+    "verdict": "confirmed",
+    "reasoning": "Checked against server master and the docs (Dec 2026). QuickConnectController has GET Enabled (returns a bool), POST Initiate (no auth; returns 401 'Quick connect is disabled' when off), GET Connect?secret= (404 for an unknown secret) and POST Authorize?code=&userId= ([Authorize]). The 12.0 notes confirm the GET alias for Initiate was removed. QuickConnectManager: CodeLength = 6, Timeout = 10 minutes, and TryConnect calls ThrowIfNullOrEmpty on DeviceId, Device, Client and Version, so the MediaBrowser header fields are required (primary source, so the Navidrome reference is no longer needed). The docs say 'By default, Quick Connect is enabled', with the toggle under Dashboard > General. Clients that can authorize a code include Web, Android, iOS, WebOS, Xbox, Swiftfin iOS and Jellyfin Media Player. I did not re-read UserController's AuthenticateWithQuickConnect.",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Api/Controllers/QuickConnectController.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/QuickConnect/QuickConnectManager.cs",
+     "https://jellyfin.org/docs/general/server/quick-connect/",
+     "https://jellyfin.org/posts/jellyfin-release-12.0"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F26",
+    "verdict": "confirmed",
+    "reasoning": "Firecore's API page (updated 23 Oct 2026) lists Mac among supported platforms. The play and save x-callback URL actions need Infuse 8.4.7+. Deep links (infuse://movie/{tmdb}, series/{tmdb}-{s}-{e}, with ?play) are listed without a version. The Now Playing API needs 8.5.9+, is off by default, is advertised over Bonjour as _infuse-np._tcp on an ephemeral port, and offers only GET /nowplaying. It is described as read-only and documents no control commands. Not independently verified, because web search was unavailable and I did not re-fetch the forum thread: the negatives about Jellyfin cast-target and Quick Connect support. I also did not verify the macOS 15+ requirement for Infuse 8.5.5.",
+    "sources": [
+     "https://support.firecore.com/hc/en-us/articles/215090997-API-for-Third-Party-Apps-Services"
+    ],
+    "correction": ""
+   },
+   {
+    "id": "T4-F27",
+    "verdict": "confirmed",
+    "reasoning": "The README (fetched Dec 2026) says 'MacOS is not officially supported or released by this project, but unsigned builds are provided on a best-effort basis via CI'. It says the app is fully controllable from the Jellyfin web and mobile apps, that it stays in the system tray as a cast target when the window is closed, and that a headless 'Ready to cast' mode exists. From a Jellyfin remote, 'use the arrows, OK, Back and Home'. The README now also describes a library UI with Menu and Search buttons. The page showed no release version or date, so v3.0.0 (Sept 2026) is still secondary-only. The repo is not archived.",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-mpv-shim"
+    ],
+    "correction": ""
+   }
+  ],
+  "missedFindings": [
+   {
+    "claim": "jellyfin-web has a `window.NativeShell.AppHost` hook. A native host such as the MMC's WKWebView can use it to force TV layout, supply its own device profile and declare which features it supports.",
+    "detail": "In apphost.js, supports() is handed to window.NativeShell.AppHost.supports when NativeShell is present. getDeviceProfile, appName/deviceName and getDefaultLayout can also be overridden; without the hook, getDefaultLayout always returns Modern. Jellyfin Desktop's nativeshell.js does exactly this. It returns jmpInfo.mode, which --tv sets to 'tv'. It builds its own 'Jellyfin Desktop' DeviceProfile, with options such as force_transcode_dovi, and declares features such as remotecontrol, displaymode, exitmenu and screensaver. One catch: layoutManager.init() applies a saved 'layout' appSetting before getDefaultLayout(). So a host that must always be in TV layout has to set or clear that setting too, not just override the default. This is the obvious way for the MMC to embed jellyfin-web with remote navigation and a profile tuned to its own player (checked against master, Dec 2026).",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/components/apphost.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/components/layoutManager.js",
+     "https://raw.githubusercontent.com/jellyfin-desktop/master/native/nativeshell.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-desktop/master/src/settings/SettingsComponent.cpp"
+    ]
+   },
+   {
+    "claim": "An embedded jellyfin-web's DeviceId lives in browser storage. Combined with the server's logout rules, a non-persistent or shared DeviceId breaks remote control.",
+    "detail": "jellyfin-web generates its deviceId from the user agent plus a timestamp and caches it in app settings under the key '_deviceId2'. If the MMC's WKWebView uses a non-persistent website data store, or that data gets cleared, every launch shows up as a new device. Home Control then loses its target, and stale device entries pile up. On the server side, GetAuthorizationToken revokes earlier tokens for the same DeviceId and user. Logout(Device) then ends every active session with that DeviceId, whatever the user or app. If a native MMC component (for example its own player session or a Quick Connect login) reused the web client's DeviceId, each login would end the other's session. Give each component its own DeviceId, or use only one session (server master, Dec 2026).",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin-web/master/src/components/apphost.js",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/SessionManager.cs"
+    ]
+   },
+   {
+    "claim": "Home Control can drive the MMC with a plain Jellyfin API key and no extra headers. The server fills in the missing identity fields for API keys.",
+    "detail": "In AuthorizationContext.cs, an API-key token always sets Client to the key's name. DeviceId defaults to the server's SystemId, Device to the server name and Version to the server version when the request leaves them out. IsApiKey is set and no user is attached. LogSessionActivity requires appName, appVersion and deviceId to be non-empty, and these defaults satisfy it, so the controller session is created. AssertCanControl lets an empty controlling user control any session. Because the identity fields are filled in, a bare `ApiKey=` or `Authorization: MediaBrowser Token=...` works on 12.x. Sending explicit Client/Device/DeviceId values is still clearer in the session list (server master, Dec 2026).",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Server.Implementations/Security/AuthorizationContext.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/SessionManager.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Jellyfin.Api/Helpers/RequestHelpers.cs"
+    ]
+   },
+   {
+    "claim": "mpv 0.42.0 shipped on 5 Nov 2026, but no MPVKit release includes it yet, so an MPVKit-based player stays on mpv 0.41.",
+    "detail": "mpv v0.42.0 (5 Nov 2026) is 'Latest'. Its macOS builds target 15, 26 and 27, and the macOS 27 build requires 27.2 or newer. MPVKit's newest builds, 1.0.0 (Jul 2026) and 1.1.0-n9.0.2 (Oct 2026), still ship mpv 0.41.0. The reporter of jellyfin-desktop #1247 attributes the EXC_BAD_ACCESS crash on CoreAudio device changes to an mpv 0.41 hotplug use-after-free fixed upstream in mpv PR #18383. That crash happens on macOS 27, including on an idle Mac mini, when AirPlay, Continuity or HDMI/AVR audio devices come and go. An MMC that uses libmpv should build mpv 0.42 or newer itself rather than rely on MPVKit's binaries.",
+    "sources": [
+     "https://github.com/mpv-player/mpv/releases",
+     "https://github.com/mpvkit/MPVKit/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1247"
+    ]
+   },
+   {
+    "claim": "Jellyfin lost several key people in July 2026, including the desktop-client maintainer and the project lead.",
+    "detail": "IT-Connect (23 Jul 2026) reports three departures. On 17 Jul 2026 desktop maintainer Andrew Rabert took the CEF rewrite out of the Jellyfin organisation (now jellium-desktop). Three days later project lead Joshua Boniface stepped down, citing burnout. Anthony Lavado left the Core team effective 19 Jul 2026. That makes the official Mac desktop-client roadmap (notarization, HDR, CEF) riskier to depend on, which supports the MMC owning its own player and shell rather than shipping Jellyfin Desktop.",
+    "sources": [
+     "https://www.it-connect.tech/jellyfin-faces-three-major-departures-amid-burnout-and-ai-tensions/"
+    ]
+   },
+   {
+    "claim": "Jellyfin Desktop has had macOS Now Playing integration since v1.10.0, and its 2.x line is still entirely prerelease.",
+    "detail": "The release list shows v1.10.0 added an Apple Silicon build and macOS 'now playing' support, so media keys and Control Center integration exist on Mac, not just MPRIS on Linux. v2.0.0 (14 Dec, the Qt 6 and 'Jellyfin Desktop' rename release) is itself marked pre-release, and v1.12.0 is the newest release marked 'Latest'. Stable v1.12.0 still ships Apple Silicon and Intel DMGs. Their notarization status is not stated, and #1307 reports black video with them on macOS 27.2 (checked Dec 2026).",
+    "sources": [
+     "https://github.com/jellyfin/jellyfin-desktop/releases",
+     "https://github.com/jellyfin/jellyfin-desktop/releases/expanded_assets/v1.12.0",
+     "https://github.com/jellyfin/jellyfin-desktop/issues/1307"
+    ]
+   },
+   {
+    "claim": "Jellyfin's WebSocket timeout is reset only by KeepAlive messages, and the server answers each one.",
+    "detail": "WebSocketConnection intercepts inbound messages of type KeepAlive. It updates LastKeepAliveDate and sends a KeepAlive reply; these messages are never passed on to listeners. Any other inbound traffic updates only LastActivityDate. The session listener's 60 s lost-socket timeout is based on keep-alive state, so a native MMC client must send explicit {\"MessageType\":\"KeepAlive\"} frames. Sending playback progress over the socket does not keep it alive (server master, Dec 2026).",
+    "sources": [
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/HttpServer/WebSocketConnection.cs",
+     "https://raw.githubusercontent.com/jellyfin/jellyfin/master/Emby.Server.Implementations/Session/SessionWebSocketListener.cs"
+    ]
+   },
+   {
+    "claim": "Method note: web search was unavailable for this whole fact-check, so every check was a direct fetch of a primary source.",
+    "detail": "The first WebSearch call hit the shared per-turn search budget limit. Every verdict therefore rests on direct WebFetch reads of primary sources: Jellyfin and Apple pages, GitHub repos, issues and PRs, and raw source files. I ran no independent searches for newer contradicting material. That matters most for the negative claims: whether Infuse supports Jellyfin cast or Quick Connect, whether the stable v1.12.0 DMG is notarized, whether AVFoundation plays MKV on macOS 26/27, and how 23.976 Hz behaves with EDID. Treat those as less certain than the verdicts backed by source code.",
+    "sources": []
+   }
+  ]
+ }
+}
