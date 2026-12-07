@@ -82,6 +82,9 @@ public actor ControlHub {
         static let error = "error"
     }
 
+    /// Every event, in order. It has one consumer: the events are not shared between iterators, so iterating this
+    /// stream a second time (or from a second task) is a programming error that loses events. Ending an iteration by
+    /// cancelling its task ends the stream for good.
     public nonisolated let events: AsyncStream<ControlEvent>
     private let eventSink: AsyncStream<ControlEvent>.Continuation
     private let name: String

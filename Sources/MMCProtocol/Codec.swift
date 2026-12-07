@@ -2,6 +2,13 @@ import Foundation
 
 /// Tolerant JSON codec for protocol v1. `decode` never throws.
 public enum Codec {
+    /// The longest `nowPlaying.title` and `currentApp` sent, in Unicode scalars; longer ones are cut. Home Control
+    /// closes any message over 1 MiB and reconnects, and the hub sends the same state after every welcome, so one
+    /// overlong title (in plan 1b, a web page's) would become a reconnect loop with a dead remote. The cut is here
+    /// because every state is encoded here, including the hub's initial state, which never passes through `publish`.
+    static let maxTitleScalars = 1_000
+    static let maxCurrentAppScalars = 200
+
     public static func decode(_ text: String) -> Inbound {
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         else { return .ignored("not a JSON object") }
@@ -52,12 +59,12 @@ public enum Codec {
         case .state(let state):
             var dict: [String: Any] = [
                 "type": "state",
-                "currentApp": state.currentApp ?? NSNull(),
+                "currentApp": state.currentApp.map { prefix($0, scalars: maxCurrentAppScalars) } ?? NSNull(),
                 "power": state.powerOn ? "on" : "off",
             ]
             if let playing = state.nowPlaying {
                 var np: [String: Any] = ["state": playing.state.rawValue]
-                if let title = playing.title { np["title"] = title }
+                if let title = playing.title { np["title"] = prefix(title, scalars: maxTitleScalars) }
                 if let position = playing.position, position.isFinite { np["position"] = position }
                 if let duration = playing.duration, duration.isFinite { np["duration"] = duration }
                 dict["nowPlaying"] = np
@@ -72,6 +79,11 @@ public enum Codec {
                 withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])
         else { preconditionFailure("outbound message is not serialisable JSON") }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The first `scalars` Unicode scalars of `text` (all of it when shorter), without counting the rest.
+    private static func prefix(_ text: String, scalars: Int) -> String {
+        String(text.unicodeScalars.prefix(scalars))
     }
 
     /// An integer from a JSON number (whole-valued doubles included); booleans are not numbers.

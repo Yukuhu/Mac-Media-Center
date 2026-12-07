@@ -75,6 +75,30 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         #expect(try JSONTree.parse(text) == expected)
     }
 
+    /// Home Control closes any message over 1 MiB and reconnects, and every welcome sends the same state again.
+    @Test func aStateWithAHugeTitleOrAppIdStillFits() throws {
+        // 4 characters, 5 Unicode scalars, 11 UTF-8 bytes: the cut counts scalars, not characters or bytes.
+        let pattern = "ae\u{301}€𝄞"
+        let title = String(repeating: pattern, count: 500_000)  // 2,000,000 characters
+        let app = String(repeating: pattern, count: 100)
+        let text = Codec.encode(
+            .state(
+                MMCState(currentApp: app, powerOn: true, nowPlaying: NowPlaying(title: title, state: .playing))))
+
+        #expect(text.utf8.count < 16 * 1024)
+        guard case .object(let state) = try JSONTree.parse(text),
+            case .string(let sentApp)? = state["currentApp"],
+            case .object(let nowPlaying)? = state["nowPlaying"],
+            case .string(let sentTitle)? = nowPlaying["title"]
+        else {
+            Issue.record("no currentApp or nowPlaying.title in the encoded state")
+            return
+        }
+        #expect(Array(sentTitle.unicodeScalars) == Array(String(repeating: pattern, count: 200).unicodeScalars))
+        #expect(Array(sentApp.unicodeScalars) == Array(String(repeating: pattern, count: 40).unicodeScalars))
+        #expect(nowPlaying["state"] == .string("playing"))
+    }
+
     @Test func unknownValuesDecodeTolerantly() throws {
         #expect(
             Codec.decode(#"{"type":"key","key":"SOME_NEW_KEY","press":"double","extra":1}"#)
