@@ -27,6 +27,39 @@ private func welcomedClient(port: Int) async throws -> TestWebSocketClient {
         }
     }
 
+    /// Hello, 50 keys and a ping go out in one flush, without waiting for any answer. A key that overtook the hello
+    /// would be dropped as "before welcome", and a ping that overtook it would be answered before the welcome.
+    @Test func messagesOnOneConnectionReachTheHubInOrder() async throws {
+        try await withServer { server in
+            let events = server.hub.events  // the only consumer of the hub's events in this test
+            let keys = (0..<50).map { index in
+                KeyCommand(key: "KEY_\(index)", press: index.isMultiple(of: 2) ? .startLong : .endLong)
+            }
+            let client = try await TestWebSocketClient.connect(port: server.port)
+
+            let keyMessages = keys.map { #"{"type":"key","key":"\#($0.key)","press":"\#($0.press.rawValue)"}"# }
+            try await client.send(
+                all: [try Fixtures.text("hello-paired.json")] + keyMessages + [try Fixtures.text("ping.json")])
+
+            var answers: [String?] = []
+            for _ in 0..<3 { answers.append(try await client.next(timeout: .seconds(5))) }
+            #expect(answers.map(messageType) == ["welcome", "state", "pong"])
+            #expect(pongID(answers.last ?? nil) == 7)
+            try await client.close()
+
+            let expected = [ControlEvent.connected(host: "127.0.0.1")] + keys.map(ControlEvent.key) + [.disconnected]
+            let reported = try await withTimeout(.seconds(5), waitingFor: "the hub's events up to disconnected") {
+                var reported: [ControlEvent] = []
+                for await event in events {
+                    reported.append(event)
+                    if event == .disconnected || reported.count == expected.count { break }
+                }
+                return reported
+            }
+            #expect(reported == expected)
+        }
+    }
+
     @Test func aLargeMessageArrivesWhole() async throws {
         try await withServer { server in
             let client = try await TestWebSocketClient.connect(port: server.port)

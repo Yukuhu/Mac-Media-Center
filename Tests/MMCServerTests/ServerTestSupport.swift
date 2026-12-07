@@ -122,6 +122,14 @@ func messageType(_ text: String?) -> String? {
     return object["type"] as? String
 }
 
+/// The `id` of a `pong`; nil when `text` is not a JSON object of type `pong` with an integer `id`.
+func pongID(_ text: String?) -> Int? {
+    guard messageType(text) == "pong", let text,
+        let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+    else { return nil }
+    return object["id"] as? Int
+}
+
 /// `hello-paired.json` with `deviceName` replaced by `deviceName`.
 func helloPaired(deviceName: String) throws -> String {
     let fixture = try Fixtures.text("hello-paired.json")

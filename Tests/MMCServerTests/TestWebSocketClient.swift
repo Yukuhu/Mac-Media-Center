@@ -102,6 +102,17 @@ struct TestWebSocketClient {
         try await write(opcode: .text, fin: true, bytes: Array(text.utf8))
     }
 
+    /// Sends each of `texts` in one text frame, all in one flush, so they reach the server back to back.
+    func send(all texts: [String]) async throws {
+        let frames = texts.map { text in
+            WebSocketFrame(
+                fin: true, opcode: .text, maskKey: .random(), data: channel.allocator.buffer(string: text))
+        }
+        let written = frames.map { channel.write($0) }
+        channel.flush()
+        for write in written { try await write.get() }
+    }
+
     /// Sends `text` as one message in `parts` frames: a text frame, then continuation frames, the last one final.
     func sendFragmented(_ text: String, parts: Int) async throws {
         let bytes = Array(text.utf8)
