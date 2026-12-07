@@ -20,8 +20,11 @@ public protocol PairingStore: Sendable {
 
 /// Keeps only the SHA-256 hashes of client keys, in `pairings.json` (`{"version":1,"keyHashes":[…]}`, mode 0600).
 ///
-/// The file is read once, when the store is created; a missing or unreadable file means no pairings. Every change is
-/// written to `pairings.json.tmp` and renamed over `pairings.json`, and takes effect only once it is on disk.
+/// The file is read once, when the store is created; a missing file, or one whose content is not a pairing list, means
+/// no pairings. A file that exists but cannot be read (no permission, an I/O error) is never taken for "no pairings",
+/// which would turn every Home Control away and let the next pairing drop their hashes: every call then throws that
+/// read error, and the file is left alone, until the store is created again. Every change is written to
+/// `pairings.json.tmp` and renamed over `pairings.json`, and takes effect only once it is on disk.
 public final class FilePairingStore: PairingStore {
     private struct Content: Codable {
         var version: Int
@@ -31,23 +34,37 @@ public final class FilePairingStore: PairingStore {
     private let file: URL
     private let temporaryFile: URL
     private let keyHashes: Mutex<Set<String>>
+    /// Why an existing `pairings.json` could not be read; every call throws it.
+    private let readFailure: (any Error)?
 
     /// Creates `directory` if needed and reads `pairings.json` from it.
     public init(directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         file = directory.appendingPathComponent("pairings.json")
         temporaryFile = directory.appendingPathComponent("pairings.json.tmp")
-        let content = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Content.self, from: $0) }
-        keyHashes = Mutex(Set(content?.keyHashes ?? []))
+        var hashes: [String] = []
+        var readFailure: (any Error)?
+        do {
+            let data = try Data(contentsOf: file)
+            hashes = (try? JSONDecoder().decode(Content.self, from: data))?.keyHashes ?? []
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // Nothing paired yet.
+        } catch {
+            readFailure = error
+        }
+        keyHashes = Mutex(Set(hashes))
+        self.readFailure = readFailure
     }
 
-    public func isPaired(_ clientKey: String) -> Bool {
+    public func isPaired(_ clientKey: String) throws -> Bool {
+        if let readFailure { throw readFailure }
         let hash = Self.hash(clientKey)
         return keyHashes.withLock { $0.contains(hash) }
     }
 
     /// 32 random bytes, written as 64 lowercase hex characters.
     public func pairNew() throws -> String {
+        if let readFailure { throw readFailure }
         var generator = SystemRandomNumberGenerator()
         let key = Self.hex((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
         let hash = Self.hash(key)
@@ -60,6 +77,7 @@ public final class FilePairingStore: PairingStore {
     }
 
     public func unpairAll() throws {
+        if let readFailure { throw readFailure }
         try keyHashes.withLock { hashes in
             try save([])
             hashes = []
