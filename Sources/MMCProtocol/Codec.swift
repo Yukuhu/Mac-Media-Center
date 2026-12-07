@@ -58,17 +58,19 @@ public enum Codec {
             if let playing = state.nowPlaying {
                 var np: [String: Any] = ["state": playing.state.rawValue]
                 if let title = playing.title { np["title"] = title }
-                if let position = playing.position { np["position"] = position }
-                if let duration = playing.duration { np["duration"] = duration }
+                if let position = playing.position, position.isFinite { np["position"] = position }
+                if let duration = playing.duration, duration.isFinite { np["duration"] = duration }
                 dict["nowPlaying"] = np
             }
             object = dict
         case .pong(let id):
             object = ["type": "pong", "id": id]
         }
-        let data =
-            (try? JSONSerialization.data(
-                withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])) ?? Data()
+        // Everything above is a string, a finite number, a bool or NSNull, so this cannot fail.
+        guard
+            let data = try? JSONSerialization.data(
+                withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])
+        else { preconditionFailure("outbound message is not serialisable JSON") }
         return String(decoding: data, as: UTF8.self)
     }
 

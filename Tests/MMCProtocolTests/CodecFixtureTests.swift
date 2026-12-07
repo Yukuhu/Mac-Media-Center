@@ -64,6 +64,17 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         #expect(!state.contains("nowPlaying"))
     }
 
+    @Test func nonFiniteTimesAreOmitted() throws {
+        let text = Codec.encode(
+            .state(
+                MMCState(
+                    powerOn: true,
+                    nowPlaying: NowPlaying(state: .playing, position: .nan, duration: .infinity))))
+        let expected = try JSONTree.parse(
+            #"{"type":"state","currentApp":null,"power":"on","nowPlaying":{"state":"playing"}}"#)
+        #expect(try JSONTree.parse(text) == expected)
+    }
+
     @Test func unknownValuesDecodeTolerantly() throws {
         #expect(
             Codec.decode(#"{"type":"key","key":"SOME_NEW_KEY","press":"double","extra":1}"#)
