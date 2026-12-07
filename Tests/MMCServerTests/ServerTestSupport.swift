@@ -1,0 +1,134 @@
+import Foundation
+import MMCProtocol
+import MMCServer
+import Synchronization
+
+enum Fixtures {
+    /// Reads `docs/protocol/v1/fixtures/<name>`, resolved from this file's location.
+    static func text(_ name: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = root.appendingPathComponent("docs/protocol/v1/fixtures/\(name)")
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+}
+
+struct FixtureUnreadable: Error {}
+
+/// The client key `hello-paired.json` carries.
+func fixtureClientKey() throws -> String {
+    guard case .hello(let hello) = Codec.decode(try Fixtures.text("hello-paired.json")),
+        let key = hello.clientKey
+    else { throw FixtureUnreadable() }
+    return key
+}
+
+/// A pairing store in memory that knows the client key in `hello-paired.json`.
+final class KnownKeyStore: PairingStore {
+    private let keys: Mutex<Set<String>>
+
+    init() throws {
+        keys = Mutex([try fixtureClientKey()])
+    }
+
+    func isPaired(_ clientKey: String) -> Bool {
+        keys.withLock { $0.contains(clientKey) }
+    }
+
+    func pairNew() -> String {
+        var generator = SystemRandomNumberGenerator()
+        let key = (0..<32).map { _ in
+            String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator))
+        }.joined()
+        keys.withLock { _ = $0.insert(key) }
+        return key
+    }
+
+    func unpairAll() {
+        keys.withLock { $0.removeAll() }
+    }
+}
+
+/// Presses OK on every pairing prompt.
+struct StubPrompter: PairingPrompter {
+    func approve(host: String, deviceName: String?) async -> PairingDecision { .accept }
+}
+
+/// Thrown when a bounded wait runs out.
+struct TimedOut: Error, CustomStringConvertible {
+    let what: String
+    var description: String { "timed out waiting for \(what)" }
+}
+
+/// Runs `body`, giving up with `TimedOut` after `timeout`. `body` must end promptly when cancelled.
+func withTimeout<Value: Sendable>(
+    _ timeout: Duration, waitingFor what: String, _ body: @escaping @Sendable () async throws -> Value
+) async throws -> Value {
+    try await withThrowingTaskGroup(of: Value.self) { group in
+        group.addTask { try await body() }
+        group.addTask {
+            try await Task.sleep(for: timeout)
+            throw TimedOut(what: what)
+        }
+        defer { group.cancelAll() }
+        guard let first = try await group.next() else { throw TimedOut(what: what) }
+        return first
+    }
+}
+
+/// Waits (at most 5 s) until `hub` reports `event`. Reads the hub's event stream, so call it once per hub.
+func waitForEvent(_ event: ControlEvent, from hub: ControlHub) async throws {
+    let events = hub.events
+    let seen = try await withTimeout(.seconds(5), waitingFor: "\(event)") {
+        for await reported in events where reported == event { return true }
+        return false
+    }
+    guard seen else { throw TimedOut(what: "\(event)") }
+}
+
+/// A started `ControlServer` on a free port, with a fresh identity and a hub that knows the fixture key.
+struct RunningServer {
+    let port: Int
+    let identity: TLSIdentity
+    let hub: ControlHub
+}
+
+/// Starts a server on 127.0.0.1 and a free port, runs `body`, then stops the server and removes its identity.
+func withServer(_ body: (RunningServer) async throws -> Void) async throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("mmc-server-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let identity = try TLSIdentity.loadOrCreate(in: directory)
+    let hub = ControlHub(
+        name: "Mac Media Center", version: "0.1.0", store: try KnownKeyStore(), prompter: StubPrompter())
+    let server = ControlServer(host: "127.0.0.1", port: 0, identity: identity, hub: hub)
+    let port = try await server.start()
+    do {
+        try await body(RunningServer(port: port, identity: identity, hub: hub))
+    } catch {
+        try await server.stop()
+        throw error
+    }
+    try await server.stop()
+}
+
+/// The `type` of a JSON message; nil when `text` is nil or not a JSON object with a string `type`.
+func messageType(_ text: String?) -> String? {
+    guard let text,
+        let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+    else { return nil }
+    return object["type"] as? String
+}
+
+/// `hello-paired.json` with `deviceName` replaced by `deviceName`.
+func helloPaired(deviceName: String) throws -> String {
+    let fixture = try Fixtures.text("hello-paired.json")
+    guard var object = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as? [String: Any] else {
+        throw FixtureUnreadable()
+    }
+    object["deviceName"] = deviceName
+    let data = try JSONSerialization.data(withJSONObject: object)
+    return String(decoding: data, as: UTF8.self)
+}
