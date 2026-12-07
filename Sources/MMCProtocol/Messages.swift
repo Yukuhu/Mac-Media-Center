@@ -6,8 +6,9 @@ public enum ProtocolV1 {
     public static let maxMessageBytes = 1 << 20
 }
 
-/// First message of every connection. `description` never contains the client key.
-public struct Hello: Sendable, Equatable, CustomStringConvertible {
+/// First message of every connection. Neither `description` nor the mirror (which `dump`, the debugger and expanded
+/// test failures show) contains the client key.
+public struct Hello: Sendable, Equatable, CustomStringConvertible, CustomReflectable {
     public var protocolVersion: Int
     public var hcVersion: String?
     public var features: [String]
@@ -27,8 +28,20 @@ public struct Hello: Sendable, Equatable, CustomStringConvertible {
 
     public var description: String {
         "Hello(protocol: \(protocolVersion), hcVersion: \(hcVersion ?? "nil"), features: \(features), "
-            + "deviceName: \(deviceName ?? "nil"), clientKey: \(clientKey == nil ? "absent" : "<redacted>"))"
+            + "deviceName: \(deviceName ?? "nil"), clientKey: \(redactedClientKey))"
     }
+
+    public var customMirror: Mirror {
+        Mirror(
+            self,
+            children: [
+                "protocolVersion": protocolVersion, "hcVersion": hcVersion as Any, "features": features,
+                "deviceName": deviceName as Any, "clientKey": redactedClientKey,
+            ],
+            displayStyle: .struct)
+    }
+
+    private var redactedClientKey: String { clientKey == nil ? "absent" : "<redacted>" }
 }
 
 public enum Press: String, Sendable, Equatable {

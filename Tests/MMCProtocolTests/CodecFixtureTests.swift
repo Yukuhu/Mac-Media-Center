@@ -103,4 +103,25 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         #expect(!String(describing: hello).contains(fixtureKey))
         #expect(!"\(hello)".contains(fixtureKey))
     }
+
+    /// `dump`, the debugger's `po` and expanded test failures read the mirror, not `description`.
+    @Test func aHellosMirrorNeverShowsItsClientKey() {
+        let hello = Hello(
+            protocolVersion: 1, hcVersion: "0.42.0", features: ["control.v1"],
+            deviceName: "Living Room Mac", clientKey: fixtureKey)
+        for value in [hello, Inbound.hello(hello)] as [Any] {
+            var dumped = ""
+            dump(value, to: &dumped)
+            #expect(!dumped.contains(fixtureKey))
+            #expect(dumped.contains("<redacted>"))
+            #expect(dumped.contains("Living Room Mac"))
+            #expect(dumped.contains("0.42.0"))
+        }
+        var withoutKey = ""
+        dump(Hello(protocolVersion: 1, features: []), to: &withoutKey)
+        #expect(withoutKey.contains("absent"))
+        #expect(
+            Mirror(reflecting: hello).children.map(\.label)
+                == ["protocolVersion", "hcVersion", "features", "deviceName", "clientKey"])
+    }
 }
