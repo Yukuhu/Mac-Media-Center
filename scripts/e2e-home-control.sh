@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# Runs the real Home Control against mmc-sim on this machine: pairing, a key, a link, the state the Mac reports and
+# unpairing, each checked on both sides. Each side's own tests only meet a fake written by the same author; this run
+# is what proves that TLS, framing and JSON agree between Home Control (Java) and the Mac side (Swift).
+#
+# Usage: scripts/e2e-home-control.sh <home-control-checkout>
+#   The checkout needs the Mac adapter (Home Control's feat/mac-adapter or later) and Java 25; this one needs Swift.
+#   MMC_SIM_ARGS: extra mmc-sim options, split on spaces, for trying a failure path (for example "--pairing decline").
+# Prints "e2e ok" and exits 0 when every step passed. Otherwise prints what failed and the last 50 lines of both
+# processes' output, and exits non-zero. Both processes and the temporary directory are removed on every exit.
+set -euo pipefail
+
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 1) )); then
+    echo "$0 needs bash 4.1 or later (coproc and {fd} redirections)" >&2
+    exit 2
+fi
+if [[ $# -ne 1 ]]; then
+    echo "usage: $0 <home-control-checkout>" >&2
+    exit 2
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LINK='https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+
+TMP=""
+SIM_PID=""
+SIM_IN=""
+SIM_OUT=""
+HC_PID=""
+CURL_PID=""
+SIM_LOG=""
+HC_LOG=""
+
+log() {
+    printf '%s\n' "$*"
+}
+
+# Whether process $1 is still running.
+alive() {
+    kill -0 "$1" 2>/dev/null
+}
+
+# Waits up to $2 seconds for process $1 to end; false if it is still running then.
+await_exit() {
+    local pid=$1 deadline=$((SECONDS + $2))
+    while alive "$pid"; do
+        (( SECONDS < deadline )) || return 1
+        sleep 0.1
+    done
+}
+
+# Appends the simulator's events that are already waiting in the pipe to its log, so the log is complete.
+drain_sim() {
+    local line count=0
+    [[ -n $SIM_OUT ]] || return 0
+    while (( count < 1000 )) && IFS= read -r -t 0.2 -u "$SIM_OUT" line; do
+        printf '%s\n' "$line" >>"$SIM_LOG"
+        count=$((count + 1))
+    done
+}
+
+dump_logs() {
+    drain_sim
+    local name file shown=""
+    for name in mmc-sim "Home Control"; do
+        if [[ $name == mmc-sim ]]; then file=$SIM_LOG; else file=$HC_LOG; fi
+        [[ -n $file && -s $file ]] || continue
+        printf -- '----- last 50 lines of %s output -----\n' "$name" >&2
+        tail -n 50 "$file" >&2
+        shown=yes
+    done
+    [[ -z $shown ]] || printf -- '-----\n' >&2
+}
+
+fail() {
+    printf 'e2e FAILED: %s\n' "$*" >&2
+    dump_logs
+    exit 1
+}
+
+# Stops whatever runs (a request, the simulator, Home Control), then removes the temporary directory. Every step is
+# bounded, and a second signal cannot cut it short.
+cleanup() {
+    local rc=$?
+    set +e
+    trap - EXIT
+    trap '' INT TERM
+    [[ -n $CURL_PID ]] && kill -TERM "$CURL_PID" 2>/dev/null
+    [[ -n $SIM_PID && -n $SIM_IN ]] && printf '%s\n' '{"command":"quit"}' 2>/dev/null >&"$SIM_IN"
+    [[ -n $HC_PID ]] && kill -TERM "$HC_PID" 2>/dev/null
+    if [[ -n $SIM_PID ]]; then
+        # quit closes every connection; TLS gives a peer that does not answer the close up to 5 s.
+        if ! await_exit "$SIM_PID" 10; then
+            kill -TERM "$SIM_PID" 2>/dev/null
+            await_exit "$SIM_PID" 5 || kill -KILL "$SIM_PID" 2>/dev/null
+        fi
+        wait "$SIM_PID" 2>/dev/null
+    fi
+    if [[ -n $HC_PID ]]; then
+        await_exit "$HC_PID" 30 || kill -KILL "$HC_PID" 2>/dev/null
+        wait "$HC_PID" 2>/dev/null
+    fi
+    [[ -n $CURL_PID ]] && wait "$CURL_PID" 2>/dev/null
+    [[ -n $TMP ]] && rm -rf "$TMP"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# A write to a simulator that has died then fails like any other command instead of killing this script.
+trap '' PIPE
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/mmc-e2e.XXXXXX")"
+SIM_LOG="$TMP/sim.log"
+HC_LOG="$TMP/hc.log"
+
+[[ -d $1 ]] || fail "no Home Control checkout at $1"
+HC="$(cd "$1" && pwd)"
+[[ -x $HC/gradlew ]] || fail "$HC has no gradlew: not a Home Control checkout"
+
+# Waits up to $1 seconds for an mmc-sim event that has every field of the JSON object $2, skipping other events; the
+# event's line is left in EVENT. Fails at once on an error event or when the simulator's output ends.
+EVENT=""
+await_event() {
+    local timeout=$1 want=$2 line status remaining deadline=$((SECONDS + $1))
+    while :; do
+        remaining=$((deadline - SECONDS))
+        (( remaining > 0 )) || fail "no mmc-sim event $want within ${timeout}s"
+        if IFS= read -r -t "$remaining" -u "$SIM_OUT" line; then
+            printf '%s\n' "$line" >>"$SIM_LOG"
+            log "  mmc-sim: $line"
+        else
+            status=$?
+            (( status > 128 )) && fail "no mmc-sim event $want within ${timeout}s"
+            fail "mmc-sim's output ended while waiting for $want"
+        fi
+        status=0
+        printf '%s' "$line" | python3 -c 'import json, sys
+want = json.loads(sys.argv[1])
+try:
+    got = json.loads(sys.stdin.buffer.read())
+except ValueError:
+    sys.exit(1)
+if not isinstance(got, dict):
+    sys.exit(1)
+if got.get("event") == "error":
+    sys.exit(3)
+sys.exit(0 if all(got.get(key) == value for key, value in want.items()) else 1)' "$want" || status=$?
+        case $status in
+            0) EVENT=$line; return 0 ;;
+            3) fail "mmc-sim reported an error while waiting for $want: $line" ;;
+        esac
+    done
+}
+
+# Runs curl with "$@" and leaves what it prints (its -w output) in HTTP_OUT; the body goes where -o says. curl runs
+# in the background and is waited for, so that a signal stops this script at once instead of when the request ends.
+HTTP_OUT=""
+http() {
+    curl -s --noproxy '*' "$@" >"$TMP/curl.out" &
+    CURL_PID=$!
+    wait "$CURL_PID" || true
+    CURL_PID=""
+    HTTP_OUT="$(<"$TMP/curl.out")"
+}
+
+# The start of the last response body saved to response.txt, on one line.
+response() {
+    [[ -f $TMP/response.txt ]] && head -c 300 "$TMP/response.txt" | tr '\n' ' '
+}
+
+send_sim() {
+    printf '%s\n' "$1" >&"$SIM_IN" || fail "could not write to mmc-sim: $1"
+}
+
+# Leaves in SPAN the text of the <span id="$1"> on the paired device's dashboard, or nothing when the page or the span
+# is missing.
+SPAN=""
+read_span() {
+    SPAN=""
+    rm -f "$TMP/page.html"
+    http --max-time 5 -o "$TMP/page.html" "$BASE/?device=$DEVICE_URL"
+    [[ -s $TMP/page.html ]] || return 0
+    SPAN="$(python3 -c 'import html, re, sys
+page = open(sys.argv[2], encoding="utf-8", errors="replace").read()
+id_ = re.escape(html.escape(sys.argv[1], quote=True))
+match = re.search(r"<span\b[^>]*\sid=\"" + id_ + r"\"[^>]*>([^<]*)</span>", page)
+print(html.unescape(match.group(1)) if match else "", end="")' "$1" "$TMP/page.html")" || SPAN=""
+}
+
+# Waits up to $1 seconds until the dashboard's <span id="$2"> reads exactly $3.
+await_span() {
+    local timeout=$1 span=$2 want=$3 got deadline=$((SECONDS + $1))
+    while :; do
+        read_span "$span"
+        got=$SPAN
+        if [[ $got == "$want" ]]; then
+            log "  dashboard: #$span shows $got"
+            return 0
+        fi
+        (( SECONDS < deadline )) || fail "the dashboard's #$span did not show '$want' within ${timeout}s (it shows '$got')"
+        sleep 0.25
+    done
+}
+
+# 1. The fixtures both sides test against are the same.
+log "== fixtures"
+"$ROOT/scripts/check-fixtures.sh" "$HC" || fail "the protocol fixtures differ between the two repositories"
+
+# 2. Build both sides first, so compiling never counts against a wait.
+log "== building Home Control"
+(cd "$HC" && ./gradlew --no-daemon -q bootJar) || fail "Home Control's boot jar did not build"
+JAR=""
+for candidate in "$HC"/build/libs/home-control-*.jar; do
+    [[ -f $candidate && $candidate != *-plain.jar ]] || continue
+    if [[ -z $JAR || $candidate -nt $JAR ]]; then JAR=$candidate; fi
+done
+[[ -n $JAR ]] || fail "no boot jar in $HC/build/libs"
+log "  $JAR"
+
+log "== building mmc-sim"
+swiftly_env="${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/env.sh"
+if [[ -f $swiftly_env ]]; then
+    set +u
+    # shellcheck disable=SC1090
+    . "$swiftly_env"
+    set -u
+fi
+mkdir "$TMP/swift-tmp"
+TMPDIR="$TMP/swift-tmp" swift build --package-path "$ROOT" --quiet --product mmc-sim || fail "mmc-sim did not build"
+SIM="$(TMPDIR="$TMP/swift-tmp" swift build --package-path "$ROOT" --show-bin-path)/mmc-sim"
+[[ -x $SIM ]] || fail "no mmc-sim at $SIM"
+log "  $SIM"
+
+# 3. Start the simulator and take its port from the listening event.
+log "== starting mmc-sim"
+read -r -a sim_args <<<"${MMC_SIM_ARGS:-}"
+: >"$SIM_LOG"
+coproc MMCSIM {
+    exec "$SIM" --port 0 --data-dir "$TMP/mac" --name "E2E Mac" ${sim_args[@]+"${sim_args[@]}"} 2>>"$SIM_LOG"
+}
+SIM_PID=$MMCSIM_PID
+# Bash removes MMCSIM when the coprocess ends; these copies stay valid.
+[[ -n ${MMCSIM[0]:-} && -n ${MMCSIM[1]:-} ]] || fail "mmc-sim exited at once"
+exec {SIM_OUT}<&"${MMCSIM[0]}" {SIM_IN}>&"${MMCSIM[1]}"
+await_event 30 '{"event":"listening"}'
+SIM_PORT="$(printf '%s' "$EVENT" | python3 -c 'import json, sys; print(int(json.loads(sys.stdin.read())["port"]))')" ||
+    fail "no port in $EVENT"
+
+# 4. Start Home Control against the simulator's port, on loopback only, with a fresh data directory.
+log "== starting Home Control"
+HC_PORT="$(python3 -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()')"
+BASE="http://127.0.0.1:$HC_PORT"
+mkdir "$TMP/java-tmp"
+java -Djava.io.tmpdir="$TMP/java-tmp" -jar "$JAR" \
+    --server.address=127.0.0.1 --server.port="$HC_PORT" \
+    --home-control.data-dir="$TMP/hc" \
+    --home-control.mac.enabled=true --home-control.mac.port="$SIM_PORT" \
+    --home-control.discovery.enabled=false \
+    >"$HC_LOG" 2>&1 {SIM_IN}>&- {SIM_OUT}<&- &
+HC_PID=$!
+deadline=$((SECONDS + 90))
+while :; do
+    http --max-time 2 -o /dev/null -w '%{http_code}' "$BASE/setup"
+    [[ $HTTP_OUT == 200 ]] && break
+    alive "$HC_PID" || fail "Home Control exited while starting"
+    (( SECONDS < deadline )) || fail "Home Control's /setup did not answer 200 within 90s"
+    sleep 0.5
+done
+log "  $BASE (Mac port $SIM_PORT)"
+
+# 5. Pair from Setup: Home Control dials the simulator, which accepts the prompt; then Home Control connects.
+log "== pairing"
+# Home Control waits up to its pairing timeout (60 s) for the Mac's answer.
+http -S --max-time 75 -o "$TMP/prompt-pair.html" -w '%{http_code} %{redirect_url}' \
+    --data-urlencode adapter=mac --data-urlencode host=127.0.0.1 --data-urlencode 'name=E2E Mac' \
+    "$BASE/setup/prompt-pair"
+code=${HTTP_OUT%% *}
+location=${HTTP_OUT#* }
+if [[ $code != 302 ]]; then
+    reason="$(python3 -c 'import html, re, sys
+match = re.search(r"<p class=\"error\"[^>]*>([^<]*)</p>", open(sys.argv[1], encoding="utf-8", errors="replace").read())
+print(html.unescape(match.group(1)) if match else "", end="")' "$TMP/prompt-pair.html" 2>/dev/null || true)"
+    fail "POST /setup/prompt-pair answered $code, not a redirect${reason:+ (Setup says: $reason)}"
+fi
+DEVICE="$(python3 -c 'import sys, urllib.parse
+url = urllib.parse.urlsplit(sys.argv[1])
+ids = urllib.parse.parse_qs(url.query).get("device", [])
+if url.path != "/" or len(ids) != 1 or not ids[0]:
+    sys.exit(1)
+print(ids[0])' "$location")" || fail "POST /setup/prompt-pair redirected to $location, not /?device=<id>"
+# The id as it goes into a path segment or a query value.
+DEVICE_URL="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$DEVICE")"
+log "  redirected to /?device=$DEVICE_URL"
+await_event 10 '{"event":"promptShown"}'
+await_event 10 '{"event":"paired"}'
+await_event 10 '{"event":"connected"}'
+await_span 10 "status-$DEVICE" CONNECTED
+
+# 6. A key from the remote reaches the Mac.
+log "== key"
+http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data '' "$BASE/devices/$DEVICE_URL/key/DPAD_UP"
+[[ $HTTP_OUT == 204 ]] || fail "POST /devices/$DEVICE_URL/key/DPAD_UP answered $HTTP_OUT, not 204: $(response)"
+await_event 10 '{"event":"key","key":"DPAD_UP","press":"short"}'
+
+# 7. A link reaches the Mac; mmc-sim prints it without its query.
+log "== link"
+http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data-urlencode "uri=$LINK" \
+    "$BASE/devices/$DEVICE_URL/play"
+[[ $HTTP_OUT == 200 ]] || fail "POST /devices/$DEVICE_URL/play answered $HTTP_OUT, not 200: $(response)"
+log "  Home Control: $(response)"
+await_event 10 '{"event":"openLink","uri":"https://www.youtube.com/watch?\u2026"}'
+
+# 8. The state the Mac reports shows on the dashboard. No nowPlaying: its title would replace the current app.
+log "== state"
+send_sim '{"command":"state","currentApp":"youtube","power":"on"}'
+await_span 10 "app-$DEVICE" youtube
+
+# 9. Forgetting Home Control on the Mac shows as unpaired.
+log "== unpair"
+send_sim '{"command":"unpair"}'
+await_span 15 "status-$DEVICE" UNPAIRED
+
+log "e2e ok"
