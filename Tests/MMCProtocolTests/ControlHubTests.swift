@@ -53,6 +53,25 @@ private func clientKey(in message: JSONTree) -> String? {
         #expect(a.decodedSent() == [try tree(welcome), try tree(.state(initialState))])
     }
 
+    @Test func aHelloWithoutControlV1IsStillWelcomed() async throws {
+        // Home Control enforces control.v1 by refusing a welcome without it; the Mac welcomes any known key.
+        let key = try fixtureClientKey()
+        let store = MemoryPairingStore()
+        store.seed(key)
+        let hub = makeHub(store: store)
+        let events = EventLog(hub)
+        let a = RecordingConnection(id: 1)
+        await hub.opened(a.handle)
+
+        await hub.received(
+            #"{"type":"hello","protocol":1,"features":[],"clientKey":"\#(key)"}"#, from: a.id)
+        try await a.waitForSent(count: 2)
+
+        #expect(a.decodedSent() == [try tree(welcome), try tree(.state(initialState))])
+        #expect(a.closeReasons.isEmpty)
+        #expect(try await events.waitFor(count: 1) == [.connected(host: hcHost)])
+    }
+
     @Test func anUnknownKeyIsRejectedUnpairedWithoutAPrompt() async throws {
         let prompter = StubPrompter()
         let hub = makeHub(prompter: prompter)

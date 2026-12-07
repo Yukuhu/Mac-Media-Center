@@ -107,9 +107,14 @@ MMC → paired {clientKey} (or: rejected {declined | timedOut})
   the slot is free again, and no key is created even if the user presses OK afterwards.
 - **Unpairing on the Mac** forgets every client key and closes the welcomed connection. HC's next `hello` gets
   `rejected {unpaired}` and no prompt.
+- **Close reasons.** The MMC closes a connection normally, with one of these WebSocket close reasons: `rejected`
+  (after any `rejected` message), `replaced` (a newer `welcome` took over), `unpaired` (unpairing on the Mac closed the
+  welcomed connection), `error` (the MMC could not read or write its pairing store; no `rejected` is sent, and HC
+  treats it like any lost connection). The reasons are informational: HC must not depend on them.
 - **Nothing is queued.** Neither side stores messages for a peer that is not connected (HC's "commands are
   ephemeral").
 - **Secrets.** Client keys are never logged. The MMC stores only their SHA-256 hashes. Links can carry credentials in
   their query: neither side logs a link's query, and HC never repeats a link in an error message.
 - **Features.** `hello` and `welcome` list feature names; a side uses a feature only if both list it. Version 1 has
-  one feature, `control.v1`, which both must list; HC refuses a `welcome` without it.
+  one feature, `control.v1`, which both must list; HC refuses a `welcome` without it. The MMC welcomes a known
+  `clientKey` whatever `features` lists, so HC is the side that enforces `control.v1`.
