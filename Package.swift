@@ -13,6 +13,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.3"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.37.8"),
         .package(url: "https://github.com/apple/swift-certificates.git", from: "1.21.2"),
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
     ],
     targets: [
         .target(
@@ -30,6 +31,14 @@ let package = Package(
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "X509", package: "swift-certificates"),
                 .product(name: "Crypto", package: "swift-crypto"),
+            ]
+        ),
+        .executableTarget(
+            name: "mmc-sim",
+            dependencies: [
+                "MMCProtocol",
+                "MMCServer",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
         .testTarget(
@@ -52,6 +61,10 @@ let package = Package(
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "X509", package: "swift-certificates"),
             ]
+        ),
+        .testTarget(
+            name: "MMCSimTests",
+            dependencies: ["mmc-sim", "MMCProtocol"]
         ),
     ]
 )
