@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Runs the real Home Control against mmc-sim on this machine: pairing, a key, a link, the state the Mac reports and
-# unpairing, each checked on both sides. Each side's own tests only meet a fake written by the same author; this run
-# is what proves that TLS, framing and JSON agree between Home Control (Java) and the Mac side (Swift).
+# Runs the real Home Control against mmc-sim on this machine: pairing and the control connection (checked on both
+# sides), liveness pings over that connection, a key and a link (sent from Home Control, checked on the Mac), and the
+# state the Mac reports and unpairing on the Mac (checked on Home Control's dashboard). Each side's own tests only
+# meet a fake written by the same author; this run is what proves that TLS, framing and JSON agree between Home
+# Control (Java) and the Mac side (Swift). Home Control listens on loopback only, with its LAN discovery and every
+# other device module that reaches the LAN switched off, so the run never touches other devices on the network.
 #
 # Usage: scripts/e2e-home-control.sh <home-control-checkout>
 #   The checkout needs the Mac adapter (Home Control's feat/mac-adapter or later) and Java 25; this one needs Swift.
@@ -188,6 +191,34 @@ match = re.search(r"<span\b[^>]*\sid=\"" + id_ + r"\"[^>]*>([^<]*)</span>", page
 print(html.unescape(match.group(1)) if match else "", end="")' "$1" "$TMP/page.html")" || SPAN=""
 }
 
+# For $1 seconds, fails as soon as mmc-sim reports the control connection lost or opened again (any other event is
+# logged and skipped), or the dashboard's <span id="$2"> stops reading $3. Paced by the timed reads of the simulator's
+# output; bounded by the request timeouts of the dashboard reads.
+await_steady() {
+    local duration=$1 span=$2 want=$3 line status deadline=$((SECONDS + $1))
+    while (( SECONDS < deadline )); do
+        if IFS= read -r -t 0.25 -u "$SIM_OUT" line; then
+            printf '%s\n' "$line" >>"$SIM_LOG"
+            log "  mmc-sim: $line"
+            status=0
+            printf '%s' "$line" | python3 -c 'import json, sys
+try:
+    got = json.loads(sys.stdin.buffer.read())
+except ValueError:
+    sys.exit(0)
+sys.exit(3 if isinstance(got, dict) and got.get("event") in ("disconnected", "connected", "error") else 0)' || status=$?
+            (( status == 0 )) || fail "mmc-sim reported $line while the connection should have stayed up"
+        else
+            status=$?
+            (( status > 128 )) || fail "mmc-sim's output ended while the connection should have stayed up"
+        fi
+        read_span "$span"
+        [[ $SPAN == "$want" ]] ||
+            fail "the dashboard's #$span showed '$SPAN' instead of '$want' while the connection should have stayed up"
+    done
+    log "  dashboard: #$span showed $want for ${duration}s, and mmc-sim saw no disconnect"
+}
+
 # Waits up to $1 seconds until the dashboard's <span id="$2"> reads exactly $3.
 await_span() {
     local timeout=$1 span=$2 want=$3 got deadline=$((SECONDS + $1))
@@ -247,8 +278,13 @@ await_event 30 '{"event":"listening"}'
 SIM_PORT="$(printf '%s' "$EVENT" | python3 -c 'import json, sys; print(int(json.loads(sys.stdin.read())["port"]))')" ||
     fail "no port in $EVENT"
 
-# 4. Start Home Control against the simulator's port, on loopback only, with a fresh data directory.
+# 4. Start Home Control against the simulator's port, on loopback only, with a fresh data directory. Discovery and
+# every other device module that reaches the LAN are off (names from Home Control's application.yaml). The Mac adapter
+# pings every LIVENESS_INTERVAL seconds and waits LIVENESS_TIMEOUT seconds for each pong, so step 6 sees several pings
+# cross the wire.
 log "== starting Home Control"
+LIVENESS_INTERVAL=1
+LIVENESS_TIMEOUT=2
 HC_PORT="$(python3 -c 'import socket
 s = socket.socket()
 s.bind(("127.0.0.1", 0))
@@ -260,7 +296,12 @@ java -Djava.io.tmpdir="$TMP/java-tmp" -jar "$JAR" \
     --server.address=127.0.0.1 --server.port="$HC_PORT" \
     --home-control.data-dir="$TMP/hc" \
     --home-control.mac.enabled=true --home-control.mac.port="$SIM_PORT" \
-    --home-control.discovery.enabled=false \
+    --home-control.mac.liveness-interval="${LIVENESS_INTERVAL}s" \
+    --home-control.mac.request-timeout="${LIVENESS_TIMEOUT}s" \
+    --home-control.discovery.enabled=false --home-control.ssdp.enabled=false \
+    --home-control.upnp.enabled=false --home-control.sonos.enabled=false \
+    --home-control.webos.enabled=false --home-control.tizen.enabled=false \
+    --home-control.androidtv.enabled=false --home-control.cast.enabled=false \
     >"$HC_LOG" 2>&1 {SIM_IN}>&- {SIM_OUT}<&- &
 HC_PID=$!
 deadline=$((SECONDS + 90))
@@ -301,13 +342,18 @@ await_event 10 '{"event":"paired"}'
 await_event 10 '{"event":"connected"}'
 await_span 10 "status-$DEVICE" CONNECTED
 
-# 6. A key from the remote reaches the Mac.
+# 6. Liveness pings cross the wire: Home Control drops a connection whose ping goes unanswered for LIVENESS_TIMEOUT
+# seconds, so staying connected for three ping intervals plus that timeout (and a second of slack) means pongs came.
+log "== liveness"
+await_steady $((3 * LIVENESS_INTERVAL + LIVENESS_TIMEOUT + 1)) "status-$DEVICE" CONNECTED
+
+# 7. A key from the remote reaches the Mac.
 log "== key"
 http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data '' "$BASE/devices/$DEVICE_URL/key/DPAD_UP"
 [[ $HTTP_OUT == 204 ]] || fail "POST /devices/$DEVICE_URL/key/DPAD_UP answered $HTTP_OUT, not 204: $(response)"
 await_event 10 '{"event":"key","key":"DPAD_UP","press":"short"}'
 
-# 7. A link reaches the Mac; mmc-sim prints it without its query.
+# 8. A link reaches the Mac; mmc-sim prints it without its query.
 log "== link"
 http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data-urlencode "uri=$LINK" \
     "$BASE/devices/$DEVICE_URL/play"
@@ -315,12 +361,12 @@ http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data-urlencode 
 log "  Home Control: $(response)"
 await_event 10 '{"event":"openLink","uri":"https://www.youtube.com/watch?\u2026"}'
 
-# 8. The state the Mac reports shows on the dashboard. No nowPlaying: its title would replace the current app.
+# 9. The state the Mac reports shows on the dashboard. No nowPlaying: its title would replace the current app.
 log "== state"
 send_sim '{"command":"state","currentApp":"youtube","power":"on"}'
 await_span 10 "app-$DEVICE" youtube
 
-# 9. Forgetting Home Control on the Mac shows as unpaired.
+# 10. Forgetting Home Control on the Mac shows as unpaired.
 log "== unpair"
 send_sim '{"command":"unpair"}'
 await_span 15 "status-$DEVICE" UNPAIRED
