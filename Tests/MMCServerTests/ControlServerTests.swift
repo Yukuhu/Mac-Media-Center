@@ -337,12 +337,13 @@ private final class SentMessages: Sendable {
         try await withIdentity { identity in
             let port = try await freePort()
             let gate = AsyncGate()
-            defer { gate.open() }
             let server = ControlServer(
                 host: "127.0.0.1", port: port, identity: identity, hub: try makeHub(),
-                maxMessageBytes: ProtocolV1.maxMessageBytes, limits: .standard, beforeBind: { await gate.hold() })
+                maxMessageBytes: ProtocolV1.maxMessageBytes, limits: .standard,
+                hooks: .init(beforeBind: { await gate.hold() }))
             let next = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
             try await stoppingAfterwards(server, next) {
+                defer { gate.open() }  // before the servers are stopped, also when this fails
                 let started = completion { _ = try await server.start() }
                 try #require(await completes(gate.held, within: .seconds(5)))  // starting, not yet bound
 
@@ -361,75 +362,162 @@ private final class SentMessages: Sendable {
         }
     }
 
-    /// Three connections reach the hub: a welcomed one, one held at a pairing prompt, and one that never said hello.
-    /// While the hub is held (inside its pairing store), no `stop()` may return, since the hub has heard nothing yet:
-    /// neither of two concurrent ones, nor a `start()` that comes meanwhile. Once they return the hub must have heard
-    /// `closed` for all three. Only one connection can be welcomed at a time, so the hub's state is probed instead of
-    /// counting three `disconnected` events:
-    /// - the control connection's `disconnected` comes before anything done after `stop()`;
-    /// - a new pairing hello gets a prompt, not `busy`, so the held prompt is gone.
-    @Test func stopReturnsAfterTheHubHeardEveryClose() async throws {
-        let store = try GatedStore()
-        defer { store.open() }
-        try await withServer(store: store, prompter: HoldingPrompter()) { server in
-            let hub = server.hub
-            let events = hub.events  // the only consumer of the hub's events in this test
-            let welcomed = try await welcomedClient(port: server.port)
-            let prompted = try await TestWebSocketClient.connect(port: server.port)
-            try await prompted.send(try Fixtures.text("hello-pairing.json"))
-            #expect(messageType(try await prompted.next(timeout: .seconds(5))) == "pairPrompt")
-            let silent = try await TestWebSocketClient.connect(port: server.port)
-            try await expectServed(silent)
+    @Test func aStartThatAStopTookOverThrowsCancellationAlsoWhenItsBindFails() async throws {
+        try await withIdentity { identity in
+            let port = try await freePort()
+            let gate = AsyncGate()
+            let server = ControlServer(
+                host: "127.0.0.1", port: port, identity: identity, hub: try makeHub(),
+                maxMessageBytes: ProtocolV1.maxMessageBytes, limits: .standard,
+                hooks: .init(beforeBind: { await gate.hold() }))
+            let holder = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            try await stoppingAfterwards(server, holder) {
+                defer { gate.open() }  // before the servers are stopped, also when this fails
+                let started = completion { _ = try await server.start() }
+                try #require(await completes(gate.held, within: .seconds(5)))  // starting, not yet bound
+                _ = try await holder.start()  // so the bind will fail
+                let stopped = completion { try await server.stop() }
+                gate.open()
 
-            // A hello with an unknown key makes the hub ask the store, which holds it.
-            store.arm()
-            let holder = ConnectionHandle(id: .max - 1, remoteHost: "holder", send: { _ in }, close: { _ in })
-            let unknownKey = try Fixtures.text("hello-paired.json").replacingOccurrences(
-                of: try fixtureClientKey(), with: String(repeating: "0", count: 64))
-            Task {
-                await hub.opened(holder)
-                await hub.received(unknownKey, from: holder.id)
+                try #require(await completes(allOf([stopped, started]), within: .seconds(5)))
+                try await stopped.get()
+                await #expect(throws: CancellationError.self) { try await started.get() }
             }
-            try #require(await completes(store.hubHeld, within: .seconds(5)))
+        }
+    }
+}
 
-            let running = server.server
-            let stops = [completion { try await running.stop() }, completion { try await running.stop() }]
-            // The server closed the connections, so the teardown is under way.
-            _ = try await welcomed.closeFrame(timeout: .seconds(5))
-            let restarted = completion { _ = try await running.start() }
-            let returnedEarly = await completes(anyOf(stops + [restarted]), within: .seconds(1))
-            #expect(!returnedEarly, "stop() or start() returned while the hub was held")
-            store.open()
-            try #require(await completes(allOf(stops + [restarted]), within: .seconds(5)))
-            for stop in stops { try await stop.get() }
-            try await restarted.get()  // the restarted server is stopped by `withServer`
-            #expect(!store.heldTooLong)
-            await hub.closed(holder.id)
+/// Makes `hub` ask `store` about an unknown key, which holds the hub until `store.open()`; returns, once the hub is
+/// held, the connection that asked.
+private func hold(_ hub: ControlHub, in store: GatedStore) async throws -> ConnectionHandle {
+    store.arm()
+    let holder = ConnectionHandle(id: .max - 1, remoteHost: "holder", send: { _ in }, close: { _ in })
+    let unknownKey = try Fixtures.text("hello-paired.json").replacingOccurrences(
+        of: try fixtureClientKey(), with: String(repeating: "0", count: 64))
+    Task {
+        await hub.opened(holder)
+        await hub.received(unknownKey, from: holder.id)
+    }
+    try #require(await completes(store.hubHeld, within: .seconds(5)))
+    return holder
+}
 
-            // From here on nothing waits for the server: every step below is a call on the hub.
-            let sent = SentMessages()
-            let probe = ConnectionHandle(id: .max, remoteHost: "probe", send: { sent.append($0) }, close: { _ in })
-            await hub.opened(probe)
-            await hub.received(try Fixtures.text("hello-pairing.json"), from: probe.id)
-            #expect(sent.all.map(messageType) == ["pairPrompt"])
-            await hub.closed(probe.id)
-            try await hub.unpairAll()  // its `unpaired` event ends the events read below
+extension ControlServerTests {
+    /// Tests that hold the hub inside its pairing store, which blocks one thread of Swift's global executor. They run
+    /// one at a time, so they never block more than one.
+    @Suite(.serialized) struct HeldHub {
+        /// Three connections reach the hub: a welcomed one, one held at a pairing prompt, and one that never said
+        /// hello. While the hub is held, no `stop()` may return, since the hub has heard nothing yet: neither of two
+        /// concurrent ones, nor a `start()` asked for after both. Once they return the hub must have heard `closed`
+        /// for all three. Only one connection can be welcomed at a time, so the hub's state is probed instead of
+        /// counting three `disconnected` events:
+        /// - the control connection's `disconnected` comes before anything done after `stop()`;
+        /// - a new pairing hello gets a prompt, not `busy`, so the held prompt is gone.
+        @Test func stopReturnsAfterTheHubHeardEveryClose() async throws {
+            let store = try GatedStore()
+            try await withServer(store: store, prompter: HoldingPrompter()) { server in
+                defer { store.open() }  // before the server is stopped, also when this fails
+                let hub = server.hub
+                let events = hub.events  // the only consumer of the hub's events in this test
+                let welcomed = try await welcomedClient(port: server.port)
+                let prompted = try await TestWebSocketClient.connect(port: server.port)
+                try await prompted.send(try Fixtures.text("hello-pairing.json"))
+                #expect(messageType(try await prompted.next(timeout: .seconds(5))) == "pairPrompt")
+                let silent = try await TestWebSocketClient.connect(port: server.port)
+                try await expectServed(silent)
+                let holder = try await hold(hub, in: store)
 
-            let reported = try await withTimeout(.seconds(5), waitingFor: "the hub's events up to unpaired") {
-                var reported: [ControlEvent] = []
-                for await event in events {
-                    reported.append(event)
-                    if event == .unpaired { break }
+                // `stop()` twice, then `start()`. Requested in this order, the start waits for the stop and then
+                // starts: no `stop()` comes after it.
+                let running = server.server
+                let stops = [running.requestStop(), running.requestStop()].map { teardown in
+                    completion { try await teardown?.value }
                 }
-                return reported
+                let restarted = completion { _ = try await running.start() }
+                let returnedEarly = await completes(anyOf(stops + [restarted]), within: .seconds(1))
+                #expect(!returnedEarly, "stop() or start() returned while the hub was held")
+                store.open()
+                try #require(await completes(allOf(stops + [restarted]), within: .seconds(5)))
+                for stop in stops { try await stop.get() }
+                try await restarted.get()  // the restarted server is stopped by `withServer`
+                #expect(!store.heldTooLong)
+                await hub.closed(holder.id)
+
+                // From here on nothing waits for the server: every step below is a call on the hub.
+                let sent = SentMessages()
+                let probe = ConnectionHandle(
+                    id: .max, remoteHost: "probe", send: { sent.append($0) }, close: { _ in })
+                await hub.opened(probe)
+                await hub.received(try Fixtures.text("hello-pairing.json"), from: probe.id)
+                #expect(sent.all.map(messageType) == ["pairPrompt"])
+                await hub.closed(probe.id)
+                try await hub.unpairAll()  // its `unpaired` event ends the events read below
+
+                let reported = try await withTimeout(.seconds(5), waitingFor: "the hub's events up to unpaired") {
+                    var reported: [ControlEvent] = []
+                    for await event in events {
+                        reported.append(event)
+                        if event == .unpaired { break }
+                    }
+                    return reported
+                }
+                #expect(
+                    reported == [
+                        .connected(host: "127.0.0.1"), .promptShown(host: "127.0.0.1"), .disconnected,
+                        .promptShown(host: "probe"), .unpaired,
+                    ])
+                for client in [welcomed, prompted, silent] {
+                    _ = try await client.closeFrame(timeout: .seconds(5))  // throws while the connection is open
+                }
             }
-            #expect(
-                reported == [
-                    .connected(host: "127.0.0.1"), .promptShown(host: "127.0.0.1"), .disconnected,
-                    .promptShown(host: "probe"), .unpaired,
-                ])
-            for client in [prompted, silent] {
-                _ = try await client.closeFrame(timeout: .seconds(5))  // throws while the connection is open
+        }
+
+        /// What happens to a `start()` while it waits for a `stop()`.
+        enum Interruption: CaseIterable, Sendable {
+            case anotherStop, cancelledTask
+        }
+
+        /// A `start()` that waits for a `stop()` is cancelled by another `stop()` that comes meanwhile, or by the
+        /// cancellation of its task, and binds nothing.
+        @Test(arguments: Interruption.allCases)
+        func aStopCancelsAStartThatWaitedForTheStopBefore(_ interruption: Interruption) async throws {
+            try await withIdentity { identity in
+                let port = try await freePort()
+                let store = try GatedStore()
+                let hub = try makeHub(store: store)
+                let waiting = AsyncGate()
+                waiting.open()  // `hold()` only reports that start() waits for the stop
+                let server = ControlServer(
+                    host: "127.0.0.1", port: port, identity: identity, hub: hub,
+                    maxMessageBytes: ProtocolV1.maxMessageBytes, limits: .standard,
+                    hooks: .init(whileWaitingForStop: { await waiting.hold() }))
+                let next = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+                try await stoppingAfterwards(server, next) {
+                    defer { store.open() }  // before the servers are stopped, also when this fails
+                    #expect(try await server.start() == port)
+                    let client = try await TestWebSocketClient.connect(port: port)
+                    try await expectServed(client)  // the hub knows it, so the stop waits for the hub
+                    let holder = try await hold(hub, in: store)
+
+                    var teardowns = [server.requestStop()]
+                    let start = Task { try await server.start() }
+                    try #require(await completes(waiting.held, within: .seconds(5)))  // it waits for the stop
+                    switch interruption {
+                    case .anotherStop: teardowns.append(server.requestStop())
+                    case .cancelledTask: start.cancel()
+                    }
+                    store.open()
+
+                    let stops = teardowns.map { teardown in completion { try await teardown?.value } }
+                    let started = completion { _ = try await start.value }
+                    try #require(await completes(allOf(stops + [started]), within: .seconds(5)))
+                    for stop in stops { try await stop.get() }
+                    await #expect(throws: CancellationError.self) { try await started.get() }
+                    #expect(try await next.start() == port)  // nothing of `server` holds the port
+                    #expect(!store.heldTooLong)
+                    await hub.closed(holder.id)
+                    _ = try await client.closeFrame(timeout: .seconds(5))  // throws while the connection is open
+                }
             }
         }
     }

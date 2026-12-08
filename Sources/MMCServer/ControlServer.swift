@@ -27,15 +27,29 @@ public final class ControlServer: Sendable {
         case stopping(OpenConnections, teardown: Task<Void, any Error>)
     }
 
+    private struct State {
+        var run = Run.stopped
+        /// How many times `stop()` was called, in any state: a `start()` that waited for a stop sees whether another
+        /// `stop()` came meanwhile.
+        var stopRequests = 0
+    }
+
+    /// Points in `start()` where tests hold it or learn where it is; nil outside tests.
+    struct StartHooks: Sendable {
+        /// After `start()` claimed the run, before it binds.
+        var beforeBind: (@Sendable () async -> Void)?
+        /// When `start()` found a `stop()` under way, before it waits for it.
+        var whileWaitingForStop: (@Sendable () async -> Void)?
+    }
+
     private let host: String
     private let port: Int
     private let identity: TLSIdentity
     private let hub: ControlHub
     private let maxMessageBytes: Int
     private let limits: Limits
-    /// Runs in `start()` after it claimed the run and before it binds; tests hold a start there.
-    private let beforeBind: (@Sendable () async -> Void)?
-    private let run = Mutex(Run.stopped)
+    private let hooks: StartHooks
+    private let state = Mutex(State())
 
     public convenience init(
         host: String = "0.0.0.0", port: Int = ProtocolV1.port, identity: TLSIdentity, hub: ControlHub,
@@ -43,12 +57,12 @@ public final class ControlServer: Sendable {
     ) {
         self.init(
             host: host, port: port, identity: identity, hub: hub, maxMessageBytes: maxMessageBytes, limits: limits,
-            beforeBind: nil)
+            hooks: StartHooks())
     }
 
     init(
         host: String, port: Int, identity: TLSIdentity, hub: ControlHub, maxMessageBytes: Int, limits: Limits,
-        beforeBind: (@Sendable () async -> Void)?
+        hooks: StartHooks
     ) {
         self.host = host
         self.port = port
@@ -56,14 +70,16 @@ public final class ControlServer: Sendable {
         self.hub = hub
         self.maxMessageBytes = maxMessageBytes
         self.limits = limits
-        self.beforeBind = beforeBind
+        self.hooks = hooks
     }
 
     /// Starts listening and returns the bound port (a free one when `port` is 0).
     /// - While the server is starting or running, throws `AlreadyRunning`, binding nothing.
-    /// - While a `stop()` is under way, waits until it is done, then starts.
+    /// - While a `stop()` is under way, waits until it is done, then starts. If `stop()` is called again meanwhile, or
+    ///   the calling task is cancelled, it throws `CancellationError` instead, binding nothing.
+    /// - When `stop()` is called while it binds, closes what it bound and throws `CancellationError` (also when the
+    ///   bind failed).
     /// - After a failed start, the server may be started again.
-    /// - When `stop()` is called before it returns, closes what it bound and throws `CancellationError`.
     public func start() async throws -> Int {
         var configuration = TLSConfiguration.makeServerConfiguration(
             certificateChain: [.certificate(identity.certificate)], privateKey: .privateKey(identity.privateKey))
@@ -74,11 +90,18 @@ public final class ControlServer: Sendable {
         let settled = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
         // Every way out completes it, after closing a listener bound for a run that `stop()` took over.
         defer { settled.succeed() }
+        var stopRequestsAtStart: Int?
         while true {
-            let stopping: Task<Void, any Error>? = try run.withLock { run in
-                switch run {
+            let stopping: Task<Void, any Error>? = try state.withLock { state in
+                if let stopRequestsAtStart {
+                    // It waited for a stop: one called since then cancels it.
+                    guard state.stopRequests == stopRequestsAtStart else { throw CancellationError() }
+                } else {
+                    stopRequestsAtStart = state.stopRequests
+                }
+                switch state.run {
                 case .stopped:
-                    run = .starting(connections, settled: settled.futureResult)
+                    state.run = .starting(connections, settled: settled.futureResult)
                     return nil
                 case .starting, .running:
                     throw AlreadyRunning()
@@ -87,22 +110,26 @@ public final class ControlServer: Sendable {
                 }
             }
             guard let stopping else { break }
+            await hooks.whileWaitingForStop?()
             _ = await stopping.result
+            try Task.checkCancellation()
         }
-        await beforeBind?()
+        await hooks.beforeBind?()
 
         let listener: any Channel
         do {
             listener = try await bind(sslContext: sslContext, connections: connections)
         } catch {
-            run.withLock { run in
-                if case .starting(let starting, _) = run, starting === connections { run = .stopped }
+            let takenOver = state.withLock { state in
+                guard case .starting(let starting, _) = state.run, starting === connections else { return true }
+                state.run = .stopped
+                return false
             }
-            throw error
+            throw takenOver ? CancellationError() : error
         }
-        let started = run.withLock { run in
-            guard case .starting(let starting, _) = run, starting === connections else { return false }
-            run = .running(listener: listener, connections: connections)
+        let started = state.withLock { state in
+            guard case .starting(let starting, _) = state.run, starting === connections else { return false }
+            state.run = .running(listener: listener, connections: connections)
             return true
         }
         guard started else {
@@ -115,38 +142,46 @@ public final class ControlServer: Sendable {
 
     /// Stops the server. From the start it refuses new connections; then it closes the listener and every connection.
     /// Returns once no listener of the run is bound, every connection is closed and, for each one that reached the hub,
-    /// the hub has heard `closed` (after the connection's last messages). A `stop()` while another one is under way
-    /// waits for that one; a `stop()` while `start()` is binding waits until `start()` has closed what it bound. Does
-    /// nothing while the server is stopped.
+    /// the hub has heard `closed` (after the connection's last messages).
+    /// - A `stop()` while another one is under way waits for that one.
+    /// - A `stop()` while `start()` is binding waits until `start()` has closed what it bound.
+    /// - A `start()` that is waiting for an earlier `stop()` is cancelled.
+    /// - Otherwise it does nothing while the server is stopped.
     public func stop() async throws {
-        let teardown: Task<Void, any Error>? = run.withLock { run in
-            switch run {
+        try await requestStop()?.value
+    }
+
+    /// The part of `stop()` that does not wait: counts the request, begins the teardown unless one is under way, and
+    /// returns the teardown (nil when the server is stopped).
+    func requestStop() -> Task<Void, any Error>? {
+        state.withLock { state in
+            state.stopRequests += 1
+            switch state.run {
             case .stopped:
                 return nil
             case .stopping(_, let teardown):
                 return teardown
             case .starting(let connections, let settled):
                 let teardown = tearDown(connections, listener: nil, startSettled: settled)
-                run = .stopping(connections, teardown: teardown)
+                state.run = .stopping(connections, teardown: teardown)
                 return teardown
             case .running(let listener, let connections):
                 let teardown = tearDown(connections, listener: listener, startSettled: nil)
-                run = .stopping(connections, teardown: teardown)
+                state.run = .stopping(connections, teardown: teardown)
                 return teardown
             }
         }
-        try await teardown?.value
     }
 
-    /// The teardown of the run of `connections`; called under `run`'s lock, so that the task's last step, which sets
-    /// `.stopped`, comes after `.stopping` is set.
+    /// The teardown of the run of `connections`; called under the state's lock, so that the task's last step, which
+    /// sets `.stopped`, comes after `.stopping` is set.
     private func tearDown(
         _ connections: OpenConnections, listener: (any Channel)?, startSettled: EventLoopFuture<Void>?
     ) -> Task<Void, any Error> {
         Task {
             defer {
-                run.withLock { run in
-                    if case .stopping(let stopping, _) = run, stopping === connections { run = .stopped }
+                state.withLock { state in
+                    if case .stopping(let stopping, _) = state.run, stopping === connections { state.run = .stopped }
                 }
             }
             connections.closeAll()

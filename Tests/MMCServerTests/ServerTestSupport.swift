@@ -249,15 +249,23 @@ func allOf(_ futures: [EventLoopFuture<Void>]) -> EventLoopFuture<Void> {
     EventLoopFuture.andAllComplete(futures, on: MultiThreadedEventLoopGroup.singleton.next())
 }
 
-/// Runs `body`, then stops each of `servers` (a stopped one does nothing), also when `body` throws.
+/// Runs `body`, then stops each of `servers` (a stopped one does nothing), also when `body` or a stop throws; then
+/// throws the first error.
 func stoppingAfterwards(_ servers: ControlServer..., body: () async throws -> Void) async throws {
+    var failure: (any Error)?
     do {
         try await body()
     } catch {
-        for server in servers { try? await server.stop() }
-        throw error
+        failure = error
     }
-    for server in servers { try await server.stop() }
+    for server in servers {
+        do {
+            try await server.stop()
+        } catch {
+            failure = failure ?? error
+        }
+    }
+    if let failure { throw failure }
 }
 
 /// Whether `future` completes (either way) within `timeout`. It can be asked again: waiting does not consume it.
