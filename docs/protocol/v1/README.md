@@ -125,9 +125,10 @@ MMC → paired {clientKey} (or: rejected {declined | timedOut | failed})
   WebSocket upgrade, a timeout for the first `hello` (a `ping` does not count), WebSocket ping frames to detect dead
   peers, an idle close after a period without any inbound frame, caps on the connections in total and per peer
   address, and bounds on the number and the bytes of the messages waiting to be handled on one connection. A
-  connection counts against the caps until the MMC has handled every message that still waited when it closed. A
-  peer that answers WebSocket pings (any WebSocket library does) stays connected. HC must not depend on the exact
-  values, which may change between releases. The 1 MiB message maximum (see Transport) is not one of them.
+  connection counts against the caps until its socket has closed and the MMC has handled every message that still
+  waited, whichever comes later. A peer that answers WebSocket pings (any WebSocket library does) stays connected. HC
+  must not depend on the exact values, which may change between releases. The 1 MiB message maximum (see Transport)
+  is not one of them.
 - **Nothing is queued.** Neither side stores messages for a peer that is not connected (HC's "commands are
   ephemeral").
 - **Secrets.** Client keys are never logged. The MMC stores only their SHA-256 hashes. Links can carry credentials in

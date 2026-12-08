@@ -22,8 +22,8 @@ extension ControlServer {
     public struct Limits: Sendable, Equatable {
         /// The TLS handshake and the WebSocket upgrade must finish within this time of accepting the connection.
         public var handshakeTimeout: Duration
-        /// Connections in total. A connection counts from its acceptance until it is closed and, once it reached the
-        /// hub, until the hub has heard `closed` for it.
+        /// Connections in total. A connection counts from its acceptance until its socket has closed and, if it
+        /// reached the hub, the hub has heard `closed` for it, whichever comes later.
         public var maxConnections: Int
         /// Connections from one peer address, counted as for `maxConnections`.
         public var maxConnectionsPerAddress: Int

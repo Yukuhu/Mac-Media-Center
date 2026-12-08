@@ -9,10 +9,10 @@ import Synchronization
 /// The wss server Home Control dials: TLS with `identity`, a WebSocket on `ProtocolV1.path`, every connection handed to
 /// `hub`. Any other request gets 404. `limits` bound what connections may cost: a connection beyond a cap is closed at
 /// once, and one that has not finished TLS and the upgrade within `handshakeTimeout` is closed then. A connection
-/// counts against the caps until it is closed and, once it reached the hub, until the hub has heard `closed` for it, so
-/// the messages still waiting for the hub count too. `WebSocketBridge` enforces the rest once a connection is
-/// upgraded. Runs on NIO's shared event loops, which outlive the server, so a hub that answers a connection after
-/// `stop()` sends into a closed connection, which does nothing.
+/// counts against the caps until its socket has closed and, if it reached the hub, the hub has heard `closed` for it,
+/// whichever comes later, so a lingering socket and the messages still waiting for the hub count too.
+/// `WebSocketBridge` enforces the rest once a connection is upgraded. Runs on NIO's shared event loops, which outlive
+/// the server, so a hub that answers a connection after `stop()` sends into a closed connection, which does nothing.
 public final class ControlServer: Sendable {
     /// `start()` was called while the server was starting or running.
     public struct AlreadyRunning: Error {}
@@ -283,32 +283,39 @@ public final class ControlServer: Sendable {
 /// connections and waits for the tasks.
 ///
 /// Each accepted connection holds a slot of the connection caps from its acceptance; one beyond a cap gets none and is
-/// closed. A connection that reached the hub holds its slot until the hub has heard `closed` for it, after every
-/// message that still waited: its drain task gives the slot back. One that never reached the hub (closed before or
-/// during the upgrade, or answered with 404) holds it until it closes. One lock decides which of the two gives it back,
-/// so each slot is given back exactly once.
+/// closed. One that never reached the hub (closed before or during the upgrade, or answered with 404) gives its slot
+/// back when its socket closes. One that reached the hub gives it back once both have happened, in either order: its
+/// socket has closed, and its drain task has ended, after the hub heard `closed` and every message that still waited.
+/// A close by the server ends the drain first and may keep the socket open for a while (the TLS close waits for the
+/// peer); a close by the peer usually goes the other way. Both are recorded under one lock, and whichever comes second
+/// gives the slot back, so each slot comes back exactly once.
 final class OpenConnections: Sendable {
     /// The connection was refused: the server is stopping, or a connection cap is reached.
     struct Refused: Error {}
 
-    /// An accepted connection that is still open.
+    /// An accepted connection whose slot has not come back yet.
     private struct Accepted {
         let channel: any Channel
         /// The peer address its slot was taken for.
         let address: String
-        /// Its drain task took the slot over, so closing the channel does not give it back.
-        var slotTakenOver = false
+        /// A drain task tells the hub about it, so the slot also waits for that task to end.
+        var hasDrain = false
+        var drainEnded = false
+        var closed = false
+
+        /// Nothing the slot waits for is left.
+        var isDone: Bool { closed && (!hasDrain || drainEnded) }
     }
 
     /// A drain task that is still running.
     private struct Drain {
         let task: Task<Void, Never>
-        /// The peer address of the slot it gives back when it ends; nil when it holds none.
-        let slot: String?
+        /// The connection whose slot waits for this task; nil when there is none.
+        let connection: ObjectIdentifier?
     }
 
     private struct State {
-        var channels: [ObjectIdentifier: Accepted] = [:]
+        var connections: [ObjectIdentifier: Accepted] = [:]
         /// Each one removes itself when it ends.
         var drains: [ConnectionID: Drain] = [:]
         var isClosed = false
@@ -321,48 +328,49 @@ final class OpenConnections: Sendable {
         self.slots = slots
     }
 
-    /// Keeps `channel` until it closes, holding a slot for its peer address meanwhile (and longer once a drain task
-    /// took the slot over). False, keeping nothing, once `closeAll()` began or when a cap is reached.
+    /// Keeps `channel`, holding a slot for its peer address, until it closes (and, once a drain task tells the hub
+    /// about it, until that task has ended too). False, keeping nothing, once `closeAll()` began or when a cap is
+    /// reached.
     func add(_ channel: any Channel) -> Bool {
         let key = ObjectIdentifier(channel)
         // An accepted channel knows its peer before it is registered.
         let address = channel.remoteAddress?.ipAddress ?? "unknown"
         let added = state.withLock { state in
             guard !state.isClosed, slots.take(address) else { return false }
-            state.channels[key] = Accepted(channel: channel, address: address)
+            state.connections[key] = Accepted(channel: channel, address: address)
             return true
         }
         guard added else { return false }
-        // Registered before anything else can wait for the close, so the slot is back before such a wait ends.
+        // Registered before anything else can wait for the close, so it is recorded before such a wait ends.
         channel.closeFuture.whenComplete { [self] _ in
             state.withLock { state in
-                guard let closed = state.channels.removeValue(forKey: key), !closed.slotTakenOver else { return }
-                slots.release(closed.address)
+                guard var accepted = state.connections[key] else { return }
+                accepted.closed = true
+                settle(accepted, key, in: &state)
             }
         }
         return true
     }
 
     /// Runs `drain`, which tells the hub about connection `id` on `channel`, in a task that `waitUntilClosedAndHeard()`
-    /// waits for. The task takes over the channel's slot, if the channel is still open and holds one, and gives it
-    /// back once `drain` has returned.
+    /// waits for. If the channel still holds its slot, the slot now also waits for the task to end.
     func drain(
         _ id: ConnectionID, of channel: any Channel, _ drain: @escaping @Sendable () async -> Void
     ) {
         let key = ObjectIdentifier(channel)
         state.withLock { state in
-            var slot: String?
-            if var accepted = state.channels[key], !accepted.slotTakenOver {
-                accepted.slotTakenOver = true
-                state.channels[key] = accepted
-                slot = accepted.address
+            var connection: ObjectIdentifier?
+            if var accepted = state.connections[key], !accepted.hasDrain {
+                accepted.hasDrain = true
+                state.connections[key] = accepted
+                connection = key
             }
             // Made under the lock, so the task's removal at its end comes after this insertion.
             let task = Task {
                 await drain()
                 self.drainEnded(id)
             }
-            state.drains[id] = Drain(task: task, slot: slot)
+            state.drains[id] = Drain(task: task, connection: connection)
         }
     }
 
@@ -370,7 +378,7 @@ final class OpenConnections: Sendable {
     func closeAll() {
         let channels = state.withLock { state in
             state.isClosed = true
-            return state.channels.values.map(\.channel)
+            return state.connections.values.filter { !$0.closed }.map(\.channel)
         }
         for channel in channels { channel.close(promise: nil) }
     }
@@ -378,18 +386,32 @@ final class OpenConnections: Sendable {
     /// Returns once every connection is closed and every drain task has ended, so every slot is back. Call it after
     /// `closeAll()`.
     func waitUntilClosedAndHeard() async {
-        let channels = state.withLock { $0.channels.values.map(\.channel) }
+        let channels = state.withLock { $0.connections.values.map(\.channel) }
         for channel in channels { try? await channel.closeFuture.get() }
         // A closed channel has no handlers left, so no bridge registers a drain from here on.
         let drains = state.withLock { $0.drains.values.map(\.task) }
         for drain in drains { await drain.value }
     }
 
-    /// The end of a drain task, as its last step: gives back the slot it took over.
+    /// The end of a drain task, as its last step.
     private func drainEnded(_ id: ConnectionID) {
         state.withLock { state in
-            guard let ended = state.drains.removeValue(forKey: id), let slot = ended.slot else { return }
-            slots.release(slot)
+            guard let ended = state.drains.removeValue(forKey: id), let key = ended.connection,
+                var accepted = state.connections[key]
+            else { return }
+            accepted.drainEnded = true
+            settle(accepted, key, in: &state)
         }
+    }
+
+    /// Keeps `accepted` under `key`, or, once nothing its slot waits for is left, forgets it and gives the slot back.
+    /// Called under the lock, by whichever of the close and the drain's end comes second.
+    private func settle(_ accepted: Accepted, _ key: ObjectIdentifier, in state: inout State) {
+        guard accepted.isDone else {
+            state.connections[key] = accepted
+            return
+        }
+        state.connections[key] = nil
+        slots.release(accepted.address)
     }
 }

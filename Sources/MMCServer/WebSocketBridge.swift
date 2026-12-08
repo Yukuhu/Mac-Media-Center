@@ -17,9 +17,9 @@ extension ControlHub: BridgedHub {}
 /// The hub hears of the connection through one stream per connection, drained by one task: `opened`, then `received`
 /// for each text message in arrival order, then `closed` once, when the stream ends. The stream ends when the
 /// WebSocket closes (either side's close frame, or an error) or the channel goes away, whichever comes first. The task
-/// is registered with the server's open connections, so that `ControlServer.stop()` waits for it, and it holds the
-/// connection's slot of the connection caps until the hub has heard `closed`. Everything else runs on the channel's
-/// event loop.
+/// is registered with the server's open connections, so that `ControlServer.stop()` waits for it, and the connection's
+/// slot of the connection caps comes back only once the task has ended and the socket has closed. Everything else runs
+/// on the channel's event loop.
 ///
 /// The bridge closes the connection when:
 /// - one more text message arrives while `maxPendingMessages` wait for the hub, or one whose bytes would bring those

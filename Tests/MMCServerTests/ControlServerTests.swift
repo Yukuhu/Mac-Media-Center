@@ -355,6 +355,37 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// A connection holds its slot until its socket is gone as well as until the hub has heard `closed`. The server's
+    /// close of a peer that stopped reading waits up to `tlsShutdownTimeout` for the peer's TLS close, and the open
+    /// socket counts against the caps meanwhile. With one slot for 127.0.0.1: A stops reading and sends a close frame,
+    /// which the server answers; once the hub has heard A closed, the next connection is still refused (several
+    /// tries), and it is served once A's socket is gone.
+    @Test func aClosingConnectionKeepsItsSlotUntilItsSocketIsGone() async throws {
+        let limits = ControlServer.Limits(maxConnectionsPerAddress: 1, tlsShutdownTimeout: .seconds(2))
+        try await withServer(limits: limits) { server in
+            let a = try await welcomedClient(port: server.port)
+            do {
+                try await a.stopReading()
+                try await a.sendClose(payload: [0x03, 0xE8])  // 1000; A never sends its TLS close_notify
+                try await waitForEvent(.disconnected, from: server.hub)
+
+                for attempt in 1...5 {
+                    let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
+                    #expect(await refused.waitUntilClosed(timeout: .seconds(1)), "attempt \(attempt) was not refused")
+                    await refused.close()
+                }
+
+                let next = try await connectOnceASlotIsFree(port: server.port)
+                try await expectServed(next)
+                try await next.close()
+            } catch {
+                await a.disconnect()
+                throw error
+            }
+            await a.disconnect()
+        }
+    }
+
     // MARK: Liveness, overload and RFC 6455
 
     /// A ping every 100 ms, and the idle close after 1 s rather than the plan's 400 ms: a client that answers is only
