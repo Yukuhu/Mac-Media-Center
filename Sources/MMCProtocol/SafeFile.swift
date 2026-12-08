@@ -14,7 +14,8 @@ public enum SafeFile {
     ///
     /// The data goes to `<file>.tmp` (a stale one is removed first), is flushed to disk, and is renamed over `url`;
     /// then the directory is flushed so the rename survives a crash. A crash leaves the old file or the new one,
-    /// never a mixture. On any failure the temporary file is removed and the error is rethrown.
+    /// never a mixture. On macOS `fsync` leaves the drive's own write cache unflushed, so a power cut can still lose
+    /// the latest save. On any failure the temporary file is removed and the error is rethrown.
     public static func writeOwnerOnly(_ data: Data, to url: URL) throws {
         let path = url.path
         let temporaryPath = path + ".tmp"

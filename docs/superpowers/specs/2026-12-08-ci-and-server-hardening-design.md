@@ -57,7 +57,9 @@ and Home Control's own open Mac items (they belong to Home Control).
   - A `hello` with a *different* paired key, while a connection is welcomed, gets `rejected {inUse}` (*refined*: a new
     reason code, because `busy`'s text is about a pairing prompt), with the reason "Another Home Control is connected to
     this Mac". Home Control already retries on any refusal other than `unpaired`, so it gets in once the first
-    connection closes. If the first one simply vanished, that happens within the 60 s liveness window.
+    connection closes. If the first one simply vanished, that happens within the idle timeout plus up to one ping
+    interval (about 80 s with the defaults, since the idle check runs only at a ping), plus Home Control's retry
+    backoff of up to 5 s: about 85 s in all (*corrected after the final review*).
 - **Pairing that fails on the Mac.** If the pairing store fails after the user pressed OK, the Mac sends
   `rejected {failed}`, with the reason "The Mac could not save the pairing". This is a new reason code and needs a new
   fixture, `rejected-failed.json` (and `rejected-in-use.json` for `inUse`). Home Control already maps unknown codes to "The Mac refused the pairing: <reason>;

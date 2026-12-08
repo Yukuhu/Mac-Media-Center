@@ -19,7 +19,7 @@
 ## Global Constraints
 
 - Git identity is set in this repository's `.git/config` (GitHub no-reply address); never change git config or commit with another identity. Conventional Commits; stage only the files you changed.
-- In every shell that runs `swift`: `. "${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/env.sh"` and `export TMPDIR=$HOME/.cache/mmc-build-tmp` (create it; this machine's /tmp has a small per-user quota). Ignore the harmless `safeExec: signal(32/33)` warning.
+- In every shell that runs `swift`: `. "${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/env.sh"` and `export TMPDIR=$HOME/.cache/mmc-build-tmp` (create it; it keeps the build's temporary files out of /tmp). Ignore the harmless `safeExec: signal(32/33)` warning.
 - `MMCProtocol` and `MMCServer` build and test on Linux and macOS: no Network.framework, no AppKit, no CryptoKit import (use `Crypto`), no Darwin-only Foundation API. Package floor `.macOS(.v15)`. Platform imports are guarded (`#if canImport(Glibc)` / `Musl` / `Darwin`).
 - Public types other modules construct declare explicit public initialisers.
 - Never print or log a client key, and never print a link's query (everything after `?` becomes `…`).
@@ -250,10 +250,10 @@
 - Consumes: Task 2's fixtures; Home Control's `FakeMacServer.welcomeWith(String raw)` and `pairWith(String raw)` (read the class for the exact hooks), `Fixtures.read("mac/v1/<name>")`.
 
 - [ ] **Step 1: Set up the worktree.**
-  - `git -C ~/shield fetch -q origin` and `git -C ~/shield worktree add .worktrees/mac-fixtures -b test/mac-rejected-fixtures origin/main`.
+  - `git -C <home-control-checkout> fetch -q origin` and `git -C <home-control-checkout> worktree add .worktrees/mac-fixtures -b test/mac-rejected-fixtures origin/main`.
   - Home Control's `.git/config` already holds the no-reply identity; check `git config user.email`.
   - Read its `AGENTS.md`.
-- [ ] **Step 2: Copy the two fixtures.** Then `<this repository>/scripts/check-fixtures.sh ~/shield/.worktrees/mac-fixtures` exits 0.
+- [ ] **Step 2: Copy the two fixtures.** Then `<this repository>/scripts/check-fixtures.sh <home-control-checkout>` exits 0, run on the new worktree.
 - [ ] **Step 3: Write the tests.** They exercise existing behaviour: unknown reason codes are already handled.
   - `MacConnectionTest.aSecondHomeControlIsRefusedAsInUse`: `welcomeWith(Fixtures.read("mac/v1/rejected-in-use.json"))`; `hello` throws a `MacProtocolException` (and not a `MacPairingException`) whose message is `Another Home Control is connected to this Mac`.
   - `MacPairingTest.aPairingTheMacCouldNotSaveSaysSo`: the fake answers the pairing with `rejected-failed.json`; the result is `Failed("The Mac refused the pairing: The Mac could not save the pairing; try again")`, and nothing is stored or attached.
@@ -291,9 +291,9 @@
   - In the liveness step, `await_steady` for 10 s. That covers about 10 server pings and 2 of Home Control's pings, so it also still proves the Swift side answers Home Control's `ping`.
   - Update the header comment and the README's description of the run.
 - [ ] **Step 4: Run the end-to-end script twice.**
-  - Use a Home Control checkout that has the new fixtures: Task 7's worktree `~/shield/.worktrees/mac-fixtures`, built from its branch.
-  - Run with `TMPDIR=$HOME/.cache/mmc-e2e-tmp scripts/e2e-home-control.sh ~/shield/.worktrees/mac-fixtures`; both runs print `e2e ok`.
-  - Show the step can fail: run once with `MMC_SIM_ARGS="--ping-interval 30"`, which overrides the script's value if ArgumentParser takes the last occurrence. Otherwise use a temporary, uncommitted edit. With no server pings in the window, the connection must drop and the script must fail at the liveness step. Record the output.
+  - Use a Home Control checkout that has the new fixtures: Task 7's worktree, built from its branch.
+  - Run with `TMPDIR=$HOME/.cache/mmc-e2e-tmp scripts/e2e-home-control.sh <home-control-checkout>`; both runs print `e2e ok`.
+  - Show the step can fail: run once with `MMC_SIM_ARGS="--ping-interval 30"`, which overrides the script's value if ArgumentParser takes the last occurrence. Otherwise use a temporary, uncommitted edit. With no server pings in the window, the connection must drop and the script must fail at the liveness step. Record the output. (Task 8 used the temporary edit. Since the final review, mmc-sim refuses an `--idle-timeout` that is not longer than `--ping-interval`, so `--ping-interval 30` next to the script's `--idle-timeout 2.5` is a usage error.)
 - [ ] **Step 5: Run `swift test` and commit** `feat: simulator host and liveness options, and prove Home Control answers server pings`. Push and check CI.
 
 ---
@@ -307,5 +307,5 @@
   - Remove every item this branch resolved: server hardening, `stop()`/`start()`, RFC 6455, descriptions, `.ignored`, temporary-file and fsync items, the half-missing identity, `--prompt-timeout`, the sim's default host, "Darwin build unverified", and the 1009 test gap.
   - Keep every item that is still open, unchanged.
 - [ ] **Step 2: Check the README and SECURITY.md** for statements this branch made untrue, such as "macOS build unverified" or the sim listening on all interfaces.
-- [ ] **Step 3: Verify.** `swift test` passes; `grep -rn -E '/home/|claude-1000|googlemail' --exclude-dir=.build --exclude-dir=.superpowers .` returns nothing; CI is green on the PR.
+- [ ] **Step 3: Verify.** `swift test` passes; `grep -rn -E '~/|/home/|claude-1000|googlemail' --exclude-dir=.build --exclude-dir=.superpowers .` returns nothing; CI is green on the PR.
 - [ ] **Step 4: Commit** `docs: record what the hardening resolved`, push, and mark the PR ready for review with `gh pr ready`. Never merge.

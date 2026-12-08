@@ -32,8 +32,9 @@ for Home Control households that do not have an NVIDIA Shield.
 ## Build and test
 
 You need Swift 6.2 or later. On Linux, install it with [swiftly](https://www.swift.org/install/linux/). CI builds and
-tests the package on Linux (Swift 6.4.3) and on macOS 26 (Xcode 26.6, Swift 6.3.3), for every pull request and every
-push to `main`. It declares macOS 15 as its minimum, but CI tests only macOS 26.
+tests the package on Linux and on macOS 26, for every pull request and every push to `main`, with the Swift and Xcode
+that GitHub's runners currently provide; each run's log shows their versions. The package declares macOS 15 as its
+minimum, but CI tests only macOS 26.
 
 ```sh
 swift build

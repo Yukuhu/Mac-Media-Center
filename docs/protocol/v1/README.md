@@ -101,8 +101,9 @@ MMC → paired {clientKey} (or: rejected {declined | timedOut | failed})
   no string `type`, is ignored. Fixtures `state-newer-mac.json` and `unknown-type.json` cover this.
 - **Order.** Before `welcome`, the MMC ignores `key` and `openLink`; it answers `ping` at any time.
 - **Overlapping connections.** HC opens its control connection right after pairing, while the pairing connection may
-  still be closing. The MMC handles connections independently: any number may be waiting for `hello`; at most one is
-  prompting (see One prompt); and the control connection may be welcomed while a pairing connection is still closing.
+  still be closing. The MMC handles connections independently: several, within the server limits below, may be
+  waiting for `hello`; at most one is prompting (see One prompt); and the control connection may be welcomed while a
+  pairing connection is still closing.
 - **One control connection.** At most one connection is *welcomed* at a time. A new `welcome` closes the previous
   welcomed connection (normal closure, reason `replaced`), so a restarted HC takes over at once. That takeover is for the same client: a `hello` with the
   welcomed connection's `clientKey` replaces it. A `hello` with a different paired `clientKey` while a connection is welcomed gets
@@ -117,15 +118,16 @@ MMC → paired {clientKey} (or: rejected {declined | timedOut | failed})
   (unpairing on the Mac closed the welcomed connection), `error` (the MMC could not read its pairing store when a
   `hello` with a `clientKey` arrived; no `rejected` is sent, and HC treats it like any lost connection), `timeout` (no
   `hello` in time: normal closure; the connection was idle: 1001) and `overloaded` (the peer sent or left unread more
-  than the MMC accepts: 1008). Invalid UTF-8 closes with 1007. The reasons are informational: HC must not depend on
-  them.
+  than the MMC accepts: 1008). Invalid UTF-8 closes with 1007, a message over the maximum size (see Transport) with
+  1009, and invalid frames with 1002; a close from HC with a status code that may not be sent is answered with 1002.
+  The reasons are informational: HC must not depend on them.
 - **Server limits (informational).** The MMC bounds what a connection can cost: a deadline for the TLS handshake and
-  WebSocket upgrade, a timeout for the first `hello`, WebSocket ping frames to detect dead peers, an idle close after a
-  period without any inbound frame, caps on the connections in total and per peer address, and bounds on the number
-  and the bytes of the messages waiting to be handled on one connection. A connection counts against the caps until
-  the MMC has handled every message that still waited when it closed. A peer that answers WebSocket pings (any
-  WebSocket library does) stays connected. HC must not depend on the exact values, which may change between
-  releases. The 1 MiB message maximum (see Transport) is not one of them.
+  WebSocket upgrade, a timeout for the first `hello` (a `ping` does not count), WebSocket ping frames to detect dead
+  peers, an idle close after a period without any inbound frame, caps on the connections in total and per peer
+  address, and bounds on the number and the bytes of the messages waiting to be handled on one connection. A
+  connection counts against the caps until the MMC has handled every message that still waited when it closed. A
+  peer that answers WebSocket pings (any WebSocket library does) stays connected. HC must not depend on the exact
+  values, which may change between releases. The 1 MiB message maximum (see Transport) is not one of them.
 - **Nothing is queued.** Neither side stores messages for a peer that is not connected (HC's "commands are
   ephemeral").
 - **Secrets.** Client keys are never logged. The MMC stores only their SHA-256 hashes. Links can carry credentials in

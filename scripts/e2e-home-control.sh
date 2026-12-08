@@ -96,7 +96,7 @@ cleanup() {
     [[ -n $SIM_PID && -n $SIM_IN ]] && printf '%s\n' '{"command":"quit"}' 2>/dev/null >&"$SIM_IN"
     [[ -n $HC_PID ]] && kill -TERM "$HC_PID" 2>/dev/null
     if [[ -n $SIM_PID ]]; then
-        # quit closes every connection; TLS gives a peer that does not answer the close up to 5 s.
+        # quit closes every connection; the TLS close waits at most 1 s for a peer that does not answer it.
         if ! await_exit "$SIM_PID" 10; then
             kill -TERM "$SIM_PID" 2>/dev/null
             await_exit "$SIM_PID" 5 || kill -KILL "$SIM_PID" 2>/dev/null
