@@ -38,6 +38,9 @@ public final class ControlServer: Sendable {
 
     /// Points in `start()` where tests hold it or learn where it is; nil outside tests.
     struct StartHooks: Sendable {
+        /// After `start()` counted the stop requests so far and built its TLS context, before it first tries to claim
+        /// the run.
+        var beforeClaim: (@Sendable () async -> Void)?
         /// After `start()` claimed the run, before it binds.
         var beforeBind: (@Sendable () async -> Void)?
         /// When `start()` found a `stop()` under way, before it waits for it.
@@ -84,12 +87,15 @@ public final class ControlServer: Sendable {
 
     /// Starts listening and returns the bound port (a free one when `port` is 0).
     /// - While the server is starting or running, throws `AlreadyRunning`, binding nothing.
-    /// - While a `stop()` is under way, waits until it is done, then starts. If `stop()` is called again meanwhile, or
-    ///   the calling task is cancelled, it throws `CancellationError` instead, binding nothing.
-    /// - When `stop()` is called while it binds, closes what it bound and throws `CancellationError` (also when the
-    ///   bind failed).
+    /// - While a `stop()` is under way, waits until it is done, then starts. If the calling task is cancelled
+    ///   meanwhile, it throws `CancellationError` instead, binding nothing.
+    /// - A `stop()` called after this `start()` began wins. Before `start()` binds, `start()` throws
+    ///   `CancellationError`, binding nothing; while it binds, it closes what it bound and throws `CancellationError`
+    ///   (also when the bind failed).
     /// - After a failed start, the server may be started again.
     public func start() async throws -> Int {
+        // Counted first: a `stop()` from now on cancels this start, and one that came before it does not.
+        let stopRequestsAtStart = state.withLock { $0.stopRequests }
         var configuration = TLSConfiguration.makeServerConfiguration(
             certificateChain: [.certificate(identity.certificate)], privateKey: .privateKey(identity.privateKey))
         configuration.minimumTLSVersion = .tlsv12
@@ -99,15 +105,10 @@ public final class ControlServer: Sendable {
         let settled = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
         // Every way out completes it, after closing a listener bound for a run that `stop()` took over.
         defer { settled.succeed() }
-        var stopRequestsAtStart: Int?
+        await hooks.beforeClaim?()
         while true {
             let stopping: Task<Void, any Error>? = try state.withLock { state in
-                if let stopRequestsAtStart {
-                    // It waited for a stop: one called since then cancels it.
-                    guard state.stopRequests == stopRequestsAtStart else { throw CancellationError() }
-                } else {
-                    stopRequestsAtStart = state.stopRequests
-                }
+                guard state.stopRequests == stopRequestsAtStart else { throw CancellationError() }
                 switch state.run {
                 case .stopped:
                     state.run = .starting(connections, settled: settled.futureResult)
@@ -154,7 +155,8 @@ public final class ControlServer: Sendable {
     /// the hub has heard `closed` (after the connection's last messages).
     /// - A `stop()` while another one is under way waits for that one.
     /// - A `stop()` while `start()` is binding waits until `start()` has closed what it bound.
-    /// - A `start()` that is waiting for an earlier `stop()` is cancelled.
+    /// - A `start()` that began before it and has not bound yet, including one that is waiting for an earlier `stop()`,
+    ///   is cancelled.
     /// - Otherwise it does nothing while the server is stopped.
     public func stop() async throws {
         try await requestStop()?.value

@@ -484,6 +484,34 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// A `stop()` that comes after `start()` began, but before `start()` claimed the run, wins: `start()` throws
+    /// `CancellationError` and binds nothing.
+    @Test func aStopBeforeStartClaimedTheRunCancelsTheStart() async throws {
+        try await withIdentity { identity in
+            let port = try await freePort()
+            let gate = AsyncGate()
+            let server = ControlServer(
+                host: "127.0.0.1", port: port, identity: identity, hub: try makeHub(),
+                maxMessageBytes: ProtocolV1.maxMessageBytes, limits: .standard,
+                hooks: .init(beforeClaim: { await gate.hold() }))
+            let next = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            try await stoppingAfterwards(server, next) {
+                defer { gate.open() }  // before the servers are stopped, also when this fails
+                let started = completion { _ = try await server.start() }
+                try #require(await completes(gate.held, within: .seconds(5)))  // begun, not yet claimed
+
+                let stopped = completion { try await server.stop() }
+                try #require(await completes(stopped, within: .seconds(5)))  // nothing runs yet: it returns at once
+                try await stopped.get()
+                gate.open()
+
+                try #require(await completes(started, within: .seconds(5)))
+                await #expect(throws: CancellationError.self) { try await started.get() }
+                #expect(try await next.start() == port)  // nothing of `server` holds the port
+            }
+        }
+    }
+
     @Test func aStartThatAStopTookOverThrowsCancellationAlsoWhenItsBindFails() async throws {
         try await withIdentity { identity in
             let port = try await freePort()
