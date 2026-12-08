@@ -99,23 +99,23 @@ its decisions, and ids such as T2-F5 to the [research notes](docs/research/READM
 
 - **Playback.** Apart from a later native Jellyfin player (§12.3), streaming services will play through their own
   websites and players, or by handoff in their own apps (§11.4), signed in with the user's own accounts and
-  subscriptions where a service needs them. Mac Media Center will not remove, bypass or weaken DRM: protected video
-  will be decrypted only by the DRM built into whatever plays it, which is FairPlay in Apple's WebKit (Safari and Mac
-  Media Center's embedded web views), Widevine in castlabs' Electron for Content Security for a service that does not
-  play in WebKit (§6.2, §11.5), or the service's own app. It will not bypass geo-restrictions, paywalls or sign-in,
-  and nothing in the design downloads or records streams.
+  subscriptions where a service needs them. Mac Media Center will not remove, bypass or weaken DRM: protected video will
+  be decrypted only by the DRM built into whatever plays it, which is FairPlay in Apple's WebKit (Safari and Mac Media
+  Center's embedded web views), Widevine in castlabs' Electron for Content Security for a service that does not play in
+  WebKit (§6.2, §11.5), or that of the service's own app. It will not bypass geo-restrictions, paywalls or sign-in, and
+  nothing in the design downloads or records streams.
 - **Browser identity.** Mac Media Center's embedded web views will identify themselves as Safari, whose WebKit engine
   they use, because some services refuse an embedded web view's default identity (§6.2, §9.8; T1-F21). The castlabs
-  Electron helper keeps its real Chromium identity (§11.5). An optional YouTube TV mode, planned for a later release
+  Electron helper will keep its real Chromium identity (§11.5). An optional YouTube TV mode, planned for a later release
   and off unless the user turns it on, would identify the Mac as a TV device so that YouTube's TV interface loads.
-  YouTube serves that interface only to devices that identify as TVs (T2-F1), and the research notes the risk:
-  YouTube's terms forbid circumventing or interfering with the service, and the user's account may be flagged (§6.1,
-  §11.1, §21; T2-F5).
-- **Helper scripts.** Remote-control navigation scripts will be added to a service's web pages only after that
-  service's terms of use have been reviewed, and only where they do not forbid them (§11.2, D18). Nothing will be
-  injected into Netflix's pages, in any engine; Netflix gets key presses and pointer input only (§11.3, §11.4). A
-  website outside the service catalogue, opened from a Home Control pinned link, gets the generic navigation script
-  (§11.1, §11.2).
+  YouTube serves that interface only to devices that identify as TVs (T2-F1), and the research notes the risk: YouTube's
+  terms forbid circumventing or interfering with the service, and the user's account may be flagged (§6.1, §11.1, §21;
+  T2-F5).
+- **Helper scripts.** Helper scripts, which add remote-control navigation to a service's web pages and report what is
+  playing and when a text field has focus, will be used with a service only after its terms of use have been
+  reviewed, and only where they do not forbid them (§11.2, §15, D18). Nothing will be injected into Netflix's pages,
+  in any engine; Netflix will get key presses and pointer input only (§11.3, §11.4). A website outside the service
+  catalogue, opened from a Home Control pinned link, will get the generic navigation script (§11.1, §11.2).
 
 Users are responsible for using each service within its terms.
 
