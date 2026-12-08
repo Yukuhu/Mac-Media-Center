@@ -9,7 +9,16 @@ public enum Codec {
     static let maxTitleScalars = 1_000
     static let maxCurrentAppScalars = 200
 
+    /// The longest `.ignored` payload, in Unicode scalars: it can echo a message's `type`, which a peer chooses.
+    static let maxIgnoredScalars = 64
+
     public static func decode(_ text: String) -> Inbound {
+        let message = decodeUnbounded(text)
+        guard case .ignored(let why) = message else { return message }
+        return .ignored(prefix(why, scalars: maxIgnoredScalars))
+    }
+
+    private static func decodeUnbounded(_ text: String) -> Inbound {
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         else { return .ignored("not a JSON object") }
         guard let type = object["type"] as? String else { return .ignored("no type") }

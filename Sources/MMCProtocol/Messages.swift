@@ -113,7 +113,7 @@ public struct Welcome: Sendable, Equatable {
 }
 
 public enum RejectReason: String, Sendable, Equatable {
-    case declined, unpaired, busy, timedOut
+    case declined, unpaired, busy, timedOut, inUse, failed
 
     public var englishText: String {
         switch self {
@@ -121,6 +121,8 @@ public enum RejectReason: String, Sendable, Equatable {
         case .unpaired: "This Mac is not paired with this Home Control."
         case .busy: "The Mac is already showing a pairing request."
         case .timedOut: "Nobody answered the pairing request on the Mac."
+        case .inUse: "Another Home Control is connected to this Mac"
+        case .failed: "The Mac could not save the pairing"
         }
     }
 }

@@ -118,4 +118,62 @@ private func fileContent(hashes: [String]) -> JSONTree {
             #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["pairings.json"])
         }
     }
+
+    @Test(.disabled(if: geteuid() == 0, "root writes into a read-only directory"))
+    func aFailedSaveLeavesTheFileAsItWasAndNoTemporaryFile() throws {
+        try withDataDirectory { directory in
+            let store = try FilePairingStore(directory: directory)
+            let first = try store.pairNew()
+            let before = try Data(contentsOf: pairingsFile(in: directory))
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+
+            #expect(throws: (any Error).self) { try store.pairNew() }
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            #expect(try Data(contentsOf: pairingsFile(in: directory)) == before)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["pairings.json"])
+            #expect(try store.isPaired(first))
+        }
+    }
+
+    @Test func theTemporaryFileIsNeverReadableByOthers() throws {
+        try withDataDirectory { directory in
+            _ = try FilePairingStore(directory: directory).pairNew()
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["pairings.json"])
+            let attributes = try FileManager.default.attributesOfItem(atPath: pairingsFile(in: directory).path)
+            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        }
+    }
+}
+
+@Suite struct SafeFileTests {
+    @Test func aStaleTemporaryFileIsReplacedAndNothingWorldReadableRemains() throws {
+        try withDataDirectory { directory in
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("secret")
+            let stale = directory.appendingPathComponent("secret.tmp")
+            try Data("stale".utf8).write(to: stale)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: stale.path)
+
+            try SafeFile.writeOwnerOnly(Data("new".utf8), to: file)
+
+            #expect(try Data(contentsOf: file) == Data("new".utf8))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["secret"])
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        }
+    }
+
+    @Test func aFailedRenameRemovesTheTemporaryFile() throws {
+        try withDataDirectory { directory in
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // A directory cannot be replaced by a file, so the rename fails after the temporary file is written.
+            let target = directory.appendingPathComponent("target")
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+
+            #expect(throws: (any Error).self) { try SafeFile.writeOwnerOnly(Data("x".utf8), to: target) }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["target"])
+        }
+    }
 }

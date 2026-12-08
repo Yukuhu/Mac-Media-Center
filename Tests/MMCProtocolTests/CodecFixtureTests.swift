@@ -41,6 +41,8 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         try expectEncodes(.rejected(.unpaired), as: "rejected-unpaired.json")
         try expectEncodes(.rejected(.busy), as: "rejected-busy.json")
         try expectEncodes(.rejected(.timedOut), as: "rejected-timed-out.json")
+        try expectEncodes(.rejected(.inUse), as: "rejected-in-use.json")
+        try expectEncodes(.rejected(.failed), as: "rejected-failed.json")
         try expectEncodes(
             .welcome(Welcome(mmcVersion: "0.1.0", name: "Mac Media Center", features: ["control.v1"])),
             as: "welcome.json")

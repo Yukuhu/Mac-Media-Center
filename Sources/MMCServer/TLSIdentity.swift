@@ -1,5 +1,6 @@
 import Crypto
 import Foundation
+import MMCProtocol
 import NIOSSL
 import X509
 
@@ -21,17 +22,45 @@ public struct TLSIdentity: Sendable {
     private static let keyFile = "identity-key.pem"
     private static let certificateFile = "identity-cert.pem"
 
+    /// Only one of the two identity files in `directory` exists. Nothing is written: a new identity would make any Home
+    /// Control paired with this Mac refuse it, so the owner decides by deleting the remaining file.
+    public struct Incomplete: Error, Equatable, CustomStringConvertible {
+        public let missingFile: String
+        public let directory: URL
+
+        public init(missingFile: String, directory: URL) {
+            self.missingFile = missingFile
+            self.directory = directory
+        }
+
+        public var description: String {
+            let remaining = missingFile == TLSIdentity.keyFile ? TLSIdentity.certificateFile : TLSIdentity.keyFile
+            return "The Mac's identity in \(directory.path) is incomplete: \(missingFile) is missing. Delete "
+                + "\(directory.appendingPathComponent(remaining).path) to create a new identity; any Home Control "
+                + "paired with this Mac must then pair again."
+        }
+    }
+
     /// Loads the identity kept in `directory` (`identity-key.pem` and `identity-cert.pem`), or creates and keeps a new
-    /// one when either file is missing: a P-256 key and a certificate for `commonName`, valid from a day before `now`
-    /// for 20 years. Throws, and never replaces them, when both files exist but cannot be read: a new identity would
-    /// make every paired Home Control refuse this Mac.
+    /// one when neither file exists: a P-256 key and a certificate for `commonName`, valid from a day before `now` for
+    /// 20 years.
+    /// - A creation that fails removes both files again, so the next call creates the identity afresh. Only a crash
+    ///   between writing the key and the certificate leaves the key alone.
+    /// - Throws `Incomplete`, writing nothing, when only one file exists.
+    /// - Throws, and never replaces them, when both exist but cannot be read: a new identity would make every paired
+    ///   Home Control refuse this Mac.
     public static func loadOrCreate(
         in directory: URL, commonName: String = "Mac Media Center", now: Date = Date()
     ) throws -> TLSIdentity {
         let keyURL = directory.appendingPathComponent(keyFile)
         let certificateURL = directory.appendingPathComponent(certificateFile)
         let files = FileManager.default
-        if !files.fileExists(atPath: keyURL.path) || !files.fileExists(atPath: certificateURL.path) {
+        let hasKey = files.fileExists(atPath: keyURL.path)
+        let hasCertificate = files.fileExists(atPath: certificateURL.path)
+        if hasKey != hasCertificate {
+            throw Incomplete(missingFile: hasKey ? certificateFile : keyFile, directory: directory)
+        }
+        if !hasKey {
             try files.createDirectory(at: directory, withIntermediateDirectories: true)
             try create(keyURL: keyURL, certificateURL: certificateURL, commonName: commonName, now: now)
         }
@@ -66,23 +95,15 @@ public struct TLSIdentity: Sendable {
             extensions: try Certificate.Extensions { Critical(BasicConstraints.notCertificateAuthority) },
             issuerPrivateKey: .init(key))
         let pem = try certificate.serializeAsPEM()
-        // The key first: a certificate on disk always has its key next to it.
-        try writeOwnerOnly(key.pemRepresentation, to: keyURL)
-        try writeOwnerOnly(pem.pemString, to: certificateURL)
-    }
-
-    /// Writes `text` to a temporary file created with mode 0600, then renames it over `url`, so the content is never
-    /// readable by others nor found half-written.
-    private static func writeOwnerOnly(_ text: String, to url: URL) throws {
-        let temporaryPath = url.path + ".tmp"
-        _ = unlink(temporaryPath)
-        let descriptor = open(temporaryPath, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        try handle.write(contentsOf: Data(text.utf8))
-        try handle.close()
-        guard rename(temporaryPath, url.path) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        // The key first: a certificate on disk always has its key next to it. Neither file existed before, and this
+        // identity was never served, so no Home Control can have pinned it: on any failure, both files go again.
+        do {
+            try SafeFile.writeOwnerOnly(Data(key.pemRepresentation.utf8), to: keyURL)
+            try SafeFile.writeOwnerOnly(Data(pem.pemString.utf8), to: certificateURL)
+        } catch {
+            _ = unlink(keyURL.path)
+            _ = unlink(certificateURL.path)
+            throw error
         }
     }
 }

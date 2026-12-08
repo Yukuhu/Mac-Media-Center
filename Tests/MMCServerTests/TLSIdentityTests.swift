@@ -68,4 +68,46 @@ private func withDataDirectory(_ body: (URL) throws -> Void) throws {
             }
         }
     }
+
+    /// A first creation that fails after writing the key leaves neither file behind, so the next start creates the
+    /// identity instead of refusing a key without its certificate. A directory where the certificate's temporary file
+    /// goes makes that write fail on Linux and macOS: it cannot be removed as a stale file, and the exclusive create
+    /// then finds it.
+    @Test func aFailedFirstCreationLeavesNeitherFile() throws {
+        try withDataDirectory { directory in
+            let obstacle = directory.appendingPathComponent("identity-cert.pem.tmp")
+            try FileManager.default.createDirectory(at: obstacle, withIntermediateDirectories: true)
+
+            let error = #expect(throws: (any Error).self) { try TLSIdentity.loadOrCreate(in: directory) }
+            #expect(error != nil && !(error is TLSIdentity.Incomplete), "\(String(describing: error))")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["identity-cert.pem.tmp"])
+
+            try FileManager.default.removeItem(at: obstacle)
+            let created = try TLSIdentity.loadOrCreate(in: directory)
+            #expect(try TLSIdentity.loadOrCreate(in: directory).fingerprint == created.fingerprint)
+        }
+    }
+
+    @Test func aHalfMissingIdentityIsRefusedAndNothingIsWritten() throws {
+        for missing in ["identity-cert.pem", "identity-key.pem"] {
+            let remaining = missing == "identity-cert.pem" ? "identity-key.pem" : "identity-cert.pem"
+            try withDataDirectory { directory in
+                _ = try TLSIdentity.loadOrCreate(in: directory)
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(missing))
+                let before = try Data(contentsOf: directory.appendingPathComponent(remaining))
+
+                #expect(throws: TLSIdentity.Incomplete(missingFile: missing, directory: directory)) {
+                    try TLSIdentity.loadOrCreate(in: directory)
+                }
+
+                #expect(try Data(contentsOf: directory.appendingPathComponent(remaining)) == before)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [remaining])
+                // It names the file to delete, with its directory, and what deleting it costs.
+                let text = TLSIdentity.Incomplete(missingFile: missing, directory: directory).description
+                #expect(text.contains(missing))
+                #expect(text.contains(directory.appendingPathComponent(remaining).path))
+                #expect(text.contains("any Home Control paired with this Mac must then pair again"))
+            }
+        }
+    }
 }

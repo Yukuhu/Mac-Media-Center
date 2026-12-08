@@ -3,7 +3,8 @@ import MMCProtocol
 
 // MARK: Standard output
 
-/// The line `mmc-sim` prints for `event`, built field by field: the event's own description would print a link's query.
+/// The line `mmc-sim` prints for `event`, built field by field so that its format never depends on the event's
+/// description (which is redacted too).
 func eventLine(_ event: ControlEvent) -> String {
     switch event {
     case .promptShown(let host): jsonLine(["event": "promptShown", "host": host])
@@ -11,7 +12,7 @@ func eventLine(_ event: ControlEvent) -> String {
     case .connected(let host): jsonLine(["event": "connected", "host": host])
     case .disconnected: jsonLine(["event": "disconnected"])
     case .key(let command): jsonLine(["event": "key", "key": command.key, "press": command.press.rawValue])
-    case .openLink(let uri): jsonLine(["event": "openLink", "uri": redacted(uri)])
+    case .openLink(let uri): jsonLine(["event": "openLink", "uri": LinkRedaction.redacted(uri)])
     case .unpaired: jsonLine(["event": "unpaired"])
     }
 }
@@ -24,13 +25,6 @@ func listeningLine(port: Int, fingerprint: String) -> String {
 /// `message` is fixed text, never the offending input: an unreadable line could carry a link.
 func errorLine(_ message: String) -> String {
     jsonLine(["event": "error", "message": message])
-}
-
-/// `uri` up to its first `?`, then `…`: a link's query can carry credentials (a Jellyfin `ApiKey`, for example).
-/// Searches Unicode scalars, not Characters, which would miss a `?` that a combining mark joins to the next scalar.
-func redacted(_ uri: String) -> String {
-    guard let query = uri.unicodeScalars.firstIndex(of: "?") else { return uri }
-    return String(uri.unicodeScalars[...query]) + "…"
 }
 
 /// Prints one line. Every line goes through here, and `print` holds standard output's lock for the whole line, so lines

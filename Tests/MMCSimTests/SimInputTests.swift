@@ -1,5 +1,6 @@
 import Foundation
 import MMCProtocol
+import MMCServer
 import Testing
 
 @testable import mmc_sim
@@ -54,6 +55,54 @@ import Testing
         prompt.cancel()
         #expect(await prompt.value == .timedOut)
         #expect(clock.now - start < .seconds(2))
+    }
+
+    @Test(arguments: [
+        (["--ping-interval", "0"], "--ping-interval must be between 0.1 and 3600 seconds."),
+        (["--ping-interval", "3601"], "--ping-interval must be between 0.1 and 3600 seconds."),
+        (["--idle-timeout", "99999"], "--idle-timeout must be between 0.1 and 3600 seconds."),
+        (["--idle-timeout", "0.05"], "--idle-timeout must be between 0.1 and 3600 seconds."),
+        (["--idle-timeout", "nan"], "--idle-timeout must be between 0.1 and 3600 seconds."),
+        (["--prompt-timeout", "999999999"], "--prompt-timeout must be between 1 and 3600 seconds."),
+        (["--prompt-timeout", "0"], "--prompt-timeout must be between 1 and 3600 seconds."),
+        // The idle check runs only at a ping, so the idle timeout must be longer than the ping interval.
+        (["--ping-interval", "90"], "--idle-timeout must be longer than --ping-interval."),
+        (["--ping-interval", "2.5", "--idle-timeout", "2.5"], "--idle-timeout must be longer than --ping-interval."),
+    ])
+    func anOutOfRangeTimeIsRefusedAsInvalid(options: [String], message: String) {
+        let error = #expect(throws: (any Error).self) { try SimCommand.parse(["--data-dir", "data"] + options) }
+        // The message is `validate()`'s own: an option the parser does not know is refused too, with another one.
+        let shown = error.map { SimCommand.message(for: $0) }
+        #expect(shown == message)
+    }
+
+    @Test func theHostAndTheTimesArePassedThrough() throws {
+        let command = try SimCommand.parse([
+            "--data-dir", "data", "--host", "0.0.0.0", "--ping-interval", "1", "--idle-timeout", "2.5",
+            "--prompt-timeout", "5",
+        ])
+        #expect(command.host == "0.0.0.0")
+        #expect(command.limits == ControlServer.Limits(pingInterval: .seconds(1), idleTimeout: .milliseconds(2500)))
+        #expect(command.promptTimeout == 5)
+        // Loopback and the server's standard limits unless told otherwise.
+        let defaults = try SimCommand.parse(["--data-dir", "data"])
+        #expect(defaults.host == "127.0.0.1")
+        #expect(defaults.limits == .standard)
+        #expect(defaults.promptTimeout == 60)
+        // The bounds themselves are allowed, except a ping interval of 3600 s, which leaves no longer idle timeout.
+        #expect(throws: Never.self) {
+            try SimCommand.parse([
+                "--data-dir", "data", "--ping-interval", "0.1", "--idle-timeout", "3600", "--prompt-timeout", "1",
+            ])
+        }
+        #expect(throws: Never.self) {
+            try SimCommand.parse([
+                "--data-dir", "data", "--ping-interval", "3599.9", "--idle-timeout", "3600", "--prompt-timeout", "3600",
+            ])
+        }
+        #expect(throws: Never.self) {
+            try SimCommand.parse(["--data-dir", "data", "--ping-interval", "0.1", "--idle-timeout", "0.2"])
+        }
     }
 
     @Test func inputIsSplitIntoLinesAsItArrives() async throws {

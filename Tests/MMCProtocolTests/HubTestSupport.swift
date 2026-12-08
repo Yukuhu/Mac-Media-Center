@@ -93,6 +93,16 @@ final class MemoryPairingStore: PairingStore {
     }
 
     private let state = Mutex(State())
+    private let released: Watched<Bool>?
+
+    /// `released`, if given, turns true when the store is freed: by its hub, once nothing holds the hub any more.
+    init(released: Watched<Bool>? = nil) {
+        self.released = released
+    }
+
+    deinit {
+        released?.update { $0 = true }
+    }
 
     func seed(_ key: String) {
         state.withLock { _ = $0.keys.insert(key) }
@@ -248,8 +258,8 @@ final class RecordingConnection: Sendable {
         try await record.wait(for: "\(count) messages on connection \(id)") { $0.sent.count >= count }
     }
 
-    func waitForClose() async throws {
-        try await record.wait(for: "connection \(id) to close") { !$0.closeReasons.isEmpty }
+    func waitForClose(within timeout: Duration = .seconds(5)) async throws {
+        try await record.wait(for: "connection \(id) to close", timeout: timeout) { !$0.closeReasons.isEmpty }
     }
 }
 
@@ -285,9 +295,10 @@ func fixtureClientKey() throws -> String {
 struct FixtureHasNoClientKey: Error {}
 
 func makeHub(
-    store: MemoryPairingStore = MemoryPairingStore(), prompter: StubPrompter = StubPrompter()
+    store: MemoryPairingStore = MemoryPairingStore(), prompter: StubPrompter = StubPrompter(),
+    helloTimeout: Duration = .seconds(10)
 ) -> ControlHub {
-    ControlHub(name: macName, version: "0.1.0", store: store, prompter: prompter)
+    ControlHub(name: macName, version: "0.1.0", store: store, prompter: prompter, helloTimeout: helloTimeout)
 }
 
 /// Messages Home Control sends that no fixture covers.

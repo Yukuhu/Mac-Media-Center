@@ -1,7 +1,11 @@
 import Foundation
 import MMCProtocol
-import MMCServer
+import NIOCore
+import NIOPosix
 import Synchronization
+import Testing
+
+@testable import MMCServer
 
 enum Fixtures {
     /// Reads `docs/protocol/v1/fixtures/<name>`, resolved from this file's location.
@@ -51,9 +55,77 @@ final class KnownKeyStore: PairingStore {
     }
 }
 
+/// A pairing store that knows the fixture key and can hold the hub: once armed, `isPaired` reports that it was entered
+/// and then blocks the hub's thread until `open()`, so the hub runs nothing else meanwhile. The hold ends after 5 s at
+/// the latest, which `heldTooLong` reports.
+final class GatedStore: PairingStore {
+    private let known: KnownKeyStore
+    private let armed = Mutex(false)
+    private let overran = Mutex(false)
+    private let entered: EventLoopPromise<Void>
+    private let opened: EventLoopPromise<Void>
+
+    init() throws {
+        known = try KnownKeyStore()
+        let eventLoop = MultiThreadedEventLoopGroup.singleton.next()
+        entered = eventLoop.makePromise()
+        opened = eventLoop.makePromise()
+    }
+
+    deinit {
+        // NIO's debug builds trap on a promise that is never completed; completing one twice does nothing.
+        entered.succeed()
+        opened.succeed()
+    }
+
+    /// Completes once an armed `isPaired` holds the hub.
+    var hubHeld: EventLoopFuture<Void> { entered.futureResult }
+
+    /// From now on `isPaired` holds the hub until `open()`.
+    func arm() {
+        armed.withLock { $0 = true }
+    }
+
+    /// Lets the hub go on; later calls pass straight through. Call it in a `defer`, so no test leaves the hub held.
+    func open() {
+        armed.withLock { $0 = false }
+        opened.succeed()
+    }
+
+    /// The hub was held for 5 s and then let go without `open()`.
+    var heldTooLong: Bool { overran.withLock { $0 } }
+
+    func isPaired(_ clientKey: String) throws -> Bool {
+        if armed.withLock({ $0 }) {
+            entered.succeed()
+            let limit = opened.futureResult.eventLoop.scheduleTask(in: .seconds(5)) { self.overrun() }
+            try? opened.futureResult.wait()
+            limit.cancel()
+        }
+        return known.isPaired(clientKey)
+    }
+
+    private func overrun() {
+        overran.withLock { $0 = true }
+        open()
+    }
+
+    func pairNew() throws -> String { known.pairNew() }
+
+    func unpairAll() throws { known.unpairAll() }
+}
+
 /// Presses OK on every pairing prompt.
 struct StubPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision { .accept }
+}
+
+/// Leaves every pairing prompt open until the hub withdraws it (or 5 s pass).
+struct HoldingPrompter: PairingPrompter {
+    func approve(host: String, deviceName: String?) async -> PairingDecision {
+        try? await Task.sleep(for: .seconds(5))  // ends at once when the hub cancels the prompt
+        return .timedOut
+    }
 }
 
 /// Thrown when a bounded wait runs out.
@@ -90,28 +162,177 @@ func waitForEvent(_ event: ControlEvent, from hub: ControlHub) async throws {
 
 /// A started `ControlServer` on a free port, with a fresh identity and a hub that knows the fixture key.
 struct RunningServer {
+    let server: ControlServer
     let port: Int
     let identity: TLSIdentity
     let hub: ControlHub
 }
 
-/// Starts a server on 127.0.0.1 and a free port, runs `body`, then stops the server and removes its identity.
-func withServer(_ body: (RunningServer) async throws -> Void) async throws {
+/// A hub with `store` (by default one that knows the fixture key) that asks `prompter` about pairings.
+func makeHub(store: (any PairingStore)? = nil, prompter: any PairingPrompter = StubPrompter()) throws -> ControlHub {
+    ControlHub(name: "Mac Media Center", version: "0.1.0", store: try store ?? KnownKeyStore(), prompter: prompter)
+}
+
+/// Runs `body` with a fresh identity, then removes it.
+func withIdentity(_ body: (TLSIdentity) async throws -> Void) async throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("mmc-server-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
-    let identity = try TLSIdentity.loadOrCreate(in: directory)
-    let hub = ControlHub(
-        name: "Mac Media Center", version: "0.1.0", store: try KnownKeyStore(), prompter: StubPrompter())
-    let server = ControlServer(host: "127.0.0.1", port: 0, identity: identity, hub: hub)
-    let port = try await server.start()
-    do {
-        try await body(RunningServer(port: port, identity: identity, hub: hub))
-    } catch {
-        try await server.stop()
-        throw error
+    try await body(try TLSIdentity.loadOrCreate(in: directory))
+}
+
+/// Starts a server on 127.0.0.1 and a free port with `limits` and a `makeHub(store:prompter:)` hub, runs `body`, then
+/// stops the server with `stopAfterTest` (a stopped server does nothing) and removes its identity. Throws `body`'s
+/// error, or else the stop's.
+func withServer(
+    limits: ControlServer.Limits = .standard, store: (any PairingStore)? = nil,
+    prompter: any PairingPrompter = StubPrompter(), _ body: (RunningServer) async throws -> Void
+) async throws {
+    try await withIdentity { identity in
+        let hub = try makeHub(store: store, prompter: prompter)
+        let server = ControlServer(host: "127.0.0.1", port: 0, identity: identity, hub: hub, limits: limits)
+        let port = try await server.start()
+        var failure: (any Error)?
+        do {
+            try await body(RunningServer(server: server, port: port, identity: identity, hub: hub))
+        } catch {
+            failure = error
+        }
+        do {
+            try await stopAfterTest(server)
+        } catch {
+            failure = failure ?? error
+        }
+        if let failure { throw failure }
     }
-    try await server.stop()
+}
+
+/// Stops `server` at the end of a test. Records an issue when `stop()` takes more than 5 s, or when the server still
+/// holds a connection slot once it returned: a slot that leaked. (A slot given back twice trips `ConnectionSlots`'
+/// assertion.) Throws `stop()`'s error.
+func stopAfterTest(_ server: ControlServer) async throws {
+    let stopped = completion { try await server.stop() }
+    guard await completes(stopped, within: .seconds(5)) else {
+        Issue.record("stop() did not return within 5 s")
+        return
+    }
+    #expect(server.slotsInUse == 0, "a connection slot is still held after stop() returned")
+    try await stopped.get()
+}
+
+/// Holds every `hold()` until `open()` (for 5 s at the latest) without blocking a thread, and reports when one began.
+final class AsyncGate: Sendable {
+    private let entered: EventLoopPromise<Void>
+    private let opened: EventLoopPromise<Void>
+
+    init() {
+        let eventLoop = MultiThreadedEventLoopGroup.singleton.next()
+        entered = eventLoop.makePromise()
+        opened = eventLoop.makePromise()
+    }
+
+    deinit {
+        // NIO's debug builds trap on a promise that is never completed; completing one twice does nothing.
+        entered.succeed()
+        opened.succeed()
+    }
+
+    /// Completes once a `hold()` began.
+    var held: EventLoopFuture<Void> { entered.futureResult }
+
+    func hold() async {
+        entered.succeed()
+        _ = await completes(opened.futureResult, within: .seconds(5))
+    }
+
+    /// Ends every hold, now and later. Call it in a `defer`, so that no test leaves anything held.
+    func open() {
+        opened.succeed()
+    }
+}
+
+/// Runs `body` in a task; the future completes when it ends, failed with its error if it throws.
+func completion(of body: @escaping @Sendable () async throws -> Void) -> EventLoopFuture<Void> {
+    let promise = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
+    promise.completeWithTask(body)
+    return promise.futureResult
+}
+
+/// Completes as soon as any of `futures` completes (either way).
+func anyOf(_ futures: [EventLoopFuture<Void>]) -> EventLoopFuture<Void> {
+    let promise = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
+    for future in futures { future.whenComplete { _ in promise.succeed() } }
+    return promise.futureResult
+}
+
+/// Completes once all of `futures` completed (either way).
+func allOf(_ futures: [EventLoopFuture<Void>]) -> EventLoopFuture<Void> {
+    EventLoopFuture.andAllComplete(futures, on: MultiThreadedEventLoopGroup.singleton.next())
+}
+
+/// Runs `body`, then stops each of `servers` with `stopAfterTest` (a stopped one does nothing), also when `body` or a
+/// stop throws; then throws the first error.
+func stoppingAfterwards(_ servers: ControlServer..., body: () async throws -> Void) async throws {
+    var failure: (any Error)?
+    do {
+        try await body()
+    } catch {
+        failure = error
+    }
+    for server in servers {
+        do {
+            try await stopAfterTest(server)
+        } catch {
+            failure = failure ?? error
+        }
+    }
+    if let failure { throw failure }
+}
+
+/// Whether `future` completes (either way) within `timeout`. It can be asked again: waiting does not consume it.
+func completes(_ future: EventLoopFuture<Void>, within timeout: Duration) async -> Bool {
+    let eventLoop = future.eventLoop
+    let completed = eventLoop.makePromise(of: Bool.self)
+    let timer = eventLoop.scheduleTask(in: TimeAmount(timeout)) { completed.succeed(false) }
+    future.whenComplete { _ in
+        timer.cancel()
+        completed.succeed(true)  // does nothing when the timer already completed it
+    }
+    return (try? await completed.futureResult.get()) ?? false
+}
+
+/// No port for a test was free.
+struct NoPort: Error {}
+
+/// Where `freePort()` hands out ports: the 8192 ports just below the first port the system hands out on its own, for a
+/// bind to port 0 or as the source port of a connection (32768 on Linux by default, 49152 on macOS).
+private enum TestPorts {
+    static let range: Range<Int> = {
+        let linuxRange = try? String(contentsOfFile: "/proc/sys/net/ipv4/ip_local_port_range", encoding: .utf8)
+        let ephemeralFirst = linuxRange.flatMap { Int($0.split(whereSeparator: \.isWhitespace).first ?? "") } ?? 49152
+        return max(1024, ephemeralFirst - 8192)..<max(1024, ephemeralFirst)
+    }()
+    /// Counts the ports handed out, from a random start, so that two test processes rarely use the same ones.
+    static let handedOut = Atomic<Int>(Int.random(in: 0..<8192))
+}
+
+/// A port on 127.0.0.1 for a test that needs to know its port before it binds, or to hand it from one listener to the
+/// next. It was free a moment ago, no other call returns it, and it lies below the ports the system picks on its own.
+/// So no other test's bind to port 0 or connection can take it meanwhile, as they could take a port from a bind to
+/// port 0 that was released again.
+func freePort() async throws -> Int {
+    let range = TestPorts.range
+    for _ in 0..<64 where !range.isEmpty {
+        let port = range.lowerBound + TestPorts.handedOut.add(1, ordering: .relaxed).oldValue % range.count
+        // Skips a port that something else on this machine bound on purpose.
+        guard
+            let listener = try? await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .bind(host: "127.0.0.1", port: port).get()
+        else { continue }
+        try await listener.close()
+        return port
+    }
+    throw NoPort()
 }
 
 /// The `type` of a JSON message; nil when `text` is nil or not a JSON object with a string `type`.

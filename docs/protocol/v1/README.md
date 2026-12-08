@@ -27,7 +27,8 @@ messages of design §13 are later features; a peer that does not know them ignor
 - **Frames:** one UTF-8 JSON object per WebSocket text frame. A message may be fragmented; receivers reassemble it.
   Maximum message size 1 MiB (1,048,576 bytes) in both directions. Binary frames are ignored.
 - **Liveness:** HC sends `ping` every 15 s (configurable) and treats a missing `pong` within its request timeout
-  (5 s) as a lost connection. WebSocket-level ping frames are answered by the WebSocket layer and carry no meaning here.
+  (5 s) as a lost connection; that stays its liveness check. The MMC sends WebSocket ping frames (answered by the
+  peer's WebSocket layer) and closes a connection that sent nothing for a while (see Server limits).
 
 ## Messages
 
@@ -54,7 +55,7 @@ the MMC does not know, or that does nothing in the current surface, is ignored s
 |---|---|---|---|
 | `pairPrompt` | `name` (the Mac's display name) | A `hello` without `clientKey` made the MMC show its "Allow Home Control?" prompt | `pair-prompt.json` |
 | `paired` | `clientKey` (64 lowercase hex characters), `name` | The user pressed OK on the prompt | `paired.json` |
-| `rejected` | `reasonCode`, `reason` (English, for logs only) | See below; the MMC closes the connection after sending it | `rejected-*.json` |
+| `rejected` | `reasonCode`, `reason` (English, for logs only) | See below; the MMC closes the connection after sending it | `rejected-declined.json`, `rejected-timed-out.json`, `rejected-busy.json`, `rejected-unpaired.json`, `rejected-in-use.json`, `rejected-failed.json` |
 | `welcome` | `protocol` (1), `mmc.version`, `mmc.name`, `features` | A `hello` with a known `clientKey` | `welcome.json` |
 | `state` | `currentApp` (string or null), `power` (`on`, `off`), `nowPlaying` (optional: `title`, `state`, `position` and `duration` in seconds; numbers may be written with or without a fraction, `596` or `596.0`) | Right after every `welcome` (the MMC always has a current state), then on every change | `state-full.json`, `state-minimal.json` |
 | `pong` | `id` (the ping's id) | Answer to `ping` | `pong.json` |
@@ -66,6 +67,8 @@ the MMC does not know, or that does nothing in the current surface, is ignored s
 | `declined` | The user declined the prompt | Pairing result *Declined* |
 | `timedOut` | The MMC's own prompt timed out | Pairing result *Failed*, try again |
 | `busy` | A prompt is already open for another connection | Pairing result *Failed*, answer the open prompt first |
+| `inUse` | Another paired Home Control already holds the control connection (see One control connection) | Retry later, like any refusal other than `unpaired` |
+| `failed` | The user accepted but the Mac could not save the pairing; no key is sent | Pairing result *Failed*, with the reason |
 | `unpaired` | The `clientKey` is unknown or was revoked; no prompt is shown | Device status UNPAIRED, stop reconnecting until paired again from Setup |
 
 `nowPlaying.state` values: `playing`, `paused`, `buffering`, `idle`. `currentApp` is a stable id per surface (`home`,
@@ -77,7 +80,7 @@ the MMC does not know, or that does nothing in the current surface, is ignored s
 
 ```
 HC  → hello {clientKey}
-MMC → welcome            (or: rejected {unpaired}, then close)
+MMC → welcome            (or: rejected {unpaired | inUse}, then close)
 MMC → state              (the current state, at once)
 …   key / openLink / ping ⇄ pong / state on change
 ```
@@ -88,7 +91,7 @@ MMC → state              (the current state, at once)
 HC  → hello              (no clientKey; deviceName = the name typed in HC's Setup, or empty)
 MMC → pairPrompt         (or: rejected {busy} when another prompt is open)
       … the user answers on the TV with the local remote …
-MMC → paired {clientKey} (or: rejected {declined | timedOut})
+MMC → paired {clientKey} (or: rejected {declined | timedOut | failed})
 ```
 
 ## Rules
@@ -98,19 +101,34 @@ MMC → paired {clientKey} (or: rejected {declined | timedOut})
   no string `type`, is ignored. Fixtures `state-newer-mac.json` and `unknown-type.json` cover this.
 - **Order.** Before `welcome`, the MMC ignores `key` and `openLink`; it answers `ping` at any time.
 - **Overlapping connections.** HC opens its control connection right after pairing, while the pairing connection may
-  still be closing. The MMC handles connections independently: any number may be waiting for `hello`; at most one is
-  prompting (see One prompt); and the control connection may be welcomed while a pairing connection is still closing.
+  still be closing. The MMC handles connections independently: several, within the server limits below, may be
+  waiting for `hello`; at most one is prompting (see One prompt); and the control connection may be welcomed while a
+  pairing connection is still closing.
 - **One control connection.** At most one connection is *welcomed* at a time. A new `welcome` closes the previous
-  welcomed connection (normal closure, reason `replaced`), so a restarted HC takes over at once.
+  welcomed connection (normal closure, reason `replaced`), so a restarted HC takes over at once. That takeover is for the same client: a `hello` with the
+  welcomed connection's `clientKey` replaces it. A `hello` with a different paired `clientKey` while a connection is welcomed gets
+  `rejected {inUse}` and the welcomed connection stays.
 - **One prompt.** At most one pairing prompt is open. A second `hello` without `clientKey` while it is open gets
   `rejected {busy}`. If the prompting connection closes before the user answers (HC gave up), the prompt is withdrawn,
   the slot is free again, and no key is created even if the user presses OK afterwards.
 - **Unpairing on the Mac** forgets every client key and closes the welcomed connection. HC's next `hello` gets
   `rejected {unpaired}` and no prompt.
-- **Close reasons.** The MMC closes a connection normally, with one of these WebSocket close reasons: `rejected`
-  (after any `rejected` message), `replaced` (a newer `welcome` took over), `unpaired` (unpairing on the Mac closed the
-  welcomed connection), `error` (the MMC could not read or write its pairing store; no `rejected` is sent, and HC
-  treats it like any lost connection). The reasons are informational: HC must not depend on them.
+- **Close reasons.** The MMC closes a connection with one of these WebSocket close reasons, by normal closure unless
+  stated otherwise: `rejected` (after any `rejected` message), `replaced` (a newer `welcome` took over), `unpaired`
+  (unpairing on the Mac closed the welcomed connection), `error` (the MMC could not read its pairing store when a
+  `hello` with a `clientKey` arrived; no `rejected` is sent, and HC treats it like any lost connection), `timeout` (no
+  `hello` in time: normal closure; the connection was idle: 1001) and `overloaded` (the peer sent or left unread more
+  than the MMC accepts: 1008). Invalid UTF-8 closes with 1007, a message over the maximum size (see Transport) with
+  1009, and invalid frames with 1002; a close from HC with a status code that may not be sent is answered with 1002.
+  The reasons are informational: HC must not depend on them.
+- **Server limits (informational).** The MMC bounds what a connection can cost: a deadline for the TLS handshake and
+  WebSocket upgrade, a timeout for the first `hello` (a `ping` does not count), WebSocket ping frames to detect dead
+  peers, an idle close after a period without any inbound frame, caps on the connections in total and per peer
+  address, and bounds on the number and the bytes of the messages waiting to be handled on one connection. A
+  connection counts against the caps until its socket has closed and the MMC has handled every message that still
+  waited, whichever comes later. A peer that answers WebSocket pings (any WebSocket library does) stays connected. HC
+  must not depend on the exact values, which may change between releases. The 1 MiB message maximum (see Transport)
+  is not one of them.
 - **Nothing is queued.** Neither side stores messages for a peer that is not connected (HC's "commands are
   ephemeral").
 - **Secrets.** Client keys are never logged. The MMC stores only their SHA-256 hashes. Links can carry credentials in

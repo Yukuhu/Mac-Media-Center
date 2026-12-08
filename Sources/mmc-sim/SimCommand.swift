@@ -31,6 +31,9 @@ struct SimCommand: AsyncParsableCommand {
             """,
         version: version)
 
+    @Option(help: "The address to listen on; 0.0.0.0 listens on every network interface.")
+    var host: String = "127.0.0.1"
+
     @Option(help: "The port to listen on; 0 picks a free one.")
     var port: Int = ProtocolV1.port
 
@@ -43,12 +46,47 @@ struct SimCommand: AsyncParsableCommand {
     @Option(help: "How the simulated user answers pairing prompts.")
     var pairing: PairingMode = .accept
 
-    @Option(help: "Seconds an ignored pairing prompt stays open before it times out.")
+    @Option(help: "Seconds an ignored pairing prompt stays open before it times out (1 to 3600).")
     var promptTimeout: Int = 60
+
+    @Option(
+        help: """
+            Seconds between the server's WebSocket pings and its checks for silent connections (0.1 to 3600, and \
+            shorter than --idle-timeout).
+            """)
+    var pingInterval: Double = 20
+
+    @Option(
+        help: """
+            Seconds a connection may stay silent before it is closed, at the next ping (0.1 to 3600, and longer than \
+            --ping-interval).
+            """)
+    var idleTimeout: Double = 60
 
     func validate() throws {
         guard (0...65_535).contains(port) else { throw ValidationError("--port must be between 0 and 65535.") }
-        guard promptTimeout >= 0 else { throw ValidationError("--prompt-timeout must not be negative.") }
+        guard (1...3600).contains(promptTimeout) else {
+            throw ValidationError("--prompt-timeout must be between 1 and 3600 seconds.")
+        }
+        // `contains` is false for nan, which `Duration` could not hold.
+        guard (0.1...3600).contains(pingInterval) else {
+            throw ValidationError("--ping-interval must be between 0.1 and 3600 seconds.")
+        }
+        guard (0.1...3600).contains(idleTimeout) else {
+            throw ValidationError("--idle-timeout must be between 0.1 and 3600 seconds.")
+        }
+        // The idle check runs only at a ping; the server refuses these limits too.
+        guard idleTimeout > pingInterval else {
+            throw ValidationError("--idle-timeout must be longer than --ping-interval.")
+        }
+    }
+
+    /// The server's standard limits, with the ping interval and idle timeout these options set.
+    var limits: ControlServer.Limits {
+        var limits = ControlServer.Limits.standard
+        limits.pingInterval = .seconds(pingInterval)
+        limits.idleTimeout = .seconds(idleTimeout)
+        return limits
     }
 
     func run() async throws {
@@ -59,7 +97,7 @@ struct SimCommand: AsyncParsableCommand {
         let hub = ControlHub(
             name: name, version: Self.version, store: try FilePairingStore(directory: directory),
             prompter: SimPrompter(mode: pairing, timeout: .seconds(promptTimeout)))
-        let server = ControlServer(port: port, identity: identity, hub: hub)
+        let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
         let boundPort = try await server.start()
         emit(listeningLine(port: boundPort, fingerprint: identity.fingerprint))
         await Self.serve(hub, input: standardInputLines())

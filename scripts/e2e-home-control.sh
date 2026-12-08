@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Runs the real Home Control against mmc-sim on this machine: pairing and the control connection (checked on both
-# sides), liveness pings over that connection, a key and a link (sent from Home Control, checked on the Mac), and the
-# state the Mac reports and unpairing on the Mac (checked on Home Control's dashboard). Each side's own tests only
-# meet a fake written by the same author; this run is what proves that TLS, framing and JSON agree between Home
-# Control (Java) and the Mac side (Swift). Home Control listens on loopback only, with its LAN discovery and every
-# other device module that reaches the LAN switched off, so the run never touches other devices on the network.
+# sides), pings both ways over that connection (the server's WebSocket pings and Home Control's own ping), a key and a
+# link (sent from Home Control, checked on the Mac), and the state the Mac reports and unpairing on the Mac (checked on
+# Home Control's dashboard). Each side's own tests only meet a fake written by the same author; this run is what
+# proves that TLS, framing and JSON agree between Home Control (Java) and the Mac side (Swift), and that Home Control's
+# WebSocket answers the server's pings. Both listen on loopback only, and Home Control's LAN discovery and every other
+# device module that reaches the LAN are switched off, so the run never touches other devices on the network.
 #
 # Usage: scripts/e2e-home-control.sh <home-control-checkout>
-#   The checkout needs Home Control v0.22.0 or later (the first version with the Mac adapter) and Java 25;
-#     this one needs Swift.
+#   The checkout must include Home Control pull request #288, which adds fixtures that step 1 checks (no Home Control
+#     release has it yet, and v0.22.0 fails step 1), and needs Java 25; this one needs Swift.
 #   MMC_SIM_ARGS: extra mmc-sim options, split on spaces, for trying a failure path (for example "--pairing decline").
+#     They come after the script's own, so they override them. mmc-sim refuses an --idle-timeout that is not longer
+#     than --ping-interval, so overriding one may need the other too ("--ping-interval 30 --idle-timeout 90").
 # Prints "e2e ok" and exits 0 when every step passed. Otherwise prints what failed and the last 50 lines of both
 # processes' output, and exits non-zero. Both processes and the temporary directory are removed on every exit.
 set -euo pipefail
@@ -93,7 +96,7 @@ cleanup() {
     [[ -n $SIM_PID && -n $SIM_IN ]] && printf '%s\n' '{"command":"quit"}' 2>/dev/null >&"$SIM_IN"
     [[ -n $HC_PID ]] && kill -TERM "$HC_PID" 2>/dev/null
     if [[ -n $SIM_PID ]]; then
-        # quit closes every connection; TLS gives a peer that does not answer the close up to 5 s.
+        # quit closes every connection; the TLS close waits at most 1 s for a peer that does not answer it.
         if ! await_exit "$SIM_PID" 10; then
             kill -TERM "$SIM_PID" 2>/dev/null
             await_exit "$SIM_PID" 5 || kill -KILL "$SIM_PID" 2>/dev/null
@@ -264,12 +267,17 @@ SIM="$(TMPDIR="$TMP/swift-tmp" swift build --package-path "$ROOT" --show-bin-pat
 [[ -x $SIM ]] || fail "no mmc-sim at $SIM"
 log "  $SIM"
 
-# 3. Start the simulator and take its port from the listening event.
+# 3. Start the simulator and take its port from the listening event. It pings every SERVER_PING_INTERVAL seconds and
+# closes a connection that sent nothing for SERVER_IDLE_TIMEOUT seconds (step 6).
 log "== starting mmc-sim"
+SERVER_PING_INTERVAL=1
+SERVER_IDLE_TIMEOUT=2.5
 read -r -a sim_args <<<"${MMC_SIM_ARGS:-}"
 : >"$SIM_LOG"
 coproc MMCSIM {
-    exec "$SIM" --port 0 --data-dir "$TMP/mac" --name "E2E Mac" ${sim_args[@]+"${sim_args[@]}"} 2>>"$SIM_LOG"
+    exec "$SIM" --port 0 --data-dir "$TMP/mac" --name "E2E Mac" \
+        --ping-interval "$SERVER_PING_INTERVAL" --idle-timeout "$SERVER_IDLE_TIMEOUT" \
+        ${sim_args[@]+"${sim_args[@]}"} 2>>"$SIM_LOG"
 }
 SIM_PID=$MMCSIM_PID
 # Bash removes MMCSIM when the coprocess ends; these copies stay valid.
@@ -281,10 +289,10 @@ SIM_PORT="$(printf '%s' "$EVENT" | python3 -c 'import json, sys; print(int(json.
 
 # 4. Start Home Control against the simulator's port, on loopback only, with a fresh data directory. Discovery and
 # every other device module that reaches the LAN are off (names from Home Control's application.yaml). The Mac adapter
-# pings every LIVENESS_INTERVAL seconds and waits LIVENESS_TIMEOUT seconds for each pong, so step 6 sees several pings
-# cross the wire.
+# pings every LIVENESS_INTERVAL seconds and waits LIVENESS_TIMEOUT seconds for each pong. Its pings are rarer than the
+# simulator's idle timeout, so they cannot keep the connection open on their own.
 log "== starting Home Control"
-LIVENESS_INTERVAL=1
+LIVENESS_INTERVAL=4
 LIVENESS_TIMEOUT=2
 HC_PORT="$(python3 -c 'import socket
 s = socket.socket()
@@ -343,10 +351,12 @@ await_event 10 '{"event":"paired"}'
 await_event 10 '{"event":"connected"}'
 await_span 10 "status-$DEVICE" CONNECTED
 
-# 6. Liveness pings cross the wire: Home Control drops a connection whose ping goes unanswered for LIVENESS_TIMEOUT
-# seconds, so staying connected for three ping intervals plus that timeout (and a second of slack) means pongs came.
+# 6. Pings cross the wire both ways. The simulator closes a connection that sends nothing for SERVER_IDLE_TIMEOUT
+# seconds, so staying connected across about ten of its pings means Home Control's WebSocket answered them. Home Control
+# drops a connection whose ping goes unanswered for LIVENESS_TIMEOUT seconds, so the two of its pings in the window
+# show that the Mac side answers those.
 log "== liveness"
-await_steady $((3 * LIVENESS_INTERVAL + LIVENESS_TIMEOUT + 1)) "status-$DEVICE" CONNECTED
+await_steady 10 "status-$DEVICE" CONNECTED
 
 # 7. A key from the remote reaches the Mac.
 log "== key"

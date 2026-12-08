@@ -1,5 +1,7 @@
 # Mac Media Center
 
+[![ci](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml)
+
 Mac Media Center (MMC) will turn a Mac mini on a TV into a full-screen, remote-controlled media center in the style of
 Steam Big Picture or Google TV, for Jellyfin, YouTube, Prime Video, DAZN and other streaming services. It is controlled
 mainly through the phone remote of [Home Control](https://github.com/Yukuhu/home-control), an open-source web app that
@@ -10,8 +12,8 @@ it is used for pairing and keeps the Mac's Apps row usable when Home Control is 
 for Home Control households that do not have an NVIDIA Shield.
 
 > **Status: pre-alpha.** Only the protocol core, the wss server and a Linux simulator exist. There is no Mac app yet,
-> and the package has not been built on macOS. Protocol v1 may still change until the first release. Do not rely on it
-> for anything that matters.
+> but CI builds and tests the package on macOS as well as on Linux. Protocol v1 may still change until the first
+> release. Do not rely on it for anything that matters.
 
 ## What is in this repository
 
@@ -22,15 +24,17 @@ for Home Control households that do not have an NVIDIA Shield.
 | [`Sources/mmc-sim`](Sources/mmc-sim) | `mmc-sim`, a command-line stand-in for the future macOS app, used for testing on Linux |
 | [`docs/protocol/v1`](docs/protocol/v1/README.md) | The Home Control ⇄ MMC protocol, version 1, and its JSON fixtures |
 | [`docs/superpowers/specs`](docs/superpowers/specs/2026-12-06-mac-media-center-design.md) | The design of the whole project: the Mac app, services, Jellyfin, the Home Control changes, security, delivery phases |
-| [`docs/superpowers/plans`](docs/superpowers/plans) | Implementation plans: the protocol core and simulator (done), and what the Mac app inherits |
+| [`docs/superpowers/plans`](docs/superpowers/plans) | Implementation plans: the protocol core and simulator, then CI and server hardening (both done), and what the Mac app inherits |
 | [`docs/research`](docs/research/README.md) | The research notes the design cites |
 | [`docs/design/home-layout.html`](docs/design/home-layout.html) | The chosen home-screen mockup |
 | [`scripts`](scripts) | The fixture check and the end-to-end run against Home Control |
 
 ## Build and test
 
-You need Swift 6.2 or later. On Linux, install it with [swiftly](https://www.swift.org/install/linux/). The package is
-built and tested on Linux (Swift 6.4.3). It declares macOS 15 as its minimum, but it has not been built on macOS yet.
+You need Swift 6.2 or later. On Linux, install it with [swiftly](https://www.swift.org/install/linux/). CI builds and
+tests the package on Linux and on macOS 26, for every pull request and every push to `main`, with the Swift and Xcode
+that GitHub's runners currently provide; each run's log shows their versions. The package declares macOS 15 as its
+minimum, but CI tests only macOS 26.
 
 ```sh
 swift build
@@ -51,10 +55,13 @@ swift run mmc-sim --data-dir data
 | Option | Default | Meaning |
 |---|---|---|
 | `--data-dir <dir>` | (required) | Keeps the TLS identity and the pairings; created if missing |
+| `--host <address>` | `127.0.0.1` | The address to listen on; `0.0.0.0` reaches it from the LAN |
 | `--port <port>` | `47800` | The port to listen on; `0` picks a free one |
 | `--name <name>` | `Mac Media Center` | The name Home Control shows for this Mac |
 | `--pairing accept\|decline\|ignore` | `accept` | How the simulated user answers pairing prompts |
-| `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out |
+| `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out (1 to 3600) |
+| `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600, and shorter than `--idle-timeout`, so at most just under 3600) |
+| `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600, and longer than `--ping-interval`) |
 
 It prints one JSON object per line: first `{"event":"listening",…}` with the port and the certificate fingerprint,
 then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `key`, `openLink`, `unpaired`,
@@ -67,24 +74,28 @@ then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `
 {"command":"quit"}
 ```
 
-`mmc-sim` listens on all network interfaces and accepts every pairing prompt by default, so any Home Control on your
-network can pair with it while it runs.
+`mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
+`--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
+your network can then pair with it while it runs.
 
 ## Check against Home Control
 
 Home Control's Mac adapter was added in
 [Home Control pull request #286](https://github.com/Yukuhu/home-control/pull/286) and ships in Home Control v0.22.0 and
-later. Both scripts need a Home Control checkout at that version or newer.
+later. Both scripts need a Home Control checkout that also includes
+[Home Control pull request #288](https://github.com/Yukuhu/home-control/pull/288), which adds the fixtures for the
+`inUse` and `failed` refusals. No Home Control release includes it yet, and v0.22.0 fails the fixture check.
 
 - `scripts/check-fixtures.sh <home-control-checkout>` checks that the protocol fixtures in
   [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) and Home Control's copy are identical.
 - `scripts/e2e-home-control.sh <home-control-checkout>` runs the real Home Control against `mmc-sim` on this machine.
-  Home Control listens on loopback only, with its LAN discovery and other LAN device modules switched off; `mmc-sim`
-  listens on all network interfaces and accepts pairing prompts for the length of the run. The script pairs from Home
-  Control's Setup, keeps the control connection up across several pings, sends a key and a link, reports state and
-  unpairs, and checks each step on both sides. It prints `e2e ok` when every step passed. It needs bash 4.1 or later,
-  Java 25, Swift, `python3` and `curl`. `MMC_SIM_ARGS` passes extra `mmc-sim` options, for example `--pairing decline`,
-  to try a failure path.
+  Both listen on loopback only, and Home Control's LAN discovery and other LAN device modules are switched off. The
+  script pairs from Home Control's Setup and keeps the control connection up for 10 seconds while `mmc-sim` pings every
+  second and closes a connection that is silent for 2.5 seconds. Home Control pings only every 4 seconds, so this
+  proves that its WebSocket answers the server's pings, and its own pings prove that `mmc-sim` answers them. The script
+  then sends a key and a link, reports state and unpairs, and checks each step on both sides. It prints `e2e ok` when
+  every step passed. It needs bash 4.1 or later, Java 25, Swift, `python3` and `curl`. `MMC_SIM_ARGS` passes extra
+  `mmc-sim` options, for example `--pairing decline`, to try a failure path.
 
 ## Legal
 

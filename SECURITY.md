@@ -26,6 +26,14 @@ Home Control's side of the protocol, its Mac adapter, belongs to the
 ## Known issues
 
 Hardening items that are already known and still open are listed in
-[`docs/superpowers/plans/2026-12-07-plan-1b-carry-over.md`](docs/superpowers/plans/2026-12-07-plan-1b-carry-over.md),
-for example unbounded buffers and missing handshake timeouts in the server, and fsync gaps in the pairing and identity
-files. You do not need to report those again, but a report that shows one is worse than described is welcome.
+[`docs/superpowers/plans/2026-12-07-plan-1b-carry-over.md`](docs/superpowers/plans/2026-12-07-plan-1b-carry-over.md).
+Among them:
+
+- `ControlHub`'s event stream is unbounded.
+- Only a link's query is hidden: its userinfo and fragment still show in the protocol core's descriptions and mirrors
+  of `openLink`, and in the simulator's output.
+- One device with several source addresses can fill the connection caps (16 in total, 4 per address) and keep a
+  reconnecting Home Control out for as long as it does so.
+- On macOS the pairing store and the identity are flushed with `fsync`, which does not survive every power cut.
+
+You do not need to report those again, but a report that shows one is worse than described is welcome.
