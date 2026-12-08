@@ -3,7 +3,8 @@ import MMCProtocol
 
 // MARK: Standard output
 
-/// The line `mmc-sim` prints for `event`, built field by field: the event's own description would print a link's query.
+/// The line `mmc-sim` prints for `event`, built field by field so that its format never depends on the event's
+/// description (which is redacted too).
 func eventLine(_ event: ControlEvent) -> String {
     switch event {
     case .promptShown(let host): jsonLine(["event": "promptShown", "host": host])
