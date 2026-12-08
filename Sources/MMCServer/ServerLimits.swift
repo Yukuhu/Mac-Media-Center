@@ -1,7 +1,24 @@
+import MMCProtocol
 import Synchronization
 
 extension ControlServer {
-    /// What one connection, and all of them together, may cost the server. The defaults are `standard`.
+    /// `start()` was given limits it cannot work with, and bound nothing.
+    public struct InvalidLimits: Error, Equatable, CustomStringConvertible {
+        /// What is wrong, one sentence each.
+        public let problems: [String]
+
+        public init(problems: [String]) {
+            self.problems = problems
+        }
+
+        public var description: String {
+            "The server's limits are invalid: " + problems.joined(separator: " ")
+        }
+    }
+
+    /// What one connection, and all of them together, may cost the server. The defaults are `standard`. `start()`
+    /// refuses limits that cannot work: every time must be positive, every count at least 1, `maxPendingBytes` at
+    /// least `ProtocolV1.maxMessageBytes`, and `idleTimeout` longer than `pingInterval`.
     public struct Limits: Sendable, Equatable {
         /// The TLS handshake and the WebSocket upgrade must finish within this time of accepting the connection.
         public var handshakeTimeout: Duration
@@ -48,6 +65,36 @@ extension ControlServer {
         /// 10 s for TLS and the upgrade; 16 connections, 4 per address; 64 waiting messages of 4 MiB in all; a 1 MiB
         /// write buffer; a ping every 20 s; idle after 60 s; 1 s for the peer's close_notify.
         public static let standard = Limits()
+
+        /// What makes these limits unusable, one sentence each; empty when nothing does. `idleTimeout` must be longer
+        /// than `pingInterval` because the idle check runs only at a ping.
+        var problems: [String] {
+            var problems: [String] = []
+            let times = [
+                ("handshakeTimeout", handshakeTimeout), ("pingInterval", pingInterval), ("idleTimeout", idleTimeout),
+                ("tlsShutdownTimeout", tlsShutdownTimeout),
+            ]
+            for (name, time) in times where time <= .zero {
+                problems.append("\(name) must be positive, not \(time).")
+            }
+            let counts = [
+                ("maxConnections", maxConnections), ("maxConnectionsPerAddress", maxConnectionsPerAddress),
+                ("maxPendingMessages", maxPendingMessages), ("writeBufferHighWater", writeBufferHighWater),
+            ]
+            for (name, count) in counts where count < 1 {
+                problems.append("\(name) must be at least 1, not \(count).")
+            }
+            if maxPendingBytes < ProtocolV1.maxMessageBytes {
+                problems.append(
+                    "maxPendingBytes must be at least \(ProtocolV1.maxMessageBytes), the largest message, not "
+                        + "\(maxPendingBytes).")
+            }
+            if idleTimeout <= pingInterval {
+                problems.append(
+                    "idleTimeout (\(idleTimeout)) must be longer than pingInterval (\(pingInterval)).")
+            }
+            return problems
+        }
     }
 }
 

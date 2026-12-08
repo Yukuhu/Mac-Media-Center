@@ -11,7 +11,8 @@
 #   The checkout must include Home Control pull request #288, which adds fixtures that step 1 checks (no Home Control
 #     release has it yet, and v0.22.0 fails step 1), and needs Java 25; this one needs Swift.
 #   MMC_SIM_ARGS: extra mmc-sim options, split on spaces, for trying a failure path (for example "--pairing decline").
-#     They come after the script's own, so they override them.
+#     They come after the script's own, so they override them. mmc-sim refuses an --idle-timeout that is not longer
+#     than --ping-interval, so overriding one may need the other too ("--ping-interval 30 --idle-timeout 90").
 # Prints "e2e ok" and exits 0 when every step passed. Otherwise prints what failed and the last 50 lines of both
 # processes' output, and exits non-zero. Both processes and the temporary directory are removed on every exit.
 set -euo pipefail

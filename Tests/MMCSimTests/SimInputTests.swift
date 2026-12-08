@@ -59,10 +59,15 @@ import Testing
 
     @Test(arguments: [
         (["--ping-interval", "0"], "--ping-interval must be between 0.1 and 3600 seconds."),
+        (["--ping-interval", "3601"], "--ping-interval must be between 0.1 and 3600 seconds."),
         (["--idle-timeout", "99999"], "--idle-timeout must be between 0.1 and 3600 seconds."),
+        (["--idle-timeout", "0.05"], "--idle-timeout must be between 0.1 and 3600 seconds."),
         (["--idle-timeout", "nan"], "--idle-timeout must be between 0.1 and 3600 seconds."),
         (["--prompt-timeout", "999999999"], "--prompt-timeout must be between 1 and 3600 seconds."),
         (["--prompt-timeout", "0"], "--prompt-timeout must be between 1 and 3600 seconds."),
+        // The idle check runs only at a ping, so the idle timeout must be longer than the ping interval.
+        (["--ping-interval", "90"], "--idle-timeout must be longer than --ping-interval."),
+        (["--ping-interval", "2.5", "--idle-timeout", "2.5"], "--idle-timeout must be longer than --ping-interval."),
     ])
     func anOutOfRangeTimeIsRefusedAsInvalid(options: [String], message: String) {
         let error = #expect(throws: (any Error).self) { try SimCommand.parse(["--data-dir", "data"] + options) }
@@ -84,14 +89,19 @@ import Testing
         #expect(defaults.host == "127.0.0.1")
         #expect(defaults.limits == .standard)
         #expect(defaults.promptTimeout == 60)
-        // The bounds themselves are allowed.
+        // The bounds themselves are allowed, except a ping interval of 3600 s, which leaves no longer idle timeout.
         #expect(throws: Never.self) {
             try SimCommand.parse([
                 "--data-dir", "data", "--ping-interval", "0.1", "--idle-timeout", "3600", "--prompt-timeout", "1",
             ])
         }
         #expect(throws: Never.self) {
-            try SimCommand.parse(["--data-dir", "data", "--ping-interval", "3600", "--prompt-timeout", "3600"])
+            try SimCommand.parse([
+                "--data-dir", "data", "--ping-interval", "3599.9", "--idle-timeout", "3600", "--prompt-timeout", "3600",
+            ])
+        }
+        #expect(throws: Never.self) {
+            try SimCommand.parse(["--data-dir", "data", "--ping-interval", "0.1", "--idle-timeout", "0.2"])
         }
     }
 

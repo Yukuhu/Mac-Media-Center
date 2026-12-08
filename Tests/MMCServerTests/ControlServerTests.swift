@@ -55,6 +55,13 @@ private func expectTheThirdConnectionClosedAtOnce(limits: ControlServer.Limits) 
     }
 }
 
+/// The standard limits with `change` applied.
+private func changed(_ change: (inout ControlServer.Limits) -> Void) -> ControlServer.Limits {
+    var limits = ControlServer.Limits.standard
+    change(&limits)
+    return limits
+}
+
 /// The messages a hand-made connection was sent.
 private final class SentMessages: Sendable {
     private let messages = Mutex<[String]>([])
@@ -201,6 +208,46 @@ private final class SentMessages: Sendable {
         #expect(limits.idleTimeout == .seconds(60))
         #expect(limits.tlsShutdownTimeout == .seconds(1))
         #expect(ControlServer.Limits() == limits)
+    }
+
+    /// Limits the server cannot work with, and the field each one names.
+    static let invalidLimits: [(ControlServer.Limits, String)] = [
+        (changed { $0.handshakeTimeout = .zero }, "handshakeTimeout"),
+        (changed { $0.pingInterval = .milliseconds(-1) }, "pingInterval"),
+        (changed { $0.idleTimeout = .zero }, "idleTimeout"),
+        (changed { $0.tlsShutdownTimeout = .zero }, "tlsShutdownTimeout"),
+        (changed { $0.maxConnections = 0 }, "maxConnections"),
+        (changed { $0.maxConnectionsPerAddress = 0 }, "maxConnectionsPerAddress"),
+        (changed { $0.maxPendingMessages = 0 }, "maxPendingMessages"),
+        (changed { $0.writeBufferHighWater = 0 }, "writeBufferHighWater"),
+        (changed { $0.maxPendingBytes = ProtocolV1.maxMessageBytes - 1 }, "maxPendingBytes"),
+        (changed { $0.idleTimeout = $0.pingInterval }, "idleTimeout"),
+    ]
+
+    /// `Limits` are public `var`s, so they are checked where they are used: `start()` refuses them before it binds.
+    @Test(arguments: invalidLimits)
+    func invalidLimitsAreRefusedBeforeBinding(_ limits: ControlServer.Limits, field: String) async throws {
+        try await withIdentity { identity in
+            let port = try await freePort()
+            let server = ControlServer(
+                host: "127.0.0.1", port: port, identity: identity, hub: try makeHub(), limits: limits)
+            let next = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            try await stoppingAfterwards(server, next) {
+                let refused = await #expect(throws: ControlServer.InvalidLimits.self) { _ = try await server.start() }
+                #expect(refused?.description.contains(field) == true, "\(String(describing: refused))")
+                let restarted = try await next.start()
+                #expect(restarted == port)  // the refused start bound nothing
+            }
+        }
+    }
+
+    @Test func theLeastLimitsAreAccepted() async throws {
+        let least = ControlServer.Limits(
+            handshakeTimeout: .nanoseconds(1), maxConnections: 1, maxConnectionsPerAddress: 1, maxPendingMessages: 1,
+            maxPendingBytes: ProtocolV1.maxMessageBytes, writeBufferHighWater: 1, pingInterval: .nanoseconds(1),
+            idleTimeout: .nanoseconds(2), tlsShutdownTimeout: .nanoseconds(1))
+        #expect(least.problems.isEmpty)
+        try await withServer(limits: least) { _ in }
     }
 
     /// Closed at the deadline, which gives its slot back: with one slot for 127.0.0.1, the next connection is served.

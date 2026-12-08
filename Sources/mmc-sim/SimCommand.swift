@@ -52,7 +52,11 @@ struct SimCommand: AsyncParsableCommand {
     @Option(help: "Seconds between the server's WebSocket pings and its checks for silent connections (0.1 to 3600).")
     var pingInterval: Double = 20
 
-    @Option(help: "Seconds a connection may stay silent before it is closed, at the next ping (0.1 to 3600).")
+    @Option(
+        help: """
+            Seconds a connection may stay silent before it is closed, at the next ping (0.1 to 3600, and longer than \
+            --ping-interval).
+            """)
     var idleTimeout: Double = 60
 
     func validate() throws {
@@ -66,6 +70,10 @@ struct SimCommand: AsyncParsableCommand {
         }
         guard (0.1...3600).contains(idleTimeout) else {
             throw ValidationError("--idle-timeout must be between 0.1 and 3600 seconds.")
+        }
+        // The idle check runs only at a ping; the server refuses these limits too.
+        guard idleTimeout > pingInterval else {
+            throw ValidationError("--idle-timeout must be longer than --ping-interval.")
         }
     }
 

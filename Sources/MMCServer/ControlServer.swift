@@ -86,6 +86,7 @@ public final class ControlServer: Sendable {
     var slotsInUse: Int { slots.inUse }
 
     /// Starts listening and returns the bound port (a free one when `port` is 0).
+    /// - Throws `InvalidLimits`, binding nothing, when the limits cannot work (see `Limits`).
     /// - While the server is starting or running, throws `AlreadyRunning`, binding nothing.
     /// - While a `stop()` is under way, waits until it is done, then starts. If the calling task is cancelled
     ///   meanwhile, it throws `CancellationError` instead, binding nothing.
@@ -94,7 +95,10 @@ public final class ControlServer: Sendable {
     ///   (also when the bind failed).
     /// - After a failed start, the server may be started again.
     public func start() async throws -> Int {
-        // Counted first: a `stop()` from now on cancels this start, and one that came before it does not.
+        let problems = limits.problems
+        guard problems.isEmpty else { throw InvalidLimits(problems: problems) }
+        // Counted before anything waits: a `stop()` from now on cancels this start, and one that came before it does
+        // not.
         let stopRequestsAtStart = state.withLock { $0.stopRequests }
         var configuration = TLSConfiguration.makeServerConfiguration(
             certificateChain: [.certificate(identity.certificate)], privateKey: .privateKey(identity.privateKey))
