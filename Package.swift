@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "MMCProtocol", targets: ["MMCProtocol"]),
         .library(name: "MMCServer", targets: ["MMCServer"]),
+        .library(name: "MMCHome", targets: ["MMCHome"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
@@ -32,6 +33,11 @@ let package = Package(
                 .product(name: "X509", package: "swift-certificates"),
                 .product(name: "Crypto", package: "swift-crypto"),
             ]
+        ),
+        .target(
+            name: "MMCHome",
+            dependencies: ["MMCProtocol"],
+            resources: [.copy("Resources/services.json")]
         ),
         .executableTarget(
             name: "mmc-sim",
@@ -62,6 +68,10 @@ let package = Package(
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "X509", package: "swift-certificates"),
             ]
+        ),
+        .testTarget(
+            name: "MMCHomeTests",
+            dependencies: ["MMCHome", "MMCProtocol"]
         ),
         .testTarget(
             name: "MMCSimTests",
