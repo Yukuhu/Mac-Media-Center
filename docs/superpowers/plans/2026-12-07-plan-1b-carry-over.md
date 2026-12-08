@@ -4,28 +4,8 @@ What the reviews of the protocol core and simulator plan (`2026-12-06-mmc-protoc
 the final fix wave left open. Plan 1b (the macOS app) inherits these. Paths are relative to this repository unless
 they say otherwise.
 
-## Server hardening
-
-- An unauthenticated device on the LAN can grow the Mac's memory and file descriptors: no backpressure, so the inbound
-  queue and outbound writes are unbounded (`Sources/MMCServer/WebSocketBridge.swift`, `ControlServer.swift`).
-- No timeouts on the TLS handshake, the HTTP upgrade request or the first `hello`. Idle sockets pile up slowloris-style
-  on a GUI app with a 256 fd soft limit (`Sources/MMCServer/ControlServer.swift`).
-- The Mac never notices a silently dead Home Control: it only answers pings and never sends any of its own.
-- Two live Home Controls with valid keys evict each other through `replaced` about once a second, each reconnecting
-  after the other (`Sources/MMCProtocol/ControlHub.swift`).
-- A pairing-store failure after the user pressed OK closes the connection with `error`, so Home Control shows
-  "Could not reach…" instead of a pairing failure (`ControlHub.promptAnswered`).
-- NIOSSL waits for the peer's close_notify, so quitting with a connected Home Control takes about 5 s.
-- `ControlServer.stop()` promises more in its doc comment than it delivers: it can return before the hub has processed
-  every `closed`. `start()` binds before it checks whether the server is already running.
-- RFC 6455 gaps: invalid UTF-8 is not closed with 1007, the close reason is not clamped to 123 bytes, and the peer's
-  close code is echoed unvalidated (`WebSocketBridge.swift`).
-
 ## Protocol core
 
-- Default descriptions leak secrets: `Outbound.paired` prints the client key, and `Inbound.openLink` and
-  `ControlEvent.openLink` print the link's query. Any later `log("\(message)")` would break the secrecy rule
-  (`Sources/MMCProtocol/Messages.swift`, `ControlHub.swift`).
 - Store failures (`isPaired` or `pairNew` throwing) are invisible on the Mac: there is no `ControlEvent` for them. The
   app needs a `.pairingFailed`-style signal.
 - The prompt slot is freed on cancel, not when the prompt is dismissed. The `PairingPrompter` contract says nothing
@@ -33,32 +13,21 @@ they say otherwise.
 - `ControlHub.events` is unbounded and never finishes (its single consumer is now documented).
 - The hub answers `ping` on connections it has already closed, and `opened` with a duplicate id overwrites a live
   entry. `MMCServer` guards against both with unique ids and sends dropped after close; the app must keep it so.
-- The `.ignored` payload echoes the peer's `type` string unbounded; truncate or drop it (`Codec.swift`).
 - `Codec.int` rejects only "c" while the tests' `JSONTree` rejects "c" and "B"; they should share one helper.
 
 ## Pairing store
 
 - A `pairings.json` that exists but cannot be read now fails every call. It stays failed until the store is created
   again, so the app has to show the failure and offer a restart (`Sources/MMCProtocol/PairingStore.swift`).
-- The temporary file is created with default permissions before it is set to 0600, and is left behind when the
-  chmod or the rename fails. There is no fsync before the rename, and no test that a failed save changes nothing.
-
-## Identity
-
-- There is no fsync before the rename. If only one of the two files is missing, a new identity is generated without
-  any message, and a crash at the wrong moment can pair a new key with the old certificate. Corrupt files are refused
-  (`Sources/MMCServer/TLSIdentity.swift`).
 
 ## Simulator
 
 - Only a link's query is redacted, so userinfo and the fragment would still print (`Sources/mmc-sim/SimIO.swift`).
-- `mmc-sim` listens on 0.0.0.0 with `--pairing accept` by default, so it is reachable from the LAN while it runs.
 - `@preconcurrency import Glibc` must come before `import Foundation`; sorting the imports would break the build.
 - Read errors other than EINTR end input like EOF, with exit 0 (`SimIO.swift:122`).
 - The whole `InputLine` is decoded before dispatch, so `{"command":"quit","power":1}` is "unreadable".
 - The stdin line buffer is unbounded and rescanned on every chunk.
-- `--prompt-timeout` is unbounded, and `Int.max` traps on an ignored prompt. The `--version` option was never
-  requested (`SimCommand.swift`).
+- The `--version` option was never requested (`SimCommand.swift`).
 
 ## Tests
 
@@ -71,8 +40,8 @@ they say otherwise.
   prompter directly.
 - `aPromptIsWithdrawnWhenItsConnectionCloses` does not put A's late answer before its assertions, and "A's close is no
   disconnect" uses an at-least wait.
-- Server: no test asserts a close code (1009 for an oversize message, or the echo of the peer's code). The aggregator's
-  accumulated-size and too-many-fragments paths and the exact 1 MiB boundary are never exercised.
+- Server: the aggregator's accumulated-size and too-many-fragments paths and the exact 1 MiB boundary are never
+  exercised.
 - Server: `hub.closed` via `stop()` and via an abrupt drop, and 404-then-close, are untested. The validity test has
   only a lower bound, and the fingerprint test does not recompute the DER independently.
 - `messagesOnOneConnectionReachTheHubInOrder` catches a bridge that reorders messages every time. It catches a plain
@@ -82,7 +51,6 @@ they say otherwise.
 
 ## Repository and scripts
 
-- The Darwin build is unverified: the package, its tests and `mmc-sim` were built and run on Linux only.
 - `scripts/check-fixtures.sh` reports a missing directory or a `diff` error as "fixtures differ".
 - `scripts/e2e-home-control.sh`, outside its liveness step: `await_event` silently skips `disconnected`.
 - `response.txt` is reused, so a failure can show an older body.

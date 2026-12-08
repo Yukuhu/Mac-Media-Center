@@ -12,8 +12,8 @@ it is used for pairing and keeps the Mac's Apps row usable when Home Control is 
 for Home Control households that do not have an NVIDIA Shield.
 
 > **Status: pre-alpha.** Only the protocol core, the wss server and a Linux simulator exist. There is no Mac app yet,
-> and the package has not been built on macOS. Protocol v1 may still change until the first release. Do not rely on it
-> for anything that matters.
+> but CI builds and tests the package on macOS as well as on Linux. Protocol v1 may still change until the first
+> release. Do not rely on it for anything that matters.
 
 ## What is in this repository
 
@@ -24,15 +24,16 @@ for Home Control households that do not have an NVIDIA Shield.
 | [`Sources/mmc-sim`](Sources/mmc-sim) | `mmc-sim`, a command-line stand-in for the future macOS app, used for testing on Linux |
 | [`docs/protocol/v1`](docs/protocol/v1/README.md) | The Home Control ⇄ MMC protocol, version 1, and its JSON fixtures |
 | [`docs/superpowers/specs`](docs/superpowers/specs/2026-12-06-mac-media-center-design.md) | The design of the whole project: the Mac app, services, Jellyfin, the Home Control changes, security, delivery phases |
-| [`docs/superpowers/plans`](docs/superpowers/plans) | Implementation plans: the protocol core and simulator (done), and what the Mac app inherits |
+| [`docs/superpowers/plans`](docs/superpowers/plans) | Implementation plans: the protocol core and simulator, then CI and server hardening (both done), and what the Mac app inherits |
 | [`docs/research`](docs/research/README.md) | The research notes the design cites |
 | [`docs/design/home-layout.html`](docs/design/home-layout.html) | The chosen home-screen mockup |
 | [`scripts`](scripts) | The fixture check and the end-to-end run against Home Control |
 
 ## Build and test
 
-You need Swift 6.2 or later. On Linux, install it with [swiftly](https://www.swift.org/install/linux/). The package is
-built and tested on Linux (Swift 6.4.3). It declares macOS 15 as its minimum, but it has not been built on macOS yet.
+You need Swift 6.2 or later. On Linux, install it with [swiftly](https://www.swift.org/install/linux/). CI builds and
+tests the package on Linux (Swift 6.4.3) and on macOS 26 (Xcode 26.6, Swift 6.3.3), for every pull request and every
+push to `main`. It declares macOS 15 as its minimum, but CI tests only macOS 26.
 
 ```sh
 swift build
@@ -80,7 +81,9 @@ your network can then pair with it while it runs.
 
 Home Control's Mac adapter was added in
 [Home Control pull request #286](https://github.com/Yukuhu/home-control/pull/286) and ships in Home Control v0.22.0 and
-later. Both scripts need a Home Control checkout at that version or newer.
+later. Both scripts need a Home Control checkout that also includes
+[Home Control pull request #288](https://github.com/Yukuhu/home-control/pull/288), which adds the fixtures for the
+`inUse` and `failed` refusals. No Home Control release includes it yet, and v0.22.0 fails the fixture check.
 
 - `scripts/check-fixtures.sh <home-control-checkout>` checks that the protocol fixtures in
   [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) and Home Control's copy are identical.

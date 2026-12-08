@@ -27,5 +27,5 @@ Home Control's side of the protocol, its Mac adapter, belongs to the
 
 Hardening items that are already known and still open are listed in
 [`docs/superpowers/plans/2026-12-07-plan-1b-carry-over.md`](docs/superpowers/plans/2026-12-07-plan-1b-carry-over.md),
-for example unbounded buffers and missing handshake timeouts in the server, and fsync gaps in the pairing and identity
-files. You do not need to report those again, but a report that shows one is worse than described is welcome.
+for example `ControlHub`'s unbounded event stream, and a link's userinfo and fragment, which the simulator still prints.
+You do not need to report those again, but a report that shows one is worse than described is welcome.
