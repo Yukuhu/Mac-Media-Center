@@ -7,8 +7,9 @@ import Synchronization
 ///
 /// The hub hears of the connection through one stream per connection, drained by one task: `opened`, then `received`
 /// for each text message in arrival order, then `closed` once, when the stream ends. The stream ends when the
-/// WebSocket closes (either side's close frame, or an error) or the channel goes away, whichever comes first.
-/// Everything else runs on the channel's event loop.
+/// WebSocket closes (either side's close frame, or an error) or the channel goes away, whichever comes first. The task
+/// is registered with the server's open connections, so that `ControlServer.stop()` waits for it. Everything else
+/// runs on the channel's event loop.
 final class WebSocketBridge: ChannelInboundHandler {
     typealias InboundIn = WebSocketFrame
     typealias OutboundOut = WebSocketFrame
@@ -17,6 +18,10 @@ final class WebSocketBridge: ChannelInboundHandler {
     private static let lastID = Atomic<ConnectionID>(0)
 
     private let hub: ControlHub
+    /// The server's limits for this connection.
+    private let limits: ControlServer.Limits
+    /// Where the drain task is registered.
+    private let connections: OpenConnections
     private let id: ConnectionID
     /// Set while the handler is in the pipeline.
     private var context: ChannelHandlerContext?
@@ -24,8 +29,10 @@ final class WebSocketBridge: ChannelInboundHandler {
     /// A close frame went out: nothing else is sent, and nothing more reaches the hub.
     private var closeSent = false
 
-    init(hub: ControlHub) {
+    init(hub: ControlHub, limits: ControlServer.Limits, connections: OpenConnections) {
         self.hub = hub
+        self.limits = limits
+        self.connections = connections
         self.id = Self.lastID.add(1, ordering: .relaxed).newValue
     }
 
@@ -36,7 +43,7 @@ final class WebSocketBridge: ChannelInboundHandler {
         texts = continuation
         let handle = makeHandle(context: context)
         let hub = hub
-        Task {
+        connections.drain(id) {
             await hub.opened(handle)
             for await text in stream {
                 await hub.received(text, from: handle.id)

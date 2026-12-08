@@ -1,6 +1,8 @@
 import Foundation
 import MMCProtocol
 import MMCServer
+import NIOCore
+import NIOPosix
 import Synchronization
 
 enum Fixtures {
@@ -56,6 +58,14 @@ struct StubPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision { .accept }
 }
 
+/// Leaves every pairing prompt open until the hub withdraws it (or a minute passes).
+struct HoldingPrompter: PairingPrompter {
+    func approve(host: String, deviceName: String?) async -> PairingDecision {
+        try? await Task.sleep(for: .seconds(60))  // ends at once when the hub cancels the prompt
+        return .timedOut
+    }
+}
+
 /// Thrown when a bounded wait runs out.
 struct TimedOut: Error, CustomStringConvertible {
     let what: String
@@ -90,28 +100,56 @@ func waitForEvent(_ event: ControlEvent, from hub: ControlHub) async throws {
 
 /// A started `ControlServer` on a free port, with a fresh identity and a hub that knows the fixture key.
 struct RunningServer {
+    let server: ControlServer
     let port: Int
     let identity: TLSIdentity
     let hub: ControlHub
 }
 
-/// Starts a server on 127.0.0.1 and a free port, runs `body`, then stops the server and removes its identity.
-func withServer(_ body: (RunningServer) async throws -> Void) async throws {
+/// A hub that knows the fixture key and asks `prompter` about pairings.
+func makeHub(prompter: any PairingPrompter = StubPrompter()) throws -> ControlHub {
+    ControlHub(name: "Mac Media Center", version: "0.1.0", store: try KnownKeyStore(), prompter: prompter)
+}
+
+/// Runs `body` with a fresh identity, then removes it.
+func withIdentity(_ body: (TLSIdentity) async throws -> Void) async throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("mmc-server-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
-    let identity = try TLSIdentity.loadOrCreate(in: directory)
-    let hub = ControlHub(
-        name: "Mac Media Center", version: "0.1.0", store: try KnownKeyStore(), prompter: StubPrompter())
-    let server = ControlServer(host: "127.0.0.1", port: 0, identity: identity, hub: hub)
-    let port = try await server.start()
-    do {
-        try await body(RunningServer(port: port, identity: identity, hub: hub))
-    } catch {
+    try await body(try TLSIdentity.loadOrCreate(in: directory))
+}
+
+/// Starts a server on 127.0.0.1 and a free port with `limits` and a hub that asks `prompter`, runs `body`, then stops
+/// the server (which does nothing if `body` stopped it) and removes its identity.
+func withServer(
+    limits: ControlServer.Limits = .standard, prompter: any PairingPrompter = StubPrompter(),
+    _ body: (RunningServer) async throws -> Void
+) async throws {
+    try await withIdentity { identity in
+        let hub = try makeHub(prompter: prompter)
+        let server = ControlServer(host: "127.0.0.1", port: 0, identity: identity, hub: hub, limits: limits)
+        let port = try await server.start()
+        do {
+            try await body(RunningServer(server: server, port: port, identity: identity, hub: hub))
+        } catch {
+            try await server.stop()
+            throw error
+        }
         try await server.stop()
-        throw error
     }
-    try await server.stop()
+}
+
+/// The listener did not report the port it bound.
+struct NoPort: Error {}
+
+/// A port on 127.0.0.1 that was free a moment ago.
+func freePort() async throws -> Int {
+    let listener = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+        .bind(host: "127.0.0.1", port: 0).get()
+    let port = listener.localAddress?.port
+    try await listener.close()
+    guard let port else { throw NoPort() }
+    return port
 }
 
 /// The `type` of a JSON message; nil when `text` is nil or not a JSON object with a string `type`.

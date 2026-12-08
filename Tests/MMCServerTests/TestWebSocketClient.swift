@@ -30,8 +30,11 @@ struct TestWebSocketClient {
         self.inbox = inbox
     }
 
-    /// Connects to `wss://127.0.0.1:<port><path>` and upgrades; gives up after 5 s.
-    static func connect(port: Int, path: String = ProtocolV1.path) async throws -> TestWebSocketClient {
+    /// Connects to `wss://127.0.0.1:<port><path>` and upgrades; gives up after 5 s. With `answersPings` false, the
+    /// client never answers the server's WebSocket pings.
+    static func connect(
+        port: Int, path: String = ProtocolV1.path, answersPings: Bool = true
+    ) async throws -> TestWebSocketClient {
         var configuration = TLSConfiguration.makeClientConfiguration()
         configuration.certificateVerification = .none
         let sslContext = try NIOSSLContext(configuration: configuration)
@@ -55,7 +58,7 @@ struct TestWebSocketClient {
                                     NIOWebSocketFrameAggregator(
                                         minNonFinalFragmentSize: 0, maxAccumulatedFrameCount: 256,
                                         maxAccumulatedFrameSize: ProtocolV1.maxMessageBytes),
-                                    InboundFrameHandler(inbox: inbox))
+                                    InboundFrameHandler(inbox: inbox, answersPings: answersPings))
                                 upgraded.succeed(())
                             }
                         })
@@ -132,7 +135,16 @@ struct TestWebSocketClient {
     }
 
     /// The reason in the server's close frame, once one arrived.
-    var serverCloseReason: String? { inbox.closeReason }
+    var serverCloseReason: String? { inbox.closeFrame?.reason }
+
+    /// Waits until the connection is closed and returns the server's close frame: its status code (nil when the frame
+    /// had none) and reason. Nil when the connection ended without a close frame. Throws `TimedOut` when the connection
+    /// is still open after `timeout`.
+    func closeFrame(timeout: Duration) async throws -> (code: UInt16?, reason: String)? {
+        let inbox = inbox
+        _ = try await withTimeout(timeout, waitingFor: "the connection to close") { await inbox.waitUntilClosed() }
+        return inbox.closeFrame
+    }
 
     /// Closes the WebSocket: sends a normal close frame and waits (at most 5 s) for the server's answer, then closes
     /// the connection. Throws when the server does not answer; only closes the connection when the server already did.
@@ -168,16 +180,46 @@ struct TestWebSocketClient {
             fin: fin, opcode: opcode, maskKey: .random(), data: channel.allocator.buffer(bytes: bytes))
         try await channel.writeAndFlush(frame).get()
     }
+
+    /// Opens a plain TCP connection to `127.0.0.1:<port>` that never speaks TLS; gives up after 5 s.
+    static func openRawTCP(port: Int) async throws -> RawSocket {
+        let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .connectTimeout(.seconds(5))
+            .connect(host: "127.0.0.1", port: port).get()
+        return RawSocket(channel: channel)
+    }
+}
+
+/// A plain TCP connection that sends nothing and ignores what it receives.
+struct RawSocket {
+    fileprivate let channel: any Channel
+
+    /// Waits until the connection is closed (by either side, or reset): true once it is, false when it is still open
+    /// after `timeout`.
+    func waitUntilClosed(timeout: Duration) async -> Bool {
+        let eventLoop = channel.eventLoop
+        let closed = eventLoop.makePromise(of: Bool.self)
+        let timer = eventLoop.scheduleTask(in: TimeAmount(timeout)) { closed.succeed(false) }
+        channel.closeFuture.whenComplete { _ in
+            timer.cancel()
+            closed.succeed(true)  // does nothing when the timer already completed it
+        }
+        return (try? await closed.futureResult.get()) ?? false
+    }
+
+    /// Closes the connection.
+    func close() async {
+        try? await channel.close()
+    }
 }
 
 /// Text messages from the server, in order, and whether (and why) the server closed.
 private final class Inbox: Sendable {
     private struct State {
         var messages: [String] = []
-        /// The server's close frame arrived (`closeReason` set) or the connection ended.
+        /// The server's close frame arrived (`closeFrame` set) or the connection ended.
         var isClosed = false
-        var closeReason: String?
-        var receivedCloseFrame = false
+        var closeFrame: (code: UInt16?, reason: String)?
         var messageWaiter: CheckedContinuation<String?, Never>?
         var closeWaiter: CheckedContinuation<Bool, Never>?
     }
@@ -185,7 +227,7 @@ private final class Inbox: Sendable {
     private let state = Mutex(State())
 
     var isClosed: Bool { state.withLock { $0.isClosed } }
-    var closeReason: String? { state.withLock { $0.closeReason } }
+    var closeFrame: (code: UInt16?, reason: String)? { state.withLock { $0.closeFrame } }
 
     func deliver(_ text: String) {
         let waiter: CheckedContinuation<String?, Never>? = state.withLock { state in
@@ -199,19 +241,18 @@ private final class Inbox: Sendable {
         waiter?.resume(returning: text)
     }
 
-    /// The server's close frame arrived (`reason` non-nil) or the connection ended (`reason` nil).
-    func closed(reason: String?) {
+    /// The server's close frame arrived (`frame` non-nil) or the connection ended (`frame` nil).
+    func closed(frame: (code: UInt16?, reason: String)?) {
         let (messageWaiter, closeWaiter, receivedCloseFrame) = state.withLock { state in
-            if let reason, !state.receivedCloseFrame {
-                state.receivedCloseFrame = true
-                state.closeReason = reason
+            if let frame, state.closeFrame == nil {
+                state.closeFrame = frame
             }
             state.isClosed = true
             defer {
                 state.messageWaiter = nil
                 state.closeWaiter = nil
             }
-            return (state.messageWaiter, state.closeWaiter, state.receivedCloseFrame)
+            return (state.messageWaiter, state.closeWaiter, state.closeFrame != nil)
         }
         messageWaiter?.resume(returning: nil)
         closeWaiter?.resume(returning: receivedCloseFrame)
@@ -243,7 +284,7 @@ private final class Inbox: Sendable {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 let done: Bool? = state.withLock { state in
-                    if state.isClosed { return state.receivedCloseFrame }
+                    if state.isClosed { return state.closeFrame != nil }
                     if Task.isCancelled { return false }
                     state.closeWaiter = continuation
                     return nil
@@ -304,16 +345,18 @@ private final class UpgradeRequester: ChannelInboundHandler, RemovableChannelHan
     }
 }
 
-/// Delivers the server's text messages to the inbox and answers pings. A close frame from the server ends the
-/// connection (the server closes it anyway).
+/// Delivers the server's text messages to the inbox and answers pings (unless told not to). A close frame from the
+/// server ends the connection (the server closes it anyway).
 private final class InboundFrameHandler: ChannelInboundHandler {
     typealias InboundIn = WebSocketFrame
     typealias OutboundOut = WebSocketFrame
 
     private let inbox: Inbox
+    private let answersPings: Bool
 
-    init(inbox: Inbox) {
+    init(inbox: Inbox, answersPings: Bool) {
         self.inbox = inbox
+        self.answersPings = answersPings
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -323,10 +366,11 @@ private final class InboundFrameHandler: ChannelInboundHandler {
             inbox.deliver(String(buffer: frame.unmaskedData))
         case .connectionClose:
             var payload = frame.unmaskedData
-            _ = payload.readWebSocketErrorCode()
-            inbox.closed(reason: payload.readString(length: payload.readableBytes) ?? "")
+            let code = payload.readInteger(as: UInt16.self)
+            inbox.closed(frame: (code, payload.readString(length: payload.readableBytes) ?? ""))
             context.close(promise: nil)
         case .ping:
+            guard answersPings else { return }
             let pong = WebSocketFrame(fin: true, opcode: .pong, maskKey: .random(), data: frame.unmaskedData)
             context.writeAndFlush(wrapOutboundOut(pong), promise: nil)
         default:
@@ -335,7 +379,7 @@ private final class InboundFrameHandler: ChannelInboundHandler {
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        inbox.closed(reason: nil)
+        inbox.closed(frame: nil)
         context.fireChannelInactive()
     }
 
