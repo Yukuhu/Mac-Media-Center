@@ -12,12 +12,12 @@ import Testing
 
     @Test func linksArePrintedWithoutTheirQuery() {
         let link = "https://jf.local/Videos/1/stream?ApiKey=s3cret&x=1"
-        #expect(redacted(link) == "https://jf.local/Videos/1/stream?…")
+        #expect(LinkRedaction.redacted(link) == "https://jf.local/Videos/1/stream?…")
         #expect(!eventLine(.openLink(link)).contains("s3cret"))
         #expect(eventLine(.openLink(link)) == #"{"event":"openLink","uri":"https://jf.local/Videos/1/stream?…"}"#)
-        #expect(redacted("https://www.youtube.com/") == "https://www.youtube.com/")
+        #expect(LinkRedaction.redacted("https://www.youtube.com/") == "https://www.youtube.com/")
         // A combining mark makes `?` part of another Character; it still starts the query.
-        #expect(!redacted("https://jf.local/stream?\u{301}ApiKey=s3cret").contains("s3cret"))
+        #expect(!LinkRedaction.redacted("https://jf.local/stream?\u{301}ApiKey=s3cret").contains("s3cret"))
     }
 
     @Test(arguments: [
