@@ -15,3 +15,6 @@ xcuserdata/
 *.p12
 pairings.json*
 /data/
+Tests/HomeUI/node_modules/
+Tests/HomeUI/test-results/
+Tests/HomeUI/playwright-report/

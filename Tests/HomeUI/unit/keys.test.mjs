@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { js } from './ui.mjs';
+
+const { claims, commandFor } = await import(js('keys.js'));
+
+const press = (key, modifiers = {}) => commandFor({ key, ctrlKey: false, altKey: false, metaKey: false, ...modifiers });
+
+test('the remote keys become the input router commands of §9.4', () => {
+  const expected = {
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    Enter: 'ok',
+    Escape: 'back',
+    BrowserBack: 'back',
+    GoBack: 'back',
+    Home: 'home',
+    BrowserHome: 'home',
+    GoHome: 'home',
+    ContextMenu: 'menu',
+    Info: 'info',
+    MediaPlayPause: 'playPause',
+    MediaTrackNext: 'next',
+    MediaTrackPrevious: 'previous',
+    MediaStop: 'stop',
+    MediaRewind: 'rewind',
+    MediaFastForward: 'fastForward',
+  };
+  for (const [key, command] of Object.entries(expected)) assert.equal(press(key), command, key);
+});
+
+test('any other key is no command', () => {
+  for (const key of ['a', ' ', 'Tab', 'Backspace', 'F5', 'Unidentified', '']) assert.equal(press(key), null, key);
+});
+
+test('a key held with Ctrl, Alt or Cmd is left to the browser', () => {
+  assert.equal(press('ArrowLeft', { altKey: true }), null);
+  assert.equal(press('Enter', { ctrlKey: true }), null);
+  assert.equal(press('Home', { metaKey: true }), null);
+  assert.equal(press('ArrowLeft', { shiftKey: true }), 'left');
+});
+
+test('only navigation keys are kept from the browser', () => {
+  for (const command of ['up', 'down', 'left', 'right', 'ok', 'back', 'home']) assert.ok(claims(command), command);
+  for (const command of ['menu', 'info', 'playPause', 'next']) assert.ok(!claims(command), command);
+});

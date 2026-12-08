@@ -1,0 +1,195 @@
+// The fixtures every browser test uses: `sim`, a running mmc-sim with the home screen, and `home`, the page it serves,
+// loaded, with Playwright's clock installed so that a test can move time on.
+import { expect, test as base } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+export { expect };
+
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const SIM = process.env.MMC_SIM ?? path.join(ROOT, '.build', 'debug', 'mmc-sim');
+/** The longest any wait in these tests may take. */
+export const WAIT_MS = 5_000;
+/** The page's grace before it says Home Control is not reachable (model.js). */
+export const GRACE_MS = 12_000;
+
+/** One mmc-sim process: its output lines as events, and `send` for its standard input. */
+class Simulator {
+  constructor(child) {
+    this.child = child;
+    this.events = [];
+    this.waiters = new Set();
+    this.exited = new Promise((resolve) => child.once('exit', resolve));
+    readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        event = { event: 'unreadable', line };
+      }
+      this.events.push(event);
+      for (const waiter of this.waiters) waiter(event);
+    });
+  }
+
+  /** Writes one command line, `{"command":…}`. */
+  send(command) {
+    this.child.stdin.write(`${JSON.stringify(command)}\n`);
+  }
+
+  /** The first event, printed already or yet to come, for which `match` holds; fails after WAIT_MS. */
+  event(match, what) {
+    const found = this.events.find(match);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(waiter);
+        reject(new Error(`mmc-sim printed no ${what} within ${WAIT_MS} ms`));
+      }, WAIT_MS);
+      const waiter = (event) => {
+        if (!match(event)) return;
+        clearTimeout(timer);
+        this.waiters.delete(waiter);
+        resolve(event);
+      };
+      this.waiters.add(waiter);
+      this.exited.then(() => {
+        if (!this.waiters.has(waiter)) return;
+        clearTimeout(timer);
+        this.waiters.delete(waiter);
+        reject(new Error(`mmc-sim ended before it printed ${what}`));
+      });
+    });
+  }
+
+  /** Every `open` event so far. */
+  opened() {
+    return this.events.filter((event) => event.event === 'open');
+  }
+
+  async quit() {
+    if (this.child.exitCode !== null) return;
+    this.send({ command: 'quit' });
+    const quit = await Promise.race([this.exited.then(() => true), new Promise((r) => setTimeout(r, WAIT_MS, false))]);
+    if (!quit) this.child.kill('SIGKILL');
+  }
+}
+
+/** The loaded home screen and what a test reads from it. */
+class Home {
+  constructor(page, sim) {
+    this.page = page;
+    this.sim = sim;
+    this.focused = page.locator('#rows .is-focused');
+    this.heroTitle = page.locator('#hero-title');
+    this.heroLine = page.locator('#hero-line');
+    this.nowPlaying = page.locator('#now-playing-text');
+    this.status = page.locator('#status');
+    this.statusText = page.locator('#status-text');
+    this.clock = page.locator('#clock');
+    this.pairCard = page.locator('[data-row="pair"]');
+    this.notice = page.locator('#rows .notice');
+    this.tiles = page.locator('[data-row="apps"] .tile');
+    this.panel = page.locator('#panel');
+    this.panelTitle = page.locator('#panel-title');
+    this.panelBody = page.locator('#panel-body');
+  }
+
+  /**
+   * Sends `command` to mmc-sim and waits until the page has received the state it leads to. For a change the page does
+   * not show at once, such as Home Control dropping during the grace, before a test moves the clock on.
+   */
+  async change(command) {
+    const before = await this.received();
+    this.sim.send(command);
+    await expect.poll(() => this.received(), { timeout: WAIT_MS }).toBeGreaterThan(before);
+  }
+
+  /** How many states the page has received. */
+  received() {
+    return this.page.evaluate(() => window.__mmcTestStates);
+  }
+
+  /** Presses each key in turn. */
+  async press(...keys) {
+    for (const key of keys) await this.page.keyboard.press(key);
+  }
+
+  /** Expects the focus ring on exactly one item, `item`. */
+  async expectFocus(item) {
+    await expect(this.focused).toHaveCount(1);
+    await expect(this.focused).toHaveAttribute('data-item', item);
+  }
+
+  /** Expects the status chip to show `link` (unpaired, connecting, connected or unreachable). */
+  async expectLink(link) {
+    await expect(this.status).toHaveAttribute('data-link', link);
+  }
+
+  /** Stops the page's clock now; `run(ms)` then moves it on. */
+  async pauseClock() {
+    const now = await this.page.evaluate(() => Date.now());
+    await this.page.clock.pauseAt(now + 1_000);
+  }
+
+  run(ms) {
+    return this.page.clock.runFor(ms);
+  }
+}
+
+export const test = base.extend({
+  /** Extra mmc-sim options, such as `['--language', 'de']`. */
+  simArgs: [[], { option: true }],
+  /** The page clock's start, or null for now. */
+  startTime: [null, { option: true }],
+
+  sim: async ({ simArgs }, use) => {
+    const data = await mkdtemp(path.join(tmpdir(), 'mmc-home-'));
+    const child = spawn(SIM, ['--data-dir', data, '--port', '0', '--ui-port', '0', ...simArgs], {
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const sim = new Simulator(child);
+    try {
+      sim.url = (await sim.event((event) => event.event === 'homeScreen', 'homeScreen line')).url;
+      await use(sim);
+    } finally {
+      await sim.quit();
+      await rm(data, { recursive: true, force: true });
+    }
+  },
+
+  home: async ({ page, sim, startTime }, use) => {
+    const problems = [];
+    page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
+    page.on('console', (message) => {
+      if (message.type() === 'error' || message.type() === 'warning') problems.push(`console: ${message.text()}`);
+    });
+    page.on('dialog', (dialog) => {
+      problems.push(`dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
+    // Counts the states the page receives, for `change`. A test hook only: the page itself is not changed.
+    await page.addInitScript(() => {
+      window.__mmcTestStates = 0;
+      const Source = window.EventSource;
+      window.EventSource = class extends Source {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', () => {
+            window.__mmcTestStates += 1;
+          });
+        }
+      };
+    });
+    await page.clock.install(startTime === null ? {} : { time: startTime });
+    await page.goto(sim.url);
+    await expect(page.locator('body[data-ready]')).toBeAttached();
+    await use(new Home(page, sim));
+    // Before mmc-sim quits, which ends the event stream.
+    expect(problems).toEqual([]);
+  },
+});
