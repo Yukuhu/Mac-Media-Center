@@ -7,7 +7,8 @@
 # other device module that reaches the LAN switched off, so the run never touches other devices on the network.
 #
 # Usage: scripts/e2e-home-control.sh <home-control-checkout>
-#   The checkout needs the Mac adapter (Home Control's feat/mac-adapter or later) and Java 25; this one needs Swift.
+#   The checkout needs Home Control v0.22.0 or later (the first version with the Mac adapter) and Java 25;
+#     this one needs Swift.
 #   MMC_SIM_ARGS: extra mmc-sim options, split on spaces, for trying a failure path (for example "--pairing decline").
 # Prints "e2e ok" and exits 0 when every step passed. Otherwise prints what failed and the last 50 lines of both
 # processes' output, and exits non-zero. Both processes and the temporary directory are removed on every exit.

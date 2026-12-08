@@ -31,4 +31,4 @@ December 2026, and check its sources before relying on it.
 Paths written `home-control/...` refer to the [Home Control repository](https://github.com/Yukuhu/home-control) at
 commit `0ddaa8cd`.
 
-Raw review transcripts and a code map of Home Control that were used while writing the design were not published.
+Working notes, such as review transcripts and a code map of Home Control, are not included.

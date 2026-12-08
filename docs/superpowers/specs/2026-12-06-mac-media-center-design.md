@@ -2,8 +2,8 @@
 
 **Date:** 2026-12-06
 **Status:** Accepted design (approved by the owner on 2026-12-06). The protocol core and the Linux simulator are built
-(pre-alpha); the Mac app is not. Open: Q-A (§23).
-**Covers two codebases:** the new Mac Media Center app (this folder) and the changes it needs in Home Control
+(pre-alpha); the Mac app is not. Home Control's Mac adapter shipped in Home Control v0.22.0. Open: Q-A (§23).
+**Covers two codebases:** the new Mac Media Center app (this repository) and the changes it needs in Home Control
 (GitHub `Yukuhu/home-control`).
 **Research behind it:** `docs/research/2026-12-06/` (finding ids such as T1-F20 refer to those files; see §25).
 
