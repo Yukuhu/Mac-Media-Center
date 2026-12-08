@@ -376,8 +376,10 @@ private final class SentMessages: Sendable {
                 let started = completion { _ = try await server.start() }
                 try #require(await completes(gate.held, within: .seconds(5)))  // starting, not yet bound
                 _ = try await holder.start()  // so the bind will fail
-                let stopped = completion { try await server.stop() }
+                // Taken over before the bind can fail, so that start() cannot rethrow the bind's error first.
+                let teardown = server.requestStop()
                 gate.open()
+                let stopped = completion { try await teardown?.value }
 
                 try #require(await completes(allOf([stopped, started]), within: .seconds(5)))
                 try await stopped.get()
