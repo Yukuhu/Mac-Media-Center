@@ -1,0 +1,39 @@
+# Contributing
+
+Thanks for your interest. Mac Media Center is pre-alpha; the
+[design](docs/superpowers/specs/2026-12-06-mac-media-center-design.md) and the [protocol](docs/protocol/v1/README.md)
+say where it is going.
+
+## Commits
+
+Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`, `build:`,
+`refactor:`, `chore:`. One logical change per commit.
+
+## Before a pull request
+
+Run `swift test` and make sure it passes.
+
+## Protocol fixtures
+
+The fixtures in [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) are shared byte for byte with Home Control,
+which keeps a copy in `protocols/src/testFixtures/resources/fixtures/mac/v1/`. Change them in both repositories
+together, and check that the copies match:
+
+```sh
+scripts/check-fixtures.sh <home-control-checkout>
+```
+
+A change to the protocol or the fixtures should also pass the end-to-end run against the real Home Control:
+
+```sh
+scripts/e2e-home-control.sh <home-control-checkout>
+```
+
+Both need a Home Control checkout at v0.22.0 or later, the first version with the Mac adapter
+([pull request #286](https://github.com/Yukuhu/home-control/pull/286)). See the [README](README.md) for what the
+end-to-end run needs.
+
+## Keep secrets out
+
+Never commit an MMC data directory or anything from one: `identity-key.pem`, `identity-cert.pem`, `pairings.json`, or
+real client keys. The values in the fixtures are made-up examples; keep it that way.
