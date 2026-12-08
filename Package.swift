@@ -54,6 +54,8 @@ let package = Package(
             dependencies: [
                 "MMCProtocol",
                 "MMCServer",
+                "MMCHome",
+                "MMCHomeServer",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -91,7 +93,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MMCSimTests",
-            dependencies: ["mmc-sim", "MMCProtocol", "MMCServer"]
+            dependencies: ["mmc-sim", "MMCProtocol", "MMCServer", "MMCHome"]
         ),
     ]
 )
