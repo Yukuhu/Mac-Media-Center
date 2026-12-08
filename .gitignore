@@ -3,3 +3,14 @@
 .superpowers/
 *.xcodeproj/xcuserdata/
 DerivedData/
+.DS_Store
+xcuserdata/
+.claude/
+.worktrees/
+.vscode/
+.idea/
+*.swp
+*.pem
+*.p12
+pairings.json*
+/data/
