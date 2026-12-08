@@ -280,17 +280,38 @@ func completes(_ future: EventLoopFuture<Void>, within timeout: Duration) async 
     return (try? await completed.futureResult.get()) ?? false
 }
 
-/// The listener did not report the port it bound.
+/// No port for a test was free.
 struct NoPort: Error {}
 
-/// A port on 127.0.0.1 that was free a moment ago.
+/// Where `freePort()` hands out ports: the 8192 ports just below the first port the system hands out on its own, for a
+/// bind to port 0 or as the source port of a connection (32768 on Linux by default, 49152 on macOS).
+private enum TestPorts {
+    static let range: Range<Int> = {
+        let linuxRange = try? String(contentsOfFile: "/proc/sys/net/ipv4/ip_local_port_range", encoding: .utf8)
+        let ephemeralFirst = linuxRange.flatMap { Int($0.split(whereSeparator: \.isWhitespace).first ?? "") } ?? 49152
+        return max(1024, ephemeralFirst - 8192)..<max(1024, ephemeralFirst)
+    }()
+    /// Counts the ports handed out, from a random start, so that two test processes rarely use the same ones.
+    static let handedOut = Atomic<Int>(Int.random(in: 0..<8192))
+}
+
+/// A port on 127.0.0.1 for a test that needs to know its port before it binds, or to hand it from one listener to the
+/// next. It was free a moment ago, no other call returns it, and it lies below the ports the system picks on its own.
+/// So no other test's bind to port 0 or connection can take it meanwhile, as they could take a port from a bind to
+/// port 0 that was released again.
 func freePort() async throws -> Int {
-    let listener = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-        .bind(host: "127.0.0.1", port: 0).get()
-    let port = listener.localAddress?.port
-    try await listener.close()
-    guard let port else { throw NoPort() }
-    return port
+    let range = TestPorts.range
+    for _ in 0..<64 where !range.isEmpty {
+        let port = range.lowerBound + TestPorts.handedOut.add(1, ordering: .relaxed).oldValue % range.count
+        // Skips a port that something else on this machine bound on purpose.
+        guard
+            let listener = try? await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .bind(host: "127.0.0.1", port: port).get()
+        else { continue }
+        try await listener.close()
+        return port
+    }
+    throw NoPort()
 }
 
 /// The `type` of a JSON message; nil when `text` is nil or not a JSON object with a string `type`.
