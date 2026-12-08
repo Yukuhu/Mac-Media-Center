@@ -2,14 +2,16 @@ import Foundation
 import MMCProtocol
 import NIOHTTP1
 import NIOPosix
+import NIOWebSocket
 import Synchronization
 import Testing
 
 @testable import MMCServer
 
-/// Connects to the server and says hello with the fixture's client key; returns once welcome and state arrived.
-private func welcomedClient(port: Int) async throws -> TestWebSocketClient {
-    let client = try await TestWebSocketClient.connect(port: port)
+/// Connects to the server and says hello with the fixture's client key; returns once welcome and state arrived. With
+/// `answersPings` false, the client never answers the server's WebSocket pings.
+private func welcomedClient(port: Int, answersPings: Bool = true) async throws -> TestWebSocketClient {
+    let client = try await TestWebSocketClient.connect(port: port, answersPings: answersPings)
     try await client.send(try Fixtures.text("hello-paired.json"))
     #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
     #expect(messageType(try await client.next(timeout: .seconds(5))) == "state")
@@ -131,18 +133,18 @@ private final class SentMessages: Sendable {
         }
     }
 
-    @Test func aMessageOverOneMebibyteClosesTheConnection() async throws {
+    /// A message of 1 MiB + 1 byte.
+    @Test func anOversizeMessageIsClosedWith1009() async throws {
         try await withServer { server in
             let tooLarge = try await TestWebSocketClient.connect(port: server.port)
             let text = String(repeating: "x", count: ProtocolV1.maxMessageBytes + 1)
             do {
                 try await tooLarge.send(text)
-                #expect(try await tooLarge.next(timeout: .seconds(5)) == nil)
-            } catch is TimedOut {
-                Issue.record("the connection stayed open after a message of 1 MiB + 1 byte")
             } catch {
                 // The server closed the connection while the message was still being written.
             }
+            let frame = try await tooLarge.closeFrame(timeout: .seconds(5))
+            #expect(frame?.code == 1009)
             try await tooLarge.close()
 
             let client = try await welcomedClient(port: server.port)
@@ -296,6 +298,119 @@ private final class SentMessages: Sendable {
             let next = try await connectOnceASlotIsFree(port: server.port)
             try await expectServed(next)
             try await next.close()
+        }
+    }
+
+    // MARK: Liveness, overload and RFC 6455
+
+    /// A ping every 100 ms, and the idle close after 1 s rather than the plan's 400 ms: a client that answers is only
+    /// closed if no answer arrives for about ten ping intervals, more than a slow runner stalls.
+    private static let quickLiveness = ControlServer.Limits(pingInterval: .milliseconds(100), idleTimeout: .seconds(1))
+
+    @Test func aClientThatAnswersPingsStaysConnected() async throws {
+        try await withServer(limits: Self.quickLiveness) { server in
+            let client = try await welcomedClient(port: server.port)
+
+            // Fifteen pings take at least 1.5 s, half as long again as the idle timeout. Meanwhile the client sends
+            // nothing but the answers to them.
+            try await client.waitForPings(15, timeout: .seconds(5))  // throws if the connection closes first
+            try await expectServed(client)
+            try await client.close()
+        }
+    }
+
+    @Test func aClientThatGoesSilentIsClosed() async throws {
+        try await withServer(limits: Self.quickLiveness) { server in
+            let client = try await welcomedClient(port: server.port, answersPings: false)
+
+            let frame = try await client.closeFrame(timeout: .seconds(3))
+            #expect(frame?.code == 1001)
+            #expect(frame?.reason == "timeout")
+            try await waitForEvent(.disconnected, from: server.hub)
+        }
+    }
+
+    /// The server can't send its close frame to a peer that reads nothing (it waits behind everything unread), so the
+    /// close is seen on the server's side: the hub hears the connection is gone, and its slot (the only one for
+    /// 127.0.0.1) is free again while the peer still reads nothing.
+    @Test func aPeerThatStopsReadingIsClosedAsOverloaded() async throws {
+        let limits = ControlServer.Limits(
+            maxConnectionsPerAddress: 1, writeBufferHighWater: 4096, tlsShutdownTimeout: .milliseconds(200))
+        try await withServer(limits: limits) { server in
+            let hub = server.hub
+            let stalled = try await welcomedClient(port: server.port)
+            do {
+                try await stalled.stopReading()
+                // States of about 1 KiB (the longest title the codec sends), until the server gives up on the
+                // connection: the kernel's buffers on both sides fill first (a few MiB), then the server's. At most
+                // 100 MiB, so that a server that never gives up does not take all the memory. Each publish lets other
+                // tasks run, the connection's drain task among them: on a single thread the loop would otherwise keep
+                // the hub from hearing that the connection closed.
+                let title = String(repeating: "x", count: 1_000)
+                let state = MMCState(powerOn: true, nowPlaying: NowPlaying(title: title, state: .playing))
+                let publisher = Task {
+                    for _ in 0..<100_000 where !Task.isCancelled {
+                        await hub.publish(state)
+                        await Task.yield()
+                    }
+                }
+                defer { publisher.cancel() }
+
+                try await waitForEvent(.disconnected, from: hub)
+                publisher.cancel()
+                let next = try await connectOnceASlotIsFree(port: server.port)
+                try await expectServed(next)
+                try await next.close()
+            } catch {
+                await stalled.disconnect()
+                throw error
+            }
+            await stalled.disconnect()
+        }
+    }
+
+    @Test func invalidUTF8IsClosedWith1007() async throws {
+        try await withServer { server in
+            let client = try await TestWebSocketClient.connect(port: server.port)
+
+            try await client.send(textBytes: [0xC3, 0x28])  // a lead byte without its continuation byte
+
+            let frame = try await client.closeFrame(timeout: .seconds(5))
+            #expect(frame?.code == 1007)
+        }
+    }
+
+    @Test func aPeersCloseCodeIsEchoedOnlyWhenValid() async throws {
+        func echo(_ code: UInt16) -> UInt16? {
+            WebSocketBridge.echoableCloseCode(WebSocketErrorCode(codeNumber: Int(code))).map(UInt16.init)
+        }
+        for code: UInt16 in [1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4001, 4999] {
+            #expect(echo(code) == code)
+        }
+        for code: UInt16 in [0, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000, .max] {
+            #expect(echo(code) == 1002, "the answer to \(code)")
+        }
+        #expect(WebSocketBridge.echoableCloseCode(nil) == nil)
+
+        // Room for every connection below, however late the server frees the slots of closed ones.
+        try await withServer(limits: ControlServer.Limits(maxConnectionsPerAddress: 16)) { server in
+            func answer(toCloseWith payload: [UInt8]) async throws -> (code: UInt16?, reason: String)? {
+                let client = try await TestWebSocketClient.connect(port: server.port)
+                try await client.sendClose(payload: payload)
+                return try await client.closeFrame(timeout: .seconds(5))
+            }
+            for (sent, answered) in [(UInt16(4001), UInt16(4001)), (1005, 1002), (999, 1002)] {
+                let frame = try await answer(toCloseWith: [UInt8(sent >> 8), UInt8(sent & 0xFF)])
+                #expect(frame?.code == answered, "the answer to \(sent)")
+                #expect(frame?.reason == "")
+            }
+            // No status code: an empty close frame.
+            let empty = try await answer(toCloseWith: [])
+            #expect(empty != nil)
+            #expect(empty?.code == nil)
+            #expect(empty?.reason == "")
+            // One byte is not a status code.
+            #expect(try await answer(toCloseWith: [0x03])?.code == 1002)
         }
     }
 
@@ -471,6 +586,27 @@ extension ControlServerTests {
                 for client in [welcomed, prompted, silent] {
                     _ = try await client.closeFrame(timeout: .seconds(5))  // throws while the connection is open
                 }
+            }
+        }
+
+        /// While the hub is held, four pings wait for it (the first one inside it), which the bound of four allows;
+        /// the fifth closes the connection.
+        @Test func aFloodBeyondTheBoundIsClosedAsOverloaded() async throws {
+            let store = try GatedStore()
+            try await withServer(limits: ControlServer.Limits(maxPendingMessages: 4), store: store) { server in
+                defer { store.open() }  // before the server is stopped, also when this fails
+                let client = try await TestWebSocketClient.connect(port: server.port)
+                try await expectServed(client)  // the hub knows the connection
+                let holder = try await hold(server.hub, in: store)
+
+                try await client.send(all: Array(repeating: try Fixtures.text("ping.json"), count: 50))
+
+                let frame = try await client.closeFrame(timeout: .seconds(5))
+                #expect(frame?.code == 1008)
+                #expect(frame?.reason == "overloaded")
+                store.open()
+                #expect(!store.heldTooLong)
+                await server.hub.closed(holder.id)
             }
         }
 

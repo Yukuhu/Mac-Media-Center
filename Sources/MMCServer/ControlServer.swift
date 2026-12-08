@@ -8,9 +8,9 @@ import Synchronization
 
 /// The wss server Home Control dials: TLS with `identity`, a WebSocket on `ProtocolV1.path`, every connection handed to
 /// `hub`. Any other request gets 404. `limits` bound what connections may cost: a connection beyond a cap is closed at
-/// once, and one that has not finished TLS and the upgrade within `handshakeTimeout` is closed then. Runs on NIO's
-/// shared event loops, which outlive the server, so a hub that answers a connection after `stop()` sends into a closed
-/// connection, which does nothing.
+/// once, and one that has not finished TLS and the upgrade within `handshakeTimeout` is closed then. `WebSocketBridge`
+/// enforces the rest once a connection is upgraded. Runs on NIO's shared event loops, which outlive the server, so a
+/// hub that answers a connection after `stop()` sends into a closed connection, which does nothing.
 public final class ControlServer: Sendable {
     /// `start()` was called while the server was starting or running.
     public struct AlreadyRunning: Error {}
@@ -197,8 +197,12 @@ public final class ControlServer: Sendable {
         let hub = hub
         let maxMessageBytes = maxMessageBytes
         let limits = limits
+        // The bridge closes a connection that has something to send while more than the high-water mark waits. NIO
+        // needs a low-water mark of at least 1.
+        let highWater = max(limits.writeBufferHighWater, 2)
         return try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
+            .childChannelOption(.writeBufferWaterMark, value: .init(low: highWater / 2, high: highWater))
             .childChannelInitializer { channel in
                 // Counted as soon as it is accepted, before TLS. A failed initializer makes NIO close the connection.
                 guard connections.add(channel) else {

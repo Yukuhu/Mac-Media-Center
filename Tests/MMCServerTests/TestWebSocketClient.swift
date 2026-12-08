@@ -106,6 +106,17 @@ struct TestWebSocketClient {
         try await write(opcode: .text, fin: true, bytes: Array(text.utf8))
     }
 
+    /// Sends `bytes` in one text frame, whether or not they are UTF-8.
+    func send(textBytes bytes: [UInt8]) async throws {
+        try await write(opcode: .text, fin: true, bytes: bytes)
+    }
+
+    /// Sends a close frame with `payload` (a status code's two bytes and a reason, or anything else) and leaves the
+    /// connection open, so that the server's answer can be read with `closeFrame(timeout:)`.
+    func sendClose(payload: [UInt8]) async throws {
+        try await write(opcode: .connectionClose, fin: true, bytes: payload)
+    }
+
     /// Sends each of `texts` in one text frame, all in one flush, so they reach the server back to back.
     func send(all texts: [String]) async throws {
         let frames = texts.map { text in
@@ -137,6 +148,16 @@ struct TestWebSocketClient {
 
     /// The reason in the server's close frame, once one arrived.
     var serverCloseReason: String? { inbox.closeFrame?.reason }
+
+    /// Waits until the server has sent `count` WebSocket pings in all. Throws `ConnectionLost` when the connection
+    /// closes first, and `TimedOut` after `timeout`.
+    func waitForPings(_ count: Int, timeout: Duration) async throws {
+        let inbox = inbox
+        let reached = try await withTimeout(timeout, waitingFor: "\(count) WebSocket pings") {
+            await inbox.waitForPings(count)
+        }
+        guard reached else { throw ConnectionLost() }
+    }
 
     /// Waits until the connection is closed and returns the server's close frame: its status code (nil when the frame
     /// had none) and reason. Nil when the connection ended without a close frame. Throws `TimedOut` when the connection
@@ -255,8 +276,11 @@ private final class Inbox: Sendable {
         /// The server's close frame arrived (`closeFrame` set) or the connection ended.
         var isClosed = false
         var closeFrame: (code: UInt16?, reason: String)?
+        /// The WebSocket pings the server sent.
+        var pings = 0
         var messageWaiter: CheckedContinuation<String?, Never>?
         var closeWaiter: CheckedContinuation<Bool, Never>?
+        var pingWaiter: (count: Int, continuation: CheckedContinuation<Bool, Never>)?
     }
 
     private let state = Mutex(State())
@@ -278,7 +302,7 @@ private final class Inbox: Sendable {
 
     /// The server's close frame arrived (`frame` non-nil) or the connection ended (`frame` nil).
     func closed(frame: (code: UInt16?, reason: String)?) {
-        let (messageWaiter, closeWaiter, receivedCloseFrame) = state.withLock { state in
+        let (messageWaiter, closeWaiter, pingWaiter, receivedCloseFrame) = state.withLock { state in
             if let frame, state.closeFrame == nil {
                 state.closeFrame = frame
             }
@@ -286,11 +310,46 @@ private final class Inbox: Sendable {
             defer {
                 state.messageWaiter = nil
                 state.closeWaiter = nil
+                state.pingWaiter = nil
             }
-            return (state.messageWaiter, state.closeWaiter, state.closeFrame != nil)
+            return (state.messageWaiter, state.closeWaiter, state.pingWaiter, state.closeFrame != nil)
         }
         messageWaiter?.resume(returning: nil)
         closeWaiter?.resume(returning: receivedCloseFrame)
+        pingWaiter?.continuation.resume(returning: false)
+    }
+
+    /// The server sent a WebSocket ping.
+    func pinged() {
+        let waiter: CheckedContinuation<Bool, Never>? = state.withLock { state in
+            state.pings += 1
+            guard let waiter = state.pingWaiter, state.pings >= waiter.count else { return nil }
+            state.pingWaiter = nil
+            return waiter.continuation
+        }
+        waiter?.resume(returning: true)
+    }
+
+    /// Returns once the server has sent `count` pings in all: true then; false when the connection closed first, or
+    /// when cancelled.
+    func waitForPings(_ count: Int) async -> Bool {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let done: Bool? = state.withLock { state in
+                    if state.pings >= count { return true }
+                    if state.isClosed || Task.isCancelled { return false }
+                    state.pingWaiter = (count, continuation)
+                    return nil
+                }
+                if let done { continuation.resume(returning: done) }
+            }
+        } onCancel: {
+            let waiter = state.withLock { state in
+                defer { state.pingWaiter = nil }
+                return state.pingWaiter
+            }
+            waiter?.continuation.resume(returning: false)
+        }
     }
 
     /// The next message; nil once the connection is closed and every message was read, or when cancelled.
@@ -380,8 +439,8 @@ private final class UpgradeRequester: ChannelInboundHandler, RemovableChannelHan
     }
 }
 
-/// Delivers the server's text messages to the inbox and answers pings (unless told not to). A close frame from the
-/// server ends the connection (the server closes it anyway).
+/// Delivers the server's text messages to the inbox, counts its pings and answers them (unless told not to). A close
+/// frame from the server ends the connection (the server closes it anyway).
 private final class InboundFrameHandler: ChannelInboundHandler {
     typealias InboundIn = WebSocketFrame
     typealias OutboundOut = WebSocketFrame
@@ -405,6 +464,7 @@ private final class InboundFrameHandler: ChannelInboundHandler {
             inbox.closed(frame: (code, payload.readString(length: payload.readableBytes) ?? ""))
             context.close(promise: nil)
         case .ping:
+            inbox.pinged()
             guard answersPings else { return }
             let pong = WebSocketFrame(fin: true, opcode: .pong, maskKey: .random(), data: frame.unmaskedData)
             context.writeAndFlush(wrapOutboundOut(pong), promise: nil)

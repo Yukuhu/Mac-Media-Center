@@ -9,15 +9,17 @@ extension ControlServer {
         public var maxConnections: Int
         /// Open connections from one peer address.
         public var maxConnectionsPerAddress: Int
-        /// Messages that may wait for the hub on one connection.
+        /// Messages that may wait for the hub on one connection; one more closes the connection.
         public var maxPendingMessages: Int
-        /// The write-buffer high-water mark of one connection, in bytes.
+        /// The write-buffer high-water mark of one connection, in bytes (at least 2; the low-water mark is half of it).
+        /// Sending while more than this waits for the peer closes the connection.
         public var writeBufferHighWater: Int
-        /// How often the server sends a WebSocket ping.
+        /// How often the server sends a WebSocket ping, and checks whether the connection is idle.
         public var pingInterval: Duration
-        /// A connection that sent no frame for this long is closed.
+        /// A connection that sent nothing for this long is closed, at the next ping.
         public var idleTimeout: Duration
-        /// How long closing a connection waits for the peer's TLS close_notify.
+        /// How long closing a connection waits for the peer: for the WebSocket close frame to be sent, and then for the
+        /// peer's TLS close_notify.
         public var tlsShutdownTimeout: Duration
 
         public init(
