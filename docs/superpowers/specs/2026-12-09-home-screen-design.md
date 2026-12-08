@@ -207,8 +207,8 @@ sees the same events as from a keyboard. **[builder]** writes the NSEvent side i
   position, else to the row below, else above. State changes, the clock, the grace, now playing and a change of
   language never move it.
 - **OK** on a tile the host opens sends `open`; on Settings it opens the placeholder panel; on the pairing card it
-  opens the pairing help panel. A panel takes the focus (its one button, "Back"); OK on that button, Back or Home closes
-  the panel and focus returns to the item that opened it.
+  opens the pairing help panel. A panel takes the focus (its one button, "Back"); OK on that button or Back closes the
+  panel and focus returns to the item that opened it. Home closes it too, and moves focus to the start, as below.
 - **Home** always returns to the home screen (§9.4): it closes any panel. On the home screen it moves focus to the
   start, the first item of the top row: a press of Home always ends in the same place. **[designer's call]**, listed
   as an open question.
@@ -331,10 +331,14 @@ needs it to open links and later to classify Home Control's links (§9.8); the p
 - **Playwright, WebKit required, Chromium optional (`HOME_UI_CHROMIUM=1`):** each test starts its own `mmc-sim` with a
   fresh data directory, `--port 0 --ui-port 0`, reads its standard output and writes commands to its standard input.
   They cover key navigation across the row and the card, focus that never moves by itself (state changes and ten
-  minutes on the fake clock), OK, Back and Home, every state and the grace (11.9 s versus 12 s on the fake clock, and a
-  reconnection within it), German, the Steam tile, now playing shown as text (an HTML title stays text), and the
-  layout at 1920×1080 and 3840×2160: everything inside the safe area, type sizes, the focus ring. They save screenshots
-  under `Tests/HomeUI/test-results/`.
+  minutes on the fake clock), OK, Back and Home, every state and the grace (11.999 s versus 12 s on the fake clock, and
+  a reconnection within it), German, the Steam tile, now playing shown as text (an HTML title stays text), and the
+  layout at 1920×1080 and 3840×2160: everything inside the safe area, type sizes, the focus ring. Every test fails on
+  a page error, a console error or warning (a Content Security Policy refusal included) or a dialog. Before a test
+  moves the fake clock on, it waits until the page has received the state it sent: a test-only init script counts the
+  event stream's messages, since a drop within the grace changes nothing on screen. A separate spec saves screenshots
+  of each look under `Tests/HomeUI/test-results/screenshots/`; it runs without the CSP, because Playwright's
+  screenshot adds a stylesheet that the CSP refuses.
 - **CI:** a third job, `home-ui`, on `ubuntu-24.04`: builds `mmc-sim`, runs `npm ci`, installs WebKit with
   `npx playwright install --with-deps webkit`, runs the Node and Playwright tests. Same rules as the other jobs:
   checkout pinned by SHA, read-only token, `persist-credentials: false`, a timeout. It uses the runner's Node, so no
