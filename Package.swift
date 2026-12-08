@@ -40,6 +40,15 @@ let package = Package(
             // Copied as they are: the web UI keeps its folders, and needs no build step.
             resources: [.copy("Resources/ui"), .copy("Resources/services.json")]
         ),
+        .target(
+            name: "MMCHomeServer",
+            dependencies: [
+                "MMCHome",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ]
+        ),
         .executableTarget(
             name: "mmc-sim",
             dependencies: [
@@ -72,7 +81,13 @@ let package = Package(
         ),
         .testTarget(
             name: "MMCHomeTests",
-            dependencies: ["MMCHome", "MMCProtocol"]
+            dependencies: [
+                "MMCHome",
+                "MMCHomeServer",
+                "MMCProtocol",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+            ]
         ),
         .testTarget(
             name: "MMCSimTests",
