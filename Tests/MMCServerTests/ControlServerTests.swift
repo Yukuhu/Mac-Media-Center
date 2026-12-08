@@ -195,6 +195,7 @@ private final class SentMessages: Sendable {
         #expect(limits.maxConnections == 16)
         #expect(limits.maxConnectionsPerAddress == 4)
         #expect(limits.maxPendingMessages == 64)
+        #expect(limits.maxPendingBytes == 4 * 1024 * 1024)
         #expect(limits.writeBufferHighWater == 1024 * 1024)
         #expect(limits.pingInterval == .seconds(20))
         #expect(limits.idleTimeout == .seconds(60))
@@ -202,11 +203,17 @@ private final class SentMessages: Sendable {
         #expect(ControlServer.Limits() == limits)
     }
 
+    /// Closed at the deadline, which gives its slot back: with one slot for 127.0.0.1, the next connection is served.
     @Test func aSocketThatNeverCompletesTheHandshakeIsClosed() async throws {
-        try await withServer(limits: ControlServer.Limits(handshakeTimeout: .milliseconds(300))) { server in
+        // Long enough for a slow runner to finish TLS and the upgrade of the next connection in time.
+        let limits = ControlServer.Limits(handshakeTimeout: .seconds(1), maxConnectionsPerAddress: 1)
+        try await withServer(limits: limits) { server in
             let socket = try await TestWebSocketClient.openRawTCP(port: server.port)
 
-            #expect(await socket.waitUntilClosed(timeout: .seconds(2)))
+            #expect(await socket.waitUntilClosed(timeout: .seconds(3)))
+            let next = try await connectOnceASlotIsFree(port: server.port)
+            try await expectServed(next)
+            try await next.close()
         }
     }
 
@@ -607,6 +614,37 @@ extension ControlServerTests {
                 store.open()
                 #expect(!store.heldTooLong)
                 await server.hub.closed(holder.id)
+            }
+        }
+
+        /// A connection holds its slot until the hub has heard `closed` for it, not just until it closes, so the
+        /// messages still waiting for the hub on closed connections count against the caps. While the hub is held,
+        /// two connections from 127.0.0.1, its cap, send pings and close: the next connection is refused (several
+        /// tries, so that a slot given back at the close, a moment after the client saw it, would be noticed), and
+        /// is served once the hub has handled the pings.
+        @Test func aClosedConnectionKeepsItsSlotUntilTheHubHeardIt() async throws {
+            let store = try GatedStore()
+            try await withServer(limits: ControlServer.Limits(maxConnectionsPerAddress: 2), store: store) { server in
+                defer { store.open() }  // before the server is stopped, also when this fails
+                let holder = try await hold(server.hub, in: store)
+                for _ in 0..<2 {
+                    let client = try await TestWebSocketClient.connect(port: server.port)
+                    try await client.send(all: Array(repeating: try Fixtures.text("ping.json"), count: 3))
+                    try await client.close()  // the server answers the close without the hub
+                }
+
+                for attempt in 1...5 {
+                    let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
+                    #expect(await refused.waitUntilClosed(timeout: .seconds(2)), "attempt \(attempt) was not refused")
+                    await refused.close()
+                }
+
+                store.open()
+                #expect(!store.heldTooLong)
+                await server.hub.closed(holder.id)
+                let next = try await connectOnceASlotIsFree(port: server.port)
+                try await expectServed(next)
+                try await next.close()
             }
         }
 

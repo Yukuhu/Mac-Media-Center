@@ -17,12 +17,14 @@ extension ControlHub: BridgedHub {}
 /// The hub hears of the connection through one stream per connection, drained by one task: `opened`, then `received`
 /// for each text message in arrival order, then `closed` once, when the stream ends. The stream ends when the
 /// WebSocket closes (either side's close frame, or an error) or the channel goes away, whichever comes first. The task
-/// is registered with the server's open connections, so that `ControlServer.stop()` waits for it. Everything else
-/// runs on the channel's event loop.
+/// is registered with the server's open connections, so that `ControlServer.stop()` waits for it, and it holds the
+/// connection's slot of the connection caps until the hub has heard `closed`. Everything else runs on the channel's
+/// event loop.
 ///
 /// The bridge closes the connection when:
-/// - one more text message arrives while `maxPendingMessages` wait for the hub (each waits from its arrival until the
-///   hub's `received` returns): 1008, `overloaded`;
+/// - one more text message arrives while `maxPendingMessages` wait for the hub, or one whose bytes would bring those
+///   waiting past `maxPendingBytes` (each waits from its arrival until the hub's `received` returns): 1008,
+///   `overloaded`;
 /// - there is something to send while the channel is not writable, because the peer left more than
 ///   `writeBufferHighWater` bytes unread: 1008, `overloaded`;
 /// - at a ping, every `pingInterval`, the peer has sent nothing for `idleTimeout` (no frame of any kind, nor part of
@@ -43,19 +45,24 @@ final class WebSocketBridge: ChannelInboundHandler {
         static let timeout = "timeout"
     }
 
-    /// The text messages that wait for the hub: counted up by the bridge when it hands one over, and down by the drain
-    /// task once the hub's `received` returned. Only the count is shared, so relaxed ordering is enough.
+    /// The text messages that wait for the hub, and their bytes (as UTF-8): counted up by the bridge when it hands one
+    /// over, and down by the drain task once the hub's `received` returned. Only the counts are shared, so relaxed
+    /// ordering is enough; the bridge alone counts up, so what it reads is never below the truth.
     private final class WaitingMessages: Sendable {
-        private let value = Atomic(0)
+        private let messages = Atomic(0)
+        private let bytes = Atomic(0)
 
-        var count: Int { value.load(ordering: .relaxed) }
+        var count: Int { messages.load(ordering: .relaxed) }
+        var size: Int { bytes.load(ordering: .relaxed) }
 
-        func add() {
-            value.add(1, ordering: .relaxed)
+        func add(_ text: String) {
+            messages.add(1, ordering: .relaxed)
+            bytes.add(text.utf8.count, ordering: .relaxed)
         }
 
-        func remove() {
-            value.subtract(1, ordering: .relaxed)
+        func remove(_ text: String) {
+            bytes.subtract(text.utf8.count, ordering: .relaxed)
+            messages.subtract(1, ordering: .relaxed)
         }
     }
 
@@ -97,11 +104,11 @@ final class WebSocketBridge: ChannelInboundHandler {
         let handle = makeHandle(context: context)
         let hub = hub
         let waiting = waiting
-        connections.drain(id) {
+        connections.drain(id, of: context.channel) {
             await hub.opened(handle)
             for await text in stream {
                 await hub.received(text, from: handle.id)
-                waiting.remove()
+                waiting.remove(text)
             }
             await hub.closed(handle.id)
         }
@@ -202,17 +209,20 @@ final class WebSocketBridge: ChannelInboundHandler {
             close: { reason in eventLoop.execute { bridge.value.closeNormally(reason: reason) } })
     }
 
-    /// Hands a text message to the hub, unless it is not UTF-8 or as many messages as may wait already do.
+    /// Hands a text message to the hub, unless it is not UTF-8, or as many messages as may wait already do, or its
+    /// bytes would bring those waiting past the bound.
     private func receive(_ bytes: ByteBuffer, context: ChannelHandlerContext) {
         guard let text = String(validating: bytes.readableBytesView, as: UTF8.self) else {
             return sendClose(context: context, code: .dataInconsistentWithMessage, reason: "")
         }
-        guard waiting.count < limits.maxPendingMessages else {
+        guard waiting.count < limits.maxPendingMessages,
+            waiting.size + text.utf8.count <= limits.maxPendingBytes
+        else {
             return sendClose(context: context, code: .policyViolation, reason: CloseReason.overloaded)
         }
         guard let texts else { return }
-        // Counted before the drain task can see it, so the count never drops below zero.
-        waiting.add()
+        // Counted before the drain task can see it, so the counts never drop below zero.
+        waiting.add(text)
         texts.yield(text)
     }
 

@@ -1,9 +1,11 @@
 import Foundation
 import MMCProtocol
-import MMCServer
 import NIOCore
 import NIOPosix
 import Synchronization
+import Testing
+
+@testable import MMCServer
 
 enum Fixtures {
     /// Reads `docs/protocol/v1/fixtures/<name>`, resolved from this file's location.
@@ -180,7 +182,8 @@ func withIdentity(_ body: (TLSIdentity) async throws -> Void) async throws {
 }
 
 /// Starts a server on 127.0.0.1 and a free port with `limits` and a `makeHub(store:prompter:)` hub, runs `body`, then
-/// stops the server (which does nothing if `body` stopped it) and removes its identity.
+/// stops the server with `stopAfterTest` (a stopped server does nothing) and removes its identity. Throws `body`'s
+/// error, or else the stop's.
 func withServer(
     limits: ControlServer.Limits = .standard, store: (any PairingStore)? = nil,
     prompter: any PairingPrompter = StubPrompter(), _ body: (RunningServer) async throws -> Void
@@ -189,14 +192,32 @@ func withServer(
         let hub = try makeHub(store: store, prompter: prompter)
         let server = ControlServer(host: "127.0.0.1", port: 0, identity: identity, hub: hub, limits: limits)
         let port = try await server.start()
+        var failure: (any Error)?
         do {
             try await body(RunningServer(server: server, port: port, identity: identity, hub: hub))
         } catch {
-            try await server.stop()
-            throw error
+            failure = error
         }
-        try await server.stop()
+        do {
+            try await stopAfterTest(server)
+        } catch {
+            failure = failure ?? error
+        }
+        if let failure { throw failure }
     }
+}
+
+/// Stops `server` at the end of a test. Records an issue when `stop()` takes more than 5 s, or when the server still
+/// holds a connection slot once it returned: a slot that leaked. (A slot given back twice trips `ConnectionSlots`'
+/// assertion.) Throws `stop()`'s error.
+func stopAfterTest(_ server: ControlServer) async throws {
+    let stopped = completion { try await server.stop() }
+    guard await completes(stopped, within: .seconds(5)) else {
+        Issue.record("stop() did not return within 5 s")
+        return
+    }
+    #expect(server.slotsInUse == 0, "a connection slot is still held after stop() returned")
+    try await stopped.get()
 }
 
 /// Holds every `hold()` until `open()` (for 5 s at the latest) without blocking a thread, and reports when one began.
@@ -249,8 +270,8 @@ func allOf(_ futures: [EventLoopFuture<Void>]) -> EventLoopFuture<Void> {
     EventLoopFuture.andAllComplete(futures, on: MultiThreadedEventLoopGroup.singleton.next())
 }
 
-/// Runs `body`, then stops each of `servers` (a stopped one does nothing), also when `body` or a stop throws; then
-/// throws the first error.
+/// Runs `body`, then stops each of `servers` with `stopAfterTest` (a stopped one does nothing), also when `body` or a
+/// stop throws; then throws the first error.
 func stoppingAfterwards(_ servers: ControlServer..., body: () async throws -> Void) async throws {
     var failure: (any Error)?
     do {
@@ -260,7 +281,7 @@ func stoppingAfterwards(_ servers: ControlServer..., body: () async throws -> Vo
     }
     for server in servers {
         do {
-            try await server.stop()
+            try await stopAfterTest(server)
         } catch {
             failure = failure ?? error
         }

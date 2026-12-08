@@ -68,7 +68,9 @@ private struct BridgeUnderTest {
         -> BridgeUnderTest
     {
         let channel = NIOAsyncTestingChannel()
-        let connections = OpenConnections(limits: limits)
+        // The bridge's channel was never accepted by a server, so its drain task holds no slot.
+        let connections = OpenConnections(
+            slots: ConnectionSlots(maxTotal: limits.maxConnections, maxPerAddress: limits.maxConnectionsPerAddress))
         try await channel.testingEventLoop.executeInContext {
             try channel.pipeline.syncOperations.addHandler(
                 WebSocketBridge(hub: hub, limits: limits, connections: connections))
@@ -156,6 +158,33 @@ extension ControlServerTests {
             #expect(try await bridge.nextSent() == nil)
 
             try await bridge.receive(.text, "6")
+            let frame = try #require(try await bridge.nextSent())
+            #expect(frame.opcode == .connectionClose)
+            #expect(frame.closeCodeAndReason.code == 1008)
+            #expect(frame.closeCodeAndReason.reason == Array("overloaded".utf8))
+            try await bridge.finish()
+        }
+
+        /// A message's bytes wait from when it arrives until the hub has handled it, and a message that would bring
+        /// them past `maxPendingBytes` closes the connection, however few messages wait.
+        @Test func theWaitingBytesAreBoundedToo() async throws {
+            let hub = StandInHub(heldMessages: 2)
+            let limits = ControlServer.Limits(maxPendingBytes: 1024 * 1024)  // the least the server accepts
+            let bridge = try await BridgeUnderTest.start(limits: limits, hub: hub)
+            let third = String(repeating: "x", count: 1024 * 1024 / 3)  // 349,525 bytes
+
+            for _ in 1...3 { try await bridge.receive(.text, third) }  // 1,048,575 bytes may wait
+            #expect(try await bridge.nextSent() == nil)
+
+            // The hub handles the first and is held at the second, so two thirds wait, and one more third fits.
+            try #require(await completes(hub.gates[0].held, within: .seconds(5)))
+            hub.gates[0].open()
+            try #require(await completes(hub.gates[1].held, within: .seconds(5)))
+            try await bridge.receive(.text, third)
+            try await bridge.receive(.text, "x")  // exactly 1 MiB waits
+            #expect(try await bridge.nextSent() == nil)
+
+            try await bridge.receive(.text, "x")
             let frame = try #require(try await bridge.nextSent())
             #expect(frame.opcode == .connectionClose)
             #expect(frame.closeCodeAndReason.code == 1008)

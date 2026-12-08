@@ -5,12 +5,17 @@ extension ControlServer {
     public struct Limits: Sendable, Equatable {
         /// The TLS handshake and the WebSocket upgrade must finish within this time of accepting the connection.
         public var handshakeTimeout: Duration
-        /// Open connections in total.
+        /// Connections in total. A connection counts from its acceptance until it is closed and, once it reached the
+        /// hub, until the hub has heard `closed` for it.
         public var maxConnections: Int
-        /// Open connections from one peer address.
+        /// Connections from one peer address, counted as for `maxConnections`.
         public var maxConnectionsPerAddress: Int
         /// Messages that may wait for the hub on one connection; one more closes the connection.
         public var maxPendingMessages: Int
+        /// The bytes of the messages that may wait for the hub on one connection, counted as UTF-8; a message that
+        /// would bring them past this closes the connection. At least `ProtocolV1.maxMessageBytes`, so that one
+        /// message of the largest size always fits.
+        public var maxPendingBytes: Int
         /// The write-buffer high-water mark of one connection, in bytes (at least 2; the low-water mark is half of it).
         /// Sending while more than this waits for the peer closes the connection.
         public var writeBufferHighWater: Int
@@ -24,7 +29,8 @@ extension ControlServer {
 
         public init(
             handshakeTimeout: Duration = .seconds(10), maxConnections: Int = 16, maxConnectionsPerAddress: Int = 4,
-            maxPendingMessages: Int = 64, writeBufferHighWater: Int = 1024 * 1024,
+            maxPendingMessages: Int = 64, maxPendingBytes: Int = 4 * 1024 * 1024,
+            writeBufferHighWater: Int = 1024 * 1024,
             pingInterval: Duration = .seconds(20), idleTimeout: Duration = .seconds(60),
             tlsShutdownTimeout: Duration = .seconds(1)
         ) {
@@ -32,19 +38,20 @@ extension ControlServer {
             self.maxConnections = maxConnections
             self.maxConnectionsPerAddress = maxConnectionsPerAddress
             self.maxPendingMessages = maxPendingMessages
+            self.maxPendingBytes = maxPendingBytes
             self.writeBufferHighWater = writeBufferHighWater
             self.pingInterval = pingInterval
             self.idleTimeout = idleTimeout
             self.tlsShutdownTimeout = tlsShutdownTimeout
         }
 
-        /// 10 s for TLS and the upgrade; 16 connections, 4 per address; 64 waiting messages; a 1 MiB write buffer; a
-        /// ping every 20 s; idle after 60 s; 1 s for the peer's close_notify.
+        /// 10 s for TLS and the upgrade; 16 connections, 4 per address; 64 waiting messages of 4 MiB in all; a 1 MiB
+        /// write buffer; a ping every 20 s; idle after 60 s; 1 s for the peer's close_notify.
         public static let standard = Limits()
     }
 }
 
-/// The open connections, counted in total and per peer address against the server's two connection caps.
+/// The connections that hold a slot, counted in total and per peer address against the server's two connection caps.
 final class ConnectionSlots: Sendable {
     private struct Counts {
         var total = 0
@@ -69,6 +76,11 @@ final class ConnectionSlots: Sendable {
             counts.perAddress[address] = held + 1
             return true
         }
+    }
+
+    /// The slots taken and not given back, for every address together.
+    var inUse: Int {
+        counts.withLock { $0.total }
     }
 
     /// Gives back a slot that `take` gave for `address`. Call it once per slot.
