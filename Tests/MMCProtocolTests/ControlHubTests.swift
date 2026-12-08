@@ -590,6 +590,12 @@ private func clientKey(in message: JSONTree) -> String? {
             await hub.opened(a.handle)
             await hub.closed(a.id)
         }
+        // The server never opens an id twice; if it did, the connection the id named first would be over.
+        try await expectNoHelloTimerLeft(after: "an id opened twice") { hub in
+            await hub.opened(a.handle)
+            await hub.opened(a.handle)
+            await hub.closed(a.id)
+        }
     }
 
     @Test func aFailedUnpairLeavesTheControlConnectionOpen() async throws {

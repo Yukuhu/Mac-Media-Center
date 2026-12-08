@@ -129,6 +129,9 @@ public actor ControlHub {
 
     public func opened(_ connection: ConnectionHandle) {
         let id = connection.id
+        // The server never opens an id twice. If it did, the connection the id named first would be over: end it, so
+        // that its timer or prompt is not left behind.
+        closed(id)
         let helloTimeout = helloTimeout
         // Like the prompt's task, the timer runs on the hub, so `helloTimedOut` sees any `hello` or `closed` before it.
         let timer = Task {
