@@ -30,24 +30,25 @@ struct TestWebSocketClient {
         self.inbox = inbox
     }
 
-    /// Connects to `wss://127.0.0.1:<port><path>` and upgrades; gives up after 5 s. With `answersPings` false, the
-    /// client never answers the server's WebSocket pings.
+    /// Connects to `wss://127.0.0.1:<port><path>` and upgrades; gives up after `timeout` (at most 5 s). With
+    /// `answersPings` false, the client never answers the server's WebSocket pings.
     static func connect(
-        port: Int, path: String = ProtocolV1.path, answersPings: Bool = true
+        port: Int, path: String = ProtocolV1.path, answersPings: Bool = true, timeout: Duration = .seconds(5)
     ) async throws -> TestWebSocketClient {
+        let timeout = TimeAmount(min(timeout, .seconds(5)))
         var configuration = TLSConfiguration.makeClientConfiguration()
         configuration.certificateVerification = .none
         let sslContext = try NIOSSLContext(configuration: configuration)
         let eventLoop = MultiThreadedEventLoopGroup.singleton.next()
         let upgraded = eventLoop.makePromise(of: Void.self)
         let inbox = Inbox()
-        let timeout = eventLoop.scheduleTask(in: .seconds(5)) {
+        let timer = eventLoop.scheduleTask(in: timeout) {
             upgraded.fail(TimedOut(what: "the WebSocket upgrade"))
         }
-        defer { timeout.cancel() }
+        defer { timer.cancel() }
 
         let bootstrap = ClientBootstrap(group: eventLoop)
-            .connectTimeout(.seconds(5))
+            .connectTimeout(timeout)
             .channelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
                     let upgrader = NIOWebSocketClientUpgrader(
@@ -152,6 +153,11 @@ struct TestWebSocketClient {
         try await channel.setOption(ChannelOptions.autoRead, value: false).get()
     }
 
+    /// Closes the connection at once, without a close handshake.
+    func disconnect() async {
+        try? await channel.close()
+    }
+
     /// Closes the WebSocket: sends a normal close frame and waits (at most 5 s) for the server's answer, then closes
     /// the connection. Throws when the server does not answer; only closes the connection when the server already did.
     func close() async throws {
@@ -194,9 +200,39 @@ struct TestWebSocketClient {
             .connect(host: "127.0.0.1", port: port).get()
         return RawSocket(channel: channel)
     }
+
+    /// Opens a TLS connection to `127.0.0.1:<port>` and sends `text`, for example the start of an HTTP request that is
+    /// never finished. Returns once `text` is sent, which is after the TLS handshake. Gives up after 5 s.
+    static func openTLS(port: Int, sending text: String) async throws -> RawSocket {
+        var configuration = TLSConfiguration.makeClientConfiguration()
+        configuration.certificateVerification = .none
+        let sslContext = try NIOSSLContext(configuration: configuration)
+        let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .connectTimeout(.seconds(5))
+            .channelInitializer { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.addHandler(
+                        NIOSSLClientHandler(context: sslContext, serverHostname: nil))
+                }
+            }
+            .connect(host: "127.0.0.1", port: port).get()
+        // TLS holds the write back until its handshake is done.
+        let sent: EventLoopFuture<Void> = channel.writeAndFlush(channel.allocator.buffer(string: text))
+        guard await completes(sent, within: .seconds(5)) else {
+            try? await channel.close()
+            throw TimedOut(what: "the TLS handshake")
+        }
+        do {
+            try await sent.get()
+        } catch {
+            try? await channel.close()
+            throw error
+        }
+        return RawSocket(channel: channel)
+    }
 }
 
-/// A plain TCP connection that sends nothing and ignores what it receives.
+/// A connection that sends nothing and ignores what it receives.
 struct RawSocket {
     fileprivate let channel: any Channel
 
