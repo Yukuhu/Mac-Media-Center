@@ -53,6 +53,54 @@ final class KnownKeyStore: PairingStore {
     }
 }
 
+/// A pairing store that knows the fixture key and can hold the hub: once armed, `isPaired` reports that it was entered
+/// and then blocks the hub's thread until `open()`, so the hub runs nothing else meanwhile.
+final class GatedStore: PairingStore {
+    private let known: KnownKeyStore
+    private let armed = Mutex(false)
+    private let entered: EventLoopPromise<Void>
+    private let opened: EventLoopPromise<Void>
+
+    init() throws {
+        known = try KnownKeyStore()
+        let eventLoop = MultiThreadedEventLoopGroup.singleton.next()
+        entered = eventLoop.makePromise()
+        opened = eventLoop.makePromise()
+    }
+
+    deinit {
+        // NIO's debug builds trap on a promise that is never completed; completing one twice does nothing.
+        entered.succeed()
+        opened.succeed()
+    }
+
+    /// Completes once an armed `isPaired` holds the hub.
+    var hubHeld: EventLoopFuture<Void> { entered.futureResult }
+
+    /// From now on `isPaired` holds the hub until `open()`.
+    func arm() {
+        armed.withLock { $0 = true }
+    }
+
+    /// Lets the hub go on; later calls pass straight through. Call it in a `defer`, so no test leaves the hub held.
+    func open() {
+        armed.withLock { $0 = false }
+        opened.succeed()
+    }
+
+    func isPaired(_ clientKey: String) throws -> Bool {
+        if armed.withLock({ $0 }) {
+            entered.succeed()
+            try? opened.futureResult.wait()
+        }
+        return known.isPaired(clientKey)
+    }
+
+    func pairNew() throws -> String { known.pairNew() }
+
+    func unpairAll() throws { known.unpairAll() }
+}
+
 /// Presses OK on every pairing prompt.
 struct StubPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision { .accept }
@@ -106,9 +154,9 @@ struct RunningServer {
     let hub: ControlHub
 }
 
-/// A hub that knows the fixture key and asks `prompter` about pairings.
-func makeHub(prompter: any PairingPrompter = StubPrompter()) throws -> ControlHub {
-    ControlHub(name: "Mac Media Center", version: "0.1.0", store: try KnownKeyStore(), prompter: prompter)
+/// A hub with `store` (by default one that knows the fixture key) that asks `prompter` about pairings.
+func makeHub(store: (any PairingStore)? = nil, prompter: any PairingPrompter = StubPrompter()) throws -> ControlHub {
+    ControlHub(name: "Mac Media Center", version: "0.1.0", store: try store ?? KnownKeyStore(), prompter: prompter)
 }
 
 /// Runs `body` with a fresh identity, then removes it.
@@ -119,14 +167,14 @@ func withIdentity(_ body: (TLSIdentity) async throws -> Void) async throws {
     try await body(try TLSIdentity.loadOrCreate(in: directory))
 }
 
-/// Starts a server on 127.0.0.1 and a free port with `limits` and a hub that asks `prompter`, runs `body`, then stops
-/// the server (which does nothing if `body` stopped it) and removes its identity.
+/// Starts a server on 127.0.0.1 and a free port with `limits` and a `makeHub(store:prompter:)` hub, runs `body`, then
+/// stops the server (which does nothing if `body` stopped it) and removes its identity.
 func withServer(
-    limits: ControlServer.Limits = .standard, prompter: any PairingPrompter = StubPrompter(),
-    _ body: (RunningServer) async throws -> Void
+    limits: ControlServer.Limits = .standard, store: (any PairingStore)? = nil,
+    prompter: any PairingPrompter = StubPrompter(), _ body: (RunningServer) async throws -> Void
 ) async throws {
     try await withIdentity { identity in
-        let hub = try makeHub(prompter: prompter)
+        let hub = try makeHub(store: store, prompter: prompter)
         let server = ControlServer(host: "127.0.0.1", port: 0, identity: identity, hub: hub, limits: limits)
         let port = try await server.start()
         do {
@@ -137,6 +185,18 @@ func withServer(
         }
         try await server.stop()
     }
+}
+
+/// Whether `future` completes (either way) within `timeout`. It can be asked again: waiting does not consume it.
+func completes(_ future: EventLoopFuture<Void>, within timeout: Duration) async -> Bool {
+    let eventLoop = future.eventLoop
+    let completed = eventLoop.makePromise(of: Bool.self)
+    let timer = eventLoop.scheduleTask(in: TimeAmount(timeout)) { completed.succeed(false) }
+    future.whenComplete { _ in
+        timer.cancel()
+        completed.succeed(true)  // does nothing when the timer already completed it
+    }
+    return (try? await completed.futureResult.get()) ?? false
 }
 
 /// The listener did not report the port it bound.

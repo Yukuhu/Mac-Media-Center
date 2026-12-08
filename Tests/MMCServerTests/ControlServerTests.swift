@@ -1,6 +1,7 @@
 import Foundation
 import MMCProtocol
 import NIOHTTP1
+import NIOPosix
 import Synchronization
 import Testing
 
@@ -222,6 +223,27 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// NIO's own wait for the peer's close_notify is 5 s; the limit makes it shorter.
+    @Test func aPeerThatNeverAnswersTheTlsCloseHoldsStopOnlyBriefly() async throws {
+        try await withServer(limits: ControlServer.Limits(tlsShutdownTimeout: .milliseconds(300))) { server in
+            let client = try await TestWebSocketClient.connect(port: server.port)
+            try await client.stopReading()
+
+            let stopped = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
+            let running = server.server
+            Task {
+                do {
+                    try await running.stop()
+                    stopped.succeed()
+                } catch {
+                    stopped.fail(error)
+                }
+            }
+            try #require(await completes(stopped.futureResult, within: .seconds(3)))
+            try await stopped.futureResult.get()
+        }
+    }
+
     @Test func aFullAddressLeavesRoomForAnother() async throws {
         // Loopback has one address in CI, so the room left for another address is shown on the counter itself.
         let slots = ConnectionSlots(maxTotal: 16, maxPerAddress: 2)
@@ -303,13 +325,17 @@ private final class SentMessages: Sendable {
     }
 
     /// Three connections reach the hub: a welcomed one, one held at a pairing prompt, and one that never said hello.
-    /// Once `stop()` returns the hub must already have heard `closed` for them. Only one connection can be welcomed at
-    /// a time, so the hub's state is probed instead of counting three `disconnected` events:
+    /// While the hub is held (inside its pairing store) `stop()` must not return, since the hub has heard nothing yet.
+    /// Once it returns the hub must have heard `closed` for all three. Only one connection can be welcomed at a time,
+    /// so the hub's state is probed instead of counting three `disconnected` events:
     /// - the control connection's `disconnected` comes before anything done after `stop()`;
     /// - a new pairing hello gets a prompt, not `busy`, so the held prompt is gone.
     @Test func stopReturnsAfterTheHubHeardEveryClose() async throws {
-        try await withServer(prompter: HoldingPrompter()) { server in
-            let events = server.hub.events  // the only consumer of the hub's events in this test
+        let store = try GatedStore()
+        defer { store.open() }
+        try await withServer(store: store, prompter: HoldingPrompter()) { server in
+            let hub = server.hub
+            let events = hub.events  // the only consumer of the hub's events in this test
             let welcomed = try await welcomedClient(port: server.port)
             let prompted = try await TestWebSocketClient.connect(port: server.port)
             try await prompted.send(try Fixtures.text("hello-pairing.json"))
@@ -317,17 +343,42 @@ private final class SentMessages: Sendable {
             let silent = try await TestWebSocketClient.connect(port: server.port)
             try await expectServed(silent)
 
-            try await server.server.stop()
+            // A hello with an unknown key makes the hub ask the store, which holds it.
+            store.arm()
+            let holder = ConnectionHandle(id: .max - 1, remoteHost: "holder", send: { _ in }, close: { _ in })
+            let unknownKey = try Fixtures.text("hello-paired.json").replacingOccurrences(
+                of: try fixtureClientKey(), with: String(repeating: "0", count: 64))
+            Task {
+                await hub.opened(holder)
+                await hub.received(unknownKey, from: holder.id)
+            }
+            try #require(await completes(store.hubHeld, within: .seconds(5)))
+
+            let stopped = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
+            let running = server.server
+            Task {
+                do {
+                    try await running.stop()
+                    stopped.succeed()
+                } catch {
+                    stopped.fail(error)
+                }
+            }
+            let returnedEarly = await completes(stopped.futureResult, within: .seconds(1))
+            #expect(!returnedEarly, "stop() returned while the hub was held")
+            store.open()
+            try #require(await completes(stopped.futureResult, within: .seconds(5)))
+            try await stopped.futureResult.get()
+            await hub.closed(holder.id)
 
             // From here on nothing waits for the server: every step below is a call on the hub.
             let sent = SentMessages()
-            let probe = ConnectionHandle(
-                id: .max, remoteHost: "probe", send: { sent.append($0) }, close: { _ in })
-            await server.hub.opened(probe)
-            await server.hub.received(try Fixtures.text("hello-pairing.json"), from: probe.id)
+            let probe = ConnectionHandle(id: .max, remoteHost: "probe", send: { sent.append($0) }, close: { _ in })
+            await hub.opened(probe)
+            await hub.received(try Fixtures.text("hello-pairing.json"), from: probe.id)
             #expect(sent.all.map(messageType) == ["pairPrompt"])
-            await server.hub.closed(probe.id)
-            try await server.hub.unpairAll()  // its `unpaired` event ends the events read below
+            await hub.closed(probe.id)
+            try await hub.unpairAll()  // its `unpaired` event ends the events read below
 
             let reported = try await withTimeout(.seconds(5), waitingFor: "the hub's events up to unpaired") {
                 var reported: [ControlEvent] = []

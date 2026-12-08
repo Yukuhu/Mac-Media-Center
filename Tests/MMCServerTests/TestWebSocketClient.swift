@@ -146,6 +146,12 @@ struct TestWebSocketClient {
         return inbox.closeFrame
     }
 
+    /// Stops reading from the connection, so nothing the server sends from now on is answered, not even its TLS
+    /// close_notify.
+    func stopReading() async throws {
+        try await channel.setOption(ChannelOptions.autoRead, value: false).get()
+    }
+
     /// Closes the WebSocket: sends a normal close frame and waits (at most 5 s) for the server's answer, then closes
     /// the connection. Throws when the server does not answer; only closes the connection when the server already did.
     func close() async throws {
@@ -197,14 +203,7 @@ struct RawSocket {
     /// Waits until the connection is closed (by either side, or reset): true once it is, false when it is still open
     /// after `timeout`.
     func waitUntilClosed(timeout: Duration) async -> Bool {
-        let eventLoop = channel.eventLoop
-        let closed = eventLoop.makePromise(of: Bool.self)
-        let timer = eventLoop.scheduleTask(in: TimeAmount(timeout)) { closed.succeed(false) }
-        channel.closeFuture.whenComplete { _ in
-            timer.cancel()
-            closed.succeed(true)  // does nothing when the timer already completed it
-        }
-        return (try? await closed.futureResult.get()) ?? false
+        await completes(channel.closeFuture, within: timeout)
     }
 
     /// Closes the connection.
