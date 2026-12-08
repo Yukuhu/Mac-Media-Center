@@ -1,5 +1,7 @@
 # Mac Media Center
 
+[![ci](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml)
+
 Mac Media Center (MMC) will turn a Mac mini on a TV into a full-screen, remote-controlled media center in the style of
 Steam Big Picture or Google TV, for Jellyfin, YouTube, Prime Video, DAZN and other streaming services. It is controlled
 mainly through the phone remote of [Home Control](https://github.com/Yukuhu/home-control), an open-source web app that
