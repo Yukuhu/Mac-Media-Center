@@ -46,19 +46,30 @@ public enum ControlEvent: Sendable, Equatable {
 }
 
 /// Applies protocol v1's rules (`docs/protocol/v1/README.md`, "Sequences" and "Rules") to the connections the server
-/// reports. It sends nothing on its own except in answer to them, `publish` and `unpairAll`, and never logs.
+/// reports. It sends nothing on its own except in answer to them, `publish` and `unpairAll`; on its own it only closes
+/// a connection whose `hello` did not come in time. It never logs.
 public actor ControlHub {
     private enum Phase {
-        /// Opened; only `ping` is answered until `hello`.
-        case awaitingHello
+        /// Opened; only `ping` is answered until `hello`. The task is the hello timer; `hello` and `closed` cancel it.
+        case awaitingHello(Task<Void, Never>)
         /// The one open pairing prompt; the task waits for the user's answer.
         case prompting(Task<Void, Never>)
         /// Got its client key; Home Control closes this connection itself.
         case paired
-        /// The control connection; at most one connection is in this phase.
-        case welcomed
-        /// Turned away (rejected, replaced, unpaired, or a pairing store failure) and closed by the hub.
+        /// The control connection, with the client key it said hello with; at most one connection is in this phase.
+        case welcomed(RememberedKey)
+        /// Turned away (rejected, replaced, unpaired, a pairing store failure, or no `hello` in time) and closed by
+        /// the hub.
         case rejected
+    }
+
+    /// A client key, kept in memory only to tell a restarted Home Control from another one. Neither its description
+    /// nor its mirror (which `dump` and the debugger show, even of the hub's private state) contains the key.
+    private struct RememberedKey: Equatable, CustomStringConvertible, CustomReflectable {
+        let value: String
+
+        var description: String { "<redacted>" }
+        var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
     }
 
     private struct Connection {
@@ -67,6 +78,10 @@ public actor ControlHub {
 
         var isWelcomed: Bool {
             if case .welcomed = phase { true } else { false }
+        }
+
+        var welcomedKey: RememberedKey? {
+            if case .welcomed(let key) = phase { key } else { nil }
         }
 
         var isPrompting: Bool {
@@ -80,6 +95,7 @@ public actor ControlHub {
         static let replaced = "replaced"
         static let unpaired = "unpaired"
         static let error = "error"
+        static let timeout = "timeout"
     }
 
     /// Every event, in order. It has one consumer: the events are not shared between iterators, so iterating this
@@ -91,23 +107,39 @@ public actor ControlHub {
     private let version: String
     private let store: any PairingStore
     private let prompter: any PairingPrompter
+    private let helloTimeout: Duration
     private var state: MMCState
     private var connections: [ConnectionID: Connection] = [:]
 
+    /// A connection that has not said `hello` within `helloTimeout` of `opened` is closed with reason `timeout`;
+    /// `ping` does not count as `hello`. A pairing prompt and a welcomed connection are not limited by it.
     public init(
         name: String, version: String, store: PairingStore, prompter: PairingPrompter,
-        initialState: MMCState = MMCState(currentApp: nil, powerOn: true, nowPlaying: nil)
+        initialState: MMCState = MMCState(currentApp: nil, powerOn: true, nowPlaying: nil),
+        helloTimeout: Duration = .seconds(10)
     ) {
         self.name = name
         self.version = version
         self.store = store
         self.prompter = prompter
+        self.helloTimeout = helloTimeout
         self.state = initialState
         (events, eventSink) = AsyncStream.makeStream()
     }
 
     public func opened(_ connection: ConnectionHandle) {
-        connections[connection.id] = Connection(handle: connection, phase: .awaitingHello)
+        let id = connection.id
+        let helloTimeout = helloTimeout
+        // Like the prompt's task, the timer runs on the hub, so `helloTimedOut` sees any `hello` or `closed` before it.
+        let timer = Task {
+            do {
+                try await Task.sleep(for: helloTimeout)
+            } catch {
+                return  // cancelled
+            }
+            self.helloTimedOut(on: id)
+        }
+        connections[id] = Connection(handle: connection, phase: .awaitingHello(timer))
     }
 
     public func received(_ text: String, from id: ConnectionID) {
@@ -116,7 +148,8 @@ public actor ControlHub {
         case .ping(let pingID):
             send(.pong(pingID), on: connection)
         case .hello(let hello):
-            guard case .awaitingHello = connection.phase else { return }
+            guard case .awaitingHello(let timer) = connection.phase else { return }
+            timer.cancel()
             answer(hello, on: connection)
         case .key(let command):
             guard connection.isWelcomed else { return }
@@ -132,12 +165,14 @@ public actor ControlHub {
     public func closed(_ id: ConnectionID) {
         guard let connection = connections.removeValue(forKey: id) else { return }
         switch connection.phase {
+        case .awaitingHello(let timer):
+            timer.cancel()
         case .prompting(let task):
             // Withdraws the prompt and frees the slot; `promptAnswered` ignores whatever it answers.
             task.cancel()
         case .welcomed:
             eventSink.yield(.disconnected)
-        case .awaitingHello, .paired, .rejected:
+        case .paired, .rejected:
             return
         }
     }
@@ -172,15 +207,20 @@ public actor ControlHub {
             // Not `unpaired`: that would make Home Control stop reconnecting over a passing failure.
             return turnAway(connection, reason: CloseReason.error)
         }
+        // Pairing first: a key that is not paired must not learn that another Home Control is connected.
         guard isPaired else { return reject(connection, .unpaired) }
-        welcome(connection)
+        let key = RememberedKey(value: clientKey)
+        let control = connections.values.first(where: \.isWelcomed)
+        // The same key is the same Home Control, restarted: it takes over at once. Another one waits its turn.
+        if let control, control.welcomedKey != key { return reject(connection, .inUse) }
+        welcome(connection, key: key, replacing: control)
     }
 
-    private func welcome(_ connection: Connection) {
-        if let previous = connections.values.first(where: \.isWelcomed) {
+    private func welcome(_ connection: Connection, key: RememberedKey, replacing previous: Connection?) {
+        if let previous {
             turnAway(previous, reason: CloseReason.replaced)
         }
-        connections[connection.handle.id]?.phase = .welcomed
+        connections[connection.handle.id]?.phase = .welcomed(key)
         let welcome = Welcome(mmcVersion: version, name: name, features: [ProtocolV1.featureControl])
         send(.welcome(welcome), on: connection)
         send(.state(state), on: connection)
@@ -213,7 +253,7 @@ public actor ControlHub {
             do {
                 clientKey = try store.pairNew()
             } catch {
-                return turnAway(connection, reason: CloseReason.error)
+                return reject(connection, .failed)
             }
             connections[id]?.phase = .paired
             send(.paired(clientKey: clientKey, name: name), on: connection)
@@ -223,6 +263,14 @@ public actor ControlHub {
         case .timedOut:
             reject(connection, .timedOut)
         }
+    }
+
+    /// Runs in the connection's hello timer. A timer cancelled by `hello` or `closed` closes nothing.
+    private func helloTimedOut(on id: ConnectionID) {
+        guard !Task.isCancelled, let connection = connections[id], case .awaitingHello = connection.phase else {
+            return
+        }
+        turnAway(connection, reason: CloseReason.timeout)
     }
 
     private func reject(_ connection: Connection, _ reason: RejectReason) {

@@ -255,7 +255,8 @@ private func clientKey(in message: JSONTree) -> String? {
             ])
     }
 
-    @Test func aNewWelcomeReplacesTheOldConnection() async throws {
+    @Test func aHelloWithTheWelcomedKeyReplacesTheOldConnection() async throws {
+        // A restarted Home Control says hello with the same key before its old connection is gone.
         let hub = makeHub(store: try storeKnowingTheFixtureKey())
         let events = EventLog(hub)
         let a = RecordingConnection(id: 1)
@@ -402,32 +403,172 @@ private func clientKey(in message: JSONTree) -> String? {
         #expect(try await events.waitFor(count: 1) == [.connected(host: hcHost)])
     }
 
-    @Test func storeFailuresCloseTheConnectionWithoutAnAnswer() async throws {
+    @Test func aStoreFailureOnHelloClosesTheConnectionWithoutAnAnswer() async throws {
+        let store = MemoryPairingStore()
+        store.fail()
+        let hub = makeHub(store: store)
+        let events = EventLog(hub)
+        let known = RecordingConnection(id: 1)
+
+        await hub.opened(known.handle)
+        await hub.received(try Fixtures.text("hello-paired.json"), from: known.id)
+
+        #expect(known.sent.isEmpty)
+        #expect(known.closeReasons == ["error"])
+        // The known connection made no event: the first one is the prompt a later pairing hello opens.
+        let pairing = RecordingConnection(id: 2)
+        await hub.opened(pairing.handle)
+        await hub.received(try Fixtures.text("hello-pairing.json"), from: pairing.id)
+        #expect(try await events.waitFor(count: 1) == [.promptShown(host: hcHost)])
+    }
+
+    @Test func aStoreFailureAfterOkIsRejectedAsFailed() async throws {
         let store = MemoryPairingStore()
         store.fail()
         let hub = makeHub(store: store, prompter: StubPrompter(answer: .accept))
         let events = EventLog(hub)
-        let known = RecordingConnection(id: 1)
-        let pairing = RecordingConnection(id: 2)
-        let next = RecordingConnection(id: 3)
-
-        await hub.opened(known.handle)
-        await hub.received(try Fixtures.text("hello-paired.json"), from: known.id)
-        #expect(known.sent.isEmpty)
-        #expect(known.closeReasons == ["error"])
-
-        // The user's OK cannot be stored: no key is sent, and the prompt slot is free again.
+        let pairing = RecordingConnection(id: 1)
+        let next = RecordingConnection(id: 2)
         await hub.opened(pairing.handle)
+
         await hub.received(try Fixtures.text("hello-pairing.json"), from: pairing.id)
         try await pairing.waitForClose()
-        #expect(pairing.decodedSent() == [try tree(.pairPrompt(name: macName))])
-        #expect(pairing.closeReasons == ["error"])
+
+        // The user's OK cannot be stored: Home Control hears why, and no key is sent.
+        #expect(pairing.decodedSent() == [try tree(.pairPrompt(name: macName)), try tree(.rejected(.failed))])
+        #expect(pairing.closeReasons == ["rejected"])
+        #expect(store.pairNewCalls == 1)
+        // The prompt slot is free again.
         await hub.opened(next.handle)
         await hub.received(try Fixtures.text("hello-pairing.json"), from: next.id)
         #expect(next.decodedSent().first == (try tree(.pairPrompt(name: macName))))
         try await next.waitForClose()
         #expect(
             try await events.waitFor(count: 2) == [.promptShown(host: hcHost), .promptShown(host: hcHost)])
+    }
+
+    @Test func aSecondHomeControlIsRefusedUntilTheFirstLeaves() async throws {
+        let store = try storeKnowingTheFixtureKey()
+        let otherKey = String(repeating: "b2", count: 32)
+        store.seed(otherKey)
+        let hub = makeHub(store: store)
+        let events = EventLog(hub)
+        let a = RecordingConnection(id: 1)
+        let b = RecordingConnection(id: 2)
+        let c = RecordingConnection(id: 3)
+        try await welcomeConnection(a, on: hub)
+
+        await hub.opened(b.handle)
+        await hub.received(HCMessage.hello(clientKey: otherKey), from: b.id)
+
+        #expect(b.decodedSent() == [try tree(.rejected(.inUse))])
+        #expect(b.closeReasons == ["rejected"])
+        // A is still in control: its keys are events, and B's close is no disconnect.
+        #expect(a.closeReasons.isEmpty)
+        await hub.received(try Fixtures.text("key.json"), from: a.id)
+        await hub.closed(b.id)
+        // Once A has left, the other Home Control gets in.
+        await hub.closed(a.id)
+        await hub.opened(c.handle)
+        await hub.received(HCMessage.hello(clientKey: otherKey), from: c.id)
+        try await c.waitForSent(count: 2)
+        #expect(c.decodedSent() == [try tree(welcome), try tree(.state(initialState))])
+        #expect(c.closeReasons.isEmpty)
+        #expect(
+            try await events.waitFor(count: 4) == [
+                .connected(host: hcHost), .key(KeyCommand(key: "DPAD_UP", press: .short)), .disconnected,
+                .connected(host: hcHost),
+            ])
+    }
+
+    @Test func anUnpairedKeyIsNotToldThatAnotherHomeControlIsConnected() async throws {
+        let store = try storeKnowingTheFixtureKey()
+        let hub = makeHub(store: store)
+        let a = RecordingConnection(id: 1)
+        let unknown = RecordingConnection(id: 2)
+        let failing = RecordingConnection(id: 3)
+        try await welcomeConnection(a, on: hub)
+
+        await hub.opened(unknown.handle)
+        await hub.received(HCMessage.hello(clientKey: String(repeating: "c3", count: 32)), from: unknown.id)
+
+        #expect(unknown.decodedSent() == [try tree(.rejected(.unpaired))])
+        #expect(unknown.closeReasons == ["rejected"])
+        // A store that cannot be read is an error, not "in use", too.
+        store.fail()
+        await hub.opened(failing.handle)
+        await hub.received(HCMessage.hello(clientKey: String(repeating: "d4", count: 32)), from: failing.id)
+        #expect(failing.sent.isEmpty)
+        #expect(failing.closeReasons == ["error"])
+        #expect(a.closeReasons.isEmpty)
+    }
+
+    @Test func theHubsDumpDoesNotShowTheWelcomedKey() async throws {
+        let hub = makeHub(store: try storeKnowingTheFixtureKey())
+        let a = RecordingConnection(id: 1)
+        try await welcomeConnection(a, on: hub)
+
+        var text = ""
+        dump(hub, to: &text)  // `dump` and the debugger show the hub's private state
+
+        #expect(text.contains("welcomed"))
+        #expect(!text.contains(try fixtureClientKey()))
+    }
+
+    @Test func aHelloThatNeverComesClosesTheConnection() async throws {
+        let hub = makeHub(store: try storeKnowingTheFixtureKey(), helloTimeout: .milliseconds(200))
+        let a = RecordingConnection(id: 1)
+        await hub.opened(a.handle)
+
+        // Pings keep coming, more often than the hello timeout, until the close: they neither satisfy nor reset it.
+        let pings = Task {
+            for id in 1... {
+                guard a.closeReasons.isEmpty else { return }
+                await hub.received(HCMessage.ping(id), from: a.id)
+                try await Task.sleep(for: .milliseconds(50))  // pacing, not a wait
+            }
+        }
+        defer { pings.cancel() }
+        try await a.waitForClose(within: .seconds(2))
+
+        #expect(a.closeReasons == ["timeout"])
+        let sent = a.decodedSent()
+        #expect(!sent.isEmpty)
+        #expect(sent.allSatisfy { $0["type"]?.string == "pong" })
+        // A hello after the timeout is too late: it is not welcomed.
+        pings.cancel()
+        _ = await pings.result  // no ping is in flight any more
+        let pongs = a.sent.count
+        await hub.received(try Fixtures.text("hello-paired.json"), from: a.id)
+        #expect(a.sent.count == pongs)
+        #expect(a.closeReasons == ["timeout"])
+    }
+
+    @Test func aPairingPromptMayOutlastTheHelloTimeout() async throws {
+        let prompter = StubPrompter(answer: .accept)
+        prompter.hold()
+        let hub = makeHub(
+            store: try storeKnowingTheFixtureKey(), prompter: prompter, helloTimeout: .milliseconds(200))
+        let pairing = RecordingConnection(id: 1)
+        let control = RecordingConnection(id: 2)
+        // Read before `opened`, so each hello lands well within the hello timeout.
+        let helloPairing = try Fixtures.text("hello-pairing.json")
+        let helloPaired = try Fixtures.text("hello-paired.json")
+        await hub.opened(pairing.handle)
+        await hub.received(helloPairing, from: pairing.id)
+        await hub.opened(control.handle)
+        await hub.received(helloPaired, from: control.id)
+        try await prompter.waitUntilAsked(count: 1)
+
+        // Five hello timeouts later, neither the prompting nor the welcomed connection has been closed.
+        await #expect(throws: WaitTimedOut.self) { try await pairing.waitForClose(within: .seconds(1)) }
+        #expect(control.closeReasons.isEmpty)
+        prompter.release(.accept)
+        try await pairing.waitForSent(count: 2)
+
+        #expect(clientKey(in: pairing.decodedSent()[1]) != nil)
+        #expect(pairing.closeReasons.isEmpty)
+        #expect(control.decodedSent() == [try tree(welcome), try tree(.state(initialState))])
     }
 
     @Test func aFailedUnpairLeavesTheControlConnectionOpen() async throws {
