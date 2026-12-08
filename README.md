@@ -53,10 +53,13 @@ swift run mmc-sim --data-dir data
 | Option | Default | Meaning |
 |---|---|---|
 | `--data-dir <dir>` | (required) | Keeps the TLS identity and the pairings; created if missing |
+| `--host <address>` | `127.0.0.1` | The address to listen on; `0.0.0.0` reaches it from the LAN |
 | `--port <port>` | `47800` | The port to listen on; `0` picks a free one |
 | `--name <name>` | `Mac Media Center` | The name Home Control shows for this Mac |
 | `--pairing accept\|decline\|ignore` | `accept` | How the simulated user answers pairing prompts |
-| `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out |
+| `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out (1 to 3600) |
+| `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600) |
+| `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600) |
 
 It prints one JSON object per line: first `{"event":"listening",…}` with the port and the certificate fingerprint,
 then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `key`, `openLink`, `unpaired`,
@@ -69,8 +72,9 @@ then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `
 {"command":"quit"}
 ```
 
-`mmc-sim` listens on all network interfaces and accepts every pairing prompt by default, so any Home Control on your
-network can pair with it while it runs.
+`mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
+`--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
+your network can then pair with it while it runs.
 
 ## Check against Home Control
 
@@ -81,12 +85,13 @@ later. Both scripts need a Home Control checkout at that version or newer.
 - `scripts/check-fixtures.sh <home-control-checkout>` checks that the protocol fixtures in
   [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) and Home Control's copy are identical.
 - `scripts/e2e-home-control.sh <home-control-checkout>` runs the real Home Control against `mmc-sim` on this machine.
-  Home Control listens on loopback only, with its LAN discovery and other LAN device modules switched off; `mmc-sim`
-  listens on all network interfaces and accepts pairing prompts for the length of the run. The script pairs from Home
-  Control's Setup, keeps the control connection up across several pings, sends a key and a link, reports state and
-  unpairs, and checks each step on both sides. It prints `e2e ok` when every step passed. It needs bash 4.1 or later,
-  Java 25, Swift, `python3` and `curl`. `MMC_SIM_ARGS` passes extra `mmc-sim` options, for example `--pairing decline`,
-  to try a failure path.
+  Both listen on loopback only, and Home Control's LAN discovery and other LAN device modules are switched off. The
+  script pairs from Home Control's Setup and keeps the control connection up for 10 seconds while `mmc-sim` pings every
+  second and closes a connection that is silent for 2.5 seconds. Home Control pings only every 4 seconds, so this
+  proves that its WebSocket answers the server's pings, and its own pings prove that `mmc-sim` answers them. The script
+  then sends a key and a link, reports state and unpairs, and checks each step on both sides. It prints `e2e ok` when
+  every step passed. It needs bash 4.1 or later, Java 25, Swift, `python3` and `curl`. `MMC_SIM_ARGS` passes extra
+  `mmc-sim` options, for example `--pairing decline`, to try a failure path.
 
 ## Legal
 

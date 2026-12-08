@@ -65,7 +65,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MMCSimTests",
-            dependencies: ["mmc-sim", "MMCProtocol"]
+            dependencies: ["mmc-sim", "MMCProtocol", "MMCServer"]
         ),
     ]
 )
