@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Mac Media Center</title>
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="css/home.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="hero-glow" data-bleed aria-hidden="true"></div>
+  <div class="safe" id="safe">
+    <header class="top">
+      <span class="chip now-playing" id="now-playing"><span class="glyph" id="now-playing-glyph"></span><span class="label" id="now-playing-text"></span></span>
+      <span class="chip status" id="status"><span class="dot" id="status-dot"></span><span class="label" id="status-text"></span><span class="separator" aria-hidden="true">·</span><time class="clock" id="clock"></time></span>
+    </header>
+    <section class="hero" id="hero">
+      <h1 class="hero-title" id="hero-title"></h1>
+      <p class="route" id="hero-route"><span class="route-ok" id="hero-ok"></span><span class="route-line" id="hero-line"></span></p>
+    </section>
+    <main class="rows" id="rows"></main>
+  </div>
+  <div class="panel" id="panel" hidden>
+    <div class="safe panel-safe">
+      <h1 class="panel-title" id="panel-title"></h1>
+      <div class="panel-body" id="panel-body"></div>
+      <div class="button" id="panel-back" data-item="panel-back"></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

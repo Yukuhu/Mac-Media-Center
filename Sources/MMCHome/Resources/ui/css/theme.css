@@ -1,0 +1,36 @@
+/*
+ * Home Control's Default theme, as docs/design/home-layout.html draws it (layout A). Every colour of the home screen is
+ * here; home.css uses only these variables. The names follow the roles in the mockup.
+ */
+:root {
+  --hc-font: system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+
+  --hc-bg: #101917;
+  --hc-text: #eef3ec;
+  --hc-muted: #a6b5ab;
+  --hc-tile-text-soft: #cfdccf;
+
+  --hc-chip: #202e29cc;
+  --hc-chip-border: #304039;
+  --hc-dot: #b8d7a7;
+
+  --hc-focus: #b7e6a0;
+  --hc-on-focus: #18301b;
+
+  --hc-live: #ffb8ac;
+  --hc-on-live: #3a1410;
+
+  --hc-tile-a-from: #3e5140;
+  --hc-tile-a-to: #1b2b28;
+  --hc-tile-a-border: #435344;
+  --hc-tile-b-from: #5c514a;
+  --hc-tile-b-to: #2d2928;
+  --hc-tile-b-border: #6a5c52;
+  --hc-tile-c-from: #47525b;
+  --hc-tile-c-to: #232d34;
+  --hc-tile-c-border: #56636d;
+
+  --hc-hero-glow: #5e7a5a;
+  --hc-hero-mid: #2a3a2e;
+  --hc-shadow: #000a;
+}

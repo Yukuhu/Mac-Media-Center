@@ -37,7 +37,8 @@ let package = Package(
         .target(
             name: "MMCHome",
             dependencies: ["MMCProtocol"],
-            resources: [.copy("Resources/services.json")]
+            // Copied as they are: the web UI keeps its folders, and needs no build step.
+            resources: [.copy("Resources/ui"), .copy("Resources/services.json")]
         ),
         .executableTarget(
             name: "mmc-sim",
