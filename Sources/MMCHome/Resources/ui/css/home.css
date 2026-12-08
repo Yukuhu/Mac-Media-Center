@@ -342,6 +342,12 @@ body:not([data-ready]) .stage > * {
   transform: scale(1.06);
 }
 
+/* The wide card grows from its left edge, and by less, so that its ring stays inside its row as a tile's does. */
+.card.is-focused {
+  transform-origin: left center;
+  transform: scale(1.02);
+}
+
 /* Panels: the Settings placeholder and the pairing help */
 
 .panel {
