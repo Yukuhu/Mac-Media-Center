@@ -60,6 +60,12 @@ public final class FilePairingStore: PairingStore {
         return keyHashes.withLock { $0.contains(hash) }
     }
 
+    /// Whether any Home Control is paired: what the home screen needs to know before it offers pairing.
+    public func hasPairings() throws -> Bool {
+        if let readFailure { throw readFailure }
+        return keyHashes.withLock { !$0.isEmpty }
+    }
+
     /// 32 random bytes, written as 64 lowercase hex characters.
     public func pairNew() throws -> String {
         if let readFailure { throw readFailure }
