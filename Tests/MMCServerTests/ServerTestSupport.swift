@@ -54,10 +54,12 @@ final class KnownKeyStore: PairingStore {
 }
 
 /// A pairing store that knows the fixture key and can hold the hub: once armed, `isPaired` reports that it was entered
-/// and then blocks the hub's thread until `open()`, so the hub runs nothing else meanwhile.
+/// and then blocks the hub's thread until `open()`, so the hub runs nothing else meanwhile. The hold ends after 5 s at
+/// the latest, which `heldTooLong` reports.
 final class GatedStore: PairingStore {
     private let known: KnownKeyStore
     private let armed = Mutex(false)
+    private let overran = Mutex(false)
     private let entered: EventLoopPromise<Void>
     private let opened: EventLoopPromise<Void>
 
@@ -88,12 +90,22 @@ final class GatedStore: PairingStore {
         opened.succeed()
     }
 
+    /// The hub was held for 5 s and then let go without `open()`.
+    var heldTooLong: Bool { overran.withLock { $0 } }
+
     func isPaired(_ clientKey: String) throws -> Bool {
         if armed.withLock({ $0 }) {
             entered.succeed()
+            let limit = opened.futureResult.eventLoop.scheduleTask(in: .seconds(5)) { self.overrun() }
             try? opened.futureResult.wait()
+            limit.cancel()
         }
         return known.isPaired(clientKey)
+    }
+
+    private func overrun() {
+        overran.withLock { $0 = true }
+        open()
     }
 
     func pairNew() throws -> String { known.pairNew() }
@@ -106,10 +118,10 @@ struct StubPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision { .accept }
 }
 
-/// Leaves every pairing prompt open until the hub withdraws it (or a minute passes).
+/// Leaves every pairing prompt open until the hub withdraws it (or 5 s pass).
 struct HoldingPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision {
-        try? await Task.sleep(for: .seconds(60))  // ends at once when the hub cancels the prompt
+        try? await Task.sleep(for: .seconds(5))  // ends at once when the hub cancels the prompt
         return .timedOut
     }
 }
@@ -185,6 +197,67 @@ func withServer(
         }
         try await server.stop()
     }
+}
+
+/// Holds every `hold()` until `open()` (for 5 s at the latest) without blocking a thread, and reports when one began.
+final class AsyncGate: Sendable {
+    private let entered: EventLoopPromise<Void>
+    private let opened: EventLoopPromise<Void>
+
+    init() {
+        let eventLoop = MultiThreadedEventLoopGroup.singleton.next()
+        entered = eventLoop.makePromise()
+        opened = eventLoop.makePromise()
+    }
+
+    deinit {
+        // NIO's debug builds trap on a promise that is never completed; completing one twice does nothing.
+        entered.succeed()
+        opened.succeed()
+    }
+
+    /// Completes once a `hold()` began.
+    var held: EventLoopFuture<Void> { entered.futureResult }
+
+    func hold() async {
+        entered.succeed()
+        _ = await completes(opened.futureResult, within: .seconds(5))
+    }
+
+    /// Ends every hold, now and later. Call it in a `defer`, so that no test leaves anything held.
+    func open() {
+        opened.succeed()
+    }
+}
+
+/// Runs `body` in a task; the future completes when it ends, failed with its error if it throws.
+func completion(of body: @escaping @Sendable () async throws -> Void) -> EventLoopFuture<Void> {
+    let promise = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
+    promise.completeWithTask(body)
+    return promise.futureResult
+}
+
+/// Completes as soon as any of `futures` completes (either way).
+func anyOf(_ futures: [EventLoopFuture<Void>]) -> EventLoopFuture<Void> {
+    let promise = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
+    for future in futures { future.whenComplete { _ in promise.succeed() } }
+    return promise.futureResult
+}
+
+/// Completes once all of `futures` completed (either way).
+func allOf(_ futures: [EventLoopFuture<Void>]) -> EventLoopFuture<Void> {
+    EventLoopFuture.andAllComplete(futures, on: MultiThreadedEventLoopGroup.singleton.next())
+}
+
+/// Runs `body`, then stops each of `servers` (a stopped one does nothing), also when `body` throws.
+func stoppingAfterwards(_ servers: ControlServer..., body: () async throws -> Void) async throws {
+    do {
+        try await body()
+    } catch {
+        for server in servers { try? await server.stop() }
+        throw error
+    }
+    for server in servers { try await server.stop() }
 }
 
 /// Whether `future` completes (either way) within `timeout`. It can be asked again: waiting does not consume it.
