@@ -1,6 +1,6 @@
 # CI on Linux and macOS, and hardening the control server
 
-**Status:** proposed, 2026-12-08. Builds on the [design](2026-12-06-mac-media-center-design.md) and on the open items
+**Status:** approved by the owner on 2026-12-08; two details refined while planning (marked *refined*). Builds on the [design](2026-12-06-mac-media-center-design.md) and on the open items
 in [the plan 1b carry-over](../plans/2026-12-07-plan-1b-carry-over.md).
 
 ## Why now
@@ -39,7 +39,7 @@ and Home Control's own open Mac items (they belong to Home Control).
 | Gap | Decision |
 |---|---|
 | Slow or idle sockets before a WebSocket exists | The TLS handshake and HTTP upgrade must finish within **10 s** of accepting the connection, or it is closed. |
-| Upgraded but silent | The first `hello` must arrive within **10 s** of the upgrade, or the connection is closed (close code 1008, reason `timeout`). A `ping` before `hello` does not count. A pairing prompt may then stay open for as long as it lasts. |
+| Upgraded but silent | The first `hello` must arrive within **10 s** of the upgrade, or the hub closes the connection (normal closure, reason `timeout`; *refined*: the hub enforces it, so it is a `ControlHub` setting, not a server limit). A `ping` before `hello` does not count. A pairing prompt may then stay open for as long as it lasts. |
 | Too many sockets | At most **16** open connections in total and **4** per peer address. Beyond that, a new connection is closed at once. Home Control needs at most 3 (pairing, control, an overlapping restart). |
 | Inbound flood | At most **64** messages may wait for the hub on one connection. Beyond that, the connection is closed (1008, `overloaded`). |
 | A peer that stops reading | Outbound writes use a write-buffer high-water mark of **1 MiB**. A send while the channel is not writable closes the connection (1008, `overloaded`). |
@@ -53,13 +53,14 @@ and Home Control's own open Mac items (they belong to Home Control).
 - **One control connection, no eviction loop.**
   - A `hello` carrying the client key of the connection that is already welcomed replaces it. This keeps "a restarted
     Home Control takes over at once".
-  - A `hello` with a *different* paired key, while a connection is welcomed, gets `rejected {busy}`. Home Control already
-    retries on any refusal other than `unpaired`, so it gets in once the first connection closes. If the first one
-    simply vanished, that happens within the 60 s liveness window.
+  - A `hello` with a *different* paired key, while a connection is welcomed, gets `rejected {inUse}` (*refined*: a new
+    reason code, because `busy`'s text is about a pairing prompt), with the reason "Another Home Control is connected to
+    this Mac". Home Control already retries on any refusal other than `unpaired`, so it gets in once the first
+    connection closes. If the first one simply vanished, that happens within the 60 s liveness window.
 - **Pairing that fails on the Mac.** If the pairing store fails after the user pressed OK, the Mac sends
   `rejected {failed}`, with the reason "The Mac could not save the pairing". This is a new reason code and needs a new
-  fixture, `rejected-failed.json`. Home Control already maps unknown codes to "The Mac refused the pairing: <reason>;
-  try again". Its copy of the fixtures gets the new file, in a small Home Control pull request with one test.
+  fixture, `rejected-failed.json` (and `rejected-in-use.json` for `inUse`). Home Control already maps unknown codes to "The Mac refused the pairing: <reason>;
+  try again". Its copy of the fixtures gets the new files, in a small Home Control pull request with tests.
 - The README documents the server's WebSocket pings, the hello timeout and the limits as **informational**. Home
   Control must not depend on the exact values.
 
@@ -79,9 +80,9 @@ and Home Control's own open Mac items (they belong to Home Control).
 - `mmc-sim` gains `--host` (default `127.0.0.1`, so it is no longer reachable from the LAN by default) and the server
   limits needed for testing: `--ping-interval` and `--idle-timeout`.
 - The end-to-end script runs the simulator with a short ping interval. It checks that Home Control stays connected
-  across several server pings, which proves Home Control's JDK WebSocket answers them. It also checks that a second
-  paired Home Control would be refused with `busy`: either a second Home Control process, or a scripted wss client
-  with a stored key (the plan picks the cheaper one).
+  across several server pings, which proves Home Control's JDK WebSocket answers them. *Refined:* the refusal of a
+  second Home Control is proven by the server tests and Home Control's own tests instead, since a second Home Control
+  process in the script would cost more than it proves.
 
 ## Left to the plan
 
