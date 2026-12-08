@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-06-mac-media-center-design.md` (§9.1, §9.3, §13, §15, §20) and the wire format `docs/protocol/v1/README.md` with `docs/protocol/v1/fixtures/`.
 
-**Depends on:** the Home Control plan `docs/superpowers/plans/2026-12-06-hc-mac-adapter.md` only for Task 6 (the cross-repository run needs its branch `feat/mac-adapter`). Tasks 1–5 do not.
+**Depends on:** Home Control's plan `docs/superpowers/plans/2026-12-06-hc-mac-adapter.md` in the Home Control repository, only for Task 6 (the cross-repository run needs its branch `feat/mac-adapter`). Tasks 1–5 do not.
 
 **Out of scope:** the macOS app, its home screen and surfaces (plan 1b); rate-limiting repeated pairing prompts (plan 1b, see the protocol README).
 

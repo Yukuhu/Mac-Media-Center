@@ -1,7 +1,8 @@
 # Mac Media Center: Concept and Design
 
 **Date:** 2026-12-06
-**Status:** Approved by the owner on 2026-12-06. Nothing has been built. Open: Q-A (§23).
+**Status:** Accepted design (approved by the owner on 2026-12-06). The protocol core and the Linux simulator are built
+(pre-alpha); the Mac app is not. Open: Q-A (§23).
 **Covers two codebases:** the new Mac Media Center app (this folder) and the changes it needs in Home Control
 (GitHub `Yukuhu/home-control`).
 **Research behind it:** `docs/research/2026-12-06/` (finding ids such as T1-F20 refer to those files; see §25).
@@ -230,7 +231,7 @@ Consequences:
   baseline. Lossless TrueHD/DTS-HD bitstreaming is not available (T4).
 - Current macOS is **27 "Golden Gate"** (27.2.1). macOS 26 "Tahoe" is the previous release.
 
-### 6.6 Home Control (T5, home-screen-candidates)
+### 6.6 Home Control (T5, and the reviews of the home-screen approaches in §7)
 
 - HC is Java 25 / Spring Boot 4, Thymeleaf, htmx, SSE, plain ES modules, one Docker container; rules in its
   `AGENTS.md`: commands are ephemeral, state is JSON under `/data` written atomically, existing installs upgrade in
@@ -269,8 +270,7 @@ Consequences:
 ## 7. Approaches considered
 
 The open question was **who draws the TV home screen and how HC's rows reach it**. Three candidates were each
-reviewed by an independent skeptic against HC's code, then compared by a judge
-(`docs/research/2026-12-06/home-screen-candidates.json`).
+reviewed by an independent skeptic against HC's code, then compared by a judge. The table sums up that comparison.
 
 | | A: HC serves a TV page | **B: Mac draws; HC pushes rows over the adapter connection** | C: Mac pulls from an HC API |
 |---|---|---|---|
@@ -981,10 +981,10 @@ in every setup (§9.7), POWER is display sleep only and Wake-on-LAN is not offer
 
 ## 23. Open questions for the owner
 
-The builder check (`docs/research/2026-12-06/builder-check.json`) raised eight questions for the owner. The owner
-accepted the designer's recommendations for seven of them as a set (D14–D20). Settled by the designer and marked in
-the text: unplayable tiles (§10), pairing by prompt (§9.3), Jellyfin user and Quick Connect (§12.1), supported Macs
-(§3), app homes for the Mac only (§14.8), phase order and release policy (§21).
+The builder check (three builders' questions on the first draft of this document) raised eight questions for the
+owner. The owner accepted the designer's recommendations for seven of them as a set (D14–D20). Settled by the designer
+and marked in the text: unplayable tiles (§10), pairing by prompt (§9.3), Jellyfin user and Quick Connect (§12.1),
+supported Macs (§3), app homes for the Mac only (§14.8), phase order and release policy (§21).
 
 Still open:
 
@@ -1001,7 +1001,7 @@ scanner for generic navigation; long-press menu contents; backdrop sources; CI l
 
 ## 25. References
 
-- Research: `docs/research/2026-12-06/`
+- Research: `docs/research/2026-12-06/`, described in `docs/research/README.md`
   - `T1-service-playback.json` — playback per service and engine
   - `T2-tenfoot-web-navigation.json` — remote-only navigation, YouTube TV, text entry
   - `T3-macos-appliance-integration.json` — permissions, browser control, boot, power, HDMI, input, network
@@ -1009,9 +1009,8 @@ scanner for generic navigation; long-press menu contents; backdrop sources; CI l
   - `T5-home-control-adapter.json` — HC adapter contract, routing, pairing, gaps
   - `T6-prior-art.json` — Steam, Kodi, Plex HTPC, recent Mac launchers, lessons
   - `H-home-control-on-macos.json` — running HC on a Mac
-  - `home-screen-candidates.json` — the A/B/C critiques and the judge's comparison
-  - `builder-check.json` — the three builders' questions on the first draft of this document
-  - `final-review.json` — the consistency and fact review of the second draft
+- Not published: the A/B/C critiques and the judge's comparison (§7), the builder check (§23) and the consistency and
+  fact review of the second draft. This document records their outcome.
 - Home Control (GitHub `Yukuhu/home-control`): `AGENTS.md`, `docs/dev/architecture.md`, `docs/adr/`,
   `docs/superpowers/specs/2026-09-16-home-control-center-concept.md`
 - Home screen mockup: `docs/design/home-layout.html`

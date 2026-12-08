@@ -82,7 +82,6 @@ they say otherwise.
 
 ## Repository and scripts
 
-- The README is terse, and the commits carry the machine's git identity; the owner decides before publishing.
 - The Darwin build is unverified: the package, its tests and `mmc-sim` were built and run on Linux only.
 - `scripts/check-fixtures.sh` reports a missing directory or a `diff` error as "fixtures differ".
 - `scripts/e2e-home-control.sh`, outside its liveness step: `await_event` silently skips `disconnected`.
