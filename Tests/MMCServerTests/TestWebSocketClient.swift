@@ -36,9 +36,7 @@ struct TestWebSocketClient {
         port: Int, path: String = ProtocolV1.path, answersPings: Bool = true, timeout: Duration = .seconds(5)
     ) async throws -> TestWebSocketClient {
         let timeout = TimeAmount(min(timeout, .seconds(5)))
-        var configuration = TLSConfiguration.makeClientConfiguration()
-        configuration.certificateVerification = .none
-        let sslContext = try NIOSSLContext(configuration: configuration)
+        let sslContext = try NIOSSLContext(configuration: clientTLS)
         let eventLoop = MultiThreadedEventLoopGroup.singleton.next()
         let upgraded = eventLoop.makePromise(of: Void.self)
         let inbox = Inbox()
@@ -174,7 +172,8 @@ struct TestWebSocketClient {
         try await channel.setOption(ChannelOptions.autoRead, value: false).get()
     }
 
-    /// Closes the connection at once, without a close handshake.
+    /// Closes the connection without a WebSocket close handshake. Its TLS close waits at most 200 ms for the server's
+    /// close_notify, which never comes to a client that stopped reading.
     func disconnect() async {
         try? await channel.close()
     }
@@ -225,9 +224,7 @@ struct TestWebSocketClient {
     /// Opens a TLS connection to `127.0.0.1:<port>` and sends `text`, for example the start of an HTTP request that is
     /// never finished. Returns once `text` is sent, which is after the TLS handshake. Gives up after 5 s.
     static func openTLS(port: Int, sending text: String) async throws -> RawSocket {
-        var configuration = TLSConfiguration.makeClientConfiguration()
-        configuration.certificateVerification = .none
-        let sslContext = try NIOSSLContext(configuration: configuration)
+        let sslContext = try NIOSSLContext(configuration: clientTLS)
         let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .connectTimeout(.seconds(5))
             .channelInitializer { channel in
@@ -252,6 +249,15 @@ struct TestWebSocketClient {
         return RawSocket(channel: channel)
     }
 }
+
+/// The clients' TLS: any certificate is accepted, and closing waits at most 200 ms for the server's close_notify
+/// (NIOSSL's default is 5 s), so a client that stopped reading closes quickly on every platform.
+private let clientTLS: TLSConfiguration = {
+    var configuration = TLSConfiguration.makeClientConfiguration()
+    configuration.certificateVerification = .none
+    configuration.shutdownTimeout = .milliseconds(200)
+    return configuration
+}()
 
 /// A connection that sends nothing and ignores what it receives.
 struct RawSocket {

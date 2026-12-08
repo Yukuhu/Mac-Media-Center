@@ -21,6 +21,16 @@ private func renderings(of value: Any) -> [String] {
         }
     }
 
+    /// `Inbound` has its own description and mirror, which show a hello's payload: never its key.
+    @Test func aHelloMessageNeverPrintsItsKey() {
+        let hello = Hello(protocolVersion: 1, features: ["control.v1"], deviceName: "Living Room", clientKey: secretKey)
+        for text in renderings(of: Inbound.hello(hello)) {
+            #expect(!text.contains(secretKey))
+            #expect(text.contains("<redacted>"))
+            #expect(text.contains("Living Room"))
+        }
+    }
+
     @Test func linksPrintWithoutTheirQuery() {
         for value in [Inbound.openLink(secretLink), ControlEvent.openLink(secretLink)] as [Any] {
             for text in renderings(of: value) {
