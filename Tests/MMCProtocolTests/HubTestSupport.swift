@@ -93,6 +93,16 @@ final class MemoryPairingStore: PairingStore {
     }
 
     private let state = Mutex(State())
+    private let released: Watched<Bool>?
+
+    /// `released`, if given, turns true when the store is freed: by its hub, once nothing holds the hub any more.
+    init(released: Watched<Bool>? = nil) {
+        self.released = released
+    }
+
+    deinit {
+        released?.update { $0 = true }
+    }
 
     func seed(_ key: String) {
         state.withLock { _ = $0.keys.insert(key) }

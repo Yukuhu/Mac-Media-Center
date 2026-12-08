@@ -21,6 +21,18 @@ private func welcomeConnection(_ connection: RecordingConnection, on hub: Contro
     try await connection.waitForSent(count: 2)
 }
 
+/// Runs `body` on a hub with a long hello timeout, lets the hub go, and waits until it is freed. A hello timer still
+/// sleeping holds its hub, so the wait runs out if `body` left one behind.
+private func expectNoHelloTimerLeft(after what: String, _ body: (ControlHub) async throws -> Void) async throws {
+    let released = Watched(false)
+    do {
+        let store = MemoryPairingStore(released: released)
+        store.seed(try fixtureClientKey())
+        try await body(makeHub(store: store, helloTimeout: .seconds(60)))
+    }
+    try await released.wait(for: "the hub to be freed after \(what)") { $0 }
+}
+
 /// The client key in a `paired` message.
 private func clientKey(in message: JSONTree) -> String? {
     guard message["type"]?.string == "paired" else { return nil }
@@ -516,42 +528,37 @@ private func clientKey(in message: JSONTree) -> String? {
     }
 
     @Test func aHelloThatNeverComesClosesTheConnection() async throws {
-        let hub = makeHub(store: try storeKnowingTheFixtureKey(), helloTimeout: .milliseconds(200))
+        let hub = makeHub(store: try storeKnowingTheFixtureKey(), helloTimeout: .milliseconds(500))
         let a = RecordingConnection(id: 1)
         await hub.opened(a.handle)
 
         // Pings keep coming, more often than the hello timeout, until the close: they neither satisfy nor reset it.
-        let pings = Task {
-            for id in 1... {
-                guard a.closeReasons.isEmpty else { return }
-                await hub.received(HCMessage.ping(id), from: a.id)
-                try await Task.sleep(for: .milliseconds(50))  // pacing, not a wait
-            }
+        // Each ping is answered before the next step, so however late the close comes, every ping has its pong.
+        let deadline = ContinuousClock.now + .seconds(5)
+        var pings = 0
+        var closed = false
+        while !closed, ContinuousClock.now < deadline {
+            pings += 1
+            await hub.received(HCMessage.ping(pings), from: a.id)
+            closed = (try? await a.waitForClose(within: .milliseconds(100))) != nil
         }
-        defer { pings.cancel() }
-        try await a.waitForClose(within: .seconds(2))
 
+        try #require(closed, "no close within 5 s")
         #expect(a.closeReasons == ["timeout"])
-        let sent = a.decodedSent()
-        #expect(!sent.isEmpty)
-        #expect(sent.allSatisfy { $0["type"]?.string == "pong" })
+        #expect(a.decodedSent() == (try (1...pings).map { try tree(.pong($0)) }))
         // A hello after the timeout is too late: it is not welcomed.
-        pings.cancel()
-        _ = await pings.result  // no ping is in flight any more
-        let pongs = a.sent.count
         await hub.received(try Fixtures.text("hello-paired.json"), from: a.id)
-        #expect(a.sent.count == pongs)
+        #expect(a.sent.count == pings)
         #expect(a.closeReasons == ["timeout"])
     }
 
     @Test func aPairingPromptMayOutlastTheHelloTimeout() async throws {
         let prompter = StubPrompter(answer: .accept)
         prompter.hold()
-        let hub = makeHub(
-            store: try storeKnowingTheFixtureKey(), prompter: prompter, helloTimeout: .milliseconds(200))
+        let hub = makeHub(store: try storeKnowingTheFixtureKey(), prompter: prompter, helloTimeout: .seconds(1))
         let pairing = RecordingConnection(id: 1)
         let control = RecordingConnection(id: 2)
-        // Read before `opened`, so each hello lands well within the hello timeout.
+        // Read before `opened`, so each hello follows its `opened` at once, far within the hello timeout.
         let helloPairing = try Fixtures.text("hello-pairing.json")
         let helloPaired = try Fixtures.text("hello-paired.json")
         await hub.opened(pairing.handle)
@@ -560,8 +567,8 @@ private func clientKey(in message: JSONTree) -> String? {
         await hub.received(helloPaired, from: control.id)
         try await prompter.waitUntilAsked(count: 1)
 
-        // Five hello timeouts later, neither the prompting nor the welcomed connection has been closed.
-        await #expect(throws: WaitTimedOut.self) { try await pairing.waitForClose(within: .seconds(1)) }
+        // Twice the hello timeout later, neither the prompting nor the welcomed connection has been closed.
+        await #expect(throws: WaitTimedOut.self) { try await pairing.waitForClose(within: .seconds(2)) }
         #expect(control.closeReasons.isEmpty)
         prompter.release(.accept)
         try await pairing.waitForSent(count: 2)
@@ -569,6 +576,20 @@ private func clientKey(in message: JSONTree) -> String? {
         #expect(clientKey(in: pairing.decodedSent()[1]) != nil)
         #expect(pairing.closeReasons.isEmpty)
         #expect(control.decodedSent() == [try tree(welcome), try tree(.state(initialState))])
+    }
+
+    @Test func aHelloOrACloseCancelsTheHelloTimer() async throws {
+        let a = RecordingConnection(id: 1)
+        let hello = try Fixtures.text("hello-paired.json")
+
+        try await expectNoHelloTimerLeft(after: "a hello") { hub in
+            await hub.opened(a.handle)
+            await hub.received(hello, from: a.id)
+        }
+        try await expectNoHelloTimerLeft(after: "a close before the hello") { hub in
+            await hub.opened(a.handle)
+            await hub.closed(a.id)
+        }
     }
 
     @Test func aFailedUnpairLeavesTheControlConnectionOpen() async throws {
