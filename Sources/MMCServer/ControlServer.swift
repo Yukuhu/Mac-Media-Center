@@ -95,7 +95,7 @@ public final class ControlServer: Sendable {
     ///   (also when the bind failed).
     /// - After a failed start, the server may be started again.
     public func start() async throws -> Int {
-        let problems = limits.problems
+        let problems = limits.problems(maxMessageBytes: maxMessageBytes)
         guard problems.isEmpty else { throw InvalidLimits(problems: problems) }
         // Counted before anything waits: a `stop()` from now on cancels this start, and one that came before it does
         // not.

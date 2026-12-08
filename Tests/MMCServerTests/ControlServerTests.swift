@@ -241,12 +241,47 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// `maxPendingBytes` is checked against the server's own message maximum, not protocol v1's: a bound equal to a
+    /// smaller maximum is accepted, and a message of exactly that size then fits on an empty queue.
+    @Test func aFullSizeMessageFitsWhenTheBytesBoundIsTheServersMaximum() async throws {
+        let maximum = 64 * 1024
+        try await withIdentity { identity in
+            let server = ControlServer(
+                host: "127.0.0.1", port: 0, identity: identity, hub: try makeHub(), maxMessageBytes: maximum,
+                limits: ControlServer.Limits(maxPendingBytes: maximum))
+            try await stoppingAfterwards(server) {
+                let port = try await server.start()
+                let client = try await TestWebSocketClient.connect(port: port)
+                let padding = maximum - (try helloPaired(deviceName: "")).utf8.count
+                let hello = try helloPaired(deviceName: String(repeating: "x", count: padding))
+                #expect(hello.utf8.count == maximum)
+
+                try await client.send(hello)
+                #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
+                try await client.close()
+            }
+        }
+    }
+
+    /// A server whose messages may be larger than protocol v1's maximum needs a larger bound on the bytes waiting.
+    @Test func theBytesBoundMustHoldOneMessageOfTheServersMaximum() async throws {
+        try await withIdentity { identity in
+            let server = ControlServer(
+                host: "127.0.0.1", port: 0, identity: identity, hub: try makeHub(), maxMessageBytes: 8 * 1024 * 1024,
+                limits: .standard)
+            try await stoppingAfterwards(server) {
+                let refused = await #expect(throws: ControlServer.InvalidLimits.self) { _ = try await server.start() }
+                #expect(refused?.description.contains("maxPendingBytes") == true, "\(String(describing: refused))")
+            }
+        }
+    }
+
     @Test func theLeastLimitsAreAccepted() async throws {
         let least = ControlServer.Limits(
             handshakeTimeout: .nanoseconds(1), maxConnections: 1, maxConnectionsPerAddress: 1, maxPendingMessages: 1,
             maxPendingBytes: ProtocolV1.maxMessageBytes, writeBufferHighWater: 1, pingInterval: .nanoseconds(1),
             idleTimeout: .nanoseconds(2), tlsShutdownTimeout: .nanoseconds(1))
-        #expect(least.problems.isEmpty)
+        #expect(least.problems(maxMessageBytes: ProtocolV1.maxMessageBytes).isEmpty)
         try await withServer(limits: least) { _ in }
     }
 

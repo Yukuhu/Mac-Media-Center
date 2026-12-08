@@ -1,4 +1,3 @@
-import MMCProtocol
 import Synchronization
 
 extension ControlServer {
@@ -18,7 +17,7 @@ extension ControlServer {
 
     /// What one connection, and all of them together, may cost the server. The defaults are `standard`. `start()`
     /// refuses limits that cannot work: every time must be positive, every count at least 1, `maxPendingBytes` at
-    /// least `ProtocolV1.maxMessageBytes`, and `idleTimeout` longer than `pingInterval`.
+    /// least the server's `maxMessageBytes`, and `idleTimeout` longer than `pingInterval`.
     public struct Limits: Sendable, Equatable {
         /// The TLS handshake and the WebSocket upgrade must finish within this time of accepting the connection.
         public var handshakeTimeout: Duration
@@ -30,8 +29,8 @@ extension ControlServer {
         /// Messages that may wait for the hub on one connection; one more closes the connection.
         public var maxPendingMessages: Int
         /// The bytes of the messages that may wait for the hub on one connection, counted as UTF-8; a message that
-        /// would bring them past this closes the connection. At least `ProtocolV1.maxMessageBytes`, so that one
-        /// message of the largest size always fits.
+        /// would bring them past this closes the connection. At least the server's `maxMessageBytes` (by default
+        /// `ProtocolV1.maxMessageBytes`), so that one message of the largest size always fits on an empty queue.
         public var maxPendingBytes: Int
         /// The write-buffer high-water mark of one connection, in bytes (at least 2; the low-water mark is half of it).
         /// Sending while more than this waits for the peer closes the connection.
@@ -66,9 +65,10 @@ extension ControlServer {
         /// write buffer; a ping every 20 s; idle after 60 s; 1 s for the peer's close_notify.
         public static let standard = Limits()
 
-        /// What makes these limits unusable, one sentence each; empty when nothing does. `idleTimeout` must be longer
-        /// than `pingInterval` because the idle check runs only at a ping.
-        var problems: [String] {
+        /// What makes these limits unusable for a server whose messages may be `maxMessageBytes` long, one sentence
+        /// each; empty when nothing does. `idleTimeout` must be longer than `pingInterval` because the idle check runs
+        /// only at a ping.
+        func problems(maxMessageBytes: Int) -> [String] {
             var problems: [String] = []
             let times = [
                 ("handshakeTimeout", handshakeTimeout), ("pingInterval", pingInterval), ("idleTimeout", idleTimeout),
@@ -84,9 +84,9 @@ extension ControlServer {
             for (name, count) in counts where count < 1 {
                 problems.append("\(name) must be at least 1, not \(count).")
             }
-            if maxPendingBytes < ProtocolV1.maxMessageBytes {
+            if maxPendingBytes < maxMessageBytes {
                 problems.append(
-                    "maxPendingBytes must be at least \(ProtocolV1.maxMessageBytes), the largest message, not "
+                    "maxPendingBytes must be at least \(maxMessageBytes), the server's largest message, not "
                         + "\(maxPendingBytes).")
             }
             if idleTimeout <= pingInterval {
