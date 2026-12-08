@@ -1,8 +1,9 @@
 import NIOCore
 
 /// Closes a connection whose TLS handshake and WebSocket upgrade did not finish within `timeout` of its acceptance.
-/// It is the first handler of every accepted connection; the upgrade removes it. Its removal, which closing the
-/// connection also brings, cancels the deadline. Every event passes through it unchanged.
+/// It is the first handler of every accepted connection; the upgrade removes it once the WebSocket bridge is in place.
+/// Its removal, which closing the connection also brings, cancels the deadline. Every event passes through it
+/// unchanged.
 final class UpgradeDeadline: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = NIOAny
 

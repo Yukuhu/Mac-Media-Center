@@ -243,11 +243,17 @@ public final class ControlServer: Sendable {
             },
             upgradePipelineHandler: { channel, _ in
                 channel.eventLoop.makeCompletedFuture {
-                    try channel.pipeline.syncOperations.addHandlers(
+                    let pipeline = channel.pipeline.syncOperations
+                    try pipeline.addHandlers(
                         NIOWebSocketFrameAggregator(
                             minNonFinalFragmentSize: 0, maxAccumulatedFrameCount: 256,
                             maxAccumulatedFrameSize: maxMessageBytes),
                         WebSocketBridge(hub: hub, limits: limits, connections: connections))
+                    // The bridge is in place, with its own idle check: the deadline is met. Until then it stays, so a
+                    // connection whose WebSocket handlers could not be added is still closed at the deadline.
+                    if let deadline = try? pipeline.handler(type: UpgradeDeadline.self) {
+                        pipeline.removeHandler(deadline, promise: nil)
+                    }
                 }
             })
         let pipeline = channel.pipeline.syncOperations
@@ -257,12 +263,9 @@ public final class ControlServer: Sendable {
             withServerUpgrade: (
                 upgraders: [upgrader],
                 completionHandler: { context in
-                    // Upgraded: the deadline is met, and from now on the pipeline carries WebSocket frames, not HTTP
-                    // requests.
+                    // Called before the WebSocket handlers are added: from now on the pipeline carries WebSocket
+                    // frames, not HTTP requests.
                     let pipeline = context.pipeline.syncOperations
-                    if let deadline = try? pipeline.handler(type: UpgradeDeadline.self) {
-                        pipeline.removeHandler(deadline, promise: nil)
-                    }
                     if let notFound = try? pipeline.handler(type: NotFoundHandler.self) {
                         pipeline.removeHandler(notFound, promise: nil)
                     }
