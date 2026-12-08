@@ -49,7 +49,11 @@ struct SimCommand: AsyncParsableCommand {
     @Option(help: "Seconds an ignored pairing prompt stays open before it times out (1 to 3600).")
     var promptTimeout: Int = 60
 
-    @Option(help: "Seconds between the server's WebSocket pings and its checks for silent connections (0.1 to 3600).")
+    @Option(
+        help: """
+            Seconds between the server's WebSocket pings and its checks for silent connections (0.1 to 3600, and \
+            shorter than --idle-timeout).
+            """)
     var pingInterval: Double = 20
 
     @Option(

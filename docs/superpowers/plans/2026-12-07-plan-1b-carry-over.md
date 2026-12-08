@@ -14,7 +14,7 @@ unless they say otherwise; line numbers are as of the end of the hardening branc
 - `ControlHub.events` is unbounded and never finishes (its single consumer is now documented).
 - The hub still answers `ping` on a connection it has turned away (`ControlHub.received`,
   `Sources/MMCProtocol/ControlHub.swift:151`). `MMCServer` drops whatever is sent after its close frame
-  (`WebSocketBridge.sendText`, `Sources/MMCServer/WebSocketBridge.swift:239`) and never reuses a connection id
+  (`WebSocketBridge.sendText`, `Sources/MMCServer/WebSocketBridge.swift:240`) and never reuses a connection id
   (`WebSocketBridge.lastID`, line 70); `ControlHub.opened` would take a reused id as the end of the connection it
   named first (`ControlHub.swift:134`). The app must keep both.
 - Only a link's query is redacted (`LinkRedaction.redacted`, `Sources/MMCProtocol/LinkRedaction.swift:5`), so a
@@ -85,22 +85,27 @@ unless they say otherwise; line numbers are as of the end of the hardening branc
 - Every read counts as activity, a part of a frame included, so a welcomed peer can hold its slot for as long as it
   drip-feeds a frame (`WebSocketBridge.channelReadComplete`, `Sources/MMCServer/WebSocketBridge.swift:135`).
 - `mmc-sim --host` accepts host names, and the server binds the first address a name resolves to
-  (`Sources/mmc-sim/SimCommand.swift:35`, `ControlServer.bind`, `Sources/MMCServer/ControlServer.swift:232`).
+  (`Sources/mmc-sim/SimCommand.swift:35`, `ControlServer.bind`, `Sources/MMCServer/ControlServer.swift:233`).
 - Slots are keyed by the exact peer address, and the 16 in total are 4 per address times 4 addresses: one device
   with four source addresses fills the total cap and keeps a reconnecting Home Control out for as long as it does.
   Key IPv6 peers by their /64 before any dual-stack bind, and consider a higher total cap now that every connection's
-  queue is bounded (`OpenConnections.add`, `Sources/MMCServer/ControlServer.swift:329`; `ConnectionSlots`,
+  queue is bounded (`OpenConnections.add`, `Sources/MMCServer/ControlServer.swift:338`; `ConnectionSlots`,
   `Sources/MMCServer/ServerLimits.swift:118`).
 - A message before `welcome` may be as large as any other (1 MiB), although `hello` and `ping` need a few hundred
   bytes. A smaller limit before `welcome` would cut what a peer that has not said hello can queue
-  (`ControlServer.configure`, `ControlServer.swift:242`).
+  (`ControlServer.configure`, `ControlServer.swift:243`).
 - The messages already waiting when a connection is closed as overloaded still reach the hub, at most 64 messages
   or 4 MiB (`WebSocketBridge.endConnection`, `WebSocketBridge.swift:288`).
+- What the final review's flood probe measured (release mmc-sim on Linux; one address cycling connections that queue
+  ~1 MB messages at about 110 MB/s, closing them by overload or by a plain TCP close): bounded memory, with RSS
+  levelling off at about 350 MB under glibc's default allocator and at about 60–140 MB with `MALLOC_ARENA_MAX=2`,
+  and a quit of 1 s. What it did not measure: macOS's allocator, the Mac app's file-descriptor limit (a GUI app's soft
+  limit is often 256), and a flood from four addresses at once.
 - CI's `cancel-in-progress` also cancels a run on `main` when the next push to `main` lands
   (`.github/workflows/ci.yml:13`).
 - CI does not pin its toolchains: it uses the Swift and Xcode that the runner images carry (`ci.yml:17` and `:29`).
 - No automated check shows that `mmc-sim`'s `run()` hands `--host` and the limits to the server; the tests cover the
-  parsing only (`SimCommand.run`, `Sources/mmc-sim/SimCommand.swift:96`).
+  parsing only (`SimCommand.run`, `Sources/mmc-sim/SimCommand.swift:100`).
 
 ## Home Control side (feat/mac-adapter), before the module is switched on by default
 

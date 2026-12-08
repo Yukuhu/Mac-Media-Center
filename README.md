@@ -60,7 +60,7 @@ swift run mmc-sim --data-dir data
 | `--name <name>` | `Mac Media Center` | The name Home Control shows for this Mac |
 | `--pairing accept\|decline\|ignore` | `accept` | How the simulated user answers pairing prompts |
 | `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out (1 to 3600) |
-| `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600) |
+| `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600, and shorter than `--idle-timeout`, so at most just under 3600) |
 | `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600, and longer than `--ping-interval`) |
 
 It prints one JSON object per line: first `{"event":"listening",…}` with the port and the certificate fingerprint,

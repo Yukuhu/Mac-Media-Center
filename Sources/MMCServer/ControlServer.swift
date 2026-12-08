@@ -90,9 +90,10 @@ public final class ControlServer: Sendable {
     /// - While the server is starting or running, throws `AlreadyRunning`, binding nothing.
     /// - While a `stop()` is under way, waits until it is done, then starts. If the calling task is cancelled
     ///   meanwhile, it throws `CancellationError` instead, binding nothing.
-    /// - A `stop()` called after this `start()` began wins. Before `start()` binds, `start()` throws
-    ///   `CancellationError`, binding nothing; while it binds, it closes what it bound and throws `CancellationError`
-    ///   (also when the bind failed).
+    /// - A `stop()` called after this `start()` began wins: `start()` throws `CancellationError`. If the `stop()` came
+    ///   before `start()` claimed the run (once its TLS context is built, or once an earlier `stop()` it waited for is
+    ///   done), nothing is bound. If it came later, `start()` still binds, then closes what it bound before it throws
+    ///   (also when the bind failed), and that `stop()` returns only once the listener is closed.
     /// - After a failed start, the server may be started again.
     public func start() async throws -> Int {
         let problems = limits.problems(maxMessageBytes: maxMessageBytes)
