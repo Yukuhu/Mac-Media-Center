@@ -2,14 +2,16 @@
 
 Mac Media Center (MMC) will turn a Mac mini on a TV into a full-screen, remote-controlled media center in the style of
 Steam Big Picture or Google TV, for Jellyfin, YouTube, Prime Video, DAZN and other streaming services. It is controlled
-entirely through [Home Control](https://github.com/Yukuhu/home-control), an open-source home-automation app: Home
-Control pairs with the Mac over an encrypted, authenticated WebSocket connection, sends it remote keys and links, shows
-what it is playing and, later, supplies the rows of its home screen. It is meant for Home Control households that do
-not have an NVIDIA Shield.
+mainly through the phone remote of [Home Control](https://github.com/Yukuhu/home-control), an open-source web app that
+controls TVs, streaming boxes and speakers on the home network: Home Control pairs with the Mac over an encrypted,
+authenticated WebSocket connection, sends it remote keys and links, shows what it is playing and, later, supplies the
+rows of its home screen. A local remote on the Mac, a Bluetooth media remote or a game controller, is also required:
+it is used for pairing and keeps the Mac's Apps row usable when Home Control is unreachable. Mac Media Center is meant
+for Home Control households that do not have an NVIDIA Shield.
 
-> **Status: pre-alpha.** Only the protocol core and a Linux simulator exist. There is no Mac app yet, and the package
-> has not been built on macOS. Protocol v1 may still change until the first release. Do not rely on it for anything
-> that matters.
+> **Status: pre-alpha.** Only the protocol core, the wss server and a Linux simulator exist. There is no Mac app yet,
+> and the package has not been built on macOS. Protocol v1 may still change until the first release. Do not rely on it
+> for anything that matters.
 
 ## What is in this repository
 
@@ -39,7 +41,8 @@ swift test
 
 `mmc-sim` runs the real control server and protocol core, with a simulated user who answers pairing prompts. Home
 Control v0.22.0 or later pairs with it and controls it as it will the Mac app, once its Mac module is switched on
-(`home-control.mac.enabled=true`; it is off by default until the first MMC release).
+(`home-control.mac.enabled=true`, or the environment variable `HOME_CONTROL_MAC_ENABLED=true`; it is off by default
+until the first MMC release).
 
 ```sh
 swift run mmc-sim --data-dir data
@@ -75,24 +78,46 @@ later. Both scripts need a Home Control checkout at that version or newer.
 
 - `scripts/check-fixtures.sh <home-control-checkout>` checks that the protocol fixtures in
   [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) and Home Control's copy are identical.
-- `scripts/e2e-home-control.sh <home-control-checkout>` runs the real Home Control against `mmc-sim` on loopback, with
-  Home Control's LAN discovery and other LAN device modules switched off. It pairs from Home Control's Setup, keeps the
-  control connection up across several pings, sends a key and a link, reports state and unpairs, and checks each step
-  on both sides. It prints `e2e ok` when every step passed. It needs bash 4.1 or later, Java 25, Swift, `python3` and
-  `curl`. `MMC_SIM_ARGS` passes extra `mmc-sim` options, for example `--pairing decline`, to try a failure path.
+- `scripts/e2e-home-control.sh <home-control-checkout>` runs the real Home Control against `mmc-sim` on this machine.
+  Home Control listens on loopback only, with its LAN discovery and other LAN device modules switched off; `mmc-sim`
+  listens on all network interfaces and accepts pairing prompts for the length of the run. The script pairs from Home
+  Control's Setup, keeps the control connection up across several pings, sends a key and a link, reports state and
+  unpairs, and checks each step on both sides. It prints `e2e ok` when every step passed. It needs bash 4.1 or later,
+  Java 25, Swift, `python3` and `curl`. `MMC_SIM_ARGS` passes extra `mmc-sim` options, for example `--pairing decline`,
+  to try a failure path.
 
 ## Legal
 
 Mac Media Center is an independent project. It is not affiliated with, endorsed or sponsored by Apple, Netflix,
-Amazon, DAZN, Google or YouTube, Disney, NVIDIA, Valve or the Jellyfin project. Product names and trademarks belong to
-their owners and are used here only to describe compatibility. Mac is a trademark of Apple Inc.
+Amazon, DAZN, Google, YouTube, Disney, NVIDIA, Valve, castlabs, the Jellyfin project or any other company or service
+named in this repository. Apple, Mac, Mac mini, macOS and Safari are trademarks of Apple Inc. Other product names and
+trademarks belong to their owners and are used only to refer to their products and services.
 
-Mac Media Center does not circumvent DRM, geo-restrictions or other access controls. It is designed to play services
-through their official websites and apps, with the user's own accounts, subject to each service's terms of use. Before
-any helper script (remote-control navigation added to a service's web page) is used with a service, that service's
-terms are reviewed; scripts are used only where the terms do not forbid them, and never on Netflix, where nothing is
-injected into the page ([design](docs/superpowers/specs/2026-12-06-mac-media-center-design.md) §11.2 and §11.3).
-None of the service playback exists yet.
+None of the service playback exists yet. The points below describe the
+[design](docs/superpowers/specs/2026-12-06-mac-media-center-design.md): § numbers refer to its sections, D numbers to
+its decisions, and ids such as T2-F5 to the [research notes](docs/research/README.md).
+
+- **Playback.** Apart from a later native Jellyfin player (§12.3), streaming services will play through their own
+  websites and players, or by handoff in their own apps (§11.4), signed in with the user's own accounts and
+  subscriptions where a service needs them. Mac Media Center will not remove, bypass or weaken DRM: protected video
+  will be decrypted only by the DRM built into whatever plays it, which is FairPlay in Apple's WebKit (Safari and Mac
+  Media Center's embedded web views), Widevine in castlabs' Electron for Content Security for a service that does not
+  play in WebKit (§6.2, §11.5), or the service's own app. It will not bypass geo-restrictions, paywalls or sign-in,
+  and nothing in the design downloads or records streams.
+- **Browser identity.** Mac Media Center's embedded web views will identify themselves as Safari, whose WebKit engine
+  they use, because some services refuse an embedded web view's default identity (§6.2, §9.8; T1-F21). The castlabs
+  Electron helper keeps its real Chromium identity (§11.5). An optional YouTube TV mode, planned for a later release
+  and off unless the user turns it on, would identify the Mac as a TV device so that YouTube's TV interface loads.
+  YouTube serves that interface only to devices that identify as TVs (T2-F1), and the research notes the risk:
+  YouTube's terms forbid circumventing or interfering with the service, and the user's account may be flagged (§6.1,
+  §11.1, §21; T2-F5).
+- **Helper scripts.** Remote-control navigation scripts will be added to a service's web pages only after that
+  service's terms of use have been reviewed, and only where they do not forbid them (§11.2, D18). Nothing will be
+  injected into Netflix's pages, in any engine; Netflix gets key presses and pointer input only (§11.3, §11.4). A
+  website outside the service catalogue, opened from a Home Control pinned link, gets the generic navigation script
+  (§11.1, §11.2).
+
+Users are responsible for using each service within its terms.
 
 ## About the documentation
 

@@ -1,12 +1,14 @@
 # Security policy
 
-Mac Media Center is pre-alpha. Only the protocol core, the server and a Linux simulator exist, and they have known
-hardening gaps. Do not run it in production or on a network you do not trust.
+Mac Media Center is pre-alpha. Only the protocol core, the wss server and a Linux simulator exist, and they have
+known hardening gaps. Do not run it in production or on a network you do not trust.
 
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through GitHub's private vulnerability reporting: open the repository's
-**Security** tab and choose **Report a vulnerability**. Do not open a public issue for a vulnerability.
+**Security** tab and choose **Report a vulnerability**. Do not open a public issue for a vulnerability. If the
+**Report a vulnerability** button is missing, open an issue that only asks for a private contact, without any details
+of the vulnerability.
 
 Include what you found, how to reproduce it, and what an attacker could do with it.
 
