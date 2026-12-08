@@ -1,5 +1,6 @@
 import Crypto
 import Foundation
+import MMCProtocol
 import NIOSSL
 import X509
 
@@ -21,9 +22,23 @@ public struct TLSIdentity: Sendable {
     private static let keyFile = "identity-key.pem"
     private static let certificateFile = "identity-cert.pem"
 
+    /// Only one of the two identity files exists. Nothing is written: a new identity would make every paired Home
+    /// Control refuse this Mac, so the owner decides by deleting the remaining file.
+    public struct Incomplete: Error, Equatable, CustomStringConvertible {
+        public let missingFile: String
+
+        public init(missingFile: String) { self.missingFile = missingFile }
+
+        public var description: String {
+            let remaining = missingFile == TLSIdentity.keyFile ? TLSIdentity.certificateFile : TLSIdentity.keyFile
+            return "The Mac's identity is incomplete: \(missingFile) is missing. Delete \(remaining) to create a new "
+                + "identity; every Home Control must then pair again."
+        }
+    }
+
     /// Loads the identity kept in `directory` (`identity-key.pem` and `identity-cert.pem`), or creates and keeps a new
-    /// one when either file is missing: a P-256 key and a certificate for `commonName`, valid from a day before `now`
-    /// for 20 years. Throws, and never replaces them, when both files exist but cannot be read: a new identity would
+    /// one when neither file exists: a P-256 key and a certificate for `commonName`, valid from a day before `now`
+    /// for 20 years. Throws `Incomplete`, writing nothing, when only one file exists. Throws, and never replaces them, when both exist but cannot be read: a new identity would
     /// make every paired Home Control refuse this Mac.
     public static func loadOrCreate(
         in directory: URL, commonName: String = "Mac Media Center", now: Date = Date()
@@ -31,7 +46,12 @@ public struct TLSIdentity: Sendable {
         let keyURL = directory.appendingPathComponent(keyFile)
         let certificateURL = directory.appendingPathComponent(certificateFile)
         let files = FileManager.default
-        if !files.fileExists(atPath: keyURL.path) || !files.fileExists(atPath: certificateURL.path) {
+        let hasKey = files.fileExists(atPath: keyURL.path)
+        let hasCertificate = files.fileExists(atPath: certificateURL.path)
+        if hasKey != hasCertificate {
+            throw Incomplete(missingFile: hasKey ? certificateFile : keyFile)
+        }
+        if !hasKey {
             try files.createDirectory(at: directory, withIntermediateDirectories: true)
             try create(keyURL: keyURL, certificateURL: certificateURL, commonName: commonName, now: now)
         }
@@ -67,22 +87,7 @@ public struct TLSIdentity: Sendable {
             issuerPrivateKey: .init(key))
         let pem = try certificate.serializeAsPEM()
         // The key first: a certificate on disk always has its key next to it.
-        try writeOwnerOnly(key.pemRepresentation, to: keyURL)
-        try writeOwnerOnly(pem.pemString, to: certificateURL)
-    }
-
-    /// Writes `text` to a temporary file created with mode 0600, then renames it over `url`, so the content is never
-    /// readable by others nor found half-written.
-    private static func writeOwnerOnly(_ text: String, to url: URL) throws {
-        let temporaryPath = url.path + ".tmp"
-        _ = unlink(temporaryPath)
-        let descriptor = open(temporaryPath, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        try handle.write(contentsOf: Data(text.utf8))
-        try handle.close()
-        guard rename(temporaryPath, url.path) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try SafeFile.writeOwnerOnly(Data(key.pemRepresentation.utf8), to: keyURL)
+        try SafeFile.writeOwnerOnly(Data(pem.pemString.utf8), to: certificateURL)
     }
 }

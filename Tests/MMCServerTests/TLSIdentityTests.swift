@@ -68,4 +68,25 @@ private func withDataDirectory(_ body: (URL) throws -> Void) throws {
             }
         }
     }
+
+    @Test func aHalfMissingIdentityIsRefusedAndNothingIsWritten() throws {
+        for missing in ["identity-cert.pem", "identity-key.pem"] {
+            let remaining = missing == "identity-cert.pem" ? "identity-key.pem" : "identity-cert.pem"
+            try withDataDirectory { directory in
+                _ = try TLSIdentity.loadOrCreate(in: directory)
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(missing))
+                let before = try Data(contentsOf: directory.appendingPathComponent(remaining))
+
+                #expect(throws: TLSIdentity.Incomplete(missingFile: missing)) {
+                    try TLSIdentity.loadOrCreate(in: directory)
+                }
+
+                #expect(try Data(contentsOf: directory.appendingPathComponent(remaining)) == before)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [remaining])
+                let text = TLSIdentity.Incomplete(missingFile: missing).description
+                #expect(text.contains(missing) && text.contains(remaining))
+                #expect(text.contains("pair again"))
+            }
+        }
+    }
 }
