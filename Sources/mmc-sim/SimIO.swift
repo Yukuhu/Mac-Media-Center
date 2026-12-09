@@ -76,9 +76,22 @@ private func pointerLine(_ action: String, at pointer: HomePointer, extra: [Stri
     return "{" + fields.sorted { $0.key < $1.key }.map { #""\#($0.key)":\#($0.value)"# }.joined(separator: ",") + "}"
 }
 
-/// A share of the screen as JSON: `1` rather than `1.0`, and `0.52` rather than `0.52000000000000002`.
+/// A share as JSON: `1` rather than `1.0`, and `0.52` rather than `0.52000000000000002`.
 private func number(_ share: Double) -> String {
     share == share.rounded() ? String(Int(share)) : String(share)
+}
+
+/// What the display did: `sleep` turns the screen off, `wake` on (design §9.7).
+func displayLine(_ action: DisplayAction) -> String {
+    jsonLine(["event": "display", "action": action.rawValue])
+}
+
+/// What the overlay's volume indicator shows after a volume key, written by hand as the pointer's lines are.
+func volumeLine(_ indicator: VolumeIndicator) -> String {
+    switch indicator {
+    case .level(let volume): #"{"event":"volume","level":\#(number(volume.level)),"muted":\#(volume.muted)}"#
+    case .fixed: jsonLine(["event": "volume", "fixed": true])
+    }
 }
 
 /// A command the surface in front got.

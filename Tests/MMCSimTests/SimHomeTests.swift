@@ -274,7 +274,7 @@ import Testing
             try await sim.waitForOutput("the error, then the command") { lines in
                 lines == [
                     #"{"event":"error","message":"line too long: a command is at most 64 KiB"}"#,
-                    #"{"command":"volumeUp","event":"command"}"#,
+                    #"{"command":"volumeUp","event":"command"}"#, #"{"event":"volume","level":0.5625,"muted":false}"#,
                 ]
             }
         }
@@ -504,7 +504,7 @@ import Testing
             sim.send(#"{"command":"key","key":"POWER"}"#)
             sim.send(#"{"command":"key","key":"WAKEUP"}"#)
             sim.send(#"{"command":"key","key":"VOLUME_UP"}"#)
-            try await sim.waitForLine("the volume line") { $0 == #"{"command":"volumeUp","event":"command"}"# }
+            try await sim.waitForLine("the volume line") { $0.contains(#""event":"volume""#) }
             try await sim.waitForReported("woken") { $0.powerOn }
             #expect(
                 sim.output.filter { $0.contains(#""event":"command""#) } == [
@@ -512,6 +512,11 @@ import Testing
                     #"{"command":"power","event":"command"}"#, #"{"command":"wake","event":"command"}"#,
                     #"{"command":"volumeUp","event":"command"}"#,
                 ])
+            // Each turns the display off or on, as the Mac's would.
+            let sleep = #"{"action":"sleep","event":"display"}"#
+            let wake = #"{"action":"wake","event":"display"}"#
+            #expect(sim.output.filter { $0.contains(#""event":"display""#) } == [sleep, wake, sleep, wake])
+            #expect(sim.output.last == #"{"event":"volume","level":0.5625,"muted":false}"#)
             // Native commands never reach a page.
             #expect(sim.keys.isEmpty)
         }
@@ -522,7 +527,39 @@ import Testing
             sim.send(#"{"command":"key","key":"DPAD_UP"}"#)
             sim.send(#"{"command":"key","key":"POWER"}"#)
             try await sim.waitForReported("the display asleep") { !$0.powerOn }
-            #expect(sim.output == [#"{"command":"power","event":"command"}"#])
+            try await sim.waitForLine("the display line") { $0.contains(#""event":"display""#) }
+            #expect(sim.output == [#"{"command":"power","event":"command"}"#, #"{"action":"sleep","event":"display"}"#])
+        }
+    }
+
+    @Test func whileTheDisplaySleepsAnotherKeyWakesItAndDoesNothingElse() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            try await sim.waitForReported("the display asleep") { !$0.powerOn }
+            sim.send(#"{"command":"key","key":"DPAD_DOWN"}"#)
+            try await sim.waitForReported("the display awake") { $0.powerOn }
+            #expect(sim.output.last == #"{"action":"wake","event":"display"}"#)
+            // No page saw it.
+            #expect(sim.keys.isEmpty)
+        }
+    }
+
+    @Test func theVolumeKeysStepTheOutputsVolumeOrSayTheTVSetsIt() async throws {
+        try await withSimulator(home: false) { sim in
+            sim.send(#"{"command":"key","key":"VOLUME_DOWN"}"#)
+            sim.send(#"{"command":"key","key":"VOLUME_MUTE"}"#)
+            sim.send(#"{"command":"key","key":"VOLUME_UP"}"#)
+            try await sim.waitForOutput("three volume lines") { lines in
+                lines.filter { $0.contains(#""event":"volume""#) } == [
+                    #"{"event":"volume","level":0.4375,"muted":false}"#,
+                    #"{"event":"volume","level":0.4375,"muted":true}"#,
+                    #"{"event":"volume","level":0.5,"muted":false}"#,
+                ]
+            }
+        }
+        try await withSimulator(home: false, fixedVolume: true) { sim in
+            sim.send(#"{"command":"key","key":"VOLUME_UP"}"#)
+            try await sim.waitForLine("the fixed line") { $0 == #"{"event":"volume","fixed":true}"# }
         }
     }
 }
@@ -751,7 +788,8 @@ private final class Simulator: Sendable {
 /// Runs `body` against `SimCommand.serve`, then quits it, waiting at most 5 s for it to end. Returns what `serve` did.
 @discardableResult
 private func withSimulator(
-    home: Bool, paired: Bool = false, tv: Bool = false, _ body: (Simulator) async throws -> Void
+    home: Bool, paired: Bool = false, tv: Bool = false, fixedVolume: Bool = false,
+    _ body: (Simulator) async throws -> Void
 ) async throws -> Bool {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-sim-home-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -769,7 +807,8 @@ private func withSimulator(
     sim.attach(
         SimCommand.makeHost(
             hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: tvPrompter,
-            reported: ReportedState(hub: hub, onReport: sim.noteReported), output: sim.record))
+            reported: ReportedState(hub: hub, onReport: sim.noteReported), fixedVolume: fixedVolume,
+            output: sim.record))
     let subscription = home ? feed.subscribe { message in sim.notePageMessage(message) } : nil
     defer { subscription?.cancel() }
     let serving = Task {

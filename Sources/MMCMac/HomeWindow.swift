@@ -115,6 +115,11 @@ public final class HomeWindow {
         front.press(key, isRepeat: isRepeat)
     }
 
+    /// Whether media plays in the surface in front; the home screen plays nothing.
+    public func frontIsPlaying() async -> Bool {
+        await front?.isPlaying() ?? false
+    }
+
     /// Types a key of the on-screen keyboard into the surface in front, if there is one.
     public func type(_ action: HomeBridge.KeyboardAction) {
         front?.type(action)

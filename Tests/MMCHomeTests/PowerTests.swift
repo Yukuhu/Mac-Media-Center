@@ -1,0 +1,165 @@
+import Foundation
+import MMCProtocol
+import Testing
+
+@testable import MMCHome
+
+/// Power, display and volume (docs/superpowers/specs/2026-12-09-power-display-volume-design.md).
+@Suite struct OutputVolumeTests {
+    @Test func theVolumeKeysStepBySixteenthsAndUnmute() {
+        let half = OutputVolume(level: 0.5, muted: true)
+        #expect(half.after(.volumeUp) == OutputVolume(level: 0.5625, muted: false))
+        #expect(half.after(.volumeDown) == OutputVolume(level: 0.4375, muted: false))
+        #expect(half.after(.mute) == OutputVolume(level: 0.5, muted: false))
+        #expect(half.after(.mute).after(.mute) == half)
+        // At the ends, a step stops there.
+        #expect(OutputVolume(level: 0.98, muted: false).after(.volumeUp).level == 1)
+        #expect(OutputVolume(level: 0.02, muted: false).after(.volumeDown).level == 0)
+        // A level read from the output may be anything; a step rounds it to 4 places.
+        #expect(OutputVolume(level: 0.53, muted: false).after(.volumeUp).level == 0.5925)
+        #expect(OutputVolume(level: 0.123456, muted: false).after(.volumeDown).level == 0.0610)
+        // Other commands change nothing.
+        #expect(half.after(.ok) == half)
+    }
+
+    @Test func theIndicatorsMessageIsOneLineOfJSON() throws {
+        let level = HomeBridge.volumeMessage(.level(OutputVolume(level: 0.5625, muted: false)))
+        #expect(level == #"{"level":0.5625,"muted":false,"type":"volume"}"#)
+        #expect(HomeBridge.volumeMessage(.level(OutputVolume(level: 1, muted: true))).contains(#""level":1.0,"#))
+        #expect(HomeBridge.volumeMessage(.fixed) == #"{"fixed":true,"type":"volume"}"#)
+        let tree = try JSONTree.parse(level)
+        #expect(tree["level"] == .number(0.5625))
+        #expect(tree["muted"] == .bool(false))
+    }
+}
+
+@Suite struct HomePowerTests {
+    @Test func powerTurnsTheScreenOffAndOnAndWakeUpTurnsItOn() async throws {
+        try await withHost { host in
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.press("POWER")
+            try await host.wait(for: "the display awake") { $0.contains(.power(on: true)) }
+            host.press("WAKEUP")
+            try await host.wait(for: "WAKEUP") { $0.contains(.event(.command(.wake))) }
+            // Home Control hears `off` before the display sleeps, and `on` once it woke; WAKEUP while on does nothing.
+            #expect(
+                host.records == [
+                    .event(.command(.power)), .power(on: false), .display(.sleep),
+                    .event(.command(.power)), .display(.wake), .power(on: true),
+                    .event(.command(.wake)),
+                ])
+        }
+    }
+
+    @Test func whileTheScreenIsOffAnotherKeyTurnsItOnAndReachesNoPage() async throws {
+        try await withHost { host in
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            // Off, nothing counts the idle time.
+            try await host.idleSleeper.waitUntilNothingPending()
+            host.press("DPAD_DOWN")
+            try await host.wait(for: "the display awake") { $0.contains(.power(on: true)) }
+            #expect(!host.records.contains { if case .key = $0 { true } else { false } })
+            #expect(host.records.last == .power(on: true))
+            // On again, the next key does what it always does, and the idle time counts again.
+            host.press("DPAD_DOWN")
+            let down = Record.key(.home, HomeBridge.keyMessage(to: .home, key: "ArrowDown", isRepeat: false))
+            try await host.wait(for: "the key") { $0.contains(down) }
+            try await host.idleSleeper.waitForPending(1)
+        }
+    }
+
+    @Test func theVolumeKeysLeaveTheScreenOff() async throws {
+        try await withHost { host in
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.press("VOLUME_UP")
+            let louder = OutputVolume(level: 0.5625, muted: false)
+            try await host.wait(for: "the volume") { $0.contains(.event(.volume(.level(louder)))) }
+            #expect(host.records.filter { $0 == .display(.wake) }.isEmpty)
+            #expect(host.records.contains(.setVolume(louder)))
+            #expect(!host.records.contains(.power(on: true)))
+        }
+    }
+
+    @Test func anOutputTheMacCannotChangeSaysTheTVSetsTheVolume() async throws {
+        try await withHost { host in
+            host.volume.value = nil
+            host.press("VOLUME_DOWN")
+            try await host.wait(for: "the indicator") { $0.contains(.event(.volume(.fixed))) }
+            #expect(!host.records.contains { if case .setVolume = $0 { true } else { false } })
+            // The overlay is told, as it is told a toast.
+            #expect(host.pageMessages.contains(#"{"fixed":true,"type":"volume"}"#))
+        }
+    }
+
+    @Test func aDisplayChangeFromThePlatformIsReportedOnce() async throws {
+        try await withHost { host in
+            host.host.displayChanged(asleep: true)
+            host.host.displayChanged(asleep: true)
+            host.host.displayChanged(asleep: false)
+            try await host.wait(for: "awake again") { $0.contains(.power(on: true)) }
+            #expect(host.records == [.power(on: false), .power(on: true)])
+        }
+    }
+
+    @Test func theIdleTimeTurnsTheScreenOff() async throws {
+        try await withHost { host in
+            // The sample's idle time is an hour.
+            #expect(try await host.idleSleeper.advance() == .seconds(3600))
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            #expect(host.records == [.power(on: false), .display(.sleep)])
+        }
+    }
+
+    @Test func aKeyStartsTheIdleTimeAgain() async throws {
+        try await withHost { host in
+            try await host.idleSleeper.waitForPending(1)
+            host.press("DPAD_DOWN")
+            // The first count was ended when the key came, and a new one started.
+            try await host.idleSleeper.waitForPending(1)
+            #expect(host.idleSleeper.started == 2)
+            _ = try await host.idleSleeper.advance()
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+        }
+    }
+
+    @Test func aPlayingVideoDefersTheIdleTimeByAFullIdleTime() async throws {
+        try await withHost { host in
+            host.playing.value = true
+            _ = try await host.idleSleeper.advance()
+            #expect(try await host.idleSleeper.advance() == .seconds(3600))
+            // Deferred again: the host has asked, and counts once more.
+            try await host.idleSleeper.waitForPending(1)
+            #expect(!host.records.contains(.display(.sleep)))
+            host.playing.value = false
+            _ = try await host.idleSleeper.advance()
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+        }
+    }
+
+    @Test func neverNeverCountsAndANewIdleTimeStartsTheCountAgain() async throws {
+        try await withHost { host in
+            try await host.idleSleeper.waitForPending(1)
+            host.page(.setIdleOff(minutes: 0))
+            try await host.wait(for: "never") { $0.contains(.event(.idleOff(minutes: 0))) }
+            try await host.idleSleeper.waitUntilNothingPending()
+            host.page(.setIdleOff(minutes: 15))
+            #expect(try await host.idleSleeper.advance() == .seconds(900))
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+        }
+    }
+
+    @Test func aPairingPromptTurnsTheScreenOn() async throws {
+        try await withHost { host in
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            let pairing = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPairing, from: pairing.id)
+            try await host.wait(for: "the display awake") { $0.contains(.display(.wake)) }
+            // The prompter shows the prompt from the hub's own task.
+            try await host.waitForState("the prompt") { $0["prompt"].map { $0 != .null } ?? false }
+        }
+    }
+}

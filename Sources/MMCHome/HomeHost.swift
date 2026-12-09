@@ -33,8 +33,15 @@ public final class HomeHost: Sendable {
         /// Sends a page's `key` message: to that page only, or to every page, since a page ignores keys for another.
         /// Called with the router's lock held: it must hand the message on and never call back into the router.
         public var deliverKey: @Sendable (KeyTarget, String) -> Void
-        /// Does a native command (volume, power). Commands come one at a time, in order.
-        public var perform: @Sendable (RemoteCommand) async -> Void
+        /// Puts the display to sleep or wakes it (§9.7). Called one at a time, in order; Home Control has been told
+        /// `power: off` before a sleep, and is told `power: on` after a wake.
+        public var display: @Sendable (DisplayAction) async -> Void
+        /// Whether a video plays in the surface in front; asked when the idle time is up.
+        public var isPlaying: @Sendable () async -> Bool
+        /// The output's volume, or nil if the Mac cannot change it (HDMI, DisplayPort).
+        public var outputVolume: @Sendable () async -> OutputVolume?
+        /// Sets the output's volume. Called one at a time, in order.
+        public var setOutputVolume: @Sendable (OutputVolume) async -> Void
         /// Sends a page command to the surface in front (the Mac app: as a native key event, `NativeKey`). Commands
         /// come one at a time, in order; never Back, which `back` decides.
         public var serviceKey: @Sendable (RemoteCommand, _ isRepeat: Bool) -> Void
@@ -50,14 +57,20 @@ public final class HomeHost: Sendable {
 
         public init(
             deliverKey: @escaping @Sendable (KeyTarget, String) -> Void,
-            perform: @escaping @Sendable (RemoteCommand) async -> Void,
+            display: @escaping @Sendable (DisplayAction) async -> Void,
+            isPlaying: @escaping @Sendable () async -> Bool,
+            outputVolume: @escaping @Sendable () async -> OutputVolume?,
+            setOutputVolume: @escaping @Sendable (OutputVolume) async -> Void,
             serviceKey: @escaping @Sendable (RemoteCommand, _ isRepeat: Bool) -> Void,
             back: @escaping @Sendable () async -> Bool,
             pointer: @escaping @Sendable (PointerAction) -> Void,
             report: @escaping @Sendable (Event) -> Void
         ) {
             self.deliverKey = deliverKey
-            self.perform = perform
+            self.display = display
+            self.isPlaying = isPlaying
+            self.outputVolume = outputVolume
+            self.setOutputVolume = setOutputVolume
             self.serviceKey = serviceKey
             self.back = back
             self.pointer = pointer
@@ -87,6 +100,10 @@ public final class HomeHost: Sendable {
         case promptAnswer(accept: Bool)
         /// Unpair was confirmed, and the pairings could not be saved.
         case unpairFailed
+        /// A native command from the router (power, volume), before it is done.
+        case command(RemoteCommand)
+        /// A volume key's result, as the overlay's indicator shows it.
+        case volume(VolumeIndicator)
     }
 
     public let hub: ControlHub
@@ -99,13 +116,27 @@ public final class HomeHost: Sendable {
     private let platform: Platform
     private let pageMessages: AsyncStream<HomeBridge.PageMessage>
     private let pageSink: AsyncStream<HomeBridge.PageMessage>.Continuation
-    private let nativeCommands: AsyncStream<RemoteCommand>
+    private let powerInputs: AsyncStream<PowerInput>
+    private let powerSink: AsyncStream<PowerInput>.Continuation
     private let surfaceCommands: AsyncStream<SurfaceCommand>
+    /// Whether the screen is on, as the host last made it or the platform reported it (§9.7). It starts on.
+    private let screenOn = Mutex(true)
+    private let idle: IdleCountdown
     /// The home page's screen, which `currentApp` names while the home screen is in front.
     private let screen = Mutex(HomeScreen.home)
     /// Whether the platform shows a surface. `HomeState.service` turns nil at once on Home, for the router; this one
     /// when the platform has been told.
     private let showsSurface = Mutex(false)
+
+    /// What changes the screen or the volume, done in order by one task, because it changes what Home Control is told.
+    private enum PowerInput {
+        case command(RemoteCommand)
+        /// A key while the screen is off, or a pairing prompt.
+        case wake
+        /// The idle time of the count with this generation is up.
+        case idle(generation: Int)
+        case displayChanged(asleep: Bool)
+    }
 
     /// What the surface in front is asked to do, in order.
     private enum SurfaceCommand {
@@ -113,9 +144,11 @@ public final class HomeHost: Sendable {
         case leave
     }
 
+    /// - Parameter idleSleep: waits out the idle time chosen in Settings; tests pass their own.
     public init(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
-        reported: ReportedState, platform: Platform, timing: InputRouter.Timing = .standard
+        reported: ReportedState, platform: Platform, timing: InputRouter.Timing = .standard,
+        idleSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.hub = hub
         self.feed = feed
@@ -124,9 +157,9 @@ public final class HomeHost: Sendable {
         self.reported = reported
         self.platform = platform
         (pageMessages, pageSink) = AsyncStream.makeStream()
-        // Native commands are done by one task, in order, because power changes what Home Control is told.
-        let (nativeCommands, native) = AsyncStream<RemoteCommand>.makeStream()
-        self.nativeCommands = nativeCommands
+        let (powerInputs, power) = AsyncStream<PowerInput>.makeStream()
+        (self.powerInputs, powerSink) = (powerInputs, power)
+        idle = IdleCountdown(sleep: idleSleep) { generation in power.yield(.idle(generation: generation)) }
         // The surface's commands too: Back may leave it, which the keys after it must see.
         let (surfaceCommands, surface) = AsyncStream<SurfaceCommand>.makeStream()
         self.surfaceCommands = surfaceCommands
@@ -137,7 +170,7 @@ public final class HomeHost: Sendable {
                 case .page(let target, let key, let isRepeat):
                     platform.deliverKey(target, HomeBridge.keyMessage(to: target, key: key, isRepeat: isRepeat))
                 case .native(let command):
-                    native.yield(command)
+                    power.yield(.command(command))
                 case .service(let command, let isRepeat):
                     surface.yield(.key(command, isRepeat: isRepeat))
                 case .leaveService:
@@ -156,12 +189,32 @@ public final class HomeHost: Sendable {
         pageSink.yield(message)
     }
 
+    /// Takes one key from Home Control or the Mac's own keyboard, and starts the idle time again. While the screen is
+    /// off, a key that is not native turns it on and does nothing else, as a TV box in standby does: nothing happens
+    /// on a page nobody sees. POWER, WAKEUP and the volume keys do what they always do.
+    public func key(_ key: KeyCommand) {
+        guard screenOn.withLock({ $0 }) else {
+            if let command = RemoteCommand(remoteKey: key.key), command.isNative { return router.handle(key) }
+            if key.press != .endLong { powerSink.yield(.wake) }
+            return
+        }
+        idle.restart(minutes: feed.state.idleOff)
+        router.handle(key)
+    }
+
+    /// The platform's word that the display went to sleep or woke for a reason of its own (the Mac's keyboard or
+    /// mouse, macOS). Home Control is told if that changes the power state.
+    public func displayChanged(asleep: Bool) {
+        powerSink.yield(.displayChanged(asleep: asleep))
+    }
+
     /// Handles the hub's events, the native commands and the pages' messages until the task running it is cancelled.
     /// Run it once: the hub's events have one consumer.
     public func run() async {
+        idle.restart(minutes: feed.state.idleOff)
         await withTaskGroup(of: Void.self) { group in
             group.addTask { [self] in
-                for await command in nativeCommands { await platform.perform(command) }
+                for await input in powerInputs { await handle(input) }
             }
             group.addTask { [self] in
                 for await command in surfaceCommands { await handle(command) }
@@ -175,12 +228,15 @@ public final class HomeHost: Sendable {
             await group.waitForAll()
         }
         router.stop()
+        idle.stop()
     }
 
     private func handle(_ event: ControlEvent) async {
         switch event {
-        case .key(let key): router.handle(key)
+        case .key(let key): self.key(key)
         case .disconnected: router.stop()
+        // Whoever adds the Mac in Home Control has to see the prompt.
+        case .promptShown: powerSink.yield(.wake)
         default: break
         }
         feed.update { $0.apply(event) }
@@ -229,6 +285,88 @@ public final class HomeHost: Sendable {
         let screen = screen.withLock { $0 }
         await reported.report { $0.currentApp = screen.rawValue }
         platform.report(.front(.home))
+    }
+
+    // MARK: Power, display and volume (docs/superpowers/specs/2026-12-09-power-display-volume-design.md)
+
+    private func handle(_ input: PowerInput) async {
+        switch input {
+        case .command(let command):
+            platform.report(.command(command))
+            switch command {
+            case .power:
+                if screenOn.withLock({ $0 }) { await turnOff() } else { await turnOn() }
+            case .wake:
+                await turnOn()
+            case .volumeUp, .volumeDown, .mute:
+                await changeVolume(command)
+            default:
+                break
+            }
+        case .wake:
+            await turnOn()
+        case .idle(let generation):
+            // A key, or the screen turning off, since the count ended wins.
+            guard idle.isCurrent(generation), screenOn.withLock({ $0 }) else { return }
+            // Playing video never counts as idle: wait another full idle time.
+            if await platform.isPlaying() {
+                idle.restart(minutes: feed.state.idleOff)
+            } else {
+                await turnOff()
+            }
+        case .displayChanged(let asleep):
+            let changed = screenOn.withLock { on in
+                defer { on = !asleep }
+                return on == asleep
+            }
+            guard changed else { return }
+            if asleep {
+                idle.stop()
+                router.stop()
+            } else {
+                idle.restart(minutes: feed.state.idleOff)
+            }
+            await reported.report { $0.powerOn = !asleep }
+        }
+    }
+
+    /// Off is display sleep: Home Control hears it first, while the Mac can still tell it.
+    private func turnOff() async {
+        let wasOn = screenOn.withLock { on in
+            defer { on = false }
+            return on
+        }
+        guard wasOn else { return }
+        idle.stop()
+        router.stop()
+        await reported.report { $0.powerOn = false }
+        await platform.display(.sleep)
+    }
+
+    /// On wakes the display, then tells Home Control.
+    private func turnOn() async {
+        let wasOn = screenOn.withLock { on in
+            defer { on = true }
+            return on
+        }
+        guard !wasOn else { return }
+        await platform.display(.wake)
+        await reported.report { $0.powerOn = true }
+        idle.restart(minutes: feed.state.idleOff)
+    }
+
+    /// Steps the output's volume, or says that the Mac cannot; the overlay shows the result for a moment.
+    private func changeVolume(_ command: RemoteCommand) async {
+        let indicator: VolumeIndicator
+        if let volume = await platform.outputVolume() {
+            let changed = volume.after(command)
+            await platform.setOutputVolume(changed)
+            indicator = .level(changed)
+        } else {
+            indicator = .fixed
+        }
+        feed.announce(HomeBridge.volumeMessage(indicator))
+        platform.report(.volume(indicator))
     }
 
     private func handle(_ command: SurfaceCommand) async {
@@ -305,6 +443,7 @@ public final class HomeHost: Sendable {
             platform.report(.language(language))
         case .setIdleOff(let minutes):
             feed.update { $0.idleOff = minutes }
+            if screenOn.withLock({ $0 }) { idle.restart(minutes: minutes) }
             platform.report(.idleOff(minutes: minutes))
         case .unpair:
             // The hub's `unpaired` event changes the home screen.
@@ -345,6 +484,9 @@ extension HomeHost.Event: CustomStringConvertible {
         case .keyboard(let action, _): "keyboard \(action.name)"
         case .promptAnswer(let accept): "prompt answered: \(accept ? "allow" : "don't allow")"
         case .unpairFailed: "unpair failed: the pairings could not be saved"
+        case .command(let command): "native command \(command.rawValue)"
+        case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
+        case .volume(.fixed): "volume: the Mac cannot change this output's volume"
         }
     }
 }

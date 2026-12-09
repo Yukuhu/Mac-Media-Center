@@ -15,6 +15,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     private var running: Task<Void, Never>?
     private var window: HomeWindow?
     private let keys = LocalKeyMonitor()
+    private let power = DisplayPower()
 
     public override init() {
         super.init()
@@ -33,6 +34,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         keys.stop()
+        power.stop()
         running?.cancel()
         guard let server else { return .terminateNow }
         Task {
@@ -107,13 +109,17 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         self.window = window
         window.show()
         NSApp.activate()
-        keys.start { command in host.router.handle(command) }
+        keys.start { command in host.key(command) }
+        power.start { asleep in
+            Log.host.info("the display \(asleep ? "slept" : "woke", privacy: .public)")
+            host.displayChanged(asleep: asleep)
+        }
         Log.app.info("listening on port \(ProtocolV1.port, privacy: .public)")
     }
 
     /// What this app does its own way: keys go to the page they are for, or to the surface in front as native keys;
-    /// the surfaces come to the front; native commands wait for Phase 0; settings are kept; everything is logged
-    /// without links.
+    /// the surfaces come to the front; the display sleeps and wakes, and the volume keys set the output's volume;
+    /// settings are kept; everything is logged without links.
     private func platform() -> HomeHost.Platform {
         HomeHost.Platform(
             deliverKey: { [weak self] target, message in
@@ -123,10 +129,16 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     MainActor.assumeIsolated { app?.window?.view(for: target).deliver(message) }
                 }
             },
-            perform: { command in
-                // What volume and power do on a Mac is Phase 0's question (§9.6, §9.7).
-                Log.host.info("native command \(command.rawValue, privacy: .public): not done yet")
+            display: { [power] action in
+                Log.host.info("display \(action.rawValue, privacy: .public)")
+                await power.perform(action)
             },
+            isPlaying: { [weak self] in
+                let app = self
+                return await app?.frontIsPlaying() ?? false
+            },
+            outputVolume: { MacOutputVolume.current() },
+            setOutputVolume: { volume in MacOutputVolume.set(volume) },
             serviceKey: { [weak self] command, isRepeat in
                 // In order with what the surfaces are shown, which also goes through the main queue.
                 let app = self
@@ -168,6 +180,11 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     break
                 }
             })
+    }
+
+    /// Whether media plays in the surface in front.
+    private func frontIsPlaying() async -> Bool {
+        await window?.frontIsPlaying() ?? false
     }
 
     /// Back in the surface in front: false if there is none, or it has nothing to go back to.

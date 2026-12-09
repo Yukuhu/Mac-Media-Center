@@ -1,6 +1,7 @@
 import ArgumentParser
 import MMCHome
 import MMCProtocol
+import Synchronization
 
 extension HomeLanguage: ExpressibleByArgument {}
 extension HomeClock: ExpressibleByArgument {}
@@ -49,32 +50,42 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .keyboard(let action, let secret): keyboardLine(action, secret: secret)
     case .promptAnswer(let accept): promptAnswerLine(accept: accept)
     case .unpairFailed: errorLine("unpair failed: the pairings could not be saved")
+    case .command(let command): commandLine(command)
+    case .volume(let indicator): volumeLine(indicator)
     }
 }
 
 extension SimCommand {
-    /// `mmc-sim`'s host: a key goes to every page, which ignores keys for another; native commands, the surface's keys
-    /// and what happened print as lines; POWER toggles, and WAKEUP sets, the power state reported to Home Control
-    /// (§9.7), as display sleep will in the Mac app. A surface has no page to go back to, so Back leaves it.
+    /// `mmc-sim`'s host: a key goes to every page, which ignores keys for another; native commands, the display, the
+    /// volume, the surface's keys and what happened print as lines. Nothing plays, and the output's volume starts at
+    /// 0.5, or cannot be changed with `fixedVolume`, as on HDMI. A surface has no page to go back to, so Back leaves
+    /// it.
     static func makeHost(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
-        reported: ReportedState, output: @escaping @Sendable (String) -> Void
+        reported: ReportedState, fixedVolume: Bool = false, output: @escaping @Sendable (String) -> Void
     ) -> HomeHost {
-        HomeHost(
+        let volume = SimOutputVolume()
+        return HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: reported,
             platform: HomeHost.Platform(
                 deliverKey: { _, message in feed.announce(message) },
-                perform: { command in
-                    output(commandLine(command))
-                    switch command {
-                    case .power: await reported.report { $0.powerOn.toggle() }
-                    case .wake: await reported.report { $0.powerOn = true }
-                    default: break
-                    }
-                },
+                display: { action in output(displayLine(action)) },
+                isPlaying: { false },
+                outputVolume: { fixedVolume ? nil : volume.value },
+                setOutputVolume: { volume.value = $0 },
                 serviceKey: { command, isRepeat in output(serviceKeyLine(command, isRepeat: isRepeat)) },
                 back: { false },
                 pointer: { action in output(pointerLine(action)) },
                 report: { event in output(hostEventLine(event)) }))
+    }
+}
+
+/// The simulator's output, whose volume the volume keys change.
+private final class SimOutputVolume: Sendable {
+    private let volume = Mutex(OutputVolume(level: 0.5, muted: false))
+
+    var value: OutputVolume {
+        get { volume.withLock { $0 } }
+        set { volume.withLock { $0 = newValue } }
     }
 }
