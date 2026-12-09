@@ -9,7 +9,7 @@
  */
 import { connectBridge } from './bridge.js';
 import { t } from './i18n.js';
-import { claims, commandFor } from './keys.js';
+import { claims, commandFor, hostKey } from './keys.js';
 import { createKeyboard, moveFocus, pressKey, typeKey } from './keyboard.js';
 import { createKeyboardView, renderKeyboard } from './keyboard-view.js';
 import { readState } from './model.js';
@@ -44,6 +44,12 @@ let toastTimer = 0;
 
 const bridge = connectBridge((message) => {
   if (message?.type === 'toast') return showToast(message.toast);
+  // A key from the host's input router (Home Control's remote) goes through the same code as a keyboard's.
+  const key = hostKey(message, 'overlay');
+  if (key !== null) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
+    return;
+  }
   const next = readState(message);
   if (next === null) return;
   state = next;

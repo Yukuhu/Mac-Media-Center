@@ -35,7 +35,9 @@ struct SimCommand: AsyncParsableCommand {
             {"event":"homeScreen","url":…,"overlay":…} once they listen, and one line for what they do (open, \
             screen, setting, keyboard). It then also reads {"command":"home","paired":true|false,"homeControl":\
             "connected"|"disconnected","language":"en"|"de"} and {"command":"keyboard","label":…,"secret":true|false} \
-            ({"command":"keyboard","open":false} closes it), each field optional.
+            ({"command":"keyboard","open":false} closes it), each field optional. In every mode, Home Control's keys \
+            and {"command":"key","key":"DPAD_DOWN","press":"short"} go through the input router: to the home \
+            screen's pages, or, for volume and power, printed as {"event":"command","command":…}.
             """,
         version: version)
 
@@ -162,15 +164,44 @@ struct SimCommand: AsyncParsableCommand {
     }
 
     /// Prints the hub's events and applies the commands from `input` until `quit` or the end of `input`. Both, and the
-    /// pages' messages, change the home screen's state, if there is one.
+    /// pages' messages, change the home screen's state, if there is one. Remote keys, from Home Control or `input`, go
+    /// through the input router.
     static func serve(
         _ hub: ControlHub, input: AsyncStream<String>, home: SimHome?, reported: ReportedState,
         output: @escaping @Sendable (String) -> Void
     ) async {
         let noHome = errorLine("there is no home screen: start mmc-sim with --ui-port")
+        // Native commands are handled by one task, in order, because power changes what Home Control is told.
+        let (nativeCommands, native) = AsyncStream<RemoteCommand>.makeStream()
+        let router = InputRouter(
+            state: { home?.feed.state ?? .withoutHomeScreen },
+            deliver: { delivery in
+                switch delivery {
+                case .page(let target, let key, let isRepeat):
+                    home?.feed.announce(HomeBridge.keyMessage(to: target, key: key, isRepeat: isRepeat))
+                case .native(let command):
+                    native.yield(command)
+                }
+            })
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
+                for await command in nativeCommands {
+                    output(commandLine(command))
+                    switch command {
+                    // POWER toggles display sleep and WAKEUP wakes the display (§9.7); Home Control sees the state.
+                    case .power: await reported.report { $0.powerOn.toggle() }
+                    case .wake: await reported.report { $0.powerOn = true }
+                    default: break
+                    }
+                }
+            }
+            group.addTask {
                 for await event in hub.events {
+                    switch event {
+                    case .key(let key): router.handle(key)
+                    case .disconnected: router.stop()
+                    default: break
+                    }
                     home?.feed.update { $0.apply(event) }
                     if let toast = HomeToast(for: event) {
                         home?.feed.announce(HomeBridge.toastMessage(toast))
@@ -203,6 +234,8 @@ struct SimCommand: AsyncParsableCommand {
                             continue
                         }
                         home.feed.update { $0.keyboard = keyboard }
+                    case .key(let key):
+                        router.handle(key)
                     case .unpair:
                         do {
                             try await hub.unpairAll()
@@ -216,8 +249,10 @@ struct SimCommand: AsyncParsableCommand {
                     }
                 }
             }
-            // The hub's events and the pages' messages never end, so the first task to finish is the input's.
+            // The hub's events, the pages' messages and the native commands never end, so the first task to finish is
+            // the input's.
             await group.next()
+            router.stop()
             group.cancelAll()
         }
     }

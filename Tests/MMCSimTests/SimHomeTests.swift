@@ -342,6 +342,100 @@ import Testing
     }
 }
 
+@Suite struct SimInputRoutingTests {
+    @Test func aKeyCommandIsReadLikeHomeControlsKeys() {
+        #expect(
+            parseCommand(#"{"command":"key","key":"DPAD_DOWN","press":"startLong"}"#)
+                == .key(KeyCommand(key: "DPAD_DOWN", press: .startLong)))
+        #expect(parseCommand(#"{"command":"key","key":"DPAD_DOWN"}"#) == .key(KeyCommand(key: "DPAD_DOWN", press: .short)))
+        // A key the router ignores is still a readable command, as from Home Control.
+        #expect(parseCommand(#"{"command":"key","key":"SETTINGS"}"#) == .key(KeyCommand(key: "SETTINGS", press: .short)))
+        for mistyped in [
+            #"{"command":"key"}"#, #"{"command":"key","key":7}"#, #"{"command":"key","key":"BACK","press":"double"}"#,
+        ] {
+            #expect(parseCommand(mistyped) == nil, "\(mistyped)")
+        }
+        #expect(commandLine(.volumeUp) == #"{"command":"volumeUp","event":"command"}"#)
+    }
+
+    @Test func keysFromTheCommandReachTheHomePage() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.send(#"{"command":"key","key":"DPAD_DOWN"}"#)
+            sim.send(#"{"command":"key","key":"DPAD_CENTER","press":"startLong"}"#)
+            sim.send(#"{"command":"key","key":"GUIDE"}"#)
+            sim.send(#"{"command":"key","key":"BACK"}"#)
+            try await sim.waitForKeys(3)
+            #expect(
+                sim.keys == [
+                    PageKey(to: "home", key: "ArrowDown"), PageKey(to: "home", key: "Enter"),
+                    PageKey(to: "home", key: "Escape"),
+                ])
+        }
+    }
+
+    @Test func whileTheKeyboardIsOpenKeysGoToTheOverlayAndHomeToBoth() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.send(#"{"command":"keyboard"}"#)
+            try await sim.waitForHome("the keyboard") { $0.keyboard != nil }
+            sim.send(#"{"command":"key","key":"DPAD_LEFT"}"#)
+            sim.send(#"{"command":"key","key":"HOME"}"#)
+            try await sim.waitForKeys(3)
+            #expect(
+                sim.keys == [
+                    PageKey(to: "overlay", key: "ArrowLeft"), PageKey(to: "overlay", key: "Home"),
+                    PageKey(to: "home", key: "Home"),
+                ])
+        }
+    }
+
+    @Test func homeControlsKeysReachTheHomePageOnceItIsWelcomed() async throws {
+        try await withSimulator(home: true, paired: true) { sim in
+            let homeControl = await sim.connect(host: "10.0.0.7")
+            let key = try #require(sim.clientKey)
+            await sim.hub.received(
+                #"{"type":"hello","protocol":1,"hc":{"version":"0.42.0"},"features":["control.v1"],"clientKey":"\#(key)"}"#,
+                from: homeControl.id)
+            try await sim.wait(for: "the welcome") { homeControl.types.contains("welcome") }
+            await sim.hub.received(#"{"type":"key","key":"DPAD_RIGHT","press":"short"}"#, from: homeControl.id)
+            try await sim.waitForKeys(1)
+            #expect(sim.keys == [PageKey(to: "home", key: "ArrowRight")])
+            // The hub's own line is printed as before.
+            try await sim.waitForLine("the key line") { $0 == #"{"event":"key","key":"DPAD_RIGHT","press":"short"}"# }
+        }
+    }
+
+    @Test func powerAndWakeChangeThePowerStateHomeControlSees() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            try await sim.waitForReported("the display asleep") { !$0.powerOn }
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            try await sim.waitForReported("the display awake") { $0.powerOn }
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            sim.send(#"{"command":"key","key":"WAKEUP"}"#)
+            sim.send(#"{"command":"key","key":"VOLUME_UP"}"#)
+            try await sim.waitForLine("the volume line") { $0 == #"{"command":"volumeUp","event":"command"}"# }
+            try await sim.waitForReported("woken") { $0.powerOn }
+            #expect(
+                sim.output.filter { $0.contains(#""event":"command""#) } == [
+                    #"{"command":"power","event":"command"}"#, #"{"command":"power","event":"command"}"#,
+                    #"{"command":"power","event":"command"}"#, #"{"command":"wake","event":"command"}"#,
+                    #"{"command":"volumeUp","event":"command"}"#,
+                ])
+            // Native commands never reach a page.
+            #expect(sim.keys.isEmpty)
+        }
+    }
+
+    @Test func withoutAHomeScreenNativeCommandsStillWork() async throws {
+        try await withSimulator(home: false) { sim in
+            sim.send(#"{"command":"key","key":"DPAD_UP"}"#)
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            try await sim.waitForReported("the display asleep") { !$0.powerOn }
+            #expect(sim.output == [#"{"command":"power","event":"command"}"#])
+        }
+    }
+}
+
 extension HomeState {
     fileprivate static let simSample = HomeState(
         language: .en, clock: .twentyFourHour, paired: false, homeControl: .disconnected, nowPlaying: nil,
@@ -390,6 +484,21 @@ private final class HomeControlConnection: Sendable {
     }
 }
 
+/// A key message the pages were sent.
+private struct PageKey: Decodable, Equatable {
+    var type: String
+    var to: String
+    var key: String
+    var `repeat`: Bool
+
+    init(type: String = "key", to: String, key: String, repeat: Bool = false) {
+        self.type = type
+        self.to = to
+        self.key = key
+        self.repeat = `repeat`
+    }
+}
+
 private struct TimedOut: Error, CustomStringConvertible {
     let what: String
     var description: String { "waited 5 s for \(what)" }
@@ -402,6 +511,9 @@ private final class Simulator: Sendable {
     let store: FilePairingStore
     let hub: ControlHub
     private let toastLog = Mutex<[String]>([])
+    private let keyLog = Mutex<[PageKey]>([])
+    /// The client key of the pairing the store was seeded with, if any.
+    let clientKey: String?
     private let nextConnection = Mutex<ConnectionID>(1)
     var feed: HomeStateFeed? { home?.feed }
     /// The last state reported to Home Control.
@@ -412,10 +524,14 @@ private final class Simulator: Sendable {
     private let changed: AsyncStream<Void>.Continuation
     let changes: AsyncStream<Void>
 
-    init(home: SimHome?, store: FilePairingStore, hub: ControlHub, input: AsyncStream<String>.Continuation) {
+    init(
+        home: SimHome?, store: FilePairingStore, hub: ControlHub, clientKey: String?,
+        input: AsyncStream<String>.Continuation
+    ) {
         self.home = home
         self.store = store
         self.hub = hub
+        self.clientKey = clientKey
         self.input = input
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
@@ -445,14 +561,25 @@ private final class Simulator: Sendable {
     /// The toasts the pages were sent, in order.
     var toasts: [String] { toastLog.withLock { $0 } }
 
-    /// Reads a message the pages were sent: keeps a toast. Runs while the feed is locked, so it reads only the message.
+    /// The keys the pages were sent, in order.
+    var keys: [PageKey] { keyLog.withLock { $0 } }
+
+    /// Reads a message the pages were sent: keeps a toast or a key. Runs while the feed is locked, so it reads only the
+    /// message.
     func notePageMessage(_ message: String) {
         if let toast = try? JSONDecoder().decode([String: String].self, from: Data(message.utf8)),
             toast["type"] == "toast", let name = toast["toast"]
         {
             toastLog.withLock { $0.append(name) }
         }
+        if let key = try? JSONDecoder().decode(PageKey.self, from: Data(message.utf8)), key.type == "key" {
+            keyLog.withLock { $0.append(key) }
+        }
         changed.yield()
+    }
+
+    func waitForKeys(_ count: Int) async throws {
+        try await wait(for: "\(count) keys") { self.keys.count >= count }
     }
 
     func waitForToast(_ name: String) async throws {
@@ -519,7 +646,7 @@ private func withSimulator(
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-sim-home-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try FilePairingStore(directory: directory)
-    if paired { _ = try store.pairNew() }
+    let clientKey = paired ? try store.pairNew() : nil
     let feed = HomeStateFeed(.simSample)
     // The TV's prompts last 5 s here, the longest any wait in these tests takes.
     let tvPrompter = tv ? TVPairingPrompter(feed: feed, timeout: .seconds(5)) : nil
@@ -528,7 +655,7 @@ private func withSimulator(
         prompter: tvPrompter ?? SimPrompter(mode: .accept, timeout: .seconds(1)) as any PairingPrompter)
     let simHome = home ? SimHome(feed: feed, registry: try ServiceRegistry.bundled(), prompter: tvPrompter) : nil
     let (input, sink) = AsyncStream<String>.makeStream()
-    let sim = Simulator(home: simHome, store: store, hub: hub, input: sink)
+    let sim = Simulator(home: simHome, store: store, hub: hub, clientKey: clientKey, input: sink)
     let reported = ReportedState(hub: hub, onReport: sim.noteReported)
     let subscription = simHome?.feed.subscribe { message in sim.notePageMessage(message) }
     defer { subscription?.cancel() }

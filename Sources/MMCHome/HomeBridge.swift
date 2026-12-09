@@ -42,6 +42,23 @@ public enum HomeBridge {
         case close
     }
 
+    /// The one-shot `key` message for page `target`, which handles it as its own keydown of `key`.
+    public static func keyMessage(to target: KeyTarget, key: String, isRepeat: Bool) -> String {
+        struct Key: Encodable {
+            let type = "key"
+            let to: String
+            let key: String
+            let `repeat`: Bool
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // Strings and a boolean are always encodable.
+        guard let data = try? encoder.encode(Key(to: target.rawValue, key: key, repeat: isRepeat)) else {
+            preconditionFailure("a key is not encodable")
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// The one-shot `toast` message for `toast`, as one line of JSON.
     public static func toastMessage(_ toast: HomeToast) -> String {
         line(["type": "toast", "toast": toast.rawValue])

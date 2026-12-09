@@ -16,6 +16,24 @@ export const HELLO_PAIRING = {
   deviceName: 'Living Room Mac',
 };
 
+/** A paired Home Control's hello: `clientKey` is the key mmc-sim gave it at pairing. */
+export const helloPaired = (clientKey) => ({ ...HELLO_PAIRING, clientKey });
+
+/**
+ * Pairs with `sim` (which must answer prompts with accept), then connects again with the new key, as Home Control
+ * does, and waits for the welcome. Returns the welcomed connection.
+ */
+export async function pairAndConnect(sim) {
+  const pairing = await connectHomeControl(sim);
+  pairing.send(HELLO_PAIRING);
+  const { clientKey } = await pairing.next('paired');
+  pairing.drop();
+  const control = await connectHomeControl(sim);
+  control.send(helloPaired(clientKey));
+  await control.next('welcome');
+  return control;
+}
+
 /** Connects to `sim`'s wss server and completes the WebSocket handshake. */
 export async function connectHomeControl(sim) {
   const socket = tls.connect({ host: '127.0.0.1', port: sim.hcPort, rejectUnauthorized: false });

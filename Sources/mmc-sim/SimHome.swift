@@ -17,6 +17,13 @@ extension SimCommand {
     }
 }
 
+extension HomeState {
+    /// What the input router sees without `--ui-port`: no page has input, so page keys go nowhere.
+    static let withoutHomeScreen = HomeState(
+        language: .en, clock: .twentyFourHour, paired: false, homeControl: .disconnected, nowPlaying: nil, apps: [],
+        address: nil)
+}
+
 /// The address a browser on this machine opens for a home screen that listens on `host`: a wildcard listens on
 /// loopback too, and an IPv6 address goes in brackets.
 func homeScreenURL(host: String, port: Int) -> String {

@@ -97,9 +97,16 @@ then one line per event (`promptShown`, `paired`, `pairingFailed`, `connected`, 
 
 ```json
 {"command":"state","currentApp":"youtube","power":"on","nowPlaying":{"title":"Big Buck Bunny","state":"playing","position":12.5,"duration":596}}
+{"command":"key","key":"DPAD_DOWN","press":"short"}
 {"command":"unpair"}
 {"command":"quit"}
 ```
+
+Home Control's remote keys, and the `key` command, which sends the same keys without a Home Control, go through the
+[input router](docs/superpowers/specs/2026-12-09-input-router-design.md). `key` is any of Home Control's `RemoteKey`
+names, and `press` is `short` (the default), `startLong` or `endLong`; a held arrow repeats until its `endLong`.
+Volume and power keys print `{"event":"command","command":"volumeUp"}`. POWER and WAKEUP also put the display to
+sleep and wake it in the state reported to Home Control.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
@@ -114,7 +121,8 @@ swift run mmc-sim --data-dir data --ui-port 8080
 ```
 
 Once it listens, it prints `{"event":"homeScreen","overlay":"http://127.0.0.1:8080/overlay.html","url":"http://127.0.0.1:8080/"}`:
-open `url` in a browser on the same machine, best full screen. The arrow keys move the focus, Enter is OK, Escape is Back and Home is Home
+open `url` in a browser on the same machine, best full screen. Home Control's remote and the `key` command drive it as they would the TV.
+So does the browser's keyboard: the arrow keys move the focus, Enter is OK, Escape is Back and Home is Home
 (the [design](docs/superpowers/specs/2026-12-09-home-screen-design.md#key-mapping) maps Home Control's keys and a
 remote's to the same keys). OK on a tile prints `{"event":"open","app":…,"uri":…}`, the link the Mac app would open,
 without its query.
