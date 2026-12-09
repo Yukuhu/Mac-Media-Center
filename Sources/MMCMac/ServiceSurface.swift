@@ -75,6 +75,11 @@ public final class ServiceSurface: NSObject {
         }
     }
 
+    /// Whether media plays in the page, as WebKit knows it: playing video never counts as idle.
+    public func isPlaying() async -> Bool {
+        await webView.requestMediaPlaybackState() == .playing
+    }
+
     /// Types a key of the on-screen keyboard into the field focused in the page, as a keyboard attached to the Mac
     /// would (docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md).
     public func type(_ action: HomeBridge.KeyboardAction) {
