@@ -97,6 +97,8 @@ import Testing
             try JSONTree.parse(HomeBridge.toastMessage(.pairingFailed)) == ["type": "toast", "toast": "pairingFailed"])
         #expect(HomeToast(for: .paired(host: "10.0.0.7")) == .paired)
         #expect(HomeToast(for: .pairingFailed(host: "10.0.0.7")) == .pairingFailed)
+        #expect(HomeToast(for: .storeFailed(host: "10.0.0.7")) == .storeFailed)
+        #expect(try JSONTree.parse(HomeBridge.toastMessage(.storeFailed)) == ["type": "toast", "toast": "storeFailed"])
         #expect(HomeToast(for: .connected(host: "10.0.0.7")) == nil)
         #expect(HomeToast(for: .unpaired) == nil)
     }

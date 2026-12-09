@@ -14,8 +14,8 @@ public enum SafeFile {
     ///
     /// The data goes to `<file>.tmp` (a stale one is removed first), is flushed to disk, and is renamed over `url`;
     /// then the directory is flushed so the rename survives a crash. A crash leaves the old file or the new one,
-    /// never a mixture. On macOS `fsync` leaves the drive's own write cache unflushed, so a power cut can still lose
-    /// the latest save. On any failure the temporary file is removed and the error is rethrown.
+    /// never a mixture. On macOS both flushes reach the drive's own write cache too (`F_FULLFSYNC`), so a power cut
+    /// does not lose the latest save either. On any failure the temporary file is removed and the error is rethrown.
     public static func writeOwnerOnly(_ data: Data, to url: URL) throws {
         let path = url.path
         let temporaryPath = path + ".tmp"
@@ -28,7 +28,7 @@ public enum SafeFile {
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         do {
             try handle.write(contentsOf: data)
-            guard fsync(descriptor) == 0 else { throw posixError() }
+            guard flush(descriptor) else { throw posixError() }
         } catch {
             _ = close(descriptor)
             throw error
@@ -43,7 +43,16 @@ public enum SafeFile {
         let descriptor = open(path, O_RDONLY)
         guard descriptor >= 0 else { throw posixError() }
         defer { _ = close(descriptor) }
-        guard fsync(descriptor) == 0 else { throw posixError() }
+        guard flush(descriptor) else { throw posixError() }
+    }
+
+    /// Flushes `descriptor` to stable storage. On macOS `fsync` leaves the drive's own write cache unflushed, so
+    /// `F_FULLFSYNC` is asked for first; a file system that refuses it gets `fsync`.
+    private static func flush(_ descriptor: Int32) -> Bool {
+        #if canImport(Darwin)
+            if fcntl(descriptor, F_FULLFSYNC) == 0 { return true }
+        #endif
+        return fsync(descriptor) == 0
     }
 
     private static func posixError() -> POSIXError {

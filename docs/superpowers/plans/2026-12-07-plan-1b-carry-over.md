@@ -3,65 +3,58 @@
 What the reviews of the protocol core and simulator plan (`2026-12-06-mmc-protocol-and-simulator.md`) deferred and
 the final fix wave left open, and what the CI and server hardening plan (`2026-12-08-ci-and-server-hardening.md`)
 left open (its own section below). Plan 1b (the macOS app) inherits these. Paths are relative to this repository
-unless they say otherwise; line numbers are as of the end of the hardening branch.
+unless they say otherwise.
+
+[The carry-over fixes](2026-12-09-carry-over-fixes.md) closed what could be fixed and tested here on Linux: a link's
+user info and fragment are redacted as well as its query, an unreadable pairing store is reported, one rule tells a
+JSON boolean from a number, the drive's cache is flushed on macOS, mmc-sim reads commands by name and bounds its input,
+CI never cancels a run on `main`, and the codec, hub, server and simulator tests this list asked for exist. Those
+items are gone from this list. Each section below says why what remains stays. Line numbers are as of the end of that branch.
 
 ## Protocol core
 
-- Store failures (`isPaired` or `pairNew` throwing) were invisible on the Mac. `pairNew` throwing is now reported as
-  `ControlEvent.pairingFailed(host:)`, which the overlay shows as a toast
-  ([the pairing prompt design](../specs/2026-12-09-pairing-prompt-design.md)). `isPaired` throwing, which turns a paired
-  Home Control away with `error`, is still invisible.
+These are contracts and limits the Mac app's own code has to keep or decide; they change nothing Home Control sees
+today.
+
 - The prompt slot is freed on cancel, not when the prompt is dismissed. The `PairingPrompter` contract says nothing
   about overlapping `approve` calls (`ControlHub.swift`).
 - `ControlHub.events` is unbounded and never finishes (its single consumer is now documented).
 - The hub still answers `ping` on a connection it has turned away (`ControlHub.received`,
-  `Sources/MMCProtocol/ControlHub.swift:151`). `MMCServer` drops whatever is sent after its close frame
+  `Sources/MMCProtocol/ControlHub.swift:156`). `MMCServer` drops whatever is sent after its close frame
   (`WebSocketBridge.sendText`, `Sources/MMCServer/WebSocketBridge.swift:240`) and never reuses a connection id
   (`WebSocketBridge.lastID`, line 70); `ControlHub.opened` would take a reused id as the end of the connection it
-  named first (`ControlHub.swift:134`). The app must keep both.
-- Only a link's query is redacted (`LinkRedaction.redacted`, `Sources/MMCProtocol/LinkRedaction.swift:5`), so a
-  link's userinfo and fragment still print: in the descriptions and mirrors of `Inbound.openLink` and
-  `ControlEvent.openLink` (`Sources/MMCProtocol/Redaction.swift:39` and `:73`), and in mmc-sim's `openLink` lines
-  (`Sources/mmc-sim/SimIO.swift:15`).
-- `Codec.int` rejects only "c" while the tests' `JSONTree` rejects "c" and "B"; they should share one helper.
+  named first (`ControlHub.swift:135`). The app must keep both.
 
 ## Pairing store
 
-- A `pairings.json` that exists but cannot be read now fails every call. It stays failed until the store is created
-  again, so the app has to show the failure and offer a restart (`Sources/MMCProtocol/PairingStore.swift`).
+The simulator shows the failure; the restart itself is the Mac app's.
+
+- A `pairings.json` that exists but cannot be read fails every call, and stays failed until the store is created again
+  (`Sources/MMCProtocol/PairingStore.swift`). The hub now reports it as `ControlEvent.storeFailed(host:)`, and
+  mmc-sim's overlay shows a toast asking for a restart. The Mac app has to offer the restart.
 
 ## Simulator
 
-- `@preconcurrency import Glibc` must come before `import Foundation`; sorting the imports would break the build.
-- Read errors other than EINTR end input like EOF, so mmc-sim stops and exits 0 (`inputLines(from:)`,
-  `Sources/mmc-sim/SimIO.swift:116-117`).
-- The whole `InputLine` is decoded before dispatch, so `{"command":"quit","power":1}` is "unreadable".
-- The stdin line buffer is unbounded and rescanned on every chunk.
+A constraint to keep, and an option no one has asked for yet.
+
+- `@preconcurrency import Glibc` must come before `import Foundation`; sorting the imports would break the build
+  (`Sources/mmc-sim/SimCommand.swift:4`).
 - The `--version` option was never requested (`SimCommand.swift`).
 
 ## Tests
 
-- Codec: the bool-versus-number check is untested. Hostile and edge inputs are untested: `{"type":7}`, a hello without
-  press, features or hc, `deviceName` `""`, non-string features, deep nesting.
-- `helloDefaultsProtocolWhenMissing` tests a wrong type, not a missing field. `1.0` and an absent field are untested.
-- `encodingKeepsSlashesAndWritesExplicitNull` asserts JSON as raw strings, against the "never as strings" rule.
-- Tests use `@testable import`, which hides a missing `public` modifier.
-- Hub: the `paired` phase is not pinned by a test, and `anUnknownKeyIsRejectedUnpairedWithoutAPrompt` never checks the
-  prompter directly.
-- `aPromptIsWithdrawnWhenItsConnectionCloses` does not put A's late answer before its assertions, and "A's close is no
-  disconnect" uses an at-least wait.
-- Server: the aggregator's accumulated-size and too-many-fragments paths and the exact 1 MiB boundary are never
-  exercised.
-- Server: no test drops a connection abruptly (a TCP close without a close frame) and checks that the hub hears
-  `closed`, and none checks that a 404 is followed by the close; the slot check after every test's `stop()` only
-  shows that such connections end (`Tests/MMCServerTests/ServerTestSupport.swift`, `stopAfterTest`). The validity
-  test has only a lower bound, and the fingerprint test does not recompute the DER independently.
+- Tests use `@testable import`, which hides a missing `public` modifier. Changing that touches every suite, and is the
+  owner's call.
 - `messagesOnOneConnectionReachTheHubInOrder` catches a bridge that reorders messages every time. It catches a plain
-  `Task` per frame in only 2 of 40 runs, because the cooperative pool mostly keeps FIFO order.
-- Simulator: the reader test leaks its write end on the timeout path. No test shows that `ignore` waits
-  `--prompt-timeout`, or that the serve and exit wiring works.
+  `Task` per frame in only 2 of 40 runs, because the cooperative pool mostly keeps FIFO order
+  (`Tests/MMCServerTests/ControlServerTests.swift:92`). The carry-over fixes did not take it up: a check that fails
+  every time needs a way to make the pool reorder work, which the tests do not have.
+- No test runs the `mmc-sim` binary: its exit status after a read error, and `run()`'s wiring of the options and the
+  server, were checked by hand only. The unit tests cover `serve` and the parsing.
 
 ## Repository and scripts
+
+These need a Home Control checkout and Java to run and check, which the carry-over fixes branch did not have.
 
 - `scripts/check-fixtures.sh` reports a `diff` error (an unreadable file, for example) as "fixtures differ", and
   `scripts/e2e-home-control.sh` reports any check-fixtures failure, a missing directory included, as differing
@@ -75,27 +68,28 @@ unless they say otherwise; line numbers are as of the end of the hardening branc
 
 ## From the CI and hardening branch
 
-- On macOS `fsync` leaves the drive's write cache unflushed, so a saved pairing store or identity can still be lost
-  in a power cut. One `fcntl(fd, F_FULLFSYNC)` on the directory after the rename, under `#if canImport(Darwin)` and
-  falling back to `fsync`, would flush it (`SafeFile.flushDirectory`, `Sources/MMCProtocol/SafeFile.swift:42-47`).
+The first three are robustness work whose test needs a crash or a failing disk, better done with the Mac app's own
+store. The server's limits change what Home Control sees and want the owner's call. The toolchains need the runner
+images.
+
 - A directory flush that fails after the rename throws although the file on disk has changed. After such a failure
   in `unpairAll`, memory and disk differ until the store is created again (`SafeFile.swift:37-39`,
-  `Sources/MMCProtocol/PairingStore.swift:77-83`).
+  `Sources/MMCProtocol/PairingStore.swift:83-89`).
 - A crash between writing the identity's key and its certificate leaves the key alone, which every later start
   refuses as `Incomplete` until someone deletes it. Writing and flushing both temporary files before either rename
   would narrow the window (`TLSIdentity.create`, `Sources/MMCServer/TLSIdentity.swift:101-102`).
 - Every read counts as activity, a part of a frame included, so a welcomed peer can hold its slot for as long as it
   drip-feeds a frame (`WebSocketBridge.channelReadComplete`, `Sources/MMCServer/WebSocketBridge.swift:135`).
 - `mmc-sim --host` accepts host names, and the server binds the first address a name resolves to
-  (`Sources/mmc-sim/SimCommand.swift:35`, `ControlServer.bind`, `Sources/MMCServer/ControlServer.swift:233`).
+  (`Sources/mmc-sim/SimCommand.swift:45`, `ControlServer.bind`, `Sources/MMCServer/ControlServer.swift:212`).
 - Slots are keyed by the exact peer address, and the 16 in total are 4 per address times 4 addresses: one device
   with four source addresses fills the total cap and keeps a reconnecting Home Control out for as long as it does.
   Key IPv6 peers by their /64 before any dual-stack bind, and consider a higher total cap now that every connection's
-  queue is bounded (`OpenConnections.add`, `Sources/MMCServer/ControlServer.swift:338`; `ConnectionSlots`,
-  `Sources/MMCServer/ServerLimits.swift:118`).
+  queue is bounded (`OpenConnections.add`, `Sources/MMCServer/ControlServer.swift:335`; `ConnectionSlots`,
+  `Sources/MMCServer/ServerLimits.swift:102`).
 - A message before `welcome` may be as large as any other (1 MiB), although `hello` and `ping` need a few hundred
   bytes. A smaller limit before `welcome` would cut what a peer that has not said hello can queue
-  (`ControlServer.configure`, `ControlServer.swift:243`).
+  (`ControlServer.configure`, `ControlServer.swift:238`).
 - The messages already waiting when a connection is closed as overloaded still reach the hub, at most 64 messages
   or 4 MiB (`WebSocketBridge.endConnection`, `WebSocketBridge.swift:288`).
 - What the final review's flood probe measured (release mmc-sim on Linux; one address cycling connections that queue
@@ -103,13 +97,12 @@ unless they say otherwise; line numbers are as of the end of the hardening branc
   levelling off at about 350 MB under glibc's default allocator and at about 60–140 MB with `MALLOC_ARENA_MAX=2`,
   and a quit of 1 s. What it did not measure: macOS's allocator, the Mac app's file-descriptor limit (a GUI app's soft
   limit is often 256), and a flood from four addresses at once.
-- CI's `cancel-in-progress` also cancels a run on `main` when the next push to `main` lands
-  (`.github/workflows/ci.yml:13`).
-- CI does not pin its toolchains: it uses the Swift and Xcode that the runner images carry (`ci.yml:17` and `:29`).
-- No automated check shows that `mmc-sim`'s `run()` hands `--host` and the limits to the server; the tests cover the
-  parsing only (`SimCommand.run`, `Sources/mmc-sim/SimCommand.swift:100`).
+- CI does not pin its toolchains: it uses the Swift and Xcode that the runner images carry (`ci.yml:19`, `:31` and
+  `:46`).
 
 ## Home Control side (feat/mac-adapter), before the module is switched on by default
+
+That is another repository.
 
 - `MacConnection`'s answer queue is unbounded between pings: whoever holds the paired Mac's identity can make Home
   Control retain about 13 MB per 1 MiB frame. Bound the queue or drop unrequested answers. Close the pairing

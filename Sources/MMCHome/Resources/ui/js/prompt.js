@@ -8,7 +8,7 @@
 export const TOAST_MS = 4_000;
 
 /** The toasts the overlay knows; others are ignored. */
-export const TOASTS = Object.freeze(['paired', 'pairingFailed']);
+export const TOASTS = Object.freeze(['paired', 'pairingFailed', 'storeFailed']);
 
 /** The prompt `asked` (from `readState`) as the page first sees it at `now`. */
 export function openPrompt(asked, now) {

@@ -2,7 +2,7 @@
 // loaded, with Playwright's clock installed so that a test can move time on.
 import { expect, test as base } from '@playwright/test';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -253,9 +253,15 @@ export const test = base.extend({
   simArgs: [[], { option: true }],
   /** The page clock's start, or null for now. */
   startTime: [null, { option: true }],
+  /**
+   * Whether mmc-sim finds a pairings file it cannot read: a directory in its place, which no one can read as a file,
+   * root included.
+   */
+  unreadablePairings: [false, { option: true }],
 
-  sim: async ({ simArgs }, use) => {
+  sim: async ({ simArgs, unreadablePairings }, use) => {
     const data = await mkdtemp(path.join(tmpdir(), 'mmc-home-'));
+    if (unreadablePairings) await mkdir(path.join(data, 'pairings.json'));
     const child = spawn(SIM, ['--data-dir', data, '--port', '0', '--ui-port', '0', ...simArgs], {
       stdio: ['pipe', 'pipe', 'inherit'],
     });

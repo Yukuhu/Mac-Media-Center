@@ -38,6 +38,9 @@ public enum ControlEvent: Sendable, Equatable {
     case paired(host: String)
     /// The user allowed the pairing, but the store could not keep it; Home Control was told `failed`.
     case pairingFailed(host: String)
+    /// The store could not be read when Home Control at `host` said hello with its key; it was turned away with
+    /// `error`, and keeps reconnecting. The store stays unreadable until it is created again: offer a restart.
+    case storeFailed(host: String)
     /// A connection was welcomed; it is now the control connection.
     case connected(host: String)
     /// The control connection is gone (a replaced one is not reported: its successor's `connected` is).
@@ -210,6 +213,7 @@ public actor ControlHub {
             isPaired = try store.isPaired(clientKey)
         } catch {
             // Not `unpaired`: that would make Home Control stop reconnecting over a passing failure.
+            eventSink.yield(.storeFailed(host: connection.handle.remoteHost))
             return turnAway(connection, reason: CloseReason.error)
         }
         // Pairing first: a key that is not paired must not learn that another Home Control is connected.

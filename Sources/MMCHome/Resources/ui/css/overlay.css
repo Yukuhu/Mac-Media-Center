@@ -237,7 +237,8 @@ body {
   box-shadow: 0 1rem 3rem var(--hc-shadow);
 }
 
-.toast[data-toast="pairingFailed"] {
+.toast[data-toast="pairingFailed"],
+.toast[data-toast="storeFailed"] {
   color: var(--hc-on-live);
   background: var(--hc-live);
 }

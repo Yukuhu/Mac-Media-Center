@@ -28,6 +28,18 @@ private func withDataDirectory(_ body: (URL) throws -> Void) throws {
         }
     }
 
+    /// Recomputed from the certificate file's own DER bytes, without the code under test: what Home Control pins.
+    @Test func theFingerprintIsTheSHA256OfTheCertificatesDER() throws {
+        try withDataDirectory { directory in
+            let identity = try TLSIdentity.loadOrCreate(in: directory)
+            let pem = try String(contentsOf: directory.appendingPathComponent("identity-cert.pem"), encoding: .utf8)
+            let body = pem.split(separator: "\n").filter { !$0.hasPrefix("-----") }.joined()
+            let der = try #require(Data(base64Encoded: body))
+            let hex = SHA256.hash(data: der).map { String(format: "%02X", $0) }.joined()
+            #expect(identity.fingerprint == hex)
+        }
+    }
+
     @Test func theFilesAreReadableByTheirOwnerOnly() throws {
         try withDataDirectory { directory in
             _ = try TLSIdentity.loadOrCreate(in: directory)
@@ -55,7 +67,8 @@ private func withDataDirectory(_ body: (URL) throws -> Void) throws {
             #expect(certificate.notValidBefore == now.addingTimeInterval(-86_400))
             let twentyYears = try #require(
                 Calendar(identifier: .gregorian).date(byAdding: .year, value: 20, to: certificate.notValidBefore))
-            #expect(certificate.notValidAfter >= twentyYears.addingTimeInterval(-1))
+            // Twenty years, not more: within a second either way.
+            #expect(abs(certificate.notValidAfter.timeIntervalSince(twentyYears)) <= 1)
         }
     }
 

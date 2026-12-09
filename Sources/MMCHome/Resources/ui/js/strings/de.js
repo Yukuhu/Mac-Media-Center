@@ -75,6 +75,7 @@ export default Object.freeze({
 
   'toast.paired': 'Home Control ist gekoppelt',
   'toast.pairingFailed': 'Koppeln fehlgeschlagen. Versuche es im Setup von Home Control erneut.',
+  'toast.storeFailed': 'Die Kopplungen dieses Macs sind nicht lesbar. Starte Mac Media Center neu.',
 
   'pairHelp.title': 'Mit Home Control koppeln',
   'pairHelp.step1': 'Öffne Home Control auf deinem Handy oder Computer.',

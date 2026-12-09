@@ -91,9 +91,9 @@ Settings starts from these options, and the screen's idle time from 1 hour. What
 `mmc-sim` exits.
 
 It prints one JSON object per line: first `{"event":"listening",…}` with the port and the certificate fingerprint,
-then one line per event (`promptShown`, `paired`, `pairingFailed`, `connected`, `disconnected`, `key`, `openLink`, `unpaired`,
-`error`). Links are printed without their query. It reads one JSON command per line from standard input and stops at
-`quit` or the end of input:
+then one line per event (`promptShown`, `paired`, `pairingFailed`, `storeFailed`, `connected`, `disconnected`, `key`,
+`openLink`, `unpaired`, `error`). Links are printed without their user info, query or fragment. It reads one JSON command
+per line from standard input and stops at `quit` or the end of input:
 
 ```json
 {"command":"state","currentApp":"youtube","power":"on","nowPlaying":{"title":"Big Buck Bunny","state":"playing","position":12.5,"duration":596}}
@@ -101,6 +101,10 @@ then one line per event (`promptShown`, `paired`, `pairingFailed`, `connected`, 
 {"command":"unpair"}
 {"command":"quit"}
 ```
+
+`unpair` and `quit` ignore any other fields, so a script can always stop `mmc-sim`. The other commands are read
+strictly: a line that is not one of them, or is longer than 64 KiB, prints an `error` line and is skipped. If standard
+input cannot be read, `mmc-sim` prints an `error` line and exits with status 1.
 
 Home Control's remote keys, and the `key` command, which sends the same keys without a Home Control, go through the
 [input router](docs/superpowers/specs/2026-12-09-input-router-design.md). `key` is any of Home Control's `RemoteKey`
@@ -125,7 +129,7 @@ open `url` in a browser on the same machine, best full screen. Home Control's re
 So does the browser's keyboard: the arrow keys move the focus, Enter is OK, Escape is Back and Home is Home
 (the [design](docs/superpowers/specs/2026-12-09-home-screen-design.md#key-mapping) maps Home Control's keys and a
 remote's to the same keys). OK on a tile prints `{"event":"open","app":…,"uri":…}`, the link the Mac app would open,
-without its query.
+without its user info, query or fragment.
 
 The page shows what `mmc-sim` knows: whether a Home Control is paired, whether it is connected, and what is playing.
 Pairing, connecting, disconnecting and `unpair` change it, and so does the `state` command. One more command sets what
@@ -166,7 +170,8 @@ overlay: "Allow Home Control?", with the address that asks, the name Home Contro
 countdown from `--prompt-timeout`. OK on Allow pairs; Don't allow, Back or Home declines; an unanswered prompt times
 out. An address that was declined, or that let its prompt time out, is declined without a prompt for 30 seconds. The
 answer prints `{"event":"promptAnswer","answer":"accept"}` before the hub's own lines, and the overlay shows a short
-toast when the pairing worked or failed.
+toast when the pairing worked or failed. With or without `--pairing tv`, a pairings file that cannot be read shows a
+toast that asks to restart Mac Media Center whenever it turns a paired Home Control away.
 
 The pages and the service registry are copied into the build, so run `swift build` again after changing them. The
 home screen listens on loopback by default; it has no login, so keep it there unless you know who else is on the

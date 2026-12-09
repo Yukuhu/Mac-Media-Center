@@ -75,13 +75,14 @@ public struct HomePrompt: Sendable, Equatable {
 
 /// A short message the overlay shows for a moment, sent once and never kept in the state.
 public enum HomeToast: String, Sendable, Equatable {
-    case paired, pairingFailed
+    case paired, pairingFailed, storeFailed
 
     /// The toast for a hub event, if it has one.
     public init?(for event: ControlEvent) {
         switch event {
         case .paired: self = .paired
         case .pairingFailed: self = .pairingFailed
+        case .storeFailed: self = .storeFailed
         case .promptShown, .connected, .disconnected, .key, .openLink, .unpaired: return nil
         }
     }
@@ -153,7 +154,7 @@ public struct HomeState: Sendable, Equatable {
         case .unpaired:
             paired = false
             homeControl = .disconnected
-        case .promptShown, .pairingFailed, .key, .openLink:
+        case .promptShown, .pairingFailed, .storeFailed, .key, .openLink:
             return
         }
     }

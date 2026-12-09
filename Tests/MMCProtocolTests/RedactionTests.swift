@@ -31,6 +31,34 @@ private func renderings(of value: Any) -> [String] {
         }
     }
 
+    @Test(arguments: [
+        ("https://user:s3cret@jf.local/Videos/1", "https://…@jf.local/Videos/1"),
+        ("https://s3cret@jf.local/", "https://…@jf.local/"),
+        ("https://jf.local/watch#t=s3cret", "https://jf.local/watch#…"),
+        ("https://user:s3cret@jf.local/a?ApiKey=s3cret#s3cret", "https://…@jf.local/a?…"),
+        ("https://jf.local/a#s3cret?x=s3cret", "https://jf.local/a#…"),
+        ("https://user@jf.local?s3cret", "https://…@jf.local?…"),
+        ("https://user:p@ss@jf.local/", "https://…@jf.local/"),
+        // An `@` after the host is path, not credentials; links with nothing to hide stay as they are.
+        ("https://jf.local/people/@me", "https://jf.local/people/@me"),
+        ("https://www.youtube.com/", "https://www.youtube.com/"),
+        ("steam://open/bigpicture", "steam://open/bigpicture"),
+        ("mmc:settings", "mmc:settings"),
+    ])
+    func linksPrintWithoutCredentials(link: String, printed: String) {
+        #expect(LinkRedaction.redacted(link) == printed)
+    }
+
+    @Test func aLinksUserinfoAndFragmentNeverPrint() {
+        let link = "https://user:s3cret@x/a#s3cret"
+        for value in [Inbound.openLink(link), ControlEvent.openLink(link)] as [Any] {
+            for text in renderings(of: value) {
+                #expect(!text.contains("s3cret"))
+                #expect(text.contains("https://…@x/a#…"))
+            }
+        }
+    }
+
     @Test func linksPrintWithoutTheirQuery() {
         for value in [Inbound.openLink(secretLink), ControlEvent.openLink(secretLink)] as [Any] {
             for text in renderings(of: value) {
@@ -46,6 +74,7 @@ private func renderings(of value: Any) -> [String] {
         #expect(String(describing: Inbound.key(KeyCommand(key: "BACK", press: .short))).contains("BACK"))
         #expect(String(describing: ControlEvent.promptShown(host: "tv")).contains("tv"))
         #expect(String(describing: ControlEvent.pairingFailed(host: "tv")) == #"pairingFailed(host: "tv")"#)
+        #expect(String(describing: ControlEvent.storeFailed(host: "tv")) == #"storeFailed(host: "tv")"#)
     }
 
     @Test func anIgnoredPayloadIsShort() {
