@@ -28,6 +28,18 @@ import Testing
         #expect(SurfaceBack.action(isFullScreen: false, canGoBack: false) == .leave)
     }
 
+    @Test func aSurfaceGoesOnlyToHttpsPagesItself() {
+        #expect(SurfaceNavigation.allows(URL(string: "https://www.youtube.com/watch?v=abc"), inMainFrame: true))
+        #expect(SurfaceNavigation.allows(URL(string: "https://accounts.google.com/signin"), inMainFrame: true))
+        #expect(SurfaceNavigation.allows(URL(string: "about:blank"), inMainFrame: true))
+        for link in ["http://www.youtube.com/", "intent://x", "itms-apps://x", "mmc-home://app/index.html", "file:///etc"] {
+            #expect(!SurfaceNavigation.allows(URL(string: link), inMainFrame: true), "\(link)")
+        }
+        #expect(!SurfaceNavigation.allows(nil, inMainFrame: true))
+        // A frame inside the page cannot change the surface.
+        #expect(SurfaceNavigation.allows(URL(string: "http://ads.example/frame"), inMainFrame: false))
+    }
+
     @Test func theUserAgentEndsAsSafarisDoes() {
         #expect(SafariIdentity.applicationName(safariVersion: "26.2") == "Version/26.2 Safari/605.1.15")
         #expect(SafariIdentity.applicationName(safariVersion: "18") == "Version/18 Safari/605.1.15")

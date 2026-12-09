@@ -46,6 +46,16 @@ public struct NativeKey: Sendable, Equatable {
     }
 }
 
+/// Where a surface may go (§15): its main frame only to `https` pages and `about:blank`, wherever they lead (sign-in
+/// pages are often on other hosts). A frame inside the page may load anything: it cannot change the surface.
+public enum SurfaceNavigation {
+    public static func allows(_ url: URL?, inMainFrame: Bool) -> Bool {
+        guard inMainFrame else { return true }
+        guard let url, let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "https" || url.absoluteString == "about:blank"
+    }
+}
+
 /// What Back does in the surface in front (§9.4: back goes back inside the service, and leaves it only at its top
 /// level).
 public enum SurfaceBack: Sendable, Equatable {
