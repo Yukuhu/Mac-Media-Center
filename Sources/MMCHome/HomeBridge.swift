@@ -83,6 +83,39 @@ public enum HomeBridge {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The name of `page`'s message handler in the Mac app; the page also receives through `window.<name>.receive`.
+    public static func handlerName(for page: KeyTarget) -> String {
+        page == .home ? "mmcHome" : "mmcOverlay"
+    }
+
+    /// Whether `page` may send `message` (least privilege): the overlay sends only its keyboard's keys and the prompt's
+    /// answer, the home page everything else, and both say `ready`.
+    public static func accepts(_ message: PageMessage, from page: KeyTarget) -> Bool {
+        switch message {
+        case .ready: true
+        case .keyboard, .answerPrompt: page == .overlay
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair: page == .home
+        }
+    }
+
+    /// Reads a message that a WKWebView's handler received: the page posted an object, which arrives as a dictionary.
+    /// It is read as the same JSON text would be, with the same limit; nil for anything else.
+    public static func pageMessage(body: Any) -> PageMessage? {
+        guard body is [String: Any], JSONSerialization.isValidJSONObject(body),
+            let data = try? JSONSerialization.data(withJSONObject: body)
+        else { return nil }
+        return pageMessage(String(decoding: data, as: UTF8.self))
+    }
+
+    /// A message for a page as the object its `receive` gets: the Mac app passes it as an argument, never as source
+    /// text. Nil unless `message` is a JSON object.
+    public static func object(for message: String) -> Any? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(message.utf8)), object is [String: Any] else {
+            return nil
+        }
+        return object
+    }
+
     /// Reads a message from the page; nil for anything else, which the host ignores. Unknown fields are ignored.
     public static func pageMessage(_ text: String) -> PageMessage? {
         guard text.utf8.count <= maxPageMessageBytes,
