@@ -68,6 +68,7 @@ extension ControlEvent: CustomStringConvertible, CustomReflectable {
         case .promptShown(let host): Rendered("promptShown", ("host", host))
         case .paired(let host): Rendered("paired", ("host", host))
         case .pairingFailed(let host): Rendered("pairingFailed", ("host", host))
+        case .storeFailed(let host): Rendered("storeFailed", ("host", host))
         case .connected(let host): Rendered("connected", ("host", host))
         case .disconnected: Rendered("disconnected")
         case .key(let command): Rendered("key", (nil, command))

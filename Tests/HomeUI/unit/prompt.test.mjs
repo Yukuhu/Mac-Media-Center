@@ -75,5 +75,5 @@ test('the countdown runs from when the page first saw the prompt', () => {
 
 test('toasts last a few seconds, and only known ones show', () => {
   assert.ok(TOAST_MS >= 3_000 && TOAST_MS <= 6_000);
-  assert.deepEqual(TOASTS, ['paired', 'pairingFailed']);
+  assert.deepEqual(TOASTS, ['paired', 'pairingFailed', 'storeFailed']);
 });

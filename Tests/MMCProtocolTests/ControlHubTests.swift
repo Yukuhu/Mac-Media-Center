@@ -427,11 +427,11 @@ private func clientKey(in message: JSONTree) -> String? {
 
         #expect(known.sent.isEmpty)
         #expect(known.closeReasons == ["error"])
-        // The known connection made no event: the first one is the prompt a later pairing hello opens.
+        // The Mac hears of it, so that it can offer a restart; then a later pairing hello still prompts.
         let pairing = RecordingConnection(id: 2)
         await hub.opened(pairing.handle)
         await hub.received(try Fixtures.text("hello-pairing.json"), from: pairing.id)
-        #expect(try await events.waitFor(count: 1) == [.promptShown(host: hcHost)])
+        #expect(try await events.waitFor(count: 2) == [.storeFailed(host: hcHost), .promptShown(host: hcHost)])
     }
 
     @Test func aStoreFailureAfterOkIsRejectedAsFailed() async throws {
