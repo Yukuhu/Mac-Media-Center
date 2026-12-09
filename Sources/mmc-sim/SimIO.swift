@@ -57,6 +57,21 @@ func frontLine(surface: String) -> String {
     jsonLine(["event": "front", "surface": surface])
 }
 
+/// What the pointer did in the surface in front, with where it is.
+func pointerLine(_ action: PointerAction) -> String {
+    switch action {
+    case .show(let at): pointerLine("show", at: at)
+    case .move(let at): pointerLine("move", at: at)
+    case .click(let at): pointerLine("click", at: at)
+    case .scroll(let dx, let dy, let at): pointerLine("scroll", at: at, extra: ["dx": dx, "dy": dy])
+    case .hide: jsonLine(["event": "pointer", "action": "hide"])
+    }
+}
+
+private func pointerLine(_ action: String, at pointer: HomePointer, extra: [String: Any] = [:]) -> String {
+    jsonLine(["event": "pointer", "action": action, "x": pointer.x, "y": pointer.y].merging(extra) { $1 })
+}
+
 /// A command the surface in front got.
 func serviceKeyLine(_ command: RemoteCommand, isRepeat: Bool) -> String {
     jsonLine(["event": "serviceKey", "command": command.rawValue, "repeat": isRepeat])

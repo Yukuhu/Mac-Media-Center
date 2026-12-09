@@ -74,6 +74,7 @@ extension SimCommand {
                 },
                 serviceKey: { command, isRepeat in output(serviceKeyLine(command, isRepeat: isRepeat)) },
                 back: { false },
+                pointer: { action in output(pointerLine(action)) },
                 report: { event in output(hostEventLine(event)) }))
     }
 }

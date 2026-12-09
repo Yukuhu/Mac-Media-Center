@@ -7,8 +7,8 @@ import Testing
 /// The Mac app's local keys and what it starts with (docs/superpowers/specs/2026-12-09-mac-app-shell-design.md).
 @Suite struct LocalKeyTests {
     @Test(arguments: [
-        (UInt16(126), "DPAD_UP"), (125, "DPAD_DOWN"), (123, "DPAD_LEFT"), (124, "DPAD_RIGHT"), (36, "DPAD_CENTER"),
-        (76, "DPAD_CENTER"), (53, "BACK"), (115, "HOME"),
+        (UInt16(126), "DPAD_UP"), (125, "DPAD_DOWN"), (123, "DPAD_LEFT"), (124, "DPAD_RIGHT"), (53, "BACK"),
+        (115, "HOME"),
     ])
     func aKeyIsHeldFromItsFirstDownToItsUp(keyCode: UInt16, remoteKey: String) {
         #expect(
@@ -20,6 +20,16 @@ import Testing
         #expect(
             LocalKeys.outcome(keyCode: keyCode, phase: .up, hasCommandControlOrOption: false)
                 == .take(KeyCommand(key: remoteKey, press: .endLong)))
+    }
+
+    @Test(arguments: [UInt16(36), 76])
+    func returnIsAShortPressThatNeverTogglesThePointer(keyCode: UInt16) {
+        #expect(
+            LocalKeys.outcome(keyCode: keyCode, phase: .down, hasCommandControlOrOption: false)
+                == .take(KeyCommand(key: "DPAD_CENTER", press: .short)))
+        let systemRepeat = LocalKeys.outcome(keyCode: keyCode, phase: .systemRepeat, hasCommandControlOrOption: false)
+        #expect(systemRepeat == .take(nil))
+        #expect(LocalKeys.outcome(keyCode: keyCode, phase: .up, hasCommandControlOrOption: false) == .take(nil))
     }
 
     @Test func otherKeysAndShortcutsAreLeftToTheWindow() {

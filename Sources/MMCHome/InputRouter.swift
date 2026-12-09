@@ -7,6 +7,8 @@ public enum RemoteCommand: String, Sendable, CaseIterable {
     case up, down, left, right, ok, back, home, menu, info
     case playPause, next, previous, stop, rewind, fastForward
     case volumeUp, volumeDown, mute, power, wake
+    /// Pointer mode on or off over the surface in front (§9.4): a long press of OK, only while a surface is in front.
+    case pointerToggle
 
     /// The command for one of Home Control's `RemoteKey` names; nil for SETTINGS, GUIDE and any key it does not know.
     public init?(remoteKey: String) {
@@ -54,12 +56,17 @@ public enum RemoteCommand: String, Sendable, CaseIterable {
         case .stop: "MediaStop"
         case .rewind: "MediaRewind"
         case .fastForward: "MediaFastForward"
-        case .volumeUp, .volumeDown, .mute, .power, .wake: nil
+        case .volumeUp, .volumeDown, .mute, .power, .wake, .pointerToggle: nil
         }
     }
 
     /// Volume and power act on the Mac itself (§9.6, §9.7), not on a page.
-    public var isNative: Bool { domKey == nil }
+    public var isNative: Bool {
+        switch self {
+        case .volumeUp, .volumeDown, .mute, .power, .wake: true
+        default: false
+        }
+    }
 
     /// Whether holding the key repeats the command, as a held keyboard key does.
     public var repeats: Bool {
@@ -162,10 +169,19 @@ public final class InputRouter: Sendable {
         }
         // Any other key ends a repeat, even one that does nothing.
         stop()
-        guard let command = RemoteCommand(remoteKey: key.key) else { return }
+        guard var command = RemoteCommand(remoteKey: key.key) else { return }
+        // Over a surface, a long press of OK turns pointer mode on or off; anywhere else it is one OK.
+        if command == .ok, key.press == .startLong, Self.surfaceTakesKeys(in: currentState()) {
+            command = .pointerToggle
+        }
         send(command, isRepeat: false)
         guard key.press == .startLong, command.repeats else { return }
         startRepeating(command, key: key.key)
+    }
+
+    /// Whether page commands go to the surface in front: one is in front, and the overlay has nothing open.
+    static func surfaceTakesKeys(in state: HomeState) -> Bool {
+        state.service != nil && state.prompt == nil && state.keyboard == nil
     }
 
     /// Ends any repeat, as when Home Control disconnects.
@@ -219,8 +235,7 @@ public final class InputRouter: Sendable {
             return
         }
         let state = currentState()
-        let overlayHasInput = state.prompt != nil || state.keyboard != nil
-        if state.service != nil, command != .home, !overlayHasInput {
+        if command != .home, Self.surfaceTakesKeys(in: state) {
             deliver(.service(command, isRepeat: isRepeat))
             return
         }

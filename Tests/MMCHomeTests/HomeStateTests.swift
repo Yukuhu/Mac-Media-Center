@@ -70,8 +70,14 @@ import Testing
                     ["id": "settings", "icon": "gear", "opens": "settings"],
                 ],
                 "address": "127.0.0.1", "version": "0.1.0", "fingerprint": .string(String(repeating: "ab", count: 32)),
-                "idleOff": 60, "keyboard": nil, "prompt": nil,
+                "idleOff": 60, "keyboard": nil, "prompt": nil, "pointer": nil,
             ])
+    }
+
+    @Test func thePointerIsSentAsItsPosition() throws {
+        var state = HomeState.sample()
+        state.pointer = HomePointer(x: 0.25, y: 0.75)
+        #expect(try JSONTree.parse(HomeBridge.message(for: state))["pointer"] == ["x": .number(0.25), "y": .number(0.75)])
     }
 
     @Test func anOpenPromptShowsWhoAsksAndForHowLong() throws {

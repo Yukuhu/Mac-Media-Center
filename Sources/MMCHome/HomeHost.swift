@@ -41,6 +41,9 @@ public final class HomeHost: Sendable {
         /// Back in the surface in front (`SurfaceBack`): true if the surface went back itself, false if there was
         /// nothing to go back to, and the surface is to be left.
         public var back: @Sendable () async -> Bool
+        /// Moves, clicks or scrolls at the pointer in the surface in front (the Mac app: mouse events to its web view).
+        /// Actions come one at a time, in order. The overlay draws the pointer from the state.
+        public var pointer: @Sendable (PointerAction) -> Void
         /// Tells the host what happened, in order, for printing or logging, and for `front`, `open` and `keyboard`,
         /// which it acts on. It must return soon.
         public var report: @Sendable (Event) -> Void
@@ -50,12 +53,14 @@ public final class HomeHost: Sendable {
             perform: @escaping @Sendable (RemoteCommand) async -> Void,
             serviceKey: @escaping @Sendable (RemoteCommand, _ isRepeat: Bool) -> Void,
             back: @escaping @Sendable () async -> Bool,
+            pointer: @escaping @Sendable (PointerAction) -> Void,
             report: @escaping @Sendable (Event) -> Void
         ) {
             self.deliverKey = deliverKey
             self.perform = perform
             self.serviceKey = serviceKey
             self.back = back
+            self.pointer = pointer
             self.report = report
         }
     }
@@ -137,7 +142,10 @@ public final class HomeHost: Sendable {
                     surface.yield(.key(command, isRepeat: isRepeat))
                 case .leaveService:
                     // At once, so that the next key goes to the home screen; Home Control is told in order.
-                    feed.update { $0.service = nil }
+                    feed.update {
+                        $0.service = nil
+                        $0.pointer = nil
+                    }
                     surface.yield(.leave)
                 }
             })
@@ -197,7 +205,11 @@ public final class HomeHost: Sendable {
 
     private func show(service id: String, link: String, resume: Bool) async {
         showsSurface.withLock { $0 = true }
-        feed.update { $0.service = id }
+        // Another surface, or a new page in this one: pointer mode starts off.
+        feed.update {
+            $0.service = id
+            $0.pointer = nil
+        }
         await reported.report { $0.currentApp = id }
         platform.report(.front(.surface(id: id, link: link, resume: resume)))
     }
@@ -209,7 +221,10 @@ public final class HomeHost: Sendable {
             return shows
         }
         guard showedSurface else { return }
-        feed.update { $0.service = nil }
+        feed.update {
+            $0.service = nil
+            $0.pointer = nil
+        }
         let screen = screen.withLock { $0 }
         await reported.report { $0.currentApp = screen.rawValue }
         platform.report(.front(.home))
@@ -219,12 +234,43 @@ public final class HomeHost: Sendable {
         switch command {
         case .leave:
             await showHome()
-        case .key(.back, _):
-            // The router sent it while the surface was in front, but an earlier Back may have left it since.
-            guard showsSurface.withLock({ $0 }) else { return }
-            if await !platform.back() { await showHome() }
         case .key(let command, let isRepeat):
             // The router sent it while the surface was in front, and anything that leaves the surface comes after it.
+            if let pointer = feed.state.pointer {
+                return point(command, isRepeat: isRepeat, from: pointer)
+            }
+            switch command {
+            case .pointerToggle:
+                feed.update { $0.pointer = .center }
+                platform.pointer(.show(.center))
+            case .back:
+                // An earlier Back may have left the surface since.
+                guard showsSurface.withLock({ $0 }) else { return }
+                if await !platform.back() { await showHome() }
+            default:
+                platform.serviceKey(command, isRepeat)
+            }
+        }
+    }
+
+    /// A command in pointer mode: the arrows move the pointer or scroll, OK clicks, Back and the long press end pointer
+    /// mode; the rest goes to the service as before.
+    private func point(_ command: RemoteCommand, isRepeat: Bool, from pointer: HomePointer) {
+        switch command {
+        case .pointerToggle, .back:
+            feed.update { $0.pointer = nil }
+            platform.pointer(.hide)
+        case .ok:
+            platform.pointer(.click(pointer))
+        case .up, .down, .left, .right:
+            guard let move = PointerMotion.move(pointer, command, isRepeat: isRepeat) else { return }
+            if let scroll = move.scroll {
+                platform.pointer(.scroll(dx: scroll.dx, dy: scroll.dy, at: pointer))
+            } else {
+                feed.update { $0.pointer = move.pointer }
+                platform.pointer(.move(move.pointer))
+            }
+        default:
             platform.serviceKey(command, isRepeat)
         }
     }

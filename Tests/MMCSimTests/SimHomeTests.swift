@@ -224,6 +224,32 @@ import Testing
         }
     }
 
+    @Test func aLongPressOfOKShowsThePointerOverTheServiceAndBackHidesIt() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.page(.open(appID: "youtube"))
+            try await sim.waitForLine("the front line") { $0 == #"{"event":"front","surface":"youtube"}"# }
+            for key in [
+                #"{"command":"key","key":"DPAD_CENTER","press":"startLong"}"#,
+                #"{"command":"key","key":"DPAD_CENTER","press":"endLong"}"#,
+                #"{"command":"key","key":"DPAD_LEFT"}"#, #"{"command":"key","key":"DPAD_CENTER"}"#,
+                #"{"command":"key","key":"BACK"}"#,
+            ] {
+                sim.send(key)
+            }
+            try await sim.waitForLine("the hide line") { $0 == #"{"action":"hide","event":"pointer"}"# }
+            #expect(
+                sim.output.filter { $0.contains(#""event":"pointer""#) } == [
+                    #"{"action":"show","event":"pointer","x":0.5,"y":0.5}"#,
+                    #"{"action":"move","event":"pointer","x":0.48,"y":0.5}"#,
+                    #"{"action":"click","event":"pointer","x":0.48,"y":0.5}"#,
+                    #"{"action":"hide","event":"pointer"}"#,
+                ])
+            // Back only hid the pointer: YouTube is still in front.
+            #expect(sim.feed?.state.service == "youtube")
+            #expect(sim.feed?.state.pointer == nil)
+        }
+    }
+
     @Test func aHomeControlLinkComesToTheFront() async throws {
         try await withSimulator(home: true, paired: true) { sim in
             let homeControl = await sim.connect(host: "10.0.0.7")

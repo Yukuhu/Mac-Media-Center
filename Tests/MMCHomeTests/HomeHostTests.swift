@@ -235,6 +235,64 @@ import Testing
         }
     }
 
+    @Test func aLongPressOfOKShowsThePointerWhichTheArrowsMoveAndOKClicks() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front") { $0.count == 3 }
+            for (key, press) in [
+                ("DPAD_CENTER", Press.startLong), ("DPAD_CENTER", .endLong), ("DPAD_RIGHT", .short),
+                ("DPAD_CENTER", .short), ("PLAY_PAUSE", .short), ("BACK", .short),
+            ] {
+                host.host.router.handle(KeyCommand(key: key, press: press))
+            }
+            try await host.wait(for: "the pointer hidden") { $0.contains(.pointer(.hide)) }
+            let moved = HomePointer(x: 0.52, y: 0.5)
+            #expect(
+                Array(host.records.dropFirst(3)) == [
+                    .pointer(.show(.center)), .pointer(.move(moved)), .pointer(.click(moved)),
+                    .serviceKey(.playPause, isRepeat: false), .pointer(.hide),
+                ])
+            // Back turned the pointer off, and nothing else: the service is still in front.
+            #expect(host.host.feed.state.pointer == nil)
+            #expect(host.host.feed.state.service == "youtube")
+        }
+    }
+
+    @Test func pushingAgainstAnEdgeScrollsAndASecondLongPressHidesThePointer() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front") { $0.count == 3 }
+            host.host.router.handle(KeyCommand(key: "DPAD_CENTER", press: .startLong))
+            try await host.wait(for: "the pointer") { $0.contains(.pointer(.show(.center))) }
+            #expect(host.host.feed.state.pointer == .center)
+            let edge = HomePointer(x: 0.5, y: 1)
+            host.host.feed.update { $0.pointer = edge }
+            host.host.router.handle(KeyCommand(key: "DPAD_DOWN", press: .short))
+            host.host.router.handle(KeyCommand(key: "DPAD_CENTER", press: .startLong))
+            try await host.wait(for: "the pointer hidden") { $0.contains(.pointer(.hide)) }
+            #expect(
+                Array(host.records.dropFirst(4)) == [.pointer(.scroll(dx: 0, dy: 1, at: edge)), .pointer(.hide)])
+            #expect(host.host.feed.state.pointer == nil)
+        }
+    }
+
+    @Test func homeTurnsThePointerOff() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front") { $0.count == 3 }
+            host.host.router.handle(KeyCommand(key: "DPAD_CENTER", press: .startLong))
+            try await host.wait(for: "the pointer") { $0.contains(.pointer(.show(.center))) }
+            host.host.router.handle(KeyCommand(key: "HOME", press: .short))
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
+            #expect(host.host.feed.state.pointer == nil)
+            // Coming back to the service, the pointer stays off.
+            host.page(.open(appID: "youtube"))
+            let resumed = Record.event(.front(.surface(id: "youtube", link: "https://www.youtube.com/", resume: true)))
+            try await host.wait(for: "the service again") { $0.last == resumed }
+            #expect(host.host.feed.state.pointer == nil)
+        }
+    }
+
     @Test func aHomeControlLinkOpensWhereItBelongs() async throws {
         try await withHost(pairedKey: true) { host in
             let control = await host.connect(from: "10.0.0.7")
@@ -282,7 +340,8 @@ import Testing
             hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: nil,
             reported: ReportedState(hub: hub),
             platform: HomeHost.Platform(
-                deliverKey: { _, _ in }, perform: { _ in }, serviceKey: { _, _ in }, back: { false }, report: { _ in }))
+                deliverKey: { _, _ in }, perform: { _ in }, serviceKey: { _, _ in }, back: { false }, pointer: { _ in },
+                report: { _ in }))
         let running = Task { await host.run() }
         running.cancel()
         let ended = Watched(false)
@@ -342,6 +401,7 @@ private enum Record: Equatable, Sendable {
     case native(RemoteCommand)
     case serviceKey(RemoteCommand, isRepeat: Bool)
     case back
+    case pointer(PointerAction)
     case event(HomeHost.Event)
     case reported(currentApp: String?)
 }
@@ -406,6 +466,7 @@ private final class HostHarness: Sendable {
                     log.update { $0.append(.back) }
                     return surfaceGoesBack.value
                 },
+                pointer: { action in log.update { $0.append(.pointer(action)) } },
                 report: { event in log.update { $0.append(.event(event)) } }))
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }

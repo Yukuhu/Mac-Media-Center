@@ -33,14 +33,18 @@ public enum LocalKeys {
     ]
 
     /// A key's first `down` starts a hold and its `up` ends it, as Home Control's long presses do, so the router
-    /// repeats a held arrow with its own timing; macOS's repeats are taken and dropped. A key with ⌘, ⌃ or ⌥ held is
-    /// left alone, so shortcuts such as ⌘Q still work; its `up` still ends a hold.
+    /// repeats a held arrow with its own timing; macOS's repeats are taken and dropped. Return is a short press each
+    /// time, so that it never turns pointer mode on (a long press of OK does). A key with ⌘, ⌃ or ⌥ held is left
+    /// alone, so shortcuts such as ⌘Q still work; its `up` still ends a hold.
     public static func outcome(keyCode: UInt16, phase: Phase, hasCommandControlOrOption: Bool) -> Outcome {
         guard let key = remoteKeys[keyCode] else { return .leave }
+        let isOK = key == "DPAD_CENTER"
         switch phase {
-        case .down: return hasCommandControlOrOption ? .leave : .take(KeyCommand(key: key, press: .startLong))
+        case .down:
+            guard !hasCommandControlOrOption else { return .leave }
+            return .take(KeyCommand(key: key, press: isOK ? .short : .startLong))
         case .systemRepeat: return hasCommandControlOrOption ? .leave : .take(nil)
-        case .up: return .take(KeyCommand(key: key, press: .endLong))
+        case .up: return .take(isOK ? nil : KeyCommand(key: key, press: .endLong))
         }
     }
 }

@@ -40,7 +40,7 @@ public struct NativeKey: Sendable, Equatable {
         case .ok: NativeKey(keyCode: 36, characters: "\r")
         case .playPause: NativeKey(keyCode: 49, characters: " ")
         // Menu, info, next, previous and stop wait for helper scripts (§11.2) to map them per service.
-        case .back, .menu, .info, .next, .previous, .stop, .home: nil
+        case .back, .menu, .info, .next, .previous, .stop, .home, .pointerToggle: nil
         case .volumeUp, .volumeDown, .mute, .power, .wake: nil
         }
     }
