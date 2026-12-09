@@ -102,6 +102,37 @@ test.describe('with the TV answering prompts', () => {
   });
 });
 
+test('over a service, a long press of OK shows the pointer, the arrows move it and Back hides it', async ({
+  overlay,
+  sim,
+}) => {
+  // mmc-sim has no web view: the overlay draws the pointer as the Mac app's does
+  // (docs/superpowers/specs/2026-12-09-pointer-mode-design.md).
+  const homeControl = await pairAndConnect(sim);
+  homeControl.send({ type: 'openLink', uri: 'https://www.youtube.com/watch?v=abc' });
+  await sim.event((event) => event.event === 'front' && event.surface === 'youtube', 'front line');
+  const pointer = overlay.page.locator('#pointer');
+  await expect(pointer).toBeHidden();
+  homeControl.send({ type: 'key', key: 'DPAD_CENTER', press: 'startLong' });
+  homeControl.send({ type: 'key', key: 'DPAD_CENTER', press: 'endLong' });
+  await expect(pointer).toBeVisible();
+  // In the middle of the screen.
+  const viewport = overlay.page.viewportSize();
+  const start = await pointer.boundingBox();
+  expect(Math.abs(start.x + start.width / 2 - viewport.width / 2)).toBeLessThan(2);
+  expect(Math.abs(start.y + start.height / 2 - viewport.height / 2)).toBeLessThan(2);
+
+  homeControl.send({ type: 'key', key: 'DPAD_RIGHT', press: 'short' });
+  await sim.event((event) => event.event === 'pointer' && event.action === 'move', 'move line');
+  // 2 % of the screen's width to the right.
+  await expect.poll(async () => (await pointer.boundingBox()).x - start.x).toBeCloseTo(viewport.width * 0.02, 0);
+  homeControl.send({ type: 'key', key: 'DPAD_CENTER', press: 'short' });
+  const click = await sim.event((event) => event.event === 'pointer' && event.action === 'click', 'click line');
+  expect([click.x, click.y]).toEqual([0.52, 0.5]);
+  homeControl.send({ type: 'key', key: 'BACK', press: 'short' });
+  await expect(pointer).toBeHidden();
+});
+
 test('end to end: Home Control pairs, is welcomed, and its remote moves the focus on the TV', async ({ home, sim }) => {
   const homeControl = await pairAndConnect(sim);
   await home.expectLink('connected');

@@ -49,7 +49,16 @@ export function readState(message) {
     idleOff: IDLE_CHOICES.has(message.idleOff) ? message.idleOff : null,
     keyboard: readKeyboard(message.keyboard),
     prompt: readPrompt(message.prompt),
+    pointer: readPointer(message.pointer),
   });
+}
+
+/** The pointer in pointer mode, its `x` and `y` shares of the screen from its top left, or null. */
+function readPointer(pointer) {
+  if (pointer === null || typeof pointer !== 'object' || Array.isArray(pointer)) return null;
+  const share = (value) => typeof value === 'number' && value >= 0 && value <= 1;
+  if (!share(pointer.x) || !share(pointer.y)) return null;
+  return Object.freeze({ x: pointer.x, y: pointer.y });
 }
 
 /** The open pairing prompt, or null. Its name, from Home Control, is cut as the host cuts it. */
