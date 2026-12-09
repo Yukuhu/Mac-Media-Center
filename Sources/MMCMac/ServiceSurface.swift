@@ -79,7 +79,7 @@ public final class ServiceSurface: NSObject {
 
     /// The pointer moved here: a mouse-moved event, so the page's hover menus open. The system cursor does not move.
     public func pointerMove(to pointer: HomePointer) {
-        guard let event = mouseEvent(.mouseMoved, at: pointer, clickCount: 0, pressure: 0) else { return }
+        guard let event = moveEvent(at: pointer) else { return }
         webView.mouseMoved(with: event)
     }
 
@@ -87,29 +87,14 @@ public final class ServiceSurface: NSObject {
     /// the point. Unlike a script's `click()`, it counts as a user gesture (T2-F18).
     public func pointerClick(at pointer: HomePointer) {
         guard let window = webView.window else { return }
-        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
-            let pressure: Float = type == .leftMouseDown ? 1 : 0
-            guard let event = mouseEvent(type, at: pointer, clickCount: 1, pressure: pressure) else { continue }
+        for event in clickEvents(at: pointer) {
             window.sendEvent(event)
         }
     }
 
     /// Scrolls the page one step, 120 points, that way (`dx` and `dy` each -1, 0 or 1) at the pointer.
     public func pointerScroll(dx: Int, dy: Int, at pointer: HomePointer) {
-        guard let window = webView.window,
-            let wheel = CGEvent(
-                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(-dy * 120),
-                wheel2: Int32(-dx * 120), wheel3: 0)
-        else { return }
-        // A wheel event says where it is in global coordinates, from the top left of the main display, and which
-        // window is under it.
-        let onScreen = window.convertPoint(toScreen: webView.convert(point(for: pointer), to: nil))
-        let mainHeight = NSScreen.screens.first?.frame.height ?? window.frame.maxY
-        wheel.location = CGPoint(x: onScreen.x, y: mainHeight - onScreen.y)
-        let windowNumber = Int64(window.windowNumber)
-        wheel.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: windowNumber)
-        wheel.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: windowNumber)
-        guard let event = NSEvent(cgEvent: wheel) else { return }
+        guard let event = scrollEvent(dx: dx, dy: dy, at: pointer) else { return }
         webView.scrollWheel(with: event)
     }
 
@@ -120,6 +105,37 @@ public final class ServiceSurface: NSObject {
         return NSPoint(
             x: bounds.minX + pointer.x * bounds.width,
             y: webView.isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
+    }
+
+    /// The mouse-moved event at the pointer; nil outside a window.
+    func moveEvent(at pointer: HomePointer) -> NSEvent? {
+        mouseEvent(.mouseMoved, at: pointer, clickCount: 0, pressure: 0)
+    }
+
+    /// The left mouse-down and mouse-up of a click at the pointer; none outside a window.
+    func clickEvents(at pointer: HomePointer) -> [NSEvent] {
+        [
+            mouseEvent(.leftMouseDown, at: pointer, clickCount: 1, pressure: 1),
+            mouseEvent(.leftMouseUp, at: pointer, clickCount: 1, pressure: 0),
+        ].compactMap { $0 }
+    }
+
+    /// The scroll-wheel event of one step at the pointer; nil outside a window.
+    func scrollEvent(dx: Int, dy: Int, at pointer: HomePointer) -> NSEvent? {
+        guard let window = webView.window,
+            let wheel = CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(-dy * 120),
+                wheel2: Int32(-dx * 120), wheel3: 0)
+        else { return nil }
+        // A wheel event says where it is in global coordinates, from the top left of the main display, and which
+        // window is under it.
+        let onScreen = window.convertPoint(toScreen: webView.convert(point(for: pointer), to: nil))
+        let mainHeight = NSScreen.screens.first?.frame.height ?? window.frame.maxY
+        wheel.location = CGPoint(x: onScreen.x, y: mainHeight - onScreen.y)
+        let windowNumber = Int64(window.windowNumber)
+        wheel.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: windowNumber)
+        wheel.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: windowNumber)
+        return NSEvent(cgEvent: wheel)
     }
 
     private func mouseEvent(

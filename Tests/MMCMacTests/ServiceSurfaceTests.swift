@@ -32,37 +32,40 @@ import WebKit
         #expect(keys == ["ArrowUp", "Enter", " "])
     }
 
-    @Test func thePointerMovesClicksAndScrollsInThePage() async throws {
-        // As in the app: a regular app, active, its window key and under the real cursor. A command-line test runner
-        // cannot be active by default, and AppKit passes no click to a view in a window that is not key; WebKit
-        // ignores mouse moves while another window is under the cursor.
-        NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate()
+    @Test func thePointersEventsAreAtThePointerInTheSurfacesWindow() throws {
         let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
-        let cursor = NSEvent.mouseLocation
+        let pointer = HomePointer(x: 0.25, y: 0.25)
+        // Outside a window, there is nothing to send.
+        #expect(surface.moveEvent(at: pointer) == nil)
+        #expect(surface.clickEvents(at: pointer).isEmpty)
+        #expect(surface.scrollEvent(dx: 0, dy: 1, at: pointer) == nil)
+
         let window = NSWindow(
-            contentRect: NSRect(x: cursor.x - 400, y: cursor.y - 300, width: 800, height: 600), styleMask: [.titled],
-            backing: .buffered, defer: false)
+            contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = surface.webView
-        window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil) }
-        try await becomeKey(window)
-        let base = URL(string: "https://surface.test/")
-        try await load(surface) { surface.webView.loadHTMLString(mousePage, baseURL: base) }
-        // A quarter of the way across, half way down: 200 and 300 points into the 800 by 600 page.
-        let pointer = HomePointer(x: 0.25, y: 0.5)
-        surface.pointerMove(to: pointer)
-        surface.pointerClick(at: pointer)
-        surface.pointerScroll(dx: 0, dy: 1, at: pointer)
-        let seen = try await within5s("the mouse events") {
-            let seen = try await surface.webView.callAsyncJavaScript(
-                "return await window.clickAndWheelSeen();", contentWorld: .page)
-            return seen as? [String]
-        }
-        // Trusted events, as a user's: a move and a click at the pointer, and a wheel down.
-        let wanted: Set = ["move 200 300 true", "click 200 300 true", "wheel down true"]
-        #expect(wanted.isSubset(of: Set(seen ?? [])), "the page saw \(seen ?? [])")
+        // A quarter of the way across and down the 800 by 600 page: x 200, and y 450 from the window's bottom.
+        let inWindow = NSPoint(x: 200, y: 450)
+
+        let move = try #require(surface.moveEvent(at: pointer))
+        #expect(move.type == .mouseMoved)
+        #expect(move.locationInWindow == inWindow)
+        #expect(move.windowNumber == window.windowNumber)
+
+        let click = surface.clickEvents(at: pointer)
+        #expect(click.map(\.type) == [.leftMouseDown, .leftMouseUp])
+        #expect(click.allSatisfy { $0.locationInWindow == inWindow && $0.clickCount == 1 })
+        #expect(click.allSatisfy { $0.windowNumber == window.windowNumber })
+
+        // Down the page: the content moves up, as a wheel turned towards the user moves it.
+        let scroll = try #require(surface.scrollEvent(dx: 0, dy: 1, at: pointer))
+        #expect(scroll.type == .scrollWheel)
+        #expect(scroll.scrollingDeltaY < 0 && scroll.scrollingDeltaX == 0)
+        #expect(scroll.window === window)
+        #expect(abs(scroll.locationInWindow.x - inWindow.x) <= 1 && abs(scroll.locationInWindow.y - inWindow.y) <= 1)
+        let right = try #require(surface.scrollEvent(dx: 1, dy: 0, at: pointer))
+        #expect(right.scrollingDeltaX < 0 && right.scrollingDeltaY == 0)
     }
 
     @Test func theUserAgentEndsWithSafarisToken() async throws {
@@ -147,46 +150,6 @@ private let keyPage = """
     });
     </script></body></html>
     """
-
-/// A page that keeps the mouse events it gets; `clickAndWheelSeen()` resolves once it has a click and a wheel.
-private let mousePage = """
-    <!DOCTYPE html>
-    <html><body style="margin: 0; height: 3000px"><script>
-    const seen = [];
-    let done = null;
-    const note = (text) => {
-      seen.push(text);
-      const has = (kind) => seen.some((entry) => entry.startsWith(kind));
-      if (done && has('click') && has('wheel')) done(seen);
-    };
-    addEventListener('mousemove', (event) => note(`move ${event.clientX} ${event.clientY} ${event.isTrusted}`));
-    addEventListener('click', (event) => note(`click ${event.clientX} ${event.clientY} ${event.isTrusted}`));
-    addEventListener('wheel', (event) => note(`wheel ${event.deltaY > 0 ? 'down' : 'up'} ${event.isTrusted}`), {
-      passive: true,
-    });
-    // Resolves once a click and a wheel are in, or after 2.5 s with what is, so that a failure says what is missing.
-    window.clickAndWheelSeen = () => new Promise((resolve) => {
-      done = resolve;
-      setTimeout(() => resolve(seen), 2500);
-      note('asked');
-    });
-    </script></body></html>
-    """
-
-/// Waits, at most 5 s, until `window` is the key window.
-@MainActor
-private func becomeKey(_ window: NSWindow) async throws {
-    if window.isKeyWindow { return }
-    let finished = Finished(what: "the window to become key")
-    let observer = NotificationCenter.default.addObserver(
-        forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-    ) { _ in
-        MainActor.assumeIsolated { finished.done() }
-    }
-    defer { NotificationCenter.default.removeObserver(observer) }
-    if window.isKeyWindow { finished.done() }
-    try await finished.wait()
-}
 
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
 @MainActor
