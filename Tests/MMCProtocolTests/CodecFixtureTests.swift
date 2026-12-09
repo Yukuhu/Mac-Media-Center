@@ -58,12 +58,16 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         try expectEncodes(.pong(7), as: "pong.json")
     }
 
-    @Test func encodingKeepsSlashesAndWritesExplicitNull() {
+    @Test func encodingKeepsSlashesAndWritesExplicitNull() throws {
         let text = Codec.encode(.pairPrompt(name: "a/b"))
-        #expect(text.contains("a/b"))
+        #expect(try JSONTree.parse(text) == .object(["type": .string("pairPrompt"), "name": .string("a/b")]))
+        // Slashes are about the text itself: Home Control's parser reads "a\/b" too, but the fixtures say "a/b".
+        #expect(text.contains("a/b") && !text.contains("\\/"))
         let state = Codec.encode(.state(MMCState(currentApp: nil, powerOn: false)))
-        #expect(state.contains("\"currentApp\":null"))
-        #expect(!state.contains("nowPlaying"))
+        // An explicit null, and no nowPlaying at all.
+        #expect(
+            try JSONTree.parse(state)
+                == .object(["type": .string("state"), "currentApp": .null, "power": .string("off")]))
     }
 
     @Test func nonFiniteTimesAreOmitted() throws {
@@ -133,10 +137,54 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         #expect(!JSONNumber.isBoolean(NSNumber(value: 1)))
     }
 
-    @Test func helloDefaultsProtocolWhenMissing() {
+    @Test(arguments: [
+        // Absent, a wrong type, not a whole number: protocol 1. A whole number in any spelling is read.
+        (#"{"type":"hello"}"#, 1),
+        (#"{"type":"hello","protocol":"x"}"#, 1),
+        (#"{"type":"hello","protocol":"1"}"#, 1),
+        (#"{"type":"hello","protocol":2.5}"#, 1),
+        (#"{"type":"hello","protocol":null}"#, 1),
+        (#"{"type":"hello","protocol":1.0}"#, 1),
+        (#"{"type":"hello","protocol":2}"#, 2),
+    ])
+    func helloDefaultsProtocolWhenMissing(text: String, version: Int) {
+        #expect(Codec.decode(text) == .hello(Hello(protocolVersion: version, features: [])))
+    }
+
+    @Test func aHelloWithLittleOrOddFieldsIsStillAHello() {
+        // Nothing but a type: no hc, features, deviceName or clientKey.
+        #expect(Codec.decode(#"{"type":"hello"}"#) == .hello(Hello(protocolVersion: 1, features: [])))
+        // An empty name is passed on as it is (the hub treats it as none); features that are not strings are dropped;
+        // an hc that is not an object has no version.
         #expect(
-            Codec.decode(#"{"type":"hello","protocol":"x"}"#)
+            Codec.decode(#"{"type":"hello","deviceName":"","features":["control.v1",7,null,{"a":1},"x"],"hc":"0.42"}"#)
+                == .hello(Hello(protocolVersion: 1, features: ["control.v1", "x"], deviceName: "")))
+        #expect(
+            Codec.decode(#"{"type":"hello","features":"control.v1","deviceName":7,"clientKey":[1]}"#)
                 == .hello(Hello(protocolVersion: 1, features: [])))
+    }
+
+    @Test func hostileMessagesAreIgnored() {
+        #expect(Codec.decode(#"{"type":7}"#) == .ignored("no type"))
+        #expect(Codec.decode(#"{"type":null}"#) == .ignored("no type"))
+        #expect(Codec.decode(#"{"type":"key","key":7}"#) == .ignored("key without name"))
+        #expect(Codec.decode(#"{"type":"openLink","uri":{"href":"x"}}"#) == .ignored("openLink without uri"))
+        #expect(Codec.decode("") == .ignored("not a JSON object"))
+        #expect(Codec.decode("\u{0}") == .ignored("not a JSON object"))
+    }
+
+    /// A message as deep as the 1 MiB limit allows must be refused, not crash the parser.
+    @Test func deeplyNestedMessagesAreIgnoredWithoutACrash() {
+        let depth = ProtocolV1.maxMessageBytes / 2 - 64
+        let nested = String(repeating: "[", count: depth) + String(repeating: "]", count: depth)
+        guard case .ignored = Codec.decode(#"{"type":"ping","id":1,"x":"# + nested + "}") else {
+            Issue.record("a deeply nested ping was read")
+            return
+        }
+        guard case .ignored = Codec.decode(nested) else {
+            Issue.record("a deeply nested array was read")
+            return
+        }
     }
 
     @Test func aHelloNeverPrintsItsClientKey() {
