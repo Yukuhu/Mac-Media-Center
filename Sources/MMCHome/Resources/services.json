@@ -2,9 +2,21 @@
   "version": 1,
   "apps": [
     { "id": "jellyfin", "name": "Jellyfin", "icon": "library", "link": "mmc:jellyfin" },
-    { "id": "youtube", "name": "YouTube", "icon": "play", "link": "https://www.youtube.com/" },
-    { "id": "prime", "name": "Prime Video", "icon": "film", "link": "https://www.primevideo.com/" },
-    { "id": "dazn", "name": "DAZN", "icon": "ball", "link": "https://www.dazn.com/" },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "icon": "play",
+      "link": "https://www.youtube.com/",
+      "hosts": ["youtube.com", "youtu.be"]
+    },
+    {
+      "id": "prime",
+      "name": "Prime Video",
+      "icon": "film",
+      "link": "https://www.primevideo.com/",
+      "hosts": ["primevideo.com"]
+    },
+    { "id": "dazn", "name": "DAZN", "icon": "ball", "link": "https://www.dazn.com/", "hosts": ["dazn.com"] },
     {
       "id": "steam",
       "name": "Steam",

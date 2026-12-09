@@ -42,9 +42,13 @@ public struct ServiceRegistry: Sendable, Equatable {
         public var requiresApp: String?
         /// How the tile opens, from its link.
         public var opens: AppTile.Opening
+        /// The hosts a website claims, with their subdomains: a link to one opens in its surface. The file's `hosts`, or
+        /// else the host of its own link; none for any other tile.
+        public var hosts: [String]
 
         public init(
-            id: String, name: String?, icon: String, link: String, requiresApp: String?, opens: AppTile.Opening
+            id: String, name: String?, icon: String, link: String, requiresApp: String?, opens: AppTile.Opening,
+            hosts: [String] = []
         ) {
             self.id = id
             self.name = name
@@ -52,6 +56,7 @@ public struct ServiceRegistry: Sendable, Equatable {
             self.link = link
             self.requiresApp = requiresApp
             self.opens = opens
+            self.hosts = hosts
         }
     }
 
@@ -93,6 +98,7 @@ public struct ServiceRegistry: Sendable, Equatable {
         var problems: [String] = []
         var entries: [Entry] = []
         var seen: Set<String> = []
+        var claimed: [String] = []
         for (index, raw) in file.apps.enumerated() {
             let place = "apps[\(index)] (\(raw.id)):"
             var own = raw.unknownKeys.sorted().map { "\(place) unknown field \($0)." }
@@ -116,12 +122,19 @@ public struct ServiceRegistry: Sendable, Equatable {
                 opens = nil
                 own.append("\(place) \(problem.text)")
             }
+            let hosts = Self.hosts(of: raw, opens: opens, place: place, problems: &own)
+            if own.isEmpty {
+                for host in hosts where claimed.contains(where: { Self.overlap(host, $0) }) {
+                    own.append("\(place) the host \(host) is already claimed.")
+                }
+                claimed += hosts
+            }
             problems += own
             if own.isEmpty, let opens {
                 entries.append(
                     Entry(
                         id: raw.id, name: raw.name, icon: raw.icon, link: raw.link, requiresApp: raw.requiresApp,
-                        opens: opens))
+                        opens: opens, hosts: hosts))
             }
         }
         guard problems.isEmpty else { throw Invalid(problems: problems) }
@@ -130,6 +143,16 @@ public struct ServiceRegistry: Sendable, Equatable {
 
     public func entry(id: String) -> Entry? {
         entries.first { $0.id == id }
+    }
+
+    /// The website that claims an `https` link's host (design §9.8); nil for any other link.
+    public func service(for link: String) -> Entry? {
+        guard let parts = URLComponents(string: link), parts.scheme?.lowercased() == "https",
+            let host = parts.host?.lowercased(), !host.isEmpty
+        else { return nil }
+        return entries.first { entry in
+            entry.opens == .website && entry.hosts.contains { Self.host(host, isClaimedBy: $0) }
+        }
     }
 
     /// The Apps row on a Mac where the apps with these bundle identifiers are installed.
@@ -174,6 +197,49 @@ public struct ServiceRegistry: Sendable, Equatable {
         }
     }
 
+    /// The hosts an entry claims: its `hosts`, checked, or else its own link's host for a website.
+    private static func hosts(
+        of raw: RawEntry, opens: AppTile.Opening?, place: String, problems: inout [String]
+    ) -> [String] {
+        let linkHost = URLComponents(string: raw.link)?.host?.lowercased()
+        guard let hosts = raw.hosts else {
+            return opens == .website ? linkHost.map { [$0] } ?? [] : []
+        }
+        guard opens == .website else {
+            if opens != nil { problems.append("\(place) only a website has hosts.") }
+            return []
+        }
+        guard hosts.allSatisfy(isHost) else {
+            problems.append("\(place) a host must be a lowercase DNS name with a dot.")
+            return []
+        }
+        guard let linkHost, hosts.contains(where: { host(linkHost, isClaimedBy: $0) }) else {
+            problems.append("\(place) its hosts do not claim its own link.")
+            return []
+        }
+        return hosts
+    }
+
+    /// `host` is `claim` or one of its subdomains.
+    static func host(_ host: String, isClaimedBy claim: String) -> Bool {
+        host == claim || host.hasSuffix("." + claim)
+    }
+
+    /// Two claims that a link could match both.
+    private static func overlap(_ one: String, _ other: String) -> Bool {
+        host(one, isClaimedBy: other) || host(other, isClaimedBy: one)
+    }
+
+    /// A lowercase DNS name of at least two labels.
+    static func isHost(_ text: String) -> Bool {
+        let labels = text.split(separator: ".", omittingEmptySubsequences: false)
+        return labels.count >= 2 && text.utf8.count <= 253
+            && labels.allSatisfy { label in
+                (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
+                    && label.utf8.allSatisfy { (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D }
+            }
+    }
+
     static func isID(_ text: String) -> Bool {
         (1...32).contains(text.utf8.count) && isGlyphName(text)
     }
@@ -216,13 +282,14 @@ private struct RawEntry: Decodable {
         init?(intValue: Int) { nil }
     }
 
-    private static let known: Set<String> = ["id", "name", "icon", "link", "requiresApp"]
+    private static let known: Set<String> = ["id", "name", "icon", "link", "requiresApp", "hosts"]
 
     var id: String
     var name: String?
     var icon: String
     var link: String
     var requiresApp: String?
+    var hosts: [String]?
     var unknownKeys: [String]
 
     init(from decoder: any Decoder) throws {
@@ -232,6 +299,7 @@ private struct RawEntry: Decodable {
         icon = try container.decode(String.self, forKey: AnyKey(stringValue: "icon"))
         link = try container.decode(String.self, forKey: AnyKey(stringValue: "link"))
         requiresApp = try container.decodeIfPresent(String.self, forKey: AnyKey(stringValue: "requiresApp"))
+        hosts = try container.decodeIfPresent([String].self, forKey: AnyKey(stringValue: "hosts"))
         unknownKeys = container.allKeys.map(\.stringValue).filter { !Self.known.contains($0) }
     }
 }
