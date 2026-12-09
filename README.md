@@ -11,8 +11,9 @@ rows of its home screen. A local remote on the Mac, a Bluetooth media remote or 
 it is used for pairing and keeps the Mac's Apps row usable when Home Control is unreachable. Mac Media Center is meant
 for Home Control households that do not have an NVIDIA Shield.
 
-> **Status: pre-alpha.** Only the protocol core, the wss server and a Linux simulator exist. There is no Mac app yet,
-> but CI builds and tests the package on macOS as well as on Linux. Protocol v1 may still change until the first
+> **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator and a first TV home screen, without
+> content rows, exist. There is no Mac app yet, but CI builds and tests the package on macOS as well as on Linux, and
+> tests the home screen in WebKit. Protocol v1 may still change until the first
 > release. Do not rely on it for anything that matters.
 
 ## What is in this repository
@@ -21,9 +22,12 @@ for Home Control households that do not have an NVIDIA Shield.
 |---|---|
 | [`Sources/MMCProtocol`](Sources/MMCProtocol) | The protocol core without networking: a tolerant codec for protocol v1, `ControlHub` (pairing prompts, one control connection, pings, state) and a file-backed pairing store |
 | [`Sources/MMCServer`](Sources/MMCServer) | The wss server (SwiftNIO) with a self-signed TLS identity that is created on first run and kept |
+| [`Sources/MMCHome`](Sources/MMCHome) | The TV home screen: its web UI (HTML, CSS and plain ES modules, no build step), the Apps row's service registry, and the state and messages the page shares with its host |
+| [`Sources/MMCHomeServer`](Sources/MMCHomeServer) | A small loopback HTTP server that shows the home screen in a browser while `mmc-sim` runs |
 | [`Sources/mmc-sim`](Sources/mmc-sim) | `mmc-sim`, a command-line stand-in for the future macOS app, used for testing on Linux |
+| [`Tests/HomeUI`](Tests/HomeUI) | The home screen's unit tests (Node) and browser tests (Playwright, WebKit); test tooling only |
 | [`docs/protocol/v1`](docs/protocol/v1/README.md) | The Home Control ⇄ MMC protocol, version 1, and its JSON fixtures |
-| [`docs/superpowers/specs`](docs/superpowers/specs/2026-12-06-mac-media-center-design.md) | The design of the whole project: the Mac app, services, Jellyfin, the Home Control changes, security, delivery phases |
+| [`docs/superpowers/specs`](docs/superpowers/specs/2026-12-06-mac-media-center-design.md) | The design of the whole project: the Mac app, services, Jellyfin, the Home Control changes, security, delivery phases; and [the home screen's](docs/superpowers/specs/2026-12-09-home-screen-design.md) |
 | [`docs/superpowers/plans`](docs/superpowers/plans) | Implementation plans: the protocol core and simulator, then CI and server hardening (both done), and what the Mac app inherits |
 | [`docs/research`](docs/research/README.md) | The research notes the design cites |
 | [`docs/design/home-layout.html`](docs/design/home-layout.html) | The chosen home-screen mockup |
@@ -40,6 +44,21 @@ minimum, but CI tests only macOS 26.
 swift build
 swift test
 ```
+
+The home screen's own tests need Node 20 or later, for the test tools only: the page itself needs no Node, bundler or
+third-party code. The browser tests start `mmc-sim` from `.build/debug`, so build it first. CI runs them on Linux in
+WebKit, the engine the Mac app will show the page in; `HOME_UI_CHROMIUM=1` adds Chromium.
+
+```sh
+swift build --product mmc-sim
+cd Tests/HomeUI
+npm ci --ignore-scripts
+npx playwright install --with-deps webkit
+npm test
+```
+
+`npm run test:unit` runs only the Node tests, `npm run test:browser` only the browser tests. The browser tests save a
+screenshot of each look of the home screen, at 1080p and 2160p, in `Tests/HomeUI/test-results/screenshots`.
 
 ## Run the simulator
 
@@ -62,6 +81,11 @@ swift run mmc-sim --data-dir data
 | `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out (1 to 3600) |
 | `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600, and shorter than `--idle-timeout`, so at most just under 3600) |
 | `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600, and longer than `--ping-interval`) |
+| `--ui-port <port>` | off | Serve the TV home screen on this port, for a browser; `0` picks a free one |
+| `--ui-host <address>` | `127.0.0.1` | The address the home screen listens on |
+| `--language en\|de` | `en` | The home screen's language |
+| `--clock 24h\|12h` | `24h` | The home screen's clock |
+| `--installed-app <bundle id>` | none | Pretend the app with this bundle identifier is installed, so that its tile shows (for example `com.valvesoftware.steam`); may be repeated |
 
 It prints one JSON object per line: first `{"event":"listening",…}` with the port and the certificate fingerprint,
 then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `key`, `openLink`, `unpaired`,
@@ -77,6 +101,32 @@ then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
 your network can then pair with it while it runs.
+
+### Open the home screen
+
+With `--ui-port`, `mmc-sim` also serves the TV home screen that the Mac app will show:
+
+```sh
+swift run mmc-sim --data-dir data --ui-port 8080
+```
+
+Once it listens, it prints `{"event":"homeScreen","url":"http://127.0.0.1:8080/"}`: open that address in a browser
+on the same machine, best full screen. The arrow keys move the focus, Enter is OK, Escape is Back and Home is Home
+(the [design](docs/superpowers/specs/2026-12-09-home-screen-design.md#key-mapping) maps Home Control's keys and a
+remote's to the same keys). OK on a tile prints `{"event":"open","app":…,"uri":…}`, the link the Mac app would open,
+without its query.
+
+The page shows what `mmc-sim` knows: whether a Home Control is paired, whether it is connected, and what is playing.
+Pairing, connecting, disconnecting and `unpair` change it, and so does the `state` command. One more command sets what
+it is told directly, for trying each state without a Home Control; each field is optional:
+
+```json
+{"command":"home","paired":true,"homeControl":"disconnected","language":"de"}
+```
+
+Home Control unreachable shows after a grace of 12 seconds, so that a restart does not flicker. The page and its
+service registry are copied into the build, so run `swift build` again after changing them. The home screen listens
+on loopback by default; it has no login, so keep it there unless you know who else is on the network.
 
 ## Check against Home Control
 
