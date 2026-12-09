@@ -77,9 +77,8 @@ import WebKit
         let surface = ServiceSurface(id: "youtube", store: .nonPersistent(), applicationName: nil)
         let base = URL(string: "https://surface.test/")
         try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
-        #expect(
-            await surface.media()
-                == SurfaceMedia(surface: "youtube", title: "Big Buck Bunny - YouTube", playback: SurfacePlayback.none))
+        let media = await surface.media()
+        #expect(media == SurfaceMedia(surface: "youtube", title: "Big Buck Bunny - YouTube", playback: .none))
     }
 
     @Test func theUserAgentEndsWithSafarisToken() async throws {

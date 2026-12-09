@@ -155,6 +155,11 @@ public final class HomeHost: Sendable {
         var nowPlaying: NowPlaying?
     }
 
+    /// What Home Control is to hear plays, when it changed.
+    private struct NowPlayingChange: Sendable {
+        var nowPlaying: NowPlaying?
+    }
+
     /// - Parameter idleSleep: waits out the idle time chosen in Settings; tests pass their own.
     public init(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
@@ -285,12 +290,7 @@ public final class HomeHost: Sendable {
             $0.keyboard = nil
         }
         // Another service's now playing is not this one's; the same service keeps it until its page is read again.
-        let cleared = playing.withLock { playing -> Bool in
-            guard playing.service != id else { return false }
-            defer { playing = Playing(service: id, nowPlaying: nil) }
-            return playing.nowPlaying != nil
-        }
-        if cleared { feed.update { $0.show(nowPlaying: nil) } }
+        let cleared = clearNowPlaying(for: id)
         await reported.report {
             $0.currentApp = id
             if cleared { $0.nowPlaying = nil }
@@ -311,15 +311,10 @@ public final class HomeHost: Sendable {
         }
         let screen = screen.withLock { $0 }
         // The platform pauses the surface it leaves.
-        let left = playing.withLock { playing -> (changed: Bool, nowPlaying: NowPlaying?) in
-            let left = playing.nowPlaying?.onceLeft
-            defer { playing.nowPlaying = left }
-            return (left != playing.nowPlaying, left)
-        }
-        if left.changed { feed.update { $0.show(nowPlaying: left.nowPlaying) } }
+        let left = leaveNowPlaying()
         await reported.report {
             $0.currentApp = screen.rawValue
-            if left.changed { $0.nowPlaying = left.nowPlaying }
+            if let left { $0.nowPlaying = left.nowPlaying }
         }
         platform.report(.front(.home))
     }
@@ -435,16 +430,51 @@ public final class HomeHost: Sendable {
         }
     }
 
+    // Now playing's state changes under its lock in these plain functions, never in an async one: the home screen
+    // hears at once, and Home Control after, from the async caller.
+
+    /// Another service comes to the front: what the last one played is not this one's. True if something was playing,
+    /// and Home Control is to hear that nothing does now. The same service keeps what it played.
+    private func clearNowPlaying(for service: String) -> Bool {
+        let cleared = playing.withLock { playing -> Bool in
+            guard playing.service != service else { return false }
+            let hadNowPlaying = playing.nowPlaying != nil
+            playing = Playing(service: service, nowPlaying: nil)
+            return hadNowPlaying
+        }
+        if cleared { feed.update { $0.show(nowPlaying: nil) } }
+        return cleared
+    }
+
+    /// The surface was left, and the platform pauses it: what played is paused now, and a page without media is no
+    /// longer reported. Nil if nothing changed.
+    private func leaveNowPlaying() -> NowPlayingChange? {
+        let change = playing.withLock { playing -> NowPlayingChange? in
+            let left = playing.nowPlaying?.onceLeft
+            guard left != playing.nowPlaying else { return nil }
+            playing.nowPlaying = left
+            return NowPlayingChange(nowPlaying: left)
+        }
+        if let change { feed.update { $0.show(nowPlaying: change.nowPlaying) } }
+        return change
+    }
+
+    /// Keeps what `service` plays; true if it changed.
+    private func storeNowPlaying(_ nowPlaying: NowPlaying?, for service: String) -> Bool {
+        let changed = playing.withLock { playing -> Bool in
+            let changed = playing.nowPlaying != nowPlaying
+            playing = Playing(service: service, nowPlaying: nowPlaying)
+            return changed
+        }
+        if changed { feed.update { $0.show(nowPlaying: nowPlaying) } }
+        return changed
+    }
+
     /// Tells Home Control and the home screen what the surface in front plays, if that changed.
     private func read(_ media: SurfaceMedia) async {
         guard showsSurface.withLock({ $0 }), feed.state.service == media.surface else { return }
         let nowPlaying = NowPlaying(reading: media, serviceName: registry.entry(id: media.surface)?.name)
-        let changed = playing.withLock { playing -> Bool in
-            defer { playing = Playing(service: media.surface, nowPlaying: nowPlaying) }
-            return playing.nowPlaying != nowPlaying
-        }
-        guard changed else { return }
-        feed.update { $0.show(nowPlaying: nowPlaying) }
+        guard storeNowPlaying(nowPlaying, for: media.surface) else { return }
         // Another surface may have come to the front since: then this reading is not Home Control's to hear.
         await reported.report { state in
             if state.currentApp == media.surface { state.nowPlaying = nowPlaying }
