@@ -66,6 +66,11 @@ class Simulator {
     });
   }
 
+  /** Presses a remote key through mmc-sim's input router, as Home Control's remote would. */
+  key(key, press = 'short') {
+    this.send({ command: 'key', key, press });
+  }
+
   /** Every `open` event so far. */
   opened() {
     return this.events.filter((event) => event.event === 'open');
