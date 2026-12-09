@@ -95,12 +95,17 @@ in.
 arrows move it (faster while held), the page sees the mouse move under it, OK clicks there, pushing against an edge of
 the screen scrolls the page, and Back or another long press of OK hides it.
 
-It does not yet open Jellyfin or Steam, inject helper scripts into services, type with the on-screen keyboard into a
-service, change the volume or power, take the local remote, a game controller or media keys, or offer first-run setup
+**Typing into a service:** over a service, a long press of MENU on Home Control opens the on-screen keyboard. Each key
+reaches the field focused in the service as the key a keyboard attached to the Mac would send, with Shift for upper case
+and shifted symbols. The keyboard cannot see the field, so it echoes dots, never characters.
+
+It does not yet open Jellyfin or Steam, inject helper scripts into services, open the keyboard by itself on a text
+field, change the volume or power, take the local remote, a game controller or media keys, or offer first-run setup
 or updates. The designs list what to check by hand on a Mac: the
 [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
-[service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac) and
-[pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac).
+[service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac),
+[pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac) and
+[typing's](docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md#checked-by-hand-on-a-mac).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
 idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. The bundle's identifier is not final, and its ad-hoc signature
@@ -186,6 +191,7 @@ without its user info, query or fragment. A website then comes to the front as t
 bring the home page back with `{"event":"front","surface":"home"}`. A link from Home Control does the same, in the
 service that claims it or in the `web` surface. A long press of OK there turns pointer mode on: the overlay page draws
 the pointer, and mmc-sim prints `{"event":"pointer","action":"move","x":0.52,"y":0.5}` for each move, click or scroll.
+A long press of MENU there opens the on-screen keyboard, whose keys print as below, as dots.
 
 The page shows what `mmc-sim` knows: whether a Home Control is paired, whether it is connected, and what is playing.
 Pairing, connecting, disconnecting and `unpair` change it, and so does the `state` command. One more command sets what
