@@ -121,7 +121,8 @@ public final class InputRouter: Sendable {
 
     /// - Parameters:
     ///   - state: the home state now; each delivery goes where it says at that moment.
-    ///   - deliver: called for each delivery, in order; it must not call back into the router.
+    ///   - deliver: called for each delivery, in order, sometimes with the router's lock held: it must not call back
+    ///     into the router.
     ///   - sleep: waits between repeats; tests pass their own.
     public init(
         timing: Timing = .standard, state: @escaping @Sendable () -> HomeState,
@@ -181,8 +182,7 @@ public final class InputRouter: Sendable {
                 var held = timing.initialDelay
                 do {
                     try await sleep(timing.initialDelay)
-                    while let self, self.isHeld(id) {
-                        self.send(command, isRepeat: true)
+                    while let self, self.repeatIfHeld(id, command) {
                         guard held + timing.interval <= timing.maxHold else { break }
                         try await sleep(timing.interval)
                         held += timing.interval
@@ -198,8 +198,14 @@ public final class InputRouter: Sendable {
         }
     }
 
-    private func isHeld(_ id: Int) -> Bool {
-        state.withLock { $0.held?.id == id && !Task.isCancelled }
+    /// Sends one repeat if the key is still held. Checked and sent under the lock, so that no repeat follows the
+    /// `endLong`, the other key or the `stop()` that ended it.
+    private func repeatIfHeld(_ id: Int, _ command: RemoteCommand) -> Bool {
+        state.withLock { state in
+            guard state.held?.id == id, !Task.isCancelled else { return false }
+            send(command, isRepeat: true)
+            return true
+        }
     }
 
     private func send(_ command: RemoteCommand, isRepeat: Bool) {
