@@ -85,6 +85,12 @@ Control on port 47800 on every network interface. Add the Mac in Home Control by
 TV asks whether Home Control may pair, and OK allows. Home Control's remote, and the arrow keys, Return, Escape and
 Home on the Mac's keyboard, then drive the TV. ⌘Q quits.
 
+**The local remote** drives it too, from the first start, the pairing prompt included: a keyboard-class Bluetooth
+remote (its arrows, Enter, Esc and Menu key, and its media keys through macOS's Now Playing), or a game controller.
+On a controller, the D-pad or the left stick moves, A is OK, B is Back, X turns pointer mode on over a service, Y
+opens the on-screen keyboard there, the shoulders rewind and fast-forward, and the triggers change the volume. The
+remote's own power and volume keys stay with macOS.
+
 OK on YouTube, Prime Video or DAZN opens the service full screen in its own web view, which keeps its sign-in; a link
 Home Control sends opens in the service that claims it, or in a plain web view. The remote's arrows, OK and play/pause
 reach the service as keyboard keys, Back goes back inside it and leaves it at its first page, and Home returns to the
@@ -107,13 +113,14 @@ awake, so that Home Control can always reach it. The volume keys change the Mac'
 the volume.
 
 It does not yet open Jellyfin or Steam, inject helper scripts into services (so no in-page volume either), open the
-keyboard by itself on a text field, send the volume or power to the TV through Home Control, take the local remote, a
-game controller or media keys, or offer first-run setup or updates. The designs list what to check by hand on a Mac:
+keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a remote's own Home,
+Back or power keys, or offer first-run setup or updates. The designs list what to check by hand on a Mac:
 the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
 [service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac),
 [pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac),
-[typing's](docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md#checked-by-hand-on-a-mac) and
-[power and volume's](docs/superpowers/specs/2026-12-09-power-display-volume-design.md#checked-by-hand-on-a-mac).
+[typing's](docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md#checked-by-hand-on-a-mac),
+[power and volume's](docs/superpowers/specs/2026-12-09-power-display-volume-design.md#checked-by-hand-on-a-mac) and
+[the local remote's](docs/superpowers/specs/2026-12-09-local-remote-design.md#checked-by-hand-on-a-mac).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
 idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. The bundle's identifier is not final, and its ad-hoc signature
@@ -179,6 +186,11 @@ on, as `{"event":"display","action":"sleep"}` or `"wake"`, and Home Control is t
 sleeps, any other key wakes it and does nothing else. The volume keys then print what the overlay shows,
 `{"event":"volume","level":0.5625,"muted":false}`, or `{"event":"volume","fixed":true}` with `--fixed-volume`. The
 idle time chosen in Settings turns the display off too, after that long without a key.
+
+The [local remote](docs/superpowers/specs/2026-12-09-local-remote-design.md) has commands of its own, whose keys go
+through the router as Home Control's do: `{"command":"controller","button":"a","pressed":true}` presses a game
+controller's button (`"pressed":false` lets it go), `{"command":"controller","stick":{"x":0,"y":1}}` moves its left
+stick, and `{"command":"media","action":"togglePlayPause"}` sends a media key.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
