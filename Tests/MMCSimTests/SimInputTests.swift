@@ -61,6 +61,16 @@ import Testing
         #expect(await answer(.ignore, after: .zero) == .timedOut)
     }
 
+    @Test func anIgnoredPromptWaitsItsTimeoutBeforeItAnswers() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let prompter = SimPrompter(mode: .ignore, timeout: .milliseconds(300))
+        #expect(await prompter.approve(host: "h", deviceName: nil) == .timedOut)
+        let waited = clock.now - start
+        #expect(waited >= .milliseconds(300))
+        #expect(waited < .seconds(5))
+    }
+
     @Test func anIgnoredPromptEndsAsSoonAsItIsWithdrawn() async {
         // Its timeout is the longest wait a test may take; a prompt that ignored the hub's cancel would run it out.
         let prompt = Task { await SimPrompter(mode: .ignore, timeout: .seconds(5)).approve(host: "h", deviceName: nil) }
