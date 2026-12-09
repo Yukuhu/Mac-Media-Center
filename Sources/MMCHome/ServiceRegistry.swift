@@ -103,6 +103,7 @@ public struct ServiceRegistry: Sendable, Equatable {
             let place = "apps[\(index)] (\(raw.id)):"
             var own = raw.unknownKeys.sorted().map { "\(place) unknown field \($0)." }
             if !Self.isID(raw.id) { own.append("\(place) the id must be 1 to 32 of a-z, 0-9 and -.") }
+            if raw.id == Surfaces.web { own.append("\(place) the id web is the MMC's own.") }
             if !seen.insert(raw.id).inserted { own.append("\(place) the id is used twice.") }
             if !Self.isGlyphName(raw.icon) { own.append("\(place) the icon must be a-z, 0-9 and -.") }
             if let name = raw.name, name.isEmpty || name.count > 40 || name.unicodeScalars.contains(where: isControl) {

@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+
+@testable import MMCHome
+
+/// The portable parts of the service surfaces (docs/superpowers/specs/2026-12-09-service-surfaces-design.md).
+@Suite struct SurfaceTests {
+    @Test func aServiceGetsTheKeysAKeyboardWouldSend() {
+        #expect(NativeKey.forService(.up) == NativeKey(keyCode: 126, characters: "\u{F700}"))
+        #expect(NativeKey.forService(.down) == NativeKey(keyCode: 125, characters: "\u{F701}"))
+        #expect(NativeKey.forService(.left) == NativeKey(keyCode: 123, characters: "\u{F702}"))
+        #expect(NativeKey.forService(.right) == NativeKey(keyCode: 124, characters: "\u{F703}"))
+        #expect(NativeKey.forService(.ok) == NativeKey(keyCode: 36, characters: "\r"))
+        #expect(NativeKey.forService(.playPause) == NativeKey(keyCode: 49, characters: " "))
+        // The players seek with the arrows.
+        #expect(NativeKey.forService(.rewind) == NativeKey.forService(.left))
+        #expect(NativeKey.forService(.fastForward) == NativeKey.forService(.right))
+        // Back has its own rule; the rest waits for helper scripts; Home and native commands never reach a service.
+        for command: RemoteCommand in [.back, .menu, .info, .next, .previous, .stop, .home, .volumeUp, .power] {
+            #expect(NativeKey.forService(command) == nil, "\(command)")
+        }
+    }
+
+    @Test func backLeavesFullScreenThenGoesBackThenLeaves() {
+        #expect(SurfaceBack.action(isFullScreen: true, canGoBack: true) == .exitFullScreen)
+        #expect(SurfaceBack.action(isFullScreen: true, canGoBack: false) == .exitFullScreen)
+        #expect(SurfaceBack.action(isFullScreen: false, canGoBack: true) == .goBack)
+        #expect(SurfaceBack.action(isFullScreen: false, canGoBack: false) == .leave)
+    }
+
+    @Test func theUserAgentEndsAsSafarisDoes() {
+        #expect(SafariIdentity.applicationName(safariVersion: "26.2") == "Version/26.2 Safari/605.1.15")
+        #expect(SafariIdentity.applicationName(safariVersion: "18") == "Version/18 Safari/605.1.15")
+        #expect(SafariIdentity.applicationName(safariVersion: "18.4.1") == "Version/18.4.1 Safari/605.1.15")
+        // Anything else leaves WebKit's own string as it is.
+        for version in ["", "18.x", "18.4.1.2", "1234", " 18", "18;", "Version/18"] {
+            #expect(SafariIdentity.applicationName(safariVersion: version) == nil, "\(version)")
+        }
+    }
+
+    @Test func atMostThreeSurfacesStayAliveTheLeastRecentlyUsedClosedFirst() {
+        var alive = AliveSurfaces()
+        #expect(alive.use("youtube") == [])
+        #expect(alive.use("prime") == [])
+        #expect(alive.use("dazn") == [])
+        // YouTube again: it becomes the most recent, so Prime Video is the oldest.
+        #expect(alive.use("youtube") == [])
+        #expect(alive.use("web") == ["prime"])
+        #expect(alive.ids == ["dazn", "youtube", "web"])
+        alive.remove("youtube")
+        #expect(alive.ids == ["dazn", "web"])
+        var one = AliveSurfaces(limit: 1)
+        #expect(one.use("youtube") == [])
+        #expect(one.use("prime") == ["youtube"])
+    }
+
+    @Test func eachServiceKeepsItsOwnDataStoreAndTheWebSurfaceNone() throws {
+        let suite = "mmc-surface-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let youtube = try #require(SurfaceStores.identifier(for: "youtube", in: defaults))
+        let prime = try #require(SurfaceStores.identifier(for: "prime", in: defaults))
+        #expect(youtube != prime)
+        // Kept: the same store next time, so sign-ins survive.
+        #expect(SurfaceStores.identifier(for: "youtube", in: defaults) == youtube)
+        #expect(SurfaceStores.identifier(for: Surfaces.web, in: defaults) == nil)
+        // A value someone broke is replaced, not taken.
+        defaults.set(["dazn": "not a uuid"], forKey: SurfaceStores.defaultsKey)
+        #expect(SurfaceStores.identifier(for: "dazn", in: defaults) != nil)
+    }
+
+    @Test func webIsNoServicesID() {
+        let json = #"{"version":1,"apps":[{"id":"web","name":"Web","icon":"play","link":"https://a.example/"}]}"#
+        let error = #expect(throws: ServiceRegistry.Invalid.self) { try ServiceRegistry(json: Data(json.utf8)) }
+        #expect(error?.problems == ["apps[0] (web): the id web is the MMC's own."])
+    }
+}
