@@ -105,6 +105,10 @@ the screen scrolls the page, and Back or another long press of OK hides it.
 reaches the field focused in the service as the key a keyboard attached to the Mac would send, with Shift for upper case
 and shifted symbols. The keyboard cannot see the field, so it echoes dots, never characters.
 
+**Now playing:** while a service is in front, Home Control is told what it plays: the page's title without the
+service's name, and whether it plays or is paused, as WebKit knows it. Back on the home screen, the top bar shows it,
+paused. Position and duration need a script in the service, which waits for the terms-of-use review.
+
 **Power and volume:** POWER on Home Control turns the screen off (display sleep) and on again, and WAKEUP turns it
 on; Home Control shows the power state. While the screen is off, any other key turns it on and does nothing else. The
 screen also turns off after the idle time chosen in Settings, but never while a video plays. The Mac itself stays
@@ -119,8 +123,9 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac),
 [pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac),
 [typing's](docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md#checked-by-hand-on-a-mac),
-[power and volume's](docs/superpowers/specs/2026-12-09-power-display-volume-design.md#checked-by-hand-on-a-mac) and
-[the local remote's](docs/superpowers/specs/2026-12-09-local-remote-design.md#checked-by-hand-on-a-mac).
+[power and volume's](docs/superpowers/specs/2026-12-09-power-display-volume-design.md#checked-by-hand-on-a-mac),
+[the local remote's](docs/superpowers/specs/2026-12-09-local-remote-design.md#checked-by-hand-on-a-mac) and
+[now playing's](docs/superpowers/specs/2026-12-09-now-playing-design.md#checked-by-hand-on-a-mac).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
 idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. The bundle's identifier is not final, and its ad-hoc signature
@@ -191,6 +196,11 @@ The [local remote](docs/superpowers/specs/2026-12-09-local-remote-design.md) has
 through the router as Home Control's do: `{"command":"controller","button":"a","pressed":true}` presses a game
 controller's button (`"pressed":false` lets it go), `{"command":"controller","stick":{"x":0,"y":1}}` moves its left
 stick, and `{"command":"media","action":"togglePlayPause"}` sends a media key.
+
+`{"command":"surface","title":"Big Buck Bunny - YouTube","playback":"playing"}` says what the surface in front shows,
+as the Mac app reads it once a second ([now playing](docs/superpowers/specs/2026-12-09-now-playing-design.md)):
+`playback` is `playing`, `paused` or `none`. Home Control then hears `nowPlaying` with the title "Big Buck Bunny", and
+the home screen's top bar shows it once the home screen is back.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
