@@ -20,3 +20,36 @@ for (const screen of SCREENS) {
     }
   });
 }
+
+/** The keyboard's looks; the overlay is transparent, so it shows over the browser's own background. */
+const KEYBOARD_LOOKS = {
+  keyboard: async (overlay) => {
+    await overlay.open({ label: 'Email' });
+    await overlay.typeOnScreen('char:m', 'char:a', 'char:c', 'char:@');
+  },
+  'keyboard german shift': async (overlay) => {
+    await overlay.open({ label: 'Suche' });
+    await overlay.typeOnScreen('layout', 'shift');
+  },
+  'keyboard symbols': async (overlay) => {
+    await overlay.open({ label: 'Email' });
+    await overlay.typeOnScreen('page');
+  },
+  'keyboard secret': async (overlay) => {
+    await overlay.open({ label: 'Password', secret: true });
+    await overlay.page.keyboard.type('secret');
+  },
+};
+
+for (const screen of SCREENS) {
+  test.describe(`keyboard screenshots at ${screen.name}`, () => {
+    test.use({ viewport: { width: screen.width, height: screen.height } });
+
+    for (const [look, setUp] of Object.entries(KEYBOARD_LOOKS)) {
+      test(look, async ({ overlay, page }, info) => {
+        await setUp(overlay);
+        await page.screenshot({ path: path.join(info.project.outputDir, 'screenshots', `${shotName(screen, look)}.png`) });
+      });
+    }
+  });
+}

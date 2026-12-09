@@ -52,11 +52,23 @@ import Testing
                 #expect(HomeUI.file(at: resolved) != nil, "\(file) imports \(target), which is not served")
             }
         }
-        let page = try text(of: "index.html")
-        let references = matches(of: #"(?:href|src)="([^"]+)""#, in: page)
-        #expect(!references.isEmpty)
-        for reference in references {
-            #expect(HomeUI.file(at: "/" + reference) != nil, "index.html refers to \(reference), which is not served")
+        for name in Self.pages {
+            let page = try text(of: name)
+            let references = matches(of: #"(?:href|src)="([^"]+)""#, in: page)
+            #expect(!references.isEmpty)
+            for reference in references {
+                #expect(HomeUI.file(at: "/" + reference) != nil, "\(name) refers to \(reference), which is not served")
+            }
+        }
+    }
+
+    /// The pages a host loads: the home page, and the overlay that holds the on-screen keyboard.
+    static let pages = ["index.html", "overlay.html"]
+
+    @Test func everyPageIsServed() throws {
+        #expect(try uiFiles().filter { $0.hasSuffix(".html") }.sorted() == Self.pages.sorted())
+        for name in Self.pages {
+            #expect(HomeUI.file(at: "/" + name)?.contentType == "text/html; charset=utf-8", "\(name)")
         }
     }
 
@@ -69,10 +81,12 @@ import Testing
         }
     }
 
-    @Test func thePageCarriesTheSameContentSecurityPolicyAsTheServer() throws {
-        let page = try text(of: "index.html")
-        let policies = matches(of: #"http-equiv="Content-Security-Policy" content="([^"]+)""#, in: page)
-        #expect(policies == [HomeUI.contentSecurityPolicy])
+    @Test func everyPageCarriesTheSameContentSecurityPolicyAsTheServer() throws {
+        for name in Self.pages {
+            let page = try text(of: name)
+            let policies = matches(of: #"http-equiv="Content-Security-Policy" content="([^"]+)""#, in: page)
+            #expect(policies == [HomeUI.contentSecurityPolicy], "\(name)")
+        }
         #expect(HomeUI.contentSecurityPolicy.contains("default-src 'self'"))
         #expect(!HomeUI.contentSecurityPolicy.contains("unsafe"))
     }

@@ -82,24 +82,17 @@ test('holding OK opens an app once', async ({ home, sim, page }) => {
   expect(sim.opened().map((event) => event.app)).toEqual(['prime', 'dazn']);
 });
 
-test('OK on Settings opens its placeholder; Back or OK closes it, and focus returns', async ({ home, sim }) => {
+test('OK on Settings opens the Settings screen; Back closes it, and focus returns', async ({ home, sim }) => {
   await home.press('ArrowDown', 'ArrowLeft');
   for (let i = 0; i < 4; i += 1) await home.press('ArrowRight');
   await home.press('Enter');
-  await expect(home.panel).toBeVisible();
-  await expect(home.panelTitle).toHaveText('Settings');
-  await expect(home.panelBody).toContainText('Settings come in a later version');
-  // The home screen's ring is gone while the panel is open, and arrows do not move what is behind it.
+  await expect(home.settings).toBeVisible();
+  await expect(home.settingsTitle).toHaveText('Settings');
+  // The home screen's ring is gone while Settings is open, and arrows move Settings' focus, not what is behind it.
   await expect(home.focused).toHaveCount(0);
   await home.press('ArrowLeft', 'ArrowUp');
   await home.press('Escape');
-  await expect(home.panel).toBeHidden();
-  await home.expectFocus('app:settings');
-
-  await home.press('Enter');
-  await expect(home.panel).toBeVisible();
-  await home.press('Enter');
-  await expect(home.panel).toBeHidden();
+  await expect(home.settings).toBeHidden();
   await home.expectFocus('app:settings');
   // Settings is the home screen's own, not an app the Mac opens.
   expect(sim.opened()).toEqual([]);
@@ -137,9 +130,9 @@ test('Home goes to the first item of the top row, and closes a panel', async ({ 
 
   for (let i = 0; i < 4; i += 1) await home.press('ArrowRight');
   await home.press('Enter');
-  await expect(home.panel).toBeVisible();
+  await expect(home.settings).toBeVisible();
   await home.press('Home');
-  await expect(home.panel).toBeHidden();
+  await expect(home.settings).toBeHidden();
   await home.expectFocus('app:jellyfin');
 });
 

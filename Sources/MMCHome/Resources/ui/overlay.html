@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Mac Media Center overlay</title>
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="css/overlay.css">
+<script type="module" src="js/overlay.js"></script>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="safe overlay-safe">
+    <section class="keyboard" id="keyboard" hidden>
+      <div class="keyboard-field">
+        <div class="keyboard-label" id="keyboard-label"></div>
+        <div class="keyboard-text"><span class="keyboard-echo" id="keyboard-echo"></span><span class="keyboard-caret" aria-hidden="true"></span></div>
+      </div>
+      <div class="keyboard-keys" id="keyboard-keys"></div>
+    </section>
+  </div>
+</div>
+</body>
+</html>

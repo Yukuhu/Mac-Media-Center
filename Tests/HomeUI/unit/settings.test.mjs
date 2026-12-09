@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { js } from './ui.mjs';
+
+const { IDLE_CHOICES, fingerprintText, settingsAction, settingsRemembered, settingsRows } = await import(
+  js('settings.js')
+);
+const { move, startFocus } = await import(js('focus.js'));
+
+const state = (fields = {}) => ({ language: 'en', paired: true, idleOff: 60, ...fields });
+
+test('the idle choices are the host’s', () => {
+  // HomeState.idleOffChoices in Swift.
+  assert.deepEqual(IDLE_CHOICES, [0, 15, 30, 60, 120]);
+});
+
+test('paired, the first row unpairs; not paired, it explains pairing', () => {
+  assert.deepEqual(settingsRows(state()), [
+    { id: 'homeControl', items: ['unpair'] },
+    { id: 'language', items: ['language:en', 'language:de'] },
+    { id: 'idleOff', items: ['idle:0', 'idle:15', 'idle:30', 'idle:60', 'idle:120'] },
+  ]);
+  assert.deepEqual(settingsRows(state({ paired: false }))[0], { id: 'homeControl', items: ['pair-help'] });
+});
+
+test('focus starts on the first row, and enters a choice row at its current value', () => {
+  const de = state({ language: 'de', idleOff: 30 });
+  const rows = settingsRows(de);
+  let focus = startFocus(rows, settingsRemembered(de));
+  assert.equal(focus.item, 'unpair');
+  focus = move(focus, rows, 'down');
+  assert.equal(focus.item, 'language:de');
+  focus = move(focus, rows, 'down');
+  assert.equal(focus.item, 'idle:30');
+  // An unknown idle time has no current value: the row starts at its first choice.
+  const odd = state({ idleOff: null });
+  const oddRows = settingsRows(odd);
+  const entered = move(move(startFocus(oddRows, settingsRemembered(odd)), oddRows, 'down'), oddRows, 'down');
+  assert.equal(entered.item, 'idle:0');
+});
+
+test('OK on each item asks for what it says', () => {
+  assert.deepEqual(settingsAction('unpair'), { kind: 'confirmUnpair' });
+  assert.deepEqual(settingsAction('pair-help'), { kind: 'pairHelp' });
+  assert.deepEqual(settingsAction('language:de'), { kind: 'send', message: { type: 'setLanguage', language: 'de' } });
+  assert.deepEqual(settingsAction('idle:120'), { kind: 'send', message: { type: 'setIdleOff', minutes: 120 } });
+  assert.equal(settingsAction('idle:45'), null);
+  assert.equal(settingsAction('language:fr'), null);
+  assert.equal(settingsAction('app:youtube'), null);
+  assert.equal(settingsAction(null), null);
+});
+
+test('the fingerprint reads in groups of four', () => {
+  const hex = 'ab12'.repeat(16);
+  assert.equal(fingerprintText(hex), Array(16).fill('AB12').join(' '));
+  assert.equal(fingerprintText(null), null);
+  assert.equal(fingerprintText('xyz'), null);
+  assert.equal(fingerprintText('ab'.repeat(31)), null);
+});

@@ -23,9 +23,37 @@ func listeningLine(port: Int, fingerprint: String) -> String {
     jsonLine(["event": "listening", "port": port, "fingerprint": fingerprint])
 }
 
-/// The line `mmc-sim` prints once the home screen listens, with the address a browser on this machine opens.
-func homeScreenLine(url: String) -> String {
-    jsonLine(["event": "homeScreen", "url": url])
+/// The line `mmc-sim` prints once the home screen listens: the addresses a browser on this machine opens for the home
+/// page and for the overlay page (the on-screen keyboard).
+func homeScreenLine(url: String, overlay: String) -> String {
+    jsonLine(["event": "homeScreen", "url": url, "overlay": overlay])
+}
+
+/// The line for the screen the home page now shows, which `mmc-sim` also reports to Home Control as `currentApp`.
+func screenLine(_ screen: HomeScreen) -> String {
+    jsonLine(["event": "screen", "screen": screen.rawValue])
+}
+
+/// The line for a language chosen in Settings.
+func settingLine(language: HomeLanguage) -> String {
+    jsonLine(["event": "setting", "language": language.rawValue])
+}
+
+/// The line for an idle time chosen in Settings.
+func settingLine(idleOff minutes: Int) -> String {
+    jsonLine(["event": "setting", "idleOff": minutes])
+}
+
+/// The line for a key on the on-screen keyboard. A secret field's characters are printed as one `•` each, never as
+/// themselves.
+func keyboardLine(_ action: HomeBridge.KeyboardAction, secret: Bool) -> String {
+    switch action {
+    case .insert(let text):
+        jsonLine(["event": "keyboard", "insert": secret ? String(repeating: "•", count: text.count) : text])
+    case .delete: jsonLine(["event": "keyboard", "delete": true])
+    case .enter: jsonLine(["event": "keyboard", "enter": true])
+    case .close: jsonLine(["event": "keyboard", "close": true])
+    }
 }
 
 /// The line `mmc-sim` prints when the home screen opens an app: the Mac app would open `link` here. Never its query.
@@ -45,6 +73,7 @@ func emit(_ line: String) {
 }
 
 /// One JSON object on one line (JSON escapes every newline inside a string), keys sorted, slashes not escaped.
+/// Every value is a string, an integer or a boolean.
 private func jsonLine(_ object: [String: Any]) -> String {
     // Every value is a string or an integer, so this cannot fail.
     guard
@@ -60,6 +89,8 @@ private func jsonLine(_ object: [String: Any]) -> String {
 enum SimInput: Equatable {
     case state(MMCState)
     case home(HomeChange)
+    /// Opens the on-screen keyboard for a field, or closes it (nil).
+    case keyboard(HomeKeyboard?)
     case unpair
     case quit
 }
@@ -78,22 +109,25 @@ struct HomeChange: Equatable {
     }
 }
 
-/// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"unpair"}` or `{"command":"quit"}`. Nil for
-/// anything else, including a field of the wrong type or an unknown value: a mistake in a test script is reported, not
+/// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"unpair"}` or
+/// `{"command":"quit"}`. Nil for anything else, including a field of the wrong type or an unknown value: a mistake in a test script is reported, not
 /// guessed at.
 func parseCommand(_ line: String) -> SimInput? {
     guard let command = try? JSONDecoder().decode(InputLine.self, from: Data(line.utf8)) else { return nil }
     switch command.command {
     case "state": return command.state.map(SimInput.state)
     case "home": return command.home.map(SimInput.home)
+    case "keyboard":
+        return .keyboard(command.open == false ? nil : HomeKeyboard(label: command.label, secret: command.secret ?? false))
     case "unpair": return .unpair
     case "quit": return .quit
     default: return nil
     }
 }
 
-/// One line of standard input as JSON: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}` or
-/// `{"command":"home","paired":true,"homeControl":"disconnected","language":"de"}`.
+/// One line of standard input as JSON: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}`,
+/// `{"command":"home","paired":true,"homeControl":"disconnected","language":"de"}` or
+/// `{"command":"keyboard","label":"Email","secret":false}` (`"open":false` closes the keyboard).
 private struct InputLine: Decodable {
     struct Playing: Decodable {
         var title: String?
@@ -109,6 +143,9 @@ private struct InputLine: Decodable {
     var paired: Bool?
     var homeControl: String?
     var language: String?
+    var label: String?
+    var secret: Bool?
+    var open: Bool?
 
     /// Nil if `homeControl` or `language` is given with an unknown value.
     var home: HomeChange? {

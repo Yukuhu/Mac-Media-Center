@@ -1,0 +1,50 @@
+/**
+ * The Settings screen, pure (docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md): its focusable rows,
+ * where each choice row starts, and what OK on an item asks for. The screen shows the host's values; a choice changes
+ * only when the host's new state arrives.
+ */
+import { LANGUAGES } from './i18n.js';
+
+/** The idle times Settings offers, in minutes; 0 is never. The host's HomeState.idleOffChoices. */
+export const IDLE_CHOICES = Object.freeze([0, 15, 30, 60, 120]);
+
+/** The focusable rows: the Home Control button, the language choices, the idle choices. */
+export function settingsRows(state) {
+  return [
+    { id: 'homeControl', items: [state.paired ? 'unpair' : 'pair-help'] },
+    { id: 'language', items: LANGUAGES.map((language) => `language:${language}`) },
+    { id: 'idleOff', items: IDLE_CHOICES.map((minutes) => `idle:${minutes}`) },
+  ];
+}
+
+/** Each choice row's current value, so that focus enters the row there (`startFocus`'s `remembered`). */
+export function settingsRemembered(state) {
+  const remembered = { language: `language:${state.language}` };
+  if (IDLE_CHOICES.includes(state.idleOff)) remembered.idleOff = `idle:${state.idleOff}`;
+  return remembered;
+}
+
+/**
+ * What OK on `item` does: `{kind: 'send', message}` for a choice, `{kind: 'confirmUnpair'}`, `{kind: 'pairHelp'}`,
+ * or null for anything else.
+ */
+export function settingsAction(item) {
+  if (item === 'unpair') return { kind: 'confirmUnpair' };
+  if (item === 'pair-help') return { kind: 'pairHelp' };
+  if (typeof item !== 'string') return null;
+  const [kind, value] = item.split(':');
+  if (kind === 'language' && LANGUAGES.includes(value)) {
+    return { kind: 'send', message: { type: 'setLanguage', language: value } };
+  }
+  const minutes = Number(value);
+  if (kind === 'idle' && IDLE_CHOICES.includes(minutes) && String(minutes) === value) {
+    return { kind: 'send', message: { type: 'setIdleOff', minutes } };
+  }
+  return null;
+}
+
+/** A SHA-256 fingerprint (64 hex characters) as sixteen groups of four, or null if it is not one. */
+export function fingerprintText(hex) {
+  if (typeof hex !== 'string' || !/^[0-9a-fA-F]{64}$/.test(hex)) return null;
+  return hex.toUpperCase().match(/.{4}/g).join(' ');
+}

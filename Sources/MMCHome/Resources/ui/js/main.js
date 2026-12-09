@@ -1,10 +1,11 @@
 import { connectBridge } from './bridge.js';
 import { clockText, msToNextMinute } from './clock.js';
 import { move, reconcile, startFocus } from './focus.js';
-import { t } from './i18n.js';
+import { LANGUAGES, t } from './i18n.js';
 import { claims, commandFor } from './keys.js';
 import { appFor, createModel, linkView, msUntilLinkChange, readState, receive, rowsFor } from './model.js';
 import { createView, render } from './render.js';
+import { IDLE_CHOICES, fingerprintText, settingsAction, settingsRemembered, settingsRows } from './settings.js';
 
 /** How long focus rests before the hero shows its item (design §10). */
 const HERO_DELAY_MS = 250;
@@ -19,10 +20,15 @@ const STATUS = {
 
 const view = createView(document);
 let model = createModel();
-/** The focus engine's focus on the home screen; it stays put while a panel is open. */
+/** The focus engine's focus on the home screen; it stays put while a layer is open above it. */
 let focus = null;
-/** The open panel, `{kind: 'settings' | 'pairHelp'}`, or null. */
+/**
+ * The layers above the home screen, bottom to top: Settings (`{focus}`), a panel (`{kind: 'pairHelp'}`), the unpair
+ * dialog (`{focused: 'cancel' | 'confirm'}`). Back closes the top one; Home closes them all.
+ */
+let settings = null;
 let panel = null;
+let dialog = null;
 /** The item the hero shows; it follows the focus once the focus has rested. */
 let heroItem = null;
 let heroTimer = 0;
@@ -41,11 +47,14 @@ document.addEventListener('keydown', (event) => {
   if (command === null) return;
   if (claims(command)) event.preventDefault();
   if (model.state === null) return;
+  const ok = command === 'ok' && !event.repeat;
+  if (command === 'home') return goHome();
+  if (dialog) return dialogKey(command, ok);
   if (panel) {
-    if (command === 'back' || (command === 'ok' && !event.repeat)) closePanel();
-    if (command === 'home') goHome();
+    if (command === 'back' || ok) closePanel();
     return;
   }
+  if (settings) return settingsKey(command, ok);
   switch (command) {
     case 'up':
     case 'down':
@@ -54,10 +63,7 @@ document.addEventListener('keydown', (event) => {
       focusOn(move(focus, rowsFor(model), command));
       return;
     case 'ok':
-      if (!event.repeat) activate();
-      return;
-    case 'home':
-      goHome();
+      if (ok) activate();
       return;
     default:
       // A key that does nothing here is ignored silently (design §9.4).
@@ -77,6 +83,8 @@ function refresh() {
   } else if (before?.item !== focus?.item) {
     restHero();
   }
+  // Settings' items change with the state too (Unpair becomes How to pair); focus moves only if its item went.
+  if (settings) settings = { focus: reconcile(settings.focus, settingsRows(model.state)) };
   draw();
   clearTimeout(linkTimer);
   const wait = msUntilLinkChange(model, Date.now());
@@ -105,13 +113,15 @@ function activate() {
   if (focus.item === 'pair') return openPanel('pairHelp');
   const app = appFor(model, focus.item);
   if (app === null) return;
-  if (app.opens === 'settings') return openPanel('settings');
+  if (app.opens === 'settings') return openSettings();
   bridge.send({ type: 'open', id: app.id });
 }
 
 /** Home always ends on the home screen, at the first item of the top row (design §9.4). */
 function goHome() {
+  dialog = null;
   panel = null;
+  closeSettings();
   const start = startFocus(rowsFor(model), focus?.remembered);
   if (start !== null && start.item !== focus?.item) {
     focus = start;
@@ -128,6 +138,67 @@ function openPanel(kind) {
 function closePanel() {
   panel = null;
   draw();
+}
+
+function openSettings() {
+  const state = model.state;
+  settings = { focus: startFocus(settingsRows(state), settingsRemembered(state)) };
+  bridge.send({ type: 'screen', screen: 'settings' });
+  draw();
+}
+
+/** Closes Settings, if open, and tells the host the home screen is back. Focus on the home screen never moved. */
+function closeSettings() {
+  if (settings === null) return;
+  settings = null;
+  bridge.send({ type: 'screen', screen: 'home' });
+  draw();
+}
+
+function settingsKey(command, ok) {
+  switch (command) {
+    case 'up':
+    case 'down':
+    case 'left':
+    case 'right': {
+      const next = move(settings.focus, settingsRows(model.state), command);
+      if (next !== null) {
+        settings = { focus: next };
+        draw();
+      }
+      return;
+    }
+    case 'back':
+      closeSettings();
+      return;
+    default:
+      if (!ok) return;
+  }
+  const action = settingsAction(settings.focus.item);
+  if (action === null) return;
+  if (action.kind === 'pairHelp') return openPanel('pairHelp');
+  if (action.kind === 'confirmUnpair') {
+    // Cancel first, so that a second OK by mistake changes nothing.
+    dialog = { focused: 'cancel' };
+    return draw();
+  }
+  bridge.send(action.message);
+}
+
+function dialogKey(command, ok) {
+  if (command === 'left' || command === 'right') {
+    dialog = { focused: command === 'left' ? 'cancel' : 'confirm' };
+    return draw();
+  }
+  if (command === 'back' || (ok && dialog.focused === 'cancel')) {
+    dialog = null;
+    return draw();
+  }
+  if (ok && dialog.focused === 'confirm') {
+    dialog = null;
+    bridge.send({ type: 'unpair' });
+    draw();
+  }
 }
 
 function tick() {
@@ -173,7 +244,54 @@ function scene(now) {
       tint: 'abc'[index % 3],
     })),
     focused: focus?.item ?? null,
-    panel: panel === null ? null : panelScene(panel.kind, language, state.address),
+    settings: settings === null ? null : settingsScene(state, link, language),
+    panel: panel === null ? null : panelScene(language, state.address),
+    dialog:
+      dialog === null
+        ? null
+        : {
+            title: t(language, 'unpair.title'),
+            body: t(language, 'unpair.body'),
+            cancel: t(language, 'unpair.cancel'),
+            confirm: t(language, 'unpair.confirm'),
+            focused: dialog.focused,
+          },
+  };
+}
+
+function settingsScene(state, link, language) {
+  const choice = (item, label, selected) => ({ item, label, selected });
+  return {
+    title: t(language, 'settings.title'),
+    homeControl: {
+      heading: t(language, 'settings.homeControl'),
+      link,
+      status: t(language, `settings.status.${link}`),
+      address: state.address === null ? null : t(language, 'settings.address', { address: state.address }),
+      button: state.paired
+        ? { item: 'unpair', label: t(language, 'settings.unpair') }
+        : { item: 'pair-help', label: t(language, 'settings.pairHelp') },
+    },
+    language: {
+      heading: t(language, 'settings.language'),
+      choices: LANGUAGES.map((code) => choice(`language:${code}`, t(language, `language.${code}`), code === language)),
+    },
+    display: {
+      heading: t(language, 'settings.display'),
+      label: t(language, 'settings.idleOff'),
+      note: t(language, 'settings.idleOffNote'),
+      choices: IDLE_CHOICES.map((minutes) =>
+        choice(`idle:${minutes}`, t(language, `settings.idle.${minutes}`), minutes === state.idleOff),
+      ),
+    },
+    about: {
+      heading: t(language, 'settings.about'),
+      version: t(language, 'settings.version', { version: state.version }),
+      protocol: t(language, 'settings.protocol', { version: 1 }),
+      fingerprintLabel: t(language, 'settings.fingerprint'),
+      fingerprint: fingerprintText(state.fingerprint),
+    },
+    focused: settings.focus?.item ?? null,
   };
 }
 
@@ -191,24 +309,17 @@ function nameOf(app, language) {
   return app.name ?? (app.opens === 'settings' ? t(language, 'tile.settings') : app.id);
 }
 
-function panelScene(kind, language, address) {
-  if (kind === 'pairHelp') {
-    return {
-      kind,
-      title: t(language, 'pairHelp.title'),
-      steps: [
-        t(language, 'pairHelp.step1'),
-        t(language, 'pairHelp.step2'),
-        address === null ? t(language, 'pairHelp.step3Unknown') : t(language, 'pairHelp.step3', { address }),
-        t(language, 'pairHelp.step4'),
-      ],
-      back: t(language, 'panel.back'),
-    };
-  }
+/** The pairing help, the one panel; it opens from the pair card and from Settings. */
+function panelScene(language, address) {
   return {
-    kind,
-    title: t(language, 'settings.title'),
-    paragraphs: [t(language, 'settings.body')],
+    kind: 'pairHelp',
+    title: t(language, 'pairHelp.title'),
+    steps: [
+      t(language, 'pairHelp.step1'),
+      t(language, 'pairHelp.step2'),
+      address === null ? t(language, 'pairHelp.step3Unknown') : t(language, 'pairHelp.step3', { address }),
+      t(language, 'pairHelp.step4'),
+    ],
     back: t(language, 'panel.back'),
   };
 }

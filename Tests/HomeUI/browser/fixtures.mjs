@@ -97,6 +97,29 @@ class Home {
     this.panel = page.locator('#panel');
     this.panelTitle = page.locator('#panel-title');
     this.panelBody = page.locator('#panel-body');
+    this.settings = page.locator('#settings');
+    this.settingsTitle = page.locator('#settings-title');
+    this.settingsFocused = page.locator('#settings .is-focused');
+    this.dialog = page.locator('#dialog');
+    this.dialogFocused = page.locator('#dialog .is-focused');
+  }
+
+  /** Expects the focus ring on exactly one item of Settings, `item`. */
+  async expectSettingsFocus(item) {
+    await expect(this.settingsFocused).toHaveCount(1);
+    await expect(this.settingsFocused).toHaveAttribute('data-item', item);
+  }
+
+  /** Moves to the Settings tile, the Apps row's last, and opens Settings. */
+  async openSettings() {
+    await this.press('Home');
+    if ((await this.focused.getAttribute('data-item')) === 'pair') await this.press('ArrowDown');
+    for (let i = 0; i < 10 && (await this.focused.getAttribute('data-item')) !== 'app:settings'; i += 1) {
+      await this.press('ArrowRight');
+    }
+    await this.expectFocus('app:settings');
+    await this.press('Enter');
+    await expect(this.settings).toBeVisible();
   }
 
   /**
@@ -141,6 +164,78 @@ class Home {
   }
 }
 
+/** The overlay page and what a test reads from its keyboard. */
+class Overlay {
+  constructor(page, sim) {
+    this.page = page;
+    this.sim = sim;
+    this.keyboard = page.locator('#keyboard');
+    this.focused = page.locator('#keyboard .is-focused');
+    this.label = page.locator('#keyboard-label');
+    this.echo = page.locator('#keyboard-echo');
+  }
+
+  /** Opens the keyboard from mmc-sim, as the Mac app's input router or a helper will. */
+  async open(fields = {}) {
+    this.sim.send({ command: 'keyboard', ...fields });
+    await expect(this.keyboard).toBeVisible();
+  }
+
+  async expectFocus(id) {
+    await expect(this.focused).toHaveCount(1);
+    await expect(this.focused).toHaveAttribute('data-key', id);
+  }
+
+  /** Moves the focus to the key `id` with the arrows alone: rows first, then along the row. */
+  async goTo(id) {
+    for (let step = 0; step < 40; step += 1) {
+      const where = await this.page.evaluate((target) => {
+        const keys = [...document.querySelectorAll('#keyboard [data-key]')];
+        const at = (node) => node && { row: Number(node.dataset.row), col: Number(node.dataset.col) };
+        return {
+          target: at(keys.find((node) => node.dataset.key === target)),
+          focused: at(keys.find((node) => node.classList.contains('is-focused'))),
+        };
+      }, id);
+      if (!where.target) throw new Error(`no key ${id} on the keyboard`);
+      const { target, focused } = where;
+      if (target.row === focused.row && target.col === focused.col) return;
+      if (target.row !== focused.row) await this.page.keyboard.press(target.row < focused.row ? 'ArrowUp' : 'ArrowDown');
+      else await this.page.keyboard.press(target.col < focused.col ? 'ArrowLeft' : 'ArrowRight');
+    }
+    throw new Error(`could not reach key ${id}`);
+  }
+
+  /** Presses each on-screen key in turn, reaching it with the arrows and pressing OK. */
+  async typeOnScreen(...ids) {
+    for (const id of ids) {
+      await this.goTo(id);
+      await this.page.keyboard.press('Enter');
+    }
+  }
+
+  /** The keyboard lines mmc-sim has printed, without their `event`. */
+  keys() {
+    return this.sim.events
+      .filter((event) => event.event === 'keyboard')
+      .map(({ event, ...rest }) => rest);
+  }
+}
+
+/** Collects a page's errors, console errors and warnings (a CSP refusal included) and dialogs, for the test's end. */
+function watchProblems(page) {
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error' || message.type() === 'warning') problems.push(`console: ${message.text()}`);
+  });
+  page.on('dialog', (dialog) => {
+    problems.push(`dialog: ${dialog.message()}`);
+    dialog.dismiss();
+  });
+  return problems;
+}
+
 export const test = base.extend({
   /** Extra mmc-sim options, such as `['--language', 'de']`. */
   simArgs: [[], { option: true }],
@@ -154,7 +249,9 @@ export const test = base.extend({
     });
     const sim = new Simulator(child);
     try {
-      sim.url = (await sim.event((event) => event.event === 'homeScreen', 'homeScreen line')).url;
+      const listening = await sim.event((event) => event.event === 'homeScreen', 'homeScreen line');
+      sim.url = listening.url;
+      sim.overlayUrl = listening.overlay;
       await use(sim);
     } finally {
       await sim.quit();
@@ -163,15 +260,7 @@ export const test = base.extend({
   },
 
   home: async ({ page, sim, startTime }, use) => {
-    const problems = [];
-    page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
-    page.on('console', (message) => {
-      if (message.type() === 'error' || message.type() === 'warning') problems.push(`console: ${message.text()}`);
-    });
-    page.on('dialog', (dialog) => {
-      problems.push(`dialog: ${dialog.message()}`);
-      dialog.dismiss();
-    });
+    const problems = watchProblems(page);
     // Counts the states the page receives, for `change`. A test hook only: the page itself is not changed.
     await page.addInitScript(() => {
       window.__mmcTestStates = 0;
@@ -190,6 +279,14 @@ export const test = base.extend({
     await expect(page.locator('body[data-ready]')).toBeAttached();
     await use(new Home(page, sim));
     // Before mmc-sim quits, which ends the event stream.
+    expect(problems).toEqual([]);
+  },
+
+  overlay: async ({ page, sim }, use) => {
+    const problems = watchProblems(page);
+    await page.goto(sim.overlayUrl);
+    await expect(page.locator('body[data-ready]')).toBeAttached();
+    await use(new Overlay(page, sim));
     expect(problems).toEqual([]);
   },
 });

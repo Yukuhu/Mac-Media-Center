@@ -11,8 +11,8 @@ rows of its home screen. A local remote on the Mac, a Bluetooth media remote or 
 it is used for pairing and keeps the Mac's Apps row usable when Home Control is unreachable. Mac Media Center is meant
 for Home Control households that do not have an NVIDIA Shield.
 
-> **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator and a first TV home screen, without
-> content rows, exist. There is no Mac app yet, but CI builds and tests the package on macOS as well as on Linux, and
+> **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator and the TV's first screens exist:
+> the home screen without content rows, Settings and the on-screen keyboard. There is no Mac app yet, but CI builds and tests the package on macOS as well as on Linux, and
 > tests the home screen in WebKit. Protocol v1 may still change until the first
 > release. Do not rely on it for anything that matters.
 
@@ -87,6 +87,9 @@ swift run mmc-sim --data-dir data
 | `--clock 24h\|12h` | `24h` | The home screen's clock |
 | `--installed-app <bundle id>` | none | Pretend the app with this bundle identifier is installed, so that its tile shows (for example `com.valvesoftware.steam`); may be repeated |
 
+Settings starts from these options, and the screen's idle time from 1 hour. What is chosen in Settings lasts until
+`mmc-sim` exits.
+
 It prints one JSON object per line: first `{"event":"listening",…}` with the port and the certificate fingerprint,
 then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `key`, `openLink`, `unpaired`,
 `error`). Links are printed without their query. It reads one JSON command per line from standard input and stops at
@@ -110,8 +113,8 @@ With `--ui-port`, `mmc-sim` also serves the TV home screen that the Mac app will
 swift run mmc-sim --data-dir data --ui-port 8080
 ```
 
-Once it listens, it prints `{"event":"homeScreen","url":"http://127.0.0.1:8080/"}`: open that address in a browser
-on the same machine, best full screen. The arrow keys move the focus, Enter is OK, Escape is Back and Home is Home
+Once it listens, it prints `{"event":"homeScreen","overlay":"http://127.0.0.1:8080/overlay.html","url":"http://127.0.0.1:8080/"}`:
+open `url` in a browser on the same machine, best full screen. The arrow keys move the focus, Enter is OK, Escape is Back and Home is Home
 (the [design](docs/superpowers/specs/2026-12-09-home-screen-design.md#key-mapping) maps Home Control's keys and a
 remote's to the same keys). OK on a tile prints `{"event":"open","app":…,"uri":…}`, the link the Mac app would open,
 without its query.
@@ -124,9 +127,35 @@ it is told directly, for trying each state without a Home Control; each field is
 {"command":"home","paired":true,"homeControl":"disconnected","language":"de"}
 ```
 
-Home Control unreachable shows after a grace of 12 seconds, so that a restart does not flicker. The page and its
-service registry are copied into the build, so run `swift build` again after changing them. The home screen listens
-on loopback by default; it has no login, so keep it there unless you know who else is on the network.
+Home Control unreachable shows after a grace of 12 seconds, so that a restart does not flicker.
+
+**Settings** opens from its tile. It shows Home Control's state and this Mac's address, unpairs (after a
+confirmation), and sets the language and when the screen turns off when idle. `mmc-sim` prints what it is asked:
+
+```json
+{"event":"screen","screen":"settings"}
+{"event":"setting","language":"de"}
+{"event":"setting","idleOff":30}
+```
+
+An unpair goes through the hub, so it prints `{"event":"unpaired"}` as the `unpair` command does. The screen is also
+reported to Home Control as `currentApp`.
+
+**The on-screen keyboard** lives in the overlay page, which the Mac app will keep above every surface. Open `overlay`
+in a browser and open the keyboard for a field; `"open":false` closes it:
+
+```json
+{"command":"keyboard","label":"Email","secret":false}
+{"command":"keyboard","open":false}
+```
+
+The arrows, Enter and Escape drive it as a remote would, and a real keyboard types directly. Each key prints a line,
+`{"event":"keyboard","insert":"a"}`, `"delete":true`, `"enter":true` or `"close":true`. A secret field's characters
+print as `•`, never as themselves.
+
+The pages and the service registry are copied into the build, so run `swift build` again after changing them. The
+home screen listens on loopback by default; it has no login, so keep it there unless you know who else is on the
+network.
 
 ## Check against Home Control
 
