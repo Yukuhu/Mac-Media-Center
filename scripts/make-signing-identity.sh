@@ -9,6 +9,8 @@
 #   MMC_IDENTITY_NAME      the certificate's name (default "Mac Media Center Signing")
 #   MMC_KEYCHAIN_PASSWORD  the keychain's password, for a keychain made by a script (CI): lets codesign use the key
 #                          without asking
+#   MMC_SKIP_TRUST         set to leave the certificate untrusted, for a script that trusts it its own way (CI, as
+#                          administrator): trusting it for this user asks for the password
 # Exit status: 0 when the identity is made; 1 when one with that name exists already; 2 off a Mac.
 set -euo pipefail
 
@@ -55,6 +57,11 @@ security import "$work/identity.p12" -k "$keychain" -P "$password" -T /usr/bin/c
 if [[ -n ${MMC_KEYCHAIN_PASSWORD:-} ]]; then
     security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$MMC_KEYCHAIN_PASSWORD" "$keychain" \
         >/dev/null
+fi
+# codesign signs only with an identity whose certificate macOS trusts for code signing, by name or by hash: trust
+# this one for that, for this user. macOS asks for the password once.
+if [[ -z ${MMC_SKIP_TRUST:-} ]]; then
+    security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" "$work/certificate.pem"
 fi
 
 sha1="$("$openssl" x509 -in "$work/certificate.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"

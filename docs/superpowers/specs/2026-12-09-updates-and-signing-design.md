@@ -43,7 +43,8 @@ hoc, so macOS forgets its permissions with every build (§6.4), and a build that
 ## The signing identity [designer's call]
 
 - `scripts/make-signing-identity.sh` makes a self-signed certificate for code signing ("Mac Media Center Signing", 10
-  years) and its private key, and imports both into the login keychain, where `codesign` finds them. It prints the
+  years) and its private key, imports both into the login keychain, and trusts the certificate for code signing for
+  the owner (macOS asks for the password once): `codesign` signs only with a trusted identity. It prints the
   certificate's SHA-1, which is what macOS ties permissions to. It refuses to make a second one.
 - The owner keeps a backup of it (the script says how: export from Keychain Access with a passphrase, kept offline). A
   lost identity means every household approves the app and its permissions once more, by hand.

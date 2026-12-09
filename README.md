@@ -151,8 +151,8 @@ scripts/make-signing-identity.sh
 swift run mmc-release keygen
 ```
 
-The first goes to the login keychain, the second to `~/.config/mac-media-center/update-key`; keep a backup of both,
-offline. Neither ever goes into the repository. Then, for each release, after raising `MacApp.version` on main:
+The first goes to the login keychain, trusted for code signing (macOS asks for your password once), the second to
+`~/.config/mac-media-center/update-key`; keep a backup of both, offline. Neither ever goes into the repository. Then, for each release, after raising `MacApp.version` on main:
 
 ```sh
 scripts/release.sh
