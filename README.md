@@ -77,7 +77,7 @@ swift run mmc-sim --data-dir data
 | `--host <address>` | `127.0.0.1` | The address to listen on; `0.0.0.0` reaches it from the LAN |
 | `--port <port>` | `47800` | The port to listen on; `0` picks a free one |
 | `--name <name>` | `Mac Media Center` | The name Home Control shows for this Mac |
-| `--pairing accept\|decline\|ignore` | `accept` | How the simulated user answers pairing prompts |
+| `--pairing accept\|decline\|ignore\|tv` | `accept` | How pairing prompts are answered: always the same way by the simulated user, or (`tv`) on the TV, in the home screen's overlay, which needs `--ui-port` |
 | `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out (1 to 3600) |
 | `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600, and shorter than `--idle-timeout`, so at most just under 3600) |
 | `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600, and longer than `--ping-interval`) |
@@ -91,7 +91,7 @@ Settings starts from these options, and the screen's idle time from 1 hour. What
 `mmc-sim` exits.
 
 It prints one JSON object per line: first `{"event":"listening",…}` with the port and the certificate fingerprint,
-then one line per event (`promptShown`, `paired`, `connected`, `disconnected`, `key`, `openLink`, `unpaired`,
+then one line per event (`promptShown`, `paired`, `pairingFailed`, `connected`, `disconnected`, `key`, `openLink`, `unpaired`,
 `error`). Links are printed without their query. It reads one JSON command per line from standard input and stops at
 `quit` or the end of input:
 
@@ -152,6 +152,13 @@ in a browser and open the keyboard for a field; `"open":false` closes it:
 The arrows, Enter and Escape drive it as a remote would, and a real keyboard types directly. Each key prints a line,
 `{"event":"keyboard","insert":"a"}`, `"delete":true`, `"enter":true` or `"close":true`. A secret field's characters
 print as `•`, never as themselves.
+
+**Pairing on the TV:** with `--pairing tv`, a Home Control that asks to pair gets the TV's prompt, shown in the
+overlay: "Allow Home Control?", with the address that asks, the name Home Control will use for this Mac and a
+countdown from `--prompt-timeout`. OK on Allow pairs; Don't allow, Back or Home declines; an unanswered prompt times
+out. An address that was declined, or that let its prompt time out, is declined without a prompt for 30 seconds. The
+answer prints `{"event":"promptAnswer","answer":"accept"}` before the hub's own lines, and the overlay shows a short
+toast when the pairing worked or failed.
 
 The pages and the service registry are copied into the build, so run `swift build` again after changing them. The
 home screen listens on loopback by default; it has no login, so keep it there unless you know who else is on the
