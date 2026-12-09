@@ -42,13 +42,19 @@ public enum OpenFileLimit {
         return try current()
     }
 
+    // Swift imports neither C library's `RLIM_INFINITY`: each is an expression, not a plain number.
     #if canImport(Glibc)
         private static let resource = __rlimit_resource_t(RLIMIT_NOFILE.rawValue)
-        /// Glibc's `RLIM_INFINITY` is `(rlim_t) -1`, which Swift does not import.
+        /// Glibc's `RLIM_INFINITY`, `(rlim_t) -1`.
         private static let unlimited = rlim_t.max
+    #elseif canImport(Darwin)
+        private static let resource = RLIMIT_NOFILE
+        /// Darwin's `RLIM_INFINITY`, `((__uint64_t)1 << 63) - 1`.
+        private static let unlimited = rlim_t(Int64.max)
     #else
         private static let resource = RLIMIT_NOFILE
-        private static let unlimited = RLIM_INFINITY
+        /// Musl's `RLIM_INFINITY`, `(~0ULL)`.
+        private static let unlimited = rlim_t.max
     #endif
 }
 
