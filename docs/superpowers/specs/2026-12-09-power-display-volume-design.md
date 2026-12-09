@@ -87,7 +87,7 @@ The host keeps whether the screen is on. It starts on.
   unmute, as on macOS. MUTE switches mute on or off.
 - **The indicator:** the overlay shows the level as a bar, or "Muted", for 2 seconds after the last change. On an
   output the Mac cannot change, it says "The TV sets the volume" ("Die Lautstärke regelt der Fernseher"). It takes no
-  keys and sits at the top of the screen, clear of the toasts.
+  keys and sits in the top right corner, beside the toasts.
 - The indicator is a one-shot message to the overlay, like a toast, not part of the state:
   `{"type":"volume","level":0.5625,"muted":false}` or `{"type":"volume","fixed":true}`. The level is rounded to 4
   places.

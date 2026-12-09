@@ -77,6 +77,10 @@ export default Object.freeze({
   'toast.pairingFailed': 'Pairing failed. Try again from Home Control’s Setup.',
   'toast.storeFailed': 'This Mac’s pairings can’t be read. Restart Mac Media Center.',
 
+  'volume.level': 'Volume',
+  'volume.muted': 'Muted',
+  'volume.fixed': 'The TV sets the volume',
+
   'pairHelp.title': 'Pair with Home Control',
   'pairHelp.step1': 'Open Home Control on your phone or computer.',
   'pairHelp.step2': 'Open Setup and add this Mac by its address.',

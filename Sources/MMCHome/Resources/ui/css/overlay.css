@@ -263,6 +263,44 @@ body {
   background: var(--hc-live);
 }
 
+/* The volume indicator: in the top right corner, beside the toasts, taking no focus */
+
+.volume-safe {
+  z-index: 30;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.volume {
+  display: flex;
+  gap: 1.25rem;
+  align-items: center;
+  padding: 1rem 1.75rem;
+  font-size: 1.75rem;
+  font-weight: 600;
+  color: var(--hc-text);
+  background: var(--hc-hero-mid);
+  border: 0.0625rem solid var(--hc-chip-border);
+  border-radius: 99rem;
+  box-shadow: 0 1rem 3rem var(--hc-shadow);
+}
+
+.volume-bar {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.volume-bar > span {
+  width: 0.75rem;
+  height: 1.75rem;
+  background: var(--hc-chip-border);
+  border-radius: 0.25rem;
+}
+
+.volume-bar > span.is-lit {
+  background: var(--hc-focus);
+}
+
 /* The home screen's focus ring (design §10). */
 .is-focused {
   z-index: 2;

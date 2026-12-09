@@ -77,6 +77,10 @@ export default Object.freeze({
   'toast.pairingFailed': 'Koppeln fehlgeschlagen. Versuche es im Setup von Home Control erneut.',
   'toast.storeFailed': 'Die Kopplungen dieses Macs sind nicht lesbar. Starte Mac Media Center neu.',
 
+  'volume.level': 'Lautstärke',
+  'volume.muted': 'Stumm',
+  'volume.fixed': 'Die Lautstärke regelt der Fernseher',
+
   'pairHelp.title': 'Mit Home Control koppeln',
   'pairHelp.step1': 'Öffne Home Control auf deinem Handy oder Computer.',
   'pairHelp.step2': 'Öffne das Setup und füge diesen Mac über seine Adresse hinzu.',

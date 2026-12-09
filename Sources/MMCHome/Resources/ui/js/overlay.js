@@ -5,6 +5,8 @@
  * - the on-screen keyboard (docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md), while the state has
  *   `keyboard`: each key goes to the host at once; Enter submits and closes, Done and Back close;
  * - toasts, one-shot `toast` messages, for a few seconds, taking no keys;
+ * - the volume indicator (docs/superpowers/specs/2026-12-09-power-display-volume-design.md), one-shot `volume`
+ *   messages, for 2 seconds after the last, taking no keys;
  * - the pointer of pointer mode (docs/superpowers/specs/2026-12-09-pointer-mode-design.md), while the state has
  *   `pointer`, below the prompt: the host moves it, and it takes no keys.
  * Both the prompt and the keyboard close when the host says so.
@@ -16,6 +18,7 @@ import { createKeyboard, moveFocus, pressKey, typeKey } from './keyboard.js';
 import { createKeyboardView, renderKeyboard } from './keyboard-view.js';
 import { readState } from './model.js';
 import { TOAST_MS, TOASTS, msToNextSecond, openPrompt, promptKey, secondsLeft } from './prompt.js';
+import { VOLUME_MS, VOLUME_STEPS, litSteps, readVolume, volumeKind } from './volume.js';
 
 const $ = (id) => document.getElementById(id);
 const view = createKeyboardView(document);
@@ -29,6 +32,8 @@ const promptView = {
   deny: $('prompt-deny'),
 };
 const toastView = $('toast');
+const volumeView = { root: $('volume'), label: $('volume-label'), bar: $('volume-bar') };
+for (let step = 0; step < VOLUME_STEPS; step += 1) volumeView.bar.append(document.createElement('span'));
 const pointerView = $('pointer');
 
 /** The host's last state, read as the home page reads it. */
@@ -44,9 +49,13 @@ let countdownTimer = 0;
 /** The toast showing, and the timer that hides it. */
 let toast = null;
 let toastTimer = 0;
+/** The volume showing (volume.js), and the timer that hides it. */
+let volume = null;
+let volumeTimer = 0;
 
 const bridge = connectBridge((message) => {
   if (message?.type === 'toast') return showToast(message.toast);
+  if (message?.type === 'volume') return showVolume(readVolume(message));
   // A key from the host's input router (Home Control's remote) goes through the same code as a keyboard's.
   const key = hostKey(message, 'overlay');
   if (key !== null) {
@@ -187,6 +196,17 @@ function showToast(name) {
   draw();
 }
 
+function showVolume(read) {
+  if (read === null) return;
+  volume = read;
+  clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(() => {
+    volume = null;
+    draw();
+  }, VOLUME_MS);
+  draw();
+}
+
 function draw() {
   if (state === null) return;
   const { language } = state;
@@ -198,7 +218,21 @@ function draw() {
     toastView.dataset.toast = toast;
     toastView.textContent = t(language, `toast.${toast}`);
   }
+  drawVolume(language);
   drawPointer(state.pointer);
+}
+
+/** The level as a bar of steps, "Muted", or that the TV sets the volume; hidden 2 s after the last volume key. */
+function drawVolume(language) {
+  volumeView.root.hidden = volume === null;
+  if (volume === null) return;
+  const kind = volumeKind(volume);
+  volumeView.root.dataset.volume = kind;
+  volumeView.label.textContent = t(language, `volume.${kind}`);
+  volumeView.bar.hidden = volume.fixed;
+  const lit = litSteps(volume);
+  volumeView.bar.dataset.lit = String(lit);
+  [...volumeView.bar.children].forEach((step, index) => step.classList.toggle('is-lit', index < lit));
 }
 
 /** The pointer over the whole screen, as the Mac app maps it onto the surface; hidden without pointer mode. */
