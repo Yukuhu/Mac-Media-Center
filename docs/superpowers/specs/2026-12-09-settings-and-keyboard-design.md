@@ -162,8 +162,10 @@ line up:
   layout switch, `.`, Space (3 units), `.com` and Done (2 units).
 - **German (11 units):** `1`–`0` and `ß`; `q`–`p` with `z` in the QWERTZ place, and `ü`; `a`–`l`, `ö` and `ä`; Shift,
   `y`–`m`, `@`, Delete and Enter; then "?123", the layout switch, `.`, Space (4 units), `.de` and Done.
-- **Symbols (per layout width):** digits; `@ # $ € % & * - + ( )`; `! " ' : ; / ? , _ =`; `~ [ ] { } < > \ |`,
-  Delete and Enter; then "ABC", the layout switch, `.`, Space, `.com` or `.de`, and Done.
+- **Symbols, English (10 units):** digits; `@ # $ € % & * - + =`; `! " ' : ; / ? , ( )`; `~ [ ] < > \ _ |`, Delete
+  and Enter; then "ABC", the layout switch, `.`, Space, `.com` and Done.
+- **Symbols, German (11 units):** digits and `§`; `@ # $ € % & * - + = /`; `! " ' : ; ? , ( ) { }`;
+  `~ [ ] < > \ _ | ^`, Delete and Enter; then "ABC", the layout switch, `.`, Space, `.de` and Done.
 
 The keyboard opens in the UI language's layout. The layout switch key, labelled with the other layout's code ("DE" or
 "EN"), changes it.
