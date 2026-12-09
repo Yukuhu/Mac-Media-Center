@@ -48,8 +48,9 @@ jobs:
           shopt -s nullglob
           report=""
           for _ in $(seq 1 30); do
-            reports=(~/Library/Logs/DiagnosticReports/MacMediaCenterPackageTests*.ips
-              /Library/Logs/DiagnosticReports/MacMediaCenterPackageTests*.ips)
+            # The test bundle runs inside SwiftPM's testing helper, whose name the report carries.
+            reports=(~/Library/Logs/DiagnosticReports/{swiftpm-testing-helper,MacMediaCenterPackageTests}*.ips
+              /Library/Logs/DiagnosticReports/{swiftpm-testing-helper,MacMediaCenterPackageTests}*.ips)
             if [ ${#reports[@]} -gt 0 ]; then
               report=$(ls -t "${reports[@]}" | head -1)
               break
