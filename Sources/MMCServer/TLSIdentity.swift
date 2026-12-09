@@ -44,9 +44,12 @@ public struct TLSIdentity: Sendable {
     /// Loads the identity kept in `directory` (`identity-key.pem` and `identity-cert.pem`), or creates and keeps a new
     /// one when neither file exists: a P-256 key and a certificate for `commonName`, valid from a day before `now` for
     /// 20 years.
-    /// - A creation that fails removes both files again, so the next call creates the identity afresh. Only a crash
-    ///   between writing the key and the certificate leaves the key alone.
-    /// - Throws `Incomplete`, writing nothing, when only one file exists.
+    /// - Both files are written (`SafeFile.stage`) before either is renamed into place, the key first. A creation
+    ///   that fails removes every file it wrote, so the next call creates the identity afresh.
+    /// - A crash between the two renames leaves the key, and the certificate staged next to it. Such a creation is
+    ///   finished: a key alone whose staged certificate is for that key gets it renamed into place. That identity was
+    ///   never served, so no Home Control can have pinned another.
+    /// - Throws `Incomplete`, writing nothing, when only one file exists otherwise.
     /// - Throws, and never replaces them, when both exist but cannot be read: a new identity would make every paired
     ///   Home Control refuse this Mac.
     public static func loadOrCreate(
@@ -56,7 +59,10 @@ public struct TLSIdentity: Sendable {
         let certificateURL = directory.appendingPathComponent(certificateFile)
         let files = FileManager.default
         let hasKey = files.fileExists(atPath: keyURL.path)
-        let hasCertificate = files.fileExists(atPath: certificateURL.path)
+        var hasCertificate = files.fileExists(atPath: certificateURL.path)
+        if hasKey, !hasCertificate {
+            hasCertificate = try finishCreation(keyURL: keyURL, certificateURL: certificateURL)
+        }
         if hasKey != hasCertificate {
             throw Incomplete(missingFile: hasKey ? certificateFile : keyFile, directory: directory)
         }
@@ -95,15 +101,36 @@ public struct TLSIdentity: Sendable {
             extensions: try Certificate.Extensions { Critical(BasicConstraints.notCertificateAuthority) },
             issuerPrivateKey: .init(key))
         let pem = try certificate.serializeAsPEM()
-        // The key first: a certificate on disk always has its key next to it. Neither file existed before, and this
-        // identity was never served, so no Home Control can have pinned it: on any failure, both files go again.
+        // Both written before either is renamed, and the key renamed first: a certificate on disk always has its key
+        // next to it, and a key alone has its certificate staged (`finishCreation`). Neither file existed before, and
+        // this identity was never served, so no Home Control can have pinned it: on any failure, every file goes again.
         do {
-            try SafeFile.writeOwnerOnly(Data(key.pemRepresentation.utf8), to: keyURL)
-            try SafeFile.writeOwnerOnly(Data(pem.pemString.utf8), to: certificateURL)
+            try SafeFile.stage(Data(key.pemRepresentation.utf8), for: keyURL)
+            try SafeFile.stage(Data(pem.pemString.utf8), for: certificateURL)
+            try SafeFile.moveStaged(into: keyURL)
+            try SafeFile.moveStaged(into: certificateURL)
+            try SafeFile.flushDirectory(of: certificateURL)
         } catch {
-            _ = unlink(keyURL.path)
-            _ = unlink(certificateURL.path)
+            for url in [keyURL, certificateURL] {
+                _ = unlink(url.path)
+                _ = unlink(SafeFile.stagedURL(for: url).path)
+            }
             throw error
         }
+    }
+
+    /// Finishes a creation that a crash cut short between its two renames: renames the staged certificate into place
+    /// if it is a certificate for the key at `keyURL`. Returns whether it did; false, changing nothing, when there is
+    /// no staged certificate, or it cannot be read, or it is for another key.
+    private static func finishCreation(keyURL: URL, certificateURL: URL) throws -> Bool {
+        guard let keyPEM = try? String(contentsOf: keyURL, encoding: .utf8),
+            let key = try? P256.Signing.PrivateKey(pemRepresentation: keyPEM),
+            let stagedPEM = try? String(contentsOf: SafeFile.stagedURL(for: certificateURL), encoding: .utf8),
+            let staged = try? Certificate(pemEncoded: stagedPEM),
+            staged.publicKey == Certificate.PublicKey(key.publicKey)
+        else { return false }
+        try SafeFile.moveStaged(into: certificateURL)
+        try SafeFile.flushDirectory(of: certificateURL)
+        return true
     }
 }
