@@ -1,7 +1,6 @@
 import ArgumentParser
 import MMCHome
 import MMCProtocol
-import Synchronization
 
 extension HomeLanguage: ExpressibleByArgument {}
 extension HomeClock: ExpressibleByArgument {}
@@ -36,98 +35,41 @@ func homeScreenURL(host: String, port: Int) -> String {
     return "http://\(name):\(port)/"
 }
 
-/// The line for the home page asking to open app `id`: `open` for an app on its Apps row, an error for any other.
-func openRequestLine(appID id: String, registry: ServiceRegistry, shown: [AppTile]) -> String {
-    guard shown.contains(where: { $0.id == id }), let entry = registry.entry(id: id) else {
-        return errorLine("the home screen asked to open an app it does not show")
-    }
-    return openLine(app: id, link: entry.link)
-}
-
-/// The home screen's side of `mmc-sim`: what its pages are shown, and what they ask for, in the order they asked.
-final class SimHome: Sendable {
-    let feed: HomeStateFeed
-    let registry: ServiceRegistry
-    /// With `--pairing tv`, the prompter that the overlay answers.
-    let prompter: TVPairingPrompter?
-    /// The pages' messages, which arrive on the server's event loops, for one task to handle in order.
-    let messages: AsyncStream<HomeBridge.PageMessage>
-    private let sink: AsyncStream<HomeBridge.PageMessage>.Continuation
-
-    init(feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter? = nil) {
-        self.feed = feed
-        self.registry = registry
-        self.prompter = prompter
-        (messages, sink) = AsyncStream.makeStream()
-    }
-
-    /// Hands on a message from a page; returns at once.
-    func received(_ message: HomeBridge.PageMessage) {
-        sink.yield(message)
-    }
-}
-
-/// What `mmc-sim` reports to Home Control: the last `state` command's state, with `currentApp` changed by the screen
-/// the home page shows.
-actor ReportedState {
-    private let hub: ControlHub
-    private let onReport: (@Sendable (MMCState) -> Void)?
-    private var state = MMCState(currentApp: nil, powerOn: true)
-
-    /// `onReport` is told each state once the hub has it; for tests.
-    init(hub: ControlHub, onReport: (@Sendable (MMCState) -> Void)? = nil) {
-        self.hub = hub
-        self.onReport = onReport
-    }
-
-    /// Changes the state and reports it.
-    func report(_ change: @Sendable (inout MMCState) -> Void) async {
-        change(&state)
-        await hub.publish(state)
-        onReport?(state)
+/// The line `mmc-sim` prints for what its host did.
+func hostEventLine(_ event: HomeHost.Event) -> String {
+    switch event {
+    case .hub(let event): eventLine(event)
+    case .open(let entry): openLine(app: entry.id, link: entry.link)
+    case .openRefused: errorLine("the home screen asked to open an app it does not show")
+    case .screen(let screen): screenLine(screen)
+    case .language(let language): settingLine(language: language)
+    case .idleOff(let minutes): settingLine(idleOff: minutes)
+    case .keyboard(let action, let secret): keyboardLine(action, secret: secret)
+    case .promptAnswer(let accept): promptAnswerLine(accept: accept)
+    case .unpairFailed: errorLine("unpair failed: the pairings could not be saved")
     }
 }
 
 extension SimCommand {
-    /// Does what a page asked for and prints its line.
-    static func handle(
-        _ message: HomeBridge.PageMessage, home: SimHome, hub: ControlHub, reported: ReportedState,
-        output: @Sendable (String) -> Void
-    ) async {
-        switch message {
-        case .ready:
-            return
-        case .open(let id):
-            output(openRequestLine(appID: id, registry: home.registry, shown: home.feed.state.apps))
-        case .screen(let screen):
-            await reported.report { $0.currentApp = screen.rawValue }
-            output(screenLine(screen))
-        case .setLanguage(let language):
-            home.feed.update { $0.language = language }
-            output(settingLine(language: language))
-        case .setIdleOff(let minutes):
-            home.feed.update { $0.idleOff = minutes }
-            output(settingLine(idleOff: minutes))
-        case .unpair:
-            // The hub's `unpaired` event prints the line and changes the home screen.
-            do {
-                try await hub.unpairAll()
-            } catch {
-                output(errorLine("unpair failed: the pairings could not be saved"))
-            }
-        case .keyboard(let action):
-            // A key from a keyboard that is no longer open is too late: ignored.
-            guard let keyboard = home.feed.state.keyboard else { return }
-            output(keyboardLine(action, secret: keyboard.secret))
-            if action == .close {
-                home.feed.update { $0.keyboard = nil }
-            }
-        case .answerPrompt(let id, let accept):
-            // Without --pairing tv no prompt shows on the TV, so there is nothing to answer.
-            guard let prompter = home.prompter else { return }
-            // Before the answer, so that the line comes before the hub's `paired`.
-            output(promptAnswerLine(accept: accept))
-            prompter.answer(id: id, accept: accept)
-        }
+    /// `mmc-sim`'s host: a key goes to every page, which ignores keys for another; native commands and what happened
+    /// print as lines; POWER toggles, and WAKEUP sets, the power state reported to Home Control (§9.7), as display
+    /// sleep will in the Mac app.
+    static func makeHost(
+        hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
+        reported: ReportedState, output: @escaping @Sendable (String) -> Void
+    ) -> HomeHost {
+        HomeHost(
+            hub: hub, feed: feed, registry: registry, prompter: prompter, reported: reported,
+            platform: HomeHost.Platform(
+                deliverKey: { _, message in feed.announce(message) },
+                perform: { command in
+                    output(commandLine(command))
+                    switch command {
+                    case .power: await reported.report { $0.powerOn.toggle() }
+                    case .wake: await reported.report { $0.powerOn = true }
+                    default: break
+                    }
+                },
+                report: { event in output(hostEventLine(event)) }))
     }
 }

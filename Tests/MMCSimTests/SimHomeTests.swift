@@ -164,15 +164,12 @@ import Testing
     }
 
     @Test func openingAShownAppPrintsItsLinkAndAnythingElseIsAnError() throws {
-        let registry = try ServiceRegistry.bundled()
-        let shown = registry.tiles(installedApps: [])
+        // Which tiles the host opens is `HomeHost`'s to decide (HomeHostTests); this is what mmc-sim prints for each.
+        let dazn = try #require(try ServiceRegistry.bundled().entry(id: "dazn"))
+        #expect(hostEventLine(.open(dazn)) == #"{"app":"dazn","event":"open","uri":"https://www.dazn.com/"}"#)
         #expect(
-            openRequestLine(appID: "dazn", registry: registry, shown: shown)
-                == #"{"app":"dazn","event":"open","uri":"https://www.dazn.com/"}"#)
-        let refused = #"{"event":"error","message":"the home screen asked to open an app it does not show"}"#
-        // Steam is not installed here, so it has no tile.
-        #expect(openRequestLine(appID: "steam", registry: registry, shown: shown) == refused)
-        #expect(openRequestLine(appID: "nope", registry: registry, shown: shown) == refused)
+            hostEventLine(.openRefused(appID: "steam"))
+                == #"{"event":"error","message":"the home screen asked to open an app it does not show"}"#)
     }
 }
 
@@ -539,15 +536,23 @@ private struct TimedOut: Error, CustomStringConvertible {
 /// `SimCommand.serve` with a real hub, fed by `send` and `page`, and watched through its output, the home screen's
 /// state and what it reports to Home Control.
 private final class Simulator: Sendable {
-    let home: SimHome?
+    /// Whether the simulator has a home screen (`--ui-port`).
+    let hasHomeScreen: Bool
     let store: FilePairingStore
-    let hub: ControlHub
+    private let hostBox = Mutex<HomeHost?>(nil)
     private let toastLog = Mutex<[String]>([])
     private let keyLog = Mutex<[PageKey]>([])
     /// The client key of the pairing the store was seeded with, if any.
     let clientKey: String?
     private let nextConnection = Mutex<ConnectionID>(1)
-    var feed: HomeStateFeed? { home?.feed }
+    /// The host, once `attach` gave it.
+    var host: HomeHost {
+        guard let host = hostBox.withLock({ $0 }) else { preconditionFailure("no host attached") }
+        return host
+    }
+    var hub: ControlHub { host.hub }
+    /// The home screen's state, if there is a home screen.
+    var feed: HomeStateFeed? { hasHomeScreen ? host.feed : nil }
     /// The last state reported to Home Control.
     private let reported = Mutex<MMCState?>(nil)
     private let input: AsyncStream<InputItem>.Continuation
@@ -557,12 +562,11 @@ private final class Simulator: Sendable {
     let changes: AsyncStream<Void>
 
     init(
-        home: SimHome?, store: FilePairingStore, hub: ControlHub, clientKey: String?,
+        hasHomeScreen: Bool, store: FilePairingStore, clientKey: String?,
         input: AsyncStream<InputItem>.Continuation
     ) {
-        self.home = home
+        self.hasHomeScreen = hasHomeScreen
         self.store = store
-        self.hub = hub
         self.clientKey = clientKey
         self.input = input
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -577,9 +581,15 @@ private final class Simulator: Sendable {
         input.yield(item)
     }
 
+    /// Gives the simulator its host, which is made after it because the host reports to it.
+    func attach(_ host: HomeHost) {
+        hostBox.withLock { $0 = host }
+    }
+
     /// A message from the page, as the home screen's server hands it on.
     func page(_ message: HomeBridge.PageMessage) {
-        home?.received(message)
+        guard hasHomeScreen else { return }
+        host.received(message)
     }
 
     /// Every line printed so far.
@@ -685,20 +695,23 @@ private func withSimulator(
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try FilePairingStore(directory: directory)
     let clientKey = paired ? try store.pairNew() : nil
-    let feed = HomeStateFeed(.simSample)
+    // Without a home screen, as in mmc-sim, no page reads the feed.
+    let feed = HomeStateFeed(home ? .simSample : .withoutHomeScreen)
     // The TV's prompts last 5 s here, the longest any wait in these tests takes.
     let tvPrompter = tv ? TVPairingPrompter(feed: feed, timeout: .seconds(5)) : nil
     let hub = ControlHub(
         name: "Test Mac", version: "0.1.0", store: store,
         prompter: tvPrompter ?? SimPrompter(mode: .accept, timeout: .seconds(1)) as any PairingPrompter)
-    let simHome = home ? SimHome(feed: feed, registry: try ServiceRegistry.bundled(), prompter: tvPrompter) : nil
     let (input, sink) = AsyncStream<InputItem>.makeStream()
-    let sim = Simulator(home: simHome, store: store, hub: hub, clientKey: clientKey, input: sink)
-    let reported = ReportedState(hub: hub, onReport: sim.noteReported)
-    let subscription = simHome?.feed.subscribe { message in sim.notePageMessage(message) }
+    let sim = Simulator(hasHomeScreen: home, store: store, clientKey: clientKey, input: sink)
+    sim.attach(
+        SimCommand.makeHost(
+            hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: tvPrompter,
+            reported: ReportedState(hub: hub, onReport: sim.noteReported), output: sim.record))
+    let subscription = home ? feed.subscribe { message in sim.notePageMessage(message) } : nil
     defer { subscription?.cancel() }
     let serving = Task {
-        await SimCommand.serve(hub, input: input, home: simHome, reported: reported, output: sim.record)
+        await SimCommand.serve(sim.host, hasHomeScreen: home, input: input, output: sim.record)
     }
     do {
         try await body(sim)
