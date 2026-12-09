@@ -84,6 +84,7 @@ jobs:
       # in a temporary keychain and a throwaway update key: the app is signed with that certificate and carries the
       # update settings, and a second identity of the same name is refused.
       - name: Build the app as a release is built, with a throwaway identity
+        timeout-minutes: 10
         run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password="$(openssl rand -hex 16)"
@@ -105,7 +106,8 @@ jobs:
           test "$(plutil -extract MMCUpdateRepository raw "$app/Contents/Info.plist")" = example/Mac-Media-Center
           test "$(plutil -extract MMCUpdatePublicKey raw "$app/Contents/Info.plist")" = "$public_key"
           if MMC_IDENTITY_NAME="MMC CI Signing" scripts/make-signing-identity.sh "$keychain"; then exit 1; fi
-          sudo security remove-trusted-cert -d "$RUNNER_TEMP/ci-signing.pem"
+          # The runner is discarded after the job, its trust settings with it: removing them waits for an
+          # authorization no one gives.
           security delete-keychain "$keychain"
 
   # The TV home screen in a real browser engine, against the page mmc-sim serves. WebKit is the engine the Mac app
