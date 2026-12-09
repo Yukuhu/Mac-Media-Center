@@ -208,6 +208,35 @@ import Testing
         }
     }
 
+    @Test func aLineTooLongIsAnErrorAndTheNextLineIsRead() async throws {
+        let served = try await withSimulator(home: false) { sim in
+            sim.send(.lineTooLong)
+            sim.send(#"{"command":"key","key":"VOLUME_UP"}"#)
+            try await sim.waitForOutput("the error, then the command") { lines in
+                lines == [
+                    #"{"event":"error","message":"line too long: a command is at most 64 KiB"}"#,
+                    #"{"command":"volumeUp","event":"command"}"#,
+                ]
+            }
+        }
+        #expect(served)
+    }
+
+    @Test func aReadErrorIsPrintedAndEndsServingAsAFailure() async throws {
+        let served = try await withSimulator(home: false) { sim in
+            sim.send(.readFailed)
+            try await sim.waitForLine("the read error") {
+                $0 == #"{"event":"error","message":"standard input could not be read"}"#
+            }
+        }
+        // It ended serving before the harness's own `quit`.
+        #expect(served == false)
+    }
+
+    @Test func quitAndTheEndOfInputEndServingWell() async throws {
+        #expect(try await withSimulator(home: false) { _ in })
+    }
+
     @Test func settingsFromThePageChangeTheStateAndArePrinted() async throws {
         try await withSimulator(home: true) { sim in
             sim.page(.setLanguage(.de))
@@ -253,8 +282,11 @@ import Testing
 
     @Test func theKeyboardOpensOnACommandAndPrintsWhatIsTyped() async throws {
         try await withSimulator(home: true) { sim in
-            // Keys from a page while no keyboard is open are ignored.
+            // Keys from a page while no keyboard is open are ignored. The page's messages and the commands are two
+            // streams, so the command waits until the page's next message is handled.
             sim.page(.keyboard(.insert("x")))
+            sim.page(.setIdleOff(minutes: 15))
+            try await sim.waitForLine("the next message's line") { $0 == #"{"event":"setting","idleOff":15}"# }
             sim.send(#"{"command":"keyboard","label":"Search"}"#)
             try await sim.waitForHome("the keyboard") { $0.keyboard == HomeKeyboard(label: "Search", secret: false) }
             for action in [HomeBridge.KeyboardAction.insert("a"), .insert(".com"), .delete, .enter, .close] {
@@ -518,7 +550,7 @@ private final class Simulator: Sendable {
     var feed: HomeStateFeed? { home?.feed }
     /// The last state reported to Home Control.
     private let reported = Mutex<MMCState?>(nil)
-    private let input: AsyncStream<String>.Continuation
+    private let input: AsyncStream<InputItem>.Continuation
     private let lines = Mutex<[String]>([])
     /// Told about every new output line and every change of the home screen's state.
     private let changed: AsyncStream<Void>.Continuation
@@ -526,7 +558,7 @@ private final class Simulator: Sendable {
 
     init(
         home: SimHome?, store: FilePairingStore, hub: ControlHub, clientKey: String?,
-        input: AsyncStream<String>.Continuation
+        input: AsyncStream<InputItem>.Continuation
     ) {
         self.home = home
         self.store = store
@@ -537,7 +569,12 @@ private final class Simulator: Sendable {
     }
 
     func send(_ line: String) {
-        input.yield(line)
+        input.yield(.line(line))
+    }
+
+    /// What the line reader hands on, a line or not.
+    func send(_ item: InputItem) {
+        input.yield(item)
     }
 
     /// A message from the page, as the home screen's server hands it on.
@@ -639,10 +676,11 @@ private final class Simulator: Sendable {
     }
 }
 
-/// Runs `body` against `SimCommand.serve`, then quits it, waiting at most 5 s for it to end.
+/// Runs `body` against `SimCommand.serve`, then quits it, waiting at most 5 s for it to end. Returns what `serve` did.
+@discardableResult
 private func withSimulator(
     home: Bool, paired: Bool = false, tv: Bool = false, _ body: (Simulator) async throws -> Void
-) async throws {
+) async throws -> Bool {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-sim-home-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try FilePairingStore(directory: directory)
@@ -654,7 +692,7 @@ private func withSimulator(
         name: "Test Mac", version: "0.1.0", store: store,
         prompter: tvPrompter ?? SimPrompter(mode: .accept, timeout: .seconds(1)) as any PairingPrompter)
     let simHome = home ? SimHome(feed: feed, registry: try ServiceRegistry.bundled(), prompter: tvPrompter) : nil
-    let (input, sink) = AsyncStream<String>.makeStream()
+    let (input, sink) = AsyncStream<InputItem>.makeStream()
     let sim = Simulator(home: simHome, store: store, hub: hub, clientKey: clientKey, input: sink)
     let reported = ReportedState(hub: hub, onReport: sim.noteReported)
     let subscription = simHome?.feed.subscribe { message in sim.notePageMessage(message) }
@@ -669,13 +707,14 @@ private func withSimulator(
         throw error
     }
     sim.send(#"{"command":"quit"}"#)
-    try await withThrowingTaskGroup(of: Void.self) { group in
+    return try await withThrowingTaskGroup(of: Bool.self) { group in
         group.addTask { await serving.value }
         group.addTask {
             try await Task.sleep(for: .seconds(5))
             throw TimedOut(what: "mmc-sim to quit")
         }
         defer { group.cancelAll() }
-        try await group.next()
+        guard let served = try await group.next() else { throw TimedOut(what: "mmc-sim to quit") }
+        return served
     }
 }

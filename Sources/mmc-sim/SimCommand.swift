@@ -148,10 +148,12 @@ struct SimCommand: AsyncParsableCommand {
             let url = homeScreenURL(host: uiHost, port: homePort)
             emit(homeScreenLine(url: url, overlay: url + "overlay.html"))
         }
-        await Self.serve(
+        let inputRead = await Self.serve(
             hub, input: standardInputLines(), home: home?.home, reported: ReportedState(hub: hub), output: emit)
         try await home?.server.stop()
         try await server.stop()
+        // A read error is no end of input: whoever runs mmc-sim learns that its commands may have gone unread.
+        if !inputRead { throw ExitCode.failure }
     }
 
     /// The home screen's server: its pages show what the hub and the commands say, and ask through `SimHome`.
@@ -163,13 +165,13 @@ struct SimCommand: AsyncParsableCommand {
         return (home, HomeUIServer(host: uiHost, port: port, feed: home.feed, onMessage: home.received))
     }
 
-    /// Prints the hub's events and applies the commands from `input` until `quit` or the end of `input`. Both, and the
-    /// pages' messages, change the home screen's state, if there is one. Remote keys, from Home Control or `input`, go
-    /// through the input router.
+    /// Prints the hub's events and applies the commands from `input` until `quit`, the end of `input` or a read error.
+    /// Both, and the pages' messages, change the home screen's state, if there is one. Remote keys, from Home Control or
+    /// `input`, go through the input router. False after a read error, true otherwise.
     static func serve(
-        _ hub: ControlHub, input: AsyncStream<String>, home: SimHome?, reported: ReportedState,
+        _ hub: ControlHub, input: AsyncStream<InputItem>, home: SimHome?, reported: ReportedState,
         output: @escaping @Sendable (String) -> Void
-    ) async {
+    ) async -> Bool {
         let noHome = errorLine("there is no home screen: start mmc-sim with --ui-port")
         // Native commands are handled by one task, in order, because power changes what Home Control is told.
         let (nativeCommands, native) = AsyncStream<RemoteCommand>.makeStream()
@@ -183,7 +185,7 @@ struct SimCommand: AsyncParsableCommand {
                     native.yield(command)
                 }
             })
-        await withTaskGroup(of: Void.self) { group in
+        return await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await command in nativeCommands {
                     output(commandLine(command))
@@ -216,44 +218,55 @@ struct SimCommand: AsyncParsableCommand {
                     }
                 }
             }
-            group.addTask {
-                for await line in input {
-                    switch parseCommand(line) {
-                    case .state(let state):
-                        await reported.report { $0 = state }
-                        home?.feed.update { $0.show(state) }
-                    case .home(let change):
-                        guard let home else {
-                            output(noHome)
-                            continue
-                        }
-                        home.feed.update { change.apply(to: &$0) }
-                    case .keyboard(let keyboard):
-                        guard let home else {
-                            output(noHome)
-                            continue
-                        }
-                        home.feed.update { $0.keyboard = keyboard }
-                    case .key(let key):
-                        router.handle(key)
-                    case .unpair:
-                        do {
-                            try await hub.unpairAll()
-                        } catch {
-                            output(errorLine("unpair failed: the pairings could not be saved"))
-                        }
-                    case .quit:
-                        return
-                    case nil:
-                        output(errorLine("unreadable command"))
+            // The hub's events, the pages' messages and the native commands never end: the input decides when serving
+            // does.
+            var inputRead = true
+            reading: for await item in input {
+                let line: String
+                switch item {
+                case .line(let text):
+                    line = text
+                case .lineTooLong:
+                    output(errorLine("line too long: a command is at most 64 KiB"))
+                    continue
+                case .readFailed:
+                    output(errorLine("standard input could not be read"))
+                    inputRead = false
+                    break reading
+                }
+                switch parseCommand(line) {
+                case .state(let state):
+                    await reported.report { $0 = state }
+                    home?.feed.update { $0.show(state) }
+                case .home(let change):
+                    guard let home else {
+                        output(noHome)
+                        continue
                     }
+                    home.feed.update { change.apply(to: &$0) }
+                case .keyboard(let keyboard):
+                    guard let home else {
+                        output(noHome)
+                        continue
+                    }
+                    home.feed.update { $0.keyboard = keyboard }
+                case .key(let key):
+                    router.handle(key)
+                case .unpair:
+                    do {
+                        try await hub.unpairAll()
+                    } catch {
+                        output(errorLine("unpair failed: the pairings could not be saved"))
+                    }
+                case .quit:
+                    break reading
+                case nil:
+                    output(errorLine("unreadable command"))
                 }
             }
-            // The hub's events, the pages' messages and the native commands never end, so the first task to finish is
-            // the input's.
-            await group.next()
             router.stop()
             group.cancelAll()
+            return inputRead
         }
     }
 }

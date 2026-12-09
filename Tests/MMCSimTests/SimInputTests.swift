@@ -136,17 +136,76 @@ import Testing
         defer { close(readEnd) }
         let lines = inputLines(from: readEnd)
         let received = try await withinFiveSeconds {
+            // Closed on every way out, a timeout included: the reader then ends instead of waiting for input forever.
+            var writeOpen = true
+            defer { if writeOpen { close(writeEnd) } }
             var iterator = lines.makeAsyncIterator()
-            var received: [String] = []
+            var received: [InputItem] = []
             #expect(put("a\n\nb\r", into: writeEnd))
             // Both arrive before the rest is written: lines are not held back until the end of input.
             for _ in 0..<2 { if let line = await iterator.next() { received.append(line) } }
             #expect(put("\nc", into: writeEnd))
             close(writeEnd)
+            writeOpen = false
             while let line = await iterator.next() { received.append(line) }
             return received
         }
-        #expect(received == ["a", "", "b", "c"])
+        #expect(received == [.line("a"), .line(""), .line("b"), .line("c")])
+    }
+
+    @Test func aReadErrorIsReportedAndEndsTheInput() async throws {
+        // Reading from a descriptor opened only for writing fails.
+        let descriptor = open("/dev/null", O_WRONLY)
+        try #require(descriptor >= 0)
+        defer { close(descriptor) }
+        let lines = inputLines(from: descriptor)
+        let received = try await withinFiveSeconds {
+            var received: [InputItem] = []
+            for await line in lines { received.append(line) }
+            return received
+        }
+        #expect(received == [.readFailed])
+    }
+
+    @Test func aLineUpToTheLimitIsKeptAndALongerOneIsDroppedOnce() {
+        var splitter = LineSplitter(maxLineBytes: 4)
+        #expect(splitter.add("abcd\nabcde\nok\n") == [.line("abcd"), .lineTooLong, .line("ok")])
+        // The `\r` of a `\r\n` line break does not count.
+        #expect(splitter.add("abcd\r\n") == [.line("abcd")])
+        #expect(splitter.add("abcde\r\n") == [.lineTooLong])
+        // A long line is reported as soon as it is too long, once, however many pieces it arrives in.
+        #expect(splitter.add("abc") == [])
+        #expect(splitter.add("defg") == [.lineTooLong])
+        #expect(splitter.add("hij") == [])
+        #expect(splitter.add("kl\nnext") == [])
+        #expect(splitter.finish() == [.line("next")])
+        // A dropped line that input ends in is not reported again.
+        #expect(splitter.add("abcdefg") == [.lineTooLong])
+        #expect(splitter.finish() == [])
+    }
+
+    @Test func aCommandLineMayBe64KiB() {
+        var splitter = LineSplitter(maxLineBytes: maxInputLineBytes)
+        #expect(maxInputLineBytes == 64 * 1024)
+        let longest = String(repeating: "x", count: maxInputLineBytes)
+        var found: [InputItem] = []
+        // In the pieces a pipe delivers it in.
+        for piece in Array((longest + "\n" + longest + "y\n").utf8).chunks(of: 4096) {
+            found += splitter.add(piece)
+        }
+        #expect(found == [.line(longest), .lineTooLong])
+    }
+}
+
+extension LineSplitter {
+    fileprivate mutating func add(_ text: String) -> [InputItem] {
+        add(Array(text.utf8)[...])
+    }
+}
+
+extension Array {
+    fileprivate func chunks(of size: Int) -> [ArraySlice<Element>] {
+        stride(from: 0, to: count, by: size).map { self[$0..<Swift.min($0 + size, count)] }
     }
 }
 

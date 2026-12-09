@@ -216,41 +216,110 @@ private struct CommandFields: Decodable {
     }
 }
 
+/// What the line reader hands on: a line, or what went wrong reading one.
+enum InputItem: Equatable, Sendable {
+    /// A line, without its `\n` or `\r\n`.
+    case line(String)
+    /// A line longer than `maxInputLineBytes`, which is dropped.
+    case lineTooLong
+    /// Reading failed. Nothing follows it.
+    case readFailed
+}
+
+/// The longest line read, in bytes and without its line break: far more than any command needs.
+let maxInputLineBytes = 64 * 1024
+
 /// Standard input's lines; see `inputLines(from:)`.
-func standardInputLines() -> AsyncStream<String> {
+func standardInputLines() -> AsyncStream<InputItem> {
     inputLines(from: STDIN_FILENO)
 }
 
-/// The lines read from `descriptor`, each as soon as it is complete and without its `\n` or `\r\n`, read on a thread of
-/// their own because reading blocks. Finishes at the end of input or on a read error.
+/// The lines read from `descriptor`, each as soon as it is complete, read on a thread of their own because reading
+/// blocks. A line too long is dropped (see `LineSplitter`). Finishes at the end of input, or after `readFailed`.
 ///
 /// Reads with `read(2)`, not `readLine`: `readLine` holds standard input's stdio lock while it waits, and glibc's
 /// `exit` takes that lock, so after `quit` the process would hang until whoever writes its standard input closes it.
-func inputLines(from descriptor: Int32) -> AsyncStream<String> {
-    let (lines, sink) = AsyncStream<String>.makeStream()
+func inputLines(from descriptor: Int32) -> AsyncStream<InputItem> {
+    let (lines, sink) = AsyncStream<InputItem>.makeStream()
     let reader = Thread {
-        var pending: [UInt8] = []
+        var splitter = LineSplitter(maxLineBytes: maxInputLineBytes)
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
             let count = chunk.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
             if count < 0 && errno == EINTR { continue }
-            guard count > 0 else { break }
-            pending += chunk[..<count]
-            while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
-                sink.yield(text(of: pending[..<newline]))
-                pending.removeSubrange(...newline)
+            if count < 0 {
+                // A line cut off by the failure is not handed on: it may be only part of a command.
+                sink.yield(.readFailed)
+                break
             }
+            if count == 0 {
+                for item in splitter.finish() { sink.yield(item) }
+                break
+            }
+            for item in splitter.add(chunk[..<count]) { sink.yield(item) }
         }
-        if !pending.isEmpty { sink.yield(text(of: pending[...])) }
         sink.finish()
     }
     reader.start()
     return lines
 }
 
-/// `line` as text, without the `\r` of a `\r\n` line break.
-private func text(of line: ArraySlice<UInt8>) -> String {
-    String(decoding: line.last == UInt8(ascii: "\r") ? line.dropLast() : line, as: UTF8.self)
+/// Splits bytes into lines as they arrive. Only the bytes just added are searched for a line break, and a line longer
+/// than `maxLineBytes` is dropped as soon as it is, with one `lineTooLong`: it is never kept until its end.
+struct LineSplitter {
+    let maxLineBytes: Int
+    /// The line read so far.
+    private var pending: [UInt8] = []
+    /// Whether the bytes since the last line break belong to a line already dropped.
+    private var dropping = false
+
+    init(maxLineBytes: Int) {
+        self.maxLineBytes = maxLineBytes
+    }
+
+    /// The lines that `bytes` ends, and a `lineTooLong` for a line that is now too long.
+    mutating func add(_ bytes: ArraySlice<UInt8>) -> [InputItem] {
+        var found: [InputItem] = []
+        var rest = bytes
+        while let newline = rest.firstIndex(of: UInt8(ascii: "\n")) {
+            keep(rest[..<newline], reporting: &found)
+            endLine(reporting: &found)
+            rest = rest[rest.index(after: newline)...]
+        }
+        keep(rest, reporting: &found)
+        return found
+    }
+
+    /// The last line, at the end of input, if it has no line break.
+    mutating func finish() -> [InputItem] {
+        var found: [InputItem] = []
+        if !pending.isEmpty { endLine(reporting: &found) }
+        return found
+    }
+
+    /// Adds `bytes` to the line, unless it is dropped already; drops it once it is too long.
+    private mutating func keep(_ bytes: ArraySlice<UInt8>, reporting found: inout [InputItem]) {
+        guard !dropping else { return }
+        // One byte more than the limit may still be the `\r` of a `\r\n` line break.
+        guard pending.count + bytes.count <= maxLineBytes + 1 else {
+            pending.removeAll()
+            dropping = true
+            found.append(.lineTooLong)
+            return
+        }
+        pending += bytes
+    }
+
+    /// Hands on the line that ends here, unless it was dropped, and starts the next one.
+    private mutating func endLine(reporting found: inout [InputItem]) {
+        defer {
+            pending.removeAll(keepingCapacity: true)
+            dropping = false
+        }
+        guard !dropping else { return }
+        let line = pending.last == UInt8(ascii: "\r") ? pending.dropLast() : pending[...]
+        found.append(line.count > maxLineBytes ? .lineTooLong : .line(String(decoding: line, as: UTF8.self)))
+    }
 }
 
 // MARK: Pairing prompts
