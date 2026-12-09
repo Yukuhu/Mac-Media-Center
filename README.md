@@ -117,16 +117,23 @@ awake, so that Home Control can always reach it. The volume keys change the Mac'
 (built-in, USB or Bluetooth speakers), and the overlay shows the level for 2 seconds; on HDMI it says that the TV sets
 the volume.
 
-It does not yet open Jellyfin or Steam, inject helper scripts into services (so no in-page volume either), open the
-keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a remote's own Home,
-Back or power keys, or offer first-run setup or updates. The designs list what to check by hand on a Mac:
+**Steam:** OK on the Steam tile (shown when Steam is installed) hands the screen to Steam Big Picture, where a game
+controller plays as it would without the MMC. Holding the controller's Home button for a second, HOME on Home Control,
+a keyboard-class remote's Home key, or Steam quitting brings the home screen back. Meanwhile Home Control's other keys
+do nothing, but POWER and the volume, and the screen does not turn itself off mid-game.
+
+It does not yet open Jellyfin, inject helper scripts into services (so no in-page volume either), open the keyboard by
+itself on a text field, send the volume or power to the TV through Home Control, read a remote's own Home, Back or
+power keys, or offer first-run setup. The designs list what to check by hand on a Mac:
 the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
 [service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac),
 [pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac),
 [typing's](docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md#checked-by-hand-on-a-mac),
 [power and volume's](docs/superpowers/specs/2026-12-09-power-display-volume-design.md#checked-by-hand-on-a-mac),
-[the local remote's](docs/superpowers/specs/2026-12-09-local-remote-design.md#checked-by-hand-on-a-mac) and
-[now playing's](docs/superpowers/specs/2026-12-09-now-playing-design.md#checked-by-hand-on-a-mac).
+[the local remote's](docs/superpowers/specs/2026-12-09-local-remote-design.md#checked-by-hand-on-a-mac),
+[now playing's](docs/superpowers/specs/2026-12-09-now-playing-design.md#checked-by-hand-on-a-mac),
+[updates'](docs/superpowers/specs/2026-12-09-updates-and-signing-design.md#checked-by-hand-on-a-mac) and
+[Steam's](docs/superpowers/specs/2026-12-09-steam-handoff-design.md#checked-by-hand-on-a-mac).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
 idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. A
@@ -226,6 +233,10 @@ stick, and `{"command":"media","action":"togglePlayPause"}` sends a media key.
 as the Mac app reads it once a second ([now playing](docs/superpowers/specs/2026-12-09-now-playing-design.md)):
 `playback` is `playing`, `paused` or `none`. Home Control then hears `nowPlaying` with the title "Big Buck Bunny", and
 the home screen's top bar shows it once the home screen is back.
+
+With `--installed-app com.valvesoftware.steam`, OK on the Steam tile prints `{"event":"front","handoff":"steam"}`
+([handoff](docs/superpowers/specs/2026-12-09-steam-handoff-design.md)); until HOME, keys other than the native ones
+print nothing. `{"command":"handoffEnded"}` stands in for Steam quitting, and brings the home screen back.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
