@@ -3,6 +3,7 @@ import Foundation
 import MMCHome
 import MMCProtocol
 import MMCServer
+import MMCUpdate
 import SystemConfiguration
 
 /// The Mac app (`docs/superpowers/specs/2026-12-09-mac-app-shell-design.md`): the wss server and hub, the home screen
@@ -81,6 +82,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     }
 
     private func start() async {
+        Self.raiseOpenFileLimit()
         let identity: TLSIdentity
         let store: FilePairingStore
         let registry: ServiceRegistry
@@ -94,15 +96,17 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         }
         let settings = HomeSettings(defaults: .standard)
         // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
-        // home screen says it is not reachable rather than offering to pair again.
+        // home screen says the pairings cannot be read, and offers a restart, rather than offering to pair again.
+        let paired = try? store.hasPairings()
         let feed = HomeStateFeed(
             HomeState(
                 language: settings.language ?? .preferred(from: Locale.preferredLanguages),
-                clock: HomeClock(hourCycle: Locale.current.hourCycle), paired: (try? store.hasPairings()) ?? true,
+                clock: HomeClock(hourCycle: Locale.current.hourCycle), paired: paired ?? true,
                 homeControl: .disconnected, nowPlaying: nil,
                 apps: registry.tiles(installedApps: Self.installedApps(of: registry)),
                 address: HomeState.address(choosingFrom: NetworkInterface.current()), version: Self.version,
-                fingerprint: identity.fingerprint, idleOff: settings.idleOff ?? HomeState.defaultIdleOff))
+                fingerprint: identity.fingerprint, idleOff: settings.idleOff ?? HomeState.defaultIdleOff,
+                storeFailed: paired == nil))
         let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(60))
         let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
         let host = HomeHost(
@@ -214,6 +218,11 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { app?.window?.type(action) }
                     }
+                case .restart:
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.restart() }
+                    }
                 case .open(let entry) where entry.opens != .website:
                     // Jellyfin and handoff (Steam) come with their own phases.
                     Log.host.info("\(entry.id, privacy: .public) does not open yet")
@@ -278,6 +287,52 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         } catch {
             throw failure
         }
+    }
+
+    /// Raises the soft limit on open files before the server binds
+    /// (docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md): a GUI app's is often 256. The app runs either
+    /// way. Returns the limits now, nil if they could not be raised.
+    @discardableResult
+    static func raiseOpenFileLimit() -> OpenFileLimit.Limits? {
+        do {
+            let limits = try OpenFileLimit.raise()
+            Log.app.info("open files: up to \(limits.soft, privacy: .public)")
+            return limits
+        } catch {
+            Log.app.error("the open-file limit could not be raised: errno \(error.errno, privacy: .public)")
+            return nil
+        }
+    }
+
+    // MARK: Restarting
+
+    /// The restart Settings offers while the pairings cannot be read: a script opens the app again once it has quit,
+    /// then the app quits as Cmd-Q would, so Home Control sees its connection close. Only an app bundle can be opened
+    /// again; a development build run from its folder logs why it does not restart.
+    private func restart() {
+        guard
+            let arguments = Self.relaunchArguments(
+                app: Bundle.main.bundleURL, pid: ProcessInfo.processInfo.processIdentifier)
+        else {
+            return Log.app.error("cannot restart: not running from an app bundle")
+        }
+        let script = Process()
+        script.executableURL = URL(fileURLWithPath: "/bin/sh")
+        script.arguments = arguments
+        do {
+            try script.run()
+        } catch {
+            return Log.app.error("cannot restart: the relaunch script did not start")
+        }
+        Log.app.info("restarting: quitting")
+        NSApp.terminate(nil)
+    }
+
+    /// The arguments for `/bin/sh` that open `app` again once the process `pid` has quit (`RelaunchScript`); nil unless
+    /// `app` is an app bundle.
+    static func relaunchArguments(app: URL, pid: Int32) -> [String]? {
+        guard app.pathExtension == "app" else { return nil }
+        return RelaunchScript.arguments(pid: pid, app: app.path, opener: "/usr/bin/open")
     }
 
     private func fail(_ failure: StartFailure) {

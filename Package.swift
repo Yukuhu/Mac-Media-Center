@@ -120,6 +120,6 @@ let package = Package(
     package.targets += [
         .target(name: "MMCMac", dependencies: ["MMCHome", "MMCProtocol", "MMCServer", "MMCUpdate"]),
         .executableTarget(name: "MacMediaCenter", dependencies: ["MMCMac"]),
-        .testTarget(name: "MMCMacTests", dependencies: ["MMCMac", "MMCHome", "MMCProtocol", "MMCUpdate"]),
+        .testTarget(name: "MMCMacTests", dependencies: ["MMCMac", "MMCHome", "MMCProtocol", "MMCServer", "MMCUpdate"]),
     ]
 #endif
