@@ -24,6 +24,55 @@ public enum HomeUI {
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
         + "font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
+    /// The custom scheme the Mac app serves the pages from, and its one host: `mmc-home://app/index.html`.
+    public static let scheme = "mmc-home"
+    public static let schemeHost = "app"
+
+    /// The address of a page under the scheme: the home page or the overlay.
+    public static func url(for page: KeyTarget) -> URL {
+        let file = page == .home ? "index.html" : "overlay.html"
+        guard let url = URL(string: "\(scheme)://\(schemeHost)/\(file)") else {
+            preconditionFailure("a page's address is not a URL")
+        }
+        return url
+    }
+
+    /// An answer to a request for the UI, as the Mac app's scheme handler sends it.
+    public struct Response: Sendable, Equatable {
+        public let status: Int
+        public let headers: [String: String]
+        public let body: Data
+    }
+
+    /// The headers both hosts send with a file of the UI, in this order.
+    public static func fileHeaders(contentType: String) -> [(name: String, value: String)] {
+        [
+            ("Content-Type", contentType), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+            ("Referrer-Policy", "no-referrer"),
+            ("Content-Security-Policy", contentSecurityPolicy + "; frame-ancestors 'none'"),
+        ]
+    }
+
+    /// The answer to a request for `url`: the file under `mmc-home://app/` that `file(at:)` gives, with
+    /// `fileHeaders`; 404 for anything else, a query, a fragment, user info or a port included.
+    public static func response(for url: URL, in root: URL = root) -> Response {
+        let notFound = Response(
+            status: 404,
+            headers: [
+                "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            ],
+            body: Data("Not found".utf8))
+        guard url.scheme?.lowercased() == scheme, url.host == schemeHost, url.user == nil, url.password == nil,
+            url.port == nil, url.query == nil, url.fragment == nil
+        else { return notFound }
+        let path = url.path(percentEncoded: true)
+        guard let file = Self.file(at: path.isEmpty ? "/" : path, in: root) else { return notFound }
+        var headers: [String: String] = [:]
+        for header in fileHeaders(contentType: file.contentType) { headers[header.name] = header.value }
+        return Response(status: 200, headers: headers, body: file.data)
+    }
+
     /// Content types by extension; no other file is served.
     static let contentTypes = [
         "html": "text/html; charset=utf-8",

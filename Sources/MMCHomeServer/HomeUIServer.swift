@@ -284,8 +284,10 @@ private final class HomeHTTPHandler: ChannelInboundHandler, RemovableChannelHand
             guard let file = HomeUI.file(at: path, in: server.uiRoot) else {
                 return respond(.notFound, "Not found", head: head, context: context)
             }
-            var headers = Self.commonHeaders(contentType: file.contentType)
-            headers.add(name: "Content-Security-Policy", value: HomeUI.contentSecurityPolicy + "; frame-ancestors 'none'")
+            var headers = HTTPHeaders()
+            for header in HomeUI.fileHeaders(contentType: file.contentType) {
+                headers.add(name: header.name, value: header.value)
+            }
             send(
                 .ok, headers: headers, body: head.method == .HEAD ? nil : file.data, length: file.data.count,
                 head: head, context: context)

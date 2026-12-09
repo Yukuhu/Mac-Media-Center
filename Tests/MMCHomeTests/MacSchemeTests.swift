@@ -1,0 +1,47 @@
+import Foundation
+import MMCProtocol
+import Testing
+
+@testable import MMCHome
+
+/// The Mac app's scheme handler answers from these (docs/superpowers/specs/2026-12-09-mac-app-shell-design.md).
+@Suite struct SchemeResponseTests {
+    @Test func aPageIsServedWithTheSameHeadersAsInMmcSim() throws {
+        let response = HomeUI.response(for: try #require(URL(string: "mmc-home://app/index.html")))
+        #expect(response.status == 200)
+        #expect(response.body == HomeUI.file(at: "/index.html")?.data)
+        #expect(
+            response.headers == [
+                "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": HomeUI.contentSecurityPolicy + "; frame-ancestors 'none'",
+            ])
+        let script = HomeUI.response(for: try #require(URL(string: "mmc-home://app/js/bridge.js")))
+        #expect(script.status == 200)
+        #expect(script.headers["Content-Type"] == "text/javascript; charset=utf-8")
+        // The root is the home page.
+        #expect(HomeUI.response(for: try #require(URL(string: "mmc-home://app/"))).body == response.body)
+        #expect(HomeUI.response(for: try #require(URL(string: "mmc-home://app"))).body == response.body)
+    }
+
+    @Test(arguments: [
+        "mmc-home://other/index.html", "https://app/index.html", "mmc-home://app/index.html?x=1",
+        "mmc-home://app/index.html#top", "mmc-home://user@app/index.html", "mmc-home://app:80/index.html",
+        "mmc-home://app/../Package.swift", "mmc-home://app/%2E%2E/index.html", "mmc-home://app/js/nope.js",
+        "mmc-home://app/Index.html", "mmc-home://app/js/",
+    ])
+    func anythingElseIsNotFound(link: String) throws {
+        let response = HomeUI.response(for: try #require(URL(string: link)))
+        #expect(response.status == 404)
+        #expect(response.headers["Content-Type"] == "text/plain; charset=utf-8")
+        #expect(response.headers["X-Content-Type-Options"] == "nosniff")
+        #expect(response.headers["Content-Security-Policy"] == nil)
+    }
+
+    @Test func eachPageHasItsAddress() {
+        #expect(HomeUI.url(for: .home).absoluteString == "mmc-home://app/index.html")
+        #expect(HomeUI.url(for: .overlay).absoluteString == "mmc-home://app/overlay.html")
+        // Both pages are served.
+        #expect(HomeUI.response(for: HomeUI.url(for: .overlay)).status == 200)
+    }
+}
