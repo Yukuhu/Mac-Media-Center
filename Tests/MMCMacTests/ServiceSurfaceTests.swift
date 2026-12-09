@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MMCHome
+import MMCProtocol
 import Synchronization
 import Testing
 import WebKit
@@ -72,6 +73,15 @@ import WebKit
         #expect(right.scrollingDeltaX < 0 && right.scrollingDeltaY == 0)
     }
 
+    @Test func aSurfaceReadsItsPagesTitleAndThatNoMediaPlays() async throws {
+        // docs/superpowers/specs/2026-12-09-now-playing-design.md
+        let surface = ServiceSurface(id: "youtube", store: .nonPersistent(), applicationName: nil)
+        let base = URL(string: "https://surface.test/")
+        try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
+        let media = await surface.media()
+        #expect(media == SurfaceMedia(surface: "youtube", title: "Big Buck Bunny - YouTube", playback: .none))
+    }
+
     @Test func theUserAgentEndsWithSafarisToken() async throws {
         let token = "Version/26.2 Safari/605.1.15"
         let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: token)
@@ -137,6 +147,12 @@ extension HomeState {
         language: .en, clock: .twentyFourHour, paired: true, homeControl: .connected, nowPlaying: nil, apps: [],
         address: nil)
 }
+
+/// A page with a title and no media.
+private let titledPage = """
+    <!DOCTYPE html>
+    <html><head><title>Big Buck Bunny - YouTube</title></head><body></body></html>
+    """
 
 /// A page that keeps the keys it gets, as `Shift+` and the key when Shift is down; `keysSeen(n)` resolves once it has
 /// `n`.
@@ -212,7 +228,7 @@ private final class Finished {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             waiter = continuation
             Task {
-                try? await Task.sleep(for: .seconds(5))
+                try? await cancellableSleep(for: .seconds(5))
                 if let waiter = self.waiter {
                     self.waiter = nil
                     waiter.resume(throwing: SurfaceTimedOut(what: self.what))

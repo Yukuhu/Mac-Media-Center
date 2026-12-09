@@ -168,7 +168,12 @@ public struct HomeState: Sendable, Equatable {
 
     /// Takes now playing from the state the Mac reports to Home Control.
     public mutating func show(_ state: MMCState) {
-        guard let playing = state.nowPlaying, playing.state != .idle else {
+        show(nowPlaying: state.nowPlaying)
+    }
+
+    /// Shows what plays in the top bar: nothing for `idle`, which has no media.
+    public mutating func show(nowPlaying playing: NowPlaying?) {
+        guard let playing, playing.state != .idle else {
             nowPlaying = nil
             return
         }

@@ -157,6 +157,9 @@ enum SimInput: Equatable {
     case controller(ControllerInput)
     /// A media key, as macOS's Now Playing sends it.
     case media(MediaCommand)
+    /// What the surface in front shows, as the Mac app reads it
+    /// (docs/superpowers/specs/2026-12-09-now-playing-design.md).
+    case surface(title: String?, playback: SurfacePlayback)
     case unpair
     case quit
 }
@@ -182,8 +185,8 @@ struct HomeChange: Equatable {
 }
 
 /// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"key",…}`,
-/// `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"unpair"}` or `{"command":"quit"}`, by its
-/// `command` first. `unpair` and `quit` take no fields and ignore
+/// `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"surface",…}`, `{"command":"unpair"}` or
+/// `{"command":"quit"}`, by its `command` first. `unpair` and `quit` take no fields and ignore
 /// any they are sent, so a script can always stop mmc-sim. The others are read strictly: nil for a field of the wrong
 /// type or an unknown value, so a mistake in a test script is reported, not guessed at. Nil for anything else.
 func parseCommand(_ line: String) -> SimInput? {
@@ -206,6 +209,9 @@ func parseCommand(_ line: String) -> SimInput? {
         return command.controller.map(SimInput.controller)
     case "media":
         return command.action.flatMap(MediaCommand.init(rawValue:)).map(SimInput.media)
+    case "surface":
+        guard let playback = command.playback.flatMap(SurfacePlayback.init(rawValue:)) else { return nil }
+        return .surface(title: command.title, playback: playback)
     default: return nil
     }
 }
@@ -220,7 +226,8 @@ private struct CommandName: Decodable {
 /// `{"command":"keyboard","label":"Email","secret":false}` (`"open":false` closes the keyboard) or
 /// `{"command":"key","key":"DPAD_DOWN","press":"short"}` or
 /// `{"command":"controller","button":"a","pressed":true}`, `{"command":"controller","stick":{"x":0,"y":1}}` or
-/// `{"command":"media","action":"togglePlayPause"}`.
+/// `{"command":"media","action":"togglePlayPause"}` or
+/// `{"command":"surface","title":"Big Buck Bunny - YouTube","playback":"playing"}`.
 private struct CommandFields: Decodable {
     struct Stick: Decodable {
         var x: Double
@@ -250,6 +257,8 @@ private struct CommandFields: Decodable {
     var pressed: Bool?
     var stick: Stick?
     var action: String?
+    var title: String?
+    var playback: String?
 
     /// Either a known `button` with `pressed`, or a `stick` with each axis from -1 to 1; nil for both, neither or
     /// anything else.
@@ -433,7 +442,7 @@ struct SimPrompter: PairingPrompter {
             return .decline
         case .ignore:
             // Throws at once when the task is cancelled; the answer is the same either way.
-            try? await Task.sleep(for: timeout)
+            try? await cancellableSleep(for: timeout)
             return .timedOut
         case .tv:
             preconditionFailure("--pairing tv answers on the TV, through TVPairingPrompter")

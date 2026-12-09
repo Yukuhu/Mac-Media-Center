@@ -72,7 +72,7 @@ public final class TVPairingPrompter: PairingPrompter {
         feed.update { $0.prompt = HomePrompt(id: id, host: host, name: deviceName, timeout: promptTime) }
         let timer = Task { [weak self] in
             // Throws when cancelled, once the prompt is over.
-            guard (try? await Task.sleep(for: promptTime)) != nil else { return }
+            guard (try? await cancellableSleep(for: promptTime)) != nil else { return }
             self?.finish(id, .timedOut)
         }
         defer { timer.cancel() }

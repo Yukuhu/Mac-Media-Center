@@ -123,7 +123,7 @@ struct StubPrompter: PairingPrompter {
 /// Leaves every pairing prompt open until the hub withdraws it (or 5 s pass).
 struct HoldingPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision {
-        try? await Task.sleep(for: .seconds(5))  // ends at once when the hub cancels the prompt
+        try? await cancellableSleep(for: .seconds(5))  // ends at once when the hub cancels the prompt
         return .timedOut
     }
 }
@@ -141,7 +141,7 @@ func withTimeout<Value: Sendable>(
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask { try await body() }
         group.addTask {
-            try await Task.sleep(for: timeout)
+            try await cancellableSleep(for: timeout)
             throw TimedOut(what: what)
         }
         defer { group.cancelAll() }

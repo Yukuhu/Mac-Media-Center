@@ -167,6 +167,22 @@ import Testing
         }
     }
 
+    @Test func aSurfaceCommandIsReadStrictly() {
+        // docs/superpowers/specs/2026-12-09-now-playing-design.md
+        #expect(
+            parseCommand(#"{"command":"surface","title":"Big Buck Bunny - YouTube","playback":"playing"}"#)
+                == .surface(title: "Big Buck Bunny - YouTube", playback: .playing))
+        #expect(
+            parseCommand(#"{"command":"surface","playback":"none"}"#)
+                == .surface(title: nil, playback: SurfacePlayback.none))
+        for mistyped in [
+            #"{"command":"surface","title":"A"}"#, #"{"command":"surface","playback":"stopped"}"#,
+            #"{"command":"surface","title":7,"playback":"paused"}"#,
+        ] {
+            #expect(parseCommand(mistyped) == nil, "\(mistyped)")
+        }
+    }
+
     @Test func theHomeScreensLinesAreJson() {
         #expect(
             homeScreenLine(url: "http://127.0.0.1:8080/", overlay: "http://127.0.0.1:8080/overlay.html")
@@ -570,6 +586,24 @@ import Testing
         }
     }
 
+    @Test func whatTheSurfaceInFrontShowsIsWhatHomeControlHearsPlays() async throws {
+        try await withSimulator(home: true) { sim in
+            // Without a surface in front, there is nothing to read.
+            sim.send(#"{"command":"surface","title":"Big Buck Bunny - YouTube","playback":"playing"}"#)
+            let noSurface = #"{"event":"error","message":"there is no surface in front"}"#
+            try await sim.waitForLine("the error") { $0 == noSurface }
+            sim.host.received(.open(appID: "youtube"))
+            try await sim.waitForLine("the front line") { $0 == #"{"event":"front","surface":"youtube"}"# }
+            sim.send(#"{"command":"surface","title":"Big Buck Bunny - YouTube","playback":"playing"}"#)
+            let playing = NowPlaying(title: "Big Buck Bunny", state: .playing)
+            try await sim.waitForReported("playing") { $0.nowPlaying == playing }
+            // Home: the surface is paused.
+            sim.send(#"{"command":"key","key":"HOME"}"#)
+            let paused = NowPlaying(title: "Big Buck Bunny", state: .paused)
+            try await sim.waitForReported("paused") { $0.nowPlaying == paused }
+        }
+    }
+
     @Test func withoutAHomeScreenNativeCommandsStillWork() async throws {
         try await withSimulator(home: false) { sim in
             sim.send(#"{"command":"key","key":"DPAD_UP"}"#)
@@ -824,7 +858,7 @@ private final class Simulator: Sendable {
                 return false
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(5))
+                try await cancellableSleep(for: .seconds(5))
                 return false
             }
             defer { group.cancelAll() }
@@ -872,7 +906,7 @@ private func withSimulator(
     return try await withThrowingTaskGroup(of: Bool.self) { group in
         group.addTask { await serving.value }
         group.addTask {
-            try await Task.sleep(for: .seconds(5))
+            try await cancellableSleep(for: .seconds(5))
             throw TimedOut(what: "mmc-sim to quit")
         }
         defer { group.cancelAll() }

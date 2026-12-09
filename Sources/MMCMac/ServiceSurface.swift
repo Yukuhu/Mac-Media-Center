@@ -80,6 +80,20 @@ public final class ServiceSurface: NSObject {
         await webView.requestMediaPlaybackState() == .playing
     }
 
+    /// What the page shows, as now playing reads it without a script
+    /// (docs/superpowers/specs/2026-12-09-now-playing-design.md): its title, and WebKit's playback state.
+    public func media() async -> SurfaceMedia {
+        let state = await webView.requestMediaPlaybackState()
+        let playback: SurfacePlayback =
+            switch state {
+            case .playing: .playing
+            case .paused: .paused
+            // No media, or media WebKit suspended.
+            default: SurfacePlayback.none
+            }
+        return SurfaceMedia(surface: id, title: webView.title, playback: playback)
+    }
+
     /// Types a key of the on-screen keyboard into the field focused in the page, as a keyboard attached to the Mac
     /// would (docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md).
     public func type(_ action: HomeBridge.KeyboardAction) {

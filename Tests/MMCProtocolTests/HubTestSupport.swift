@@ -56,7 +56,7 @@ final class Watched<Value: Sendable>: Sendable {
             return state.nextWaiter
         }
         let timer = Task { [self] in
-            try? await Task.sleep(for: timeout)
+            try? await cancellableSleep(for: timeout)
             if Task.isCancelled { return }
             let waiter = state.withLock { state in
                 let waiter = state.waiters.removeValue(forKey: id)

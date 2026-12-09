@@ -105,6 +105,8 @@ final class HostHarness: Sendable {
     let host: HomeHost
     let clientKey: String?
     private let log: Watched<[Record]>
+    /// Every state reported to Home Control, whole.
+    let reports = Watched<[MMCState]>([])
     /// Every message the feed sent a page: states, toasts.
     private let feedLog: Watched<[String]>
     private let nextConnection = Mutex<ConnectionID>(1)
@@ -127,7 +129,9 @@ final class HostHarness: Sendable {
         let feedLog = Watched<[String]>([])
         self.feedLog = feedLog
         let wasOff = Flag()
+        let reports = reports
         let reported = ReportedState(hub: hub) { state in
+            reports.update { $0.append(state) }
             let changed = wasOff.value == state.powerOn
             wasOff.value = !state.powerOn
             log.update { $0.append(changed ? .power(on: state.powerOn) : .reported(currentApp: state.currentApp)) }
