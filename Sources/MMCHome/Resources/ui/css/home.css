@@ -348,8 +348,9 @@ body:not([data-ready]) .stage > * {
   transform: scale(1.02);
 }
 
-/* Panels: the Settings placeholder and the pairing help */
+/* Layers above the home screen, bottom to top: Settings, the pairing help panel, the unpair dialog */
 
+.settings,
 .panel {
   position: absolute;
   inset: 0;
@@ -357,8 +358,134 @@ body:not([data-ready]) .stage > * {
   background: radial-gradient(ellipse at 75% 20%, var(--hc-hero-mid) 0%, var(--hc-bg) 70%);
 }
 
+.panel {
+  z-index: 20;
+}
+
 .panel-safe {
   padding: 6rem 1.25rem 1.25rem;
+}
+
+/* Settings: one column of sections that fits on one screen at 1080p */
+
+.settings-safe {
+  padding: 2.5rem 1.25rem 0;
+}
+
+.settings-title {
+  font-size: 3.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.settings-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  margin-top: 2rem;
+}
+
+.settings-heading {
+  font-size: 1.75rem;
+  font-weight: 600;
+  color: var(--hc-muted);
+  letter-spacing: 0.02em;
+}
+
+.settings-line,
+.settings-note {
+  margin-top: 0.375rem;
+  font-size: 1.5rem;
+  color: var(--hc-tile-text-soft);
+}
+
+.settings-status {
+  font-weight: 600;
+  color: var(--hc-text);
+}
+
+.settings-fingerprint {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* Room around the buttons for the focus ring and the focused button's scale. */
+.settings-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  padding: 1rem 0 0.25rem;
+}
+
+.settings-controls .button,
+.dialog-buttons .button {
+  margin-top: 0;
+}
+
+/* As the pair card: a button grows from its left edge, so that its ring stays inside the margin however wide it is. */
+.settings-controls .button.is-focused {
+  transform-origin: left center;
+  transform: scale(1.04);
+}
+
+.choice {
+  min-width: 9rem;
+  text-align: center;
+}
+
+.choice.is-selected {
+  color: var(--hc-on-focus);
+  background: var(--hc-dot);
+  border-color: var(--hc-dot);
+}
+
+.choice.is-selected::before {
+  content: "✓ ";
+}
+
+.button.is-danger {
+  color: var(--hc-live);
+}
+
+/* The unpair dialog: dims everything under it */
+
+.dialog {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--hc-bg) 85%, transparent);
+}
+
+.dialog-safe {
+  align-items: center;
+  justify-content: center;
+}
+
+.dialog-box {
+  width: 64rem;
+  padding: 3rem 3.5rem;
+  background: var(--hc-hero-mid);
+  border: 0.0625rem solid var(--hc-chip-border);
+  border-radius: 1.5rem;
+  box-shadow: 0 2rem 6rem var(--hc-shadow);
+}
+
+.dialog-title {
+  font-size: 2.75rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.dialog-body {
+  margin-top: 1.25rem;
+  font-size: 1.75rem;
+  color: var(--hc-tile-text-soft);
+}
+
+.dialog-buttons {
+  display: flex;
+  gap: 1.5rem;
+  margin-top: 2.5rem;
 }
 
 .panel-title {

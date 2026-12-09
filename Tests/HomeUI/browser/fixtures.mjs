@@ -97,6 +97,29 @@ class Home {
     this.panel = page.locator('#panel');
     this.panelTitle = page.locator('#panel-title');
     this.panelBody = page.locator('#panel-body');
+    this.settings = page.locator('#settings');
+    this.settingsTitle = page.locator('#settings-title');
+    this.settingsFocused = page.locator('#settings .is-focused');
+    this.dialog = page.locator('#dialog');
+    this.dialogFocused = page.locator('#dialog .is-focused');
+  }
+
+  /** Expects the focus ring on exactly one item of Settings, `item`. */
+  async expectSettingsFocus(item) {
+    await expect(this.settingsFocused).toHaveCount(1);
+    await expect(this.settingsFocused).toHaveAttribute('data-item', item);
+  }
+
+  /** Moves to the Settings tile, the Apps row's last, and opens Settings. */
+  async openSettings() {
+    await this.press('Home');
+    if ((await this.focused.getAttribute('data-item')) === 'pair') await this.press('ArrowDown');
+    for (let i = 0; i < 10 && (await this.focused.getAttribute('data-item')) !== 'app:settings'; i += 1) {
+      await this.press('ArrowRight');
+    }
+    await this.expectFocus('app:settings');
+    await this.press('Enter');
+    await expect(this.settings).toBeVisible();
   }
 
   /**

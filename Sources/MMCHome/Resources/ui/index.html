@@ -23,11 +23,29 @@
     </section>
     <main class="rows" id="rows"></main>
   </div>
+  <div class="settings" id="settings" hidden>
+    <div class="safe settings-safe">
+      <h1 class="settings-title" id="settings-title"></h1>
+      <div class="settings-sections" id="settings-sections"></div>
+    </div>
+  </div>
   <div class="panel" id="panel" hidden>
     <div class="safe panel-safe">
       <h1 class="panel-title" id="panel-title"></h1>
       <div class="panel-body" id="panel-body"></div>
       <div class="button" id="panel-back" data-item="panel-back"></div>
+    </div>
+  </div>
+  <div class="dialog" id="dialog" hidden>
+    <div class="safe dialog-safe">
+      <div class="dialog-box" role="alertdialog" aria-labelledby="dialog-title">
+        <h1 class="dialog-title" id="dialog-title"></h1>
+        <p class="dialog-body" id="dialog-body"></p>
+        <div class="dialog-buttons">
+          <div class="button" id="dialog-cancel" data-item="cancel"></div>
+          <div class="button is-danger" id="dialog-confirm" data-item="confirm"></div>
+        </div>
+      </div>
     </div>
   </div>
 </div>

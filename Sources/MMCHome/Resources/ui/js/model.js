@@ -6,6 +6,10 @@ export const GRACE_MS = 12_000;
 const ID = /^[a-z0-9-]{1,32}$/;
 const OPENS = new Set(['website', 'app', 'jellyfin', 'settings']);
 const PLAYBACK = new Set(['playing', 'paused', 'buffering']);
+const IDLE_CHOICES = new Set([0, 15, 30, 60, 120]);
+const FINGERPRINT = /^[0-9a-fA-F]{64}$/;
+/** The host cuts a field's label to this many characters; the page does too. */
+const MAX_LABEL = 64;
 
 /**
  * The host's `state` message, read tolerantly: unknown fields are ignored and unknown values fall back. Null for any
@@ -40,7 +44,18 @@ export function readState(message) {
     nowPlaying,
     apps: Object.freeze(apps),
     address: typeof message.address === 'string' && message.address !== '' ? message.address : null,
+    version: typeof message.version === 'string' ? message.version : '',
+    fingerprint: typeof message.fingerprint === 'string' && FINGERPRINT.test(message.fingerprint) ? message.fingerprint : null,
+    idleOff: IDLE_CHOICES.has(message.idleOff) ? message.idleOff : null,
+    keyboard: readKeyboard(message.keyboard),
   });
+}
+
+/** The open keyboard's field, or null when the keyboard is closed. */
+function readKeyboard(keyboard) {
+  if (keyboard === null || typeof keyboard !== 'object' || Array.isArray(keyboard)) return null;
+  const label = typeof keyboard.label === 'string' && keyboard.label !== '' ? keyboard.label.slice(0, MAX_LABEL) : null;
+  return Object.freeze({ label, secret: keyboard.secret === true });
 }
 
 /** The page's model before the host has said anything. */

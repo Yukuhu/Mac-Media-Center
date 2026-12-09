@@ -28,6 +28,24 @@ export const LOOKS = {
     await home.press('Enter');
     await expect(home.panel).toBeVisible();
   },
+  settings: async (home, sim) => {
+    sim.send({ command: 'home', paired: true, homeControl: 'connected' });
+    await home.expectLink('connected');
+    await home.openSettings();
+    await home.press('ArrowDown', 'ArrowDown', 'ArrowRight');
+  },
+  'settings in German': async (home, sim) => {
+    sim.send({ command: 'home', language: 'de' });
+    await expect(home.nowPlaying).toHaveText('Es läuft nichts');
+    await home.openSettings();
+  },
+  'unpair dialog': async (home, sim) => {
+    sim.send({ command: 'home', paired: true, homeControl: 'connected' });
+    await home.expectLink('connected');
+    await home.openSettings();
+    await home.press('Enter');
+    await expect(home.dialog).toBeVisible();
+  },
 };
 
 /** A file name for a look at a screen. */

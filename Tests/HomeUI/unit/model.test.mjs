@@ -65,6 +65,10 @@ test('the state message is read tolerantly', () => {
     nowPlaying: null,
     apps: [{ id: 'ok', name: null, icon: 'play', opens: 'other' }],
     address: null,
+    version: '',
+    fingerprint: null,
+    idleOff: null,
+    keyboard: null,
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });
@@ -72,6 +76,29 @@ test('the state message is read tolerantly', () => {
     [playing.language, playing.clock, playing.nowPlaying, playing.address],
     ['de', '12h', { title: null, state: 'paused' }, '10.0.0.2'],
   );
+});
+
+test('Settings’ and the keyboard’s fields are read tolerantly', () => {
+  const full = state({
+    version: '0.1.0',
+    fingerprint: 'ab'.repeat(32),
+    idleOff: 30,
+    keyboard: { label: 'Email', secret: true },
+  });
+  assert.deepEqual(
+    [full.version, full.fingerprint, full.idleOff, full.keyboard],
+    ['0.1.0', 'ab'.repeat(32), 30, { label: 'Email', secret: true }],
+  );
+  assert.ok(Object.isFrozen(full.keyboard));
+  const odd = state({ version: 7, fingerprint: 'nope', idleOff: 45, keyboard: { label: 3, secret: 'yes' } });
+  assert.deepEqual(
+    [odd.version, odd.fingerprint, odd.idleOff, odd.keyboard],
+    ['', null, null, { label: null, secret: false }],
+  );
+  const absent = state();
+  assert.deepEqual([absent.version, absent.fingerprint, absent.idleOff, absent.keyboard], ['', null, null, null]);
+  assert.equal(state({ keyboard: 'open' }).keyboard, null);
+  assert.equal(state({ keyboard: { label: 'x'.repeat(100) } }).keyboard.label.length, 64);
 });
 
 test('before the first state the page shows nothing', () => {

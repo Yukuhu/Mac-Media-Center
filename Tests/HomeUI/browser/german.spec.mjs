@@ -41,7 +41,7 @@ test.describe('in German', () => {
     await expectNoEnglish(page);
   });
 
-  test('the hero, the Settings panel and the unreachable notice', async ({ home, page }) => {
+  test('the hero, Settings, the unpair dialog and the unreachable notice', async ({ home, page }) => {
     const { de } = await strings(page);
     await home.pauseClock();
     await home.change({ command: 'home', paired: true });
@@ -55,7 +55,13 @@ test.describe('in German', () => {
     await expectNoEnglish(page);
 
     await home.press('ArrowRight', 'ArrowRight', 'ArrowRight', 'Enter');
-    await expect(home.panelTitle).toHaveText('Einstellungen');
+    await expect(home.settingsTitle).toHaveText('Einstellungen');
+    await expect(home.settings).toContainText(de['settings.status.unreachable']);
+    await expect(home.settings).toContainText('Bildschirm bei Inaktivität ausschalten');
+    await expectNoEnglish(page);
+    await home.press('Enter');
+    await expect(home.dialog).toContainText('Home Control entkoppeln?');
+    await expect(home.dialogFocused).toHaveText('Abbrechen');
     await expectNoEnglish(page);
   });
 });

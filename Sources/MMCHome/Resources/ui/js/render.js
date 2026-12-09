@@ -64,7 +64,52 @@ export function createView(document) {
   view.appsTrack = make('div', 'row-track', view.appsView);
 
   view.rows.append(view.pairRow, view.notice, view.appsRow);
+  createSettings(view);
+  view.dialog = $('dialog');
+  view.dialogTitle = $('dialog-title');
+  view.dialogBody = $('dialog-body');
+  view.dialogCancel = $('dialog-cancel');
+  view.dialogConfirm = $('dialog-confirm');
   return view;
+}
+
+/** Builds the Settings screen's sections once; render fills in their text. */
+function createSettings(view) {
+  const { make } = view;
+  view.settings = view.document.getElementById('settings');
+  view.settingsTitle = view.document.getElementById('settings-title');
+  const sections = view.document.getElementById('settings-sections');
+  const section = (name) => {
+    const node = make('section', `settings-section settings-${name}`, sections);
+    return { node, heading: make('h2', 'settings-heading', node) };
+  };
+  const line = (className, parent) => make('p', className, parent);
+
+  const homeControl = section('home-control');
+  view.hc = {
+    heading: homeControl.heading,
+    status: line('settings-line settings-status', homeControl.node),
+    address: line('settings-line', homeControl.node),
+    button: make('div', 'button', make('div', 'settings-controls', homeControl.node)),
+  };
+  const language = section('language');
+  view.languageSection = { heading: language.heading, controls: make('div', 'settings-controls', language.node) };
+  const display = section('display');
+  view.display = {
+    heading: display.heading,
+    label: line('settings-line', display.node),
+    note: line('settings-note', display.node),
+    controls: make('div', 'settings-controls', display.node),
+  };
+  const about = section('about');
+  view.about = {
+    heading: about.heading,
+    version: line('settings-line', about.node),
+    protocol: line('settings-line', about.node),
+    fingerprintLabel: line('settings-line', about.node),
+    fingerprint: line('settings-line settings-fingerprint', about.node),
+  };
+  view.choices = new Map();
 }
 
 /** Draws `scene`; see `scene()` in main.js for its fields. */
@@ -104,8 +149,23 @@ export function render(view, scene) {
   view.appsTitle.textContent = scene.appsTitle;
   renderTiles(view, scene.apps);
 
+  // The ring goes on one item: in the dialog, else the panel, else Settings, else the home screen.
+  const onHome = scene.settings === null && scene.panel === null && scene.dialog === null;
   for (const node of view.rows.querySelectorAll('[data-item]')) {
-    node.classList.toggle('is-focused', scene.panel === null && node.dataset.item === scene.focused);
+    node.classList.toggle('is-focused', onHome && node.dataset.item === scene.focused);
+  }
+
+  view.settings.hidden = scene.settings === null;
+  if (scene.settings) renderSettings(view, scene.settings, scene.panel === null && scene.dialog === null);
+
+  view.dialog.hidden = scene.dialog === null;
+  if (scene.dialog) {
+    view.dialogTitle.textContent = scene.dialog.title;
+    view.dialogBody.textContent = scene.dialog.body;
+    view.dialogCancel.textContent = scene.dialog.cancel;
+    view.dialogConfirm.textContent = scene.dialog.confirm;
+    view.dialogCancel.classList.toggle('is-focused', scene.dialog.focused === 'cancel');
+    view.dialogConfirm.classList.toggle('is-focused', scene.dialog.focused === 'confirm');
   }
 
   view.panel.hidden = scene.panel === null;
@@ -120,7 +180,54 @@ export function render(view, scene) {
     view.panelBack.classList.add('is-focused');
   }
 
-  if (scene.panel === null) keepFocusedInView(view, scene.focused);
+  if (onHome) keepFocusedInView(view, scene.focused);
+}
+
+function renderSettings(view, settings, focusable) {
+  view.settingsTitle.textContent = settings.title;
+
+  view.hc.heading.textContent = settings.homeControl.heading;
+  view.hc.status.textContent = settings.homeControl.status;
+  view.hc.status.dataset.link = settings.homeControl.link;
+  view.hc.address.textContent = settings.homeControl.address ?? '';
+  view.hc.address.hidden = settings.homeControl.address === null;
+  view.hc.button.textContent = settings.homeControl.button.label;
+  view.hc.button.dataset.item = settings.homeControl.button.item;
+  view.hc.button.classList.toggle('is-danger', settings.homeControl.button.item === 'unpair');
+
+  view.languageSection.heading.textContent = settings.language.heading;
+  renderChoices(view, view.languageSection.controls, settings.language.choices);
+
+  view.display.heading.textContent = settings.display.heading;
+  view.display.label.textContent = settings.display.label;
+  view.display.note.textContent = settings.display.note;
+  renderChoices(view, view.display.controls, settings.display.choices);
+
+  view.about.heading.textContent = settings.about.heading;
+  view.about.version.textContent = settings.about.version;
+  view.about.protocol.textContent = settings.about.protocol;
+  view.about.fingerprintLabel.textContent = settings.about.fingerprintLabel;
+  view.about.fingerprint.textContent = settings.about.fingerprint ?? '';
+  view.about.fingerprintLabel.hidden = view.about.fingerprint.hidden = settings.about.fingerprint === null;
+
+  for (const node of view.settings.querySelectorAll('[data-item]')) {
+    node.classList.toggle('is-focused', focusable && node.dataset.item === settings.focused);
+  }
+}
+
+/** Draws a row of choices, each marked when it is the host's current value. */
+function renderChoices(view, parent, choices) {
+  for (const choice of choices) {
+    let node = view.choices.get(choice.item);
+    if (!node) {
+      node = view.make('div', 'button choice', parent);
+      node.dataset.item = choice.item;
+      view.choices.set(choice.item, node);
+    }
+    node.textContent = choice.label;
+    node.classList.toggle('is-selected', choice.selected);
+    node.setAttribute('aria-checked', String(choice.selected));
+  }
 }
 
 function listOf(view, steps) {
