@@ -41,13 +41,16 @@ func openRequestLine(appID id: String, registry: ServiceRegistry, shown: [AppTil
 final class SimHome: Sendable {
     let feed: HomeStateFeed
     let registry: ServiceRegistry
+    /// With `--pairing tv`, the prompter that the overlay answers.
+    let prompter: TVPairingPrompter?
     /// The pages' messages, which arrive on the server's event loops, for one task to handle in order.
     let messages: AsyncStream<HomeBridge.PageMessage>
     private let sink: AsyncStream<HomeBridge.PageMessage>.Continuation
 
-    init(feed: HomeStateFeed, registry: ServiceRegistry) {
+    init(feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter? = nil) {
         self.feed = feed
         self.registry = registry
+        self.prompter = prompter
         (messages, sink) = AsyncStream.makeStream()
     }
 
@@ -112,9 +115,12 @@ extension SimCommand {
             if action == .close {
                 home.feed.update { $0.keyboard = nil }
             }
-        case .answerPrompt:
-            // Not handled yet.
-            return
+        case .answerPrompt(let id, let accept):
+            // Without --pairing tv no prompt shows on the TV, so there is nothing to answer.
+            guard let prompter = home.prompter else { return }
+            // Before the answer, so that the line comes before the hub's `paired`.
+            output(promptAnswerLine(accept: accept))
+            prompter.answer(id: id, accept: accept)
         }
     }
 }

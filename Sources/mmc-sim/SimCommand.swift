@@ -51,7 +51,11 @@ struct SimCommand: AsyncParsableCommand {
     @Option(help: "The name Home Control shows for this Mac.")
     var name: String = "Mac Media Center"
 
-    @Option(help: "How the simulated user answers pairing prompts.")
+    @Option(
+        help: """
+            How pairing prompts are answered: always the same way by the simulated user (accept, decline, ignore), or \
+            on the TV, in the home screen's overlay (tv, which needs --ui-port).
+            """)
     var pairing: PairingMode = .accept
 
     @Option(help: "Seconds an ignored pairing prompt stays open before it times out (1 to 3600).")
@@ -93,6 +97,9 @@ struct SimCommand: AsyncParsableCommand {
         if let uiPort, !(0...65_535).contains(uiPort) {
             throw ValidationError("--ui-port must be between 0 and 65535.")
         }
+        if pairing == .tv && uiPort == nil {
+            throw ValidationError("--pairing tv needs --ui-port: the TV answers on the home screen's overlay.")
+        }
         guard (1...3600).contains(promptTimeout) else {
             throw ValidationError("--prompt-timeout must be between 1 and 3600 seconds.")
         }
@@ -123,15 +130,15 @@ struct SimCommand: AsyncParsableCommand {
         let directory = URL(fileURLWithPath: dataDir, isDirectory: true)
         let identity = try TLSIdentity.loadOrCreate(in: directory)
         let store = try FilePairingStore(directory: directory)
-        let hub = ControlHub(
-            name: name, version: Self.version, store: store,
-            prompter: SimPrompter(mode: pairing, timeout: .seconds(promptTimeout)))
-        let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
         // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
         // home screen says it is not reachable rather than offering to pair again.
         let home = try uiPort.map {
             try homeServer(port: $0, paired: (try? store.hasPairings()) ?? true, fingerprint: identity.fingerprint)
         }
+        let prompter: any PairingPrompter =
+            home?.home.prompter ?? SimPrompter(mode: pairing, timeout: .seconds(promptTimeout))
+        let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)
+        let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
         let boundPort = try await server.start()
         emit(listeningLine(port: boundPort, fingerprint: identity.fingerprint))
         if let home {
@@ -148,9 +155,9 @@ struct SimCommand: AsyncParsableCommand {
     /// The home screen's server: its pages show what the hub and the commands say, and ask through `SimHome`.
     private func homeServer(port: Int, paired: Bool, fingerprint: String) throws -> (home: SimHome, server: HomeUIServer) {
         let registry = try ServiceRegistry.bundled()
-        let home = SimHome(
-            feed: HomeStateFeed(initialHomeState(paired: paired, registry: registry, fingerprint: fingerprint)),
-            registry: registry)
+        let feed = HomeStateFeed(initialHomeState(paired: paired, registry: registry, fingerprint: fingerprint))
+        let prompter = pairing == .tv ? TVPairingPrompter(feed: feed, timeout: .seconds(promptTimeout)) : nil
+        let home = SimHome(feed: feed, registry: registry, prompter: prompter)
         return (home, HomeUIServer(host: uiHost, port: port, feed: home.feed, onMessage: home.received))
     }
 
@@ -165,6 +172,9 @@ struct SimCommand: AsyncParsableCommand {
             group.addTask {
                 for await event in hub.events {
                     home?.feed.update { $0.apply(event) }
+                    if let toast = HomeToast(for: event) {
+                        home?.feed.announce(HomeBridge.toastMessage(toast))
+                    }
                     output(eventLine(event))
                 }
             }

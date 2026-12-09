@@ -45,6 +45,11 @@ func settingLine(idleOff minutes: Int) -> String {
     jsonLine(["event": "setting", "idleOff": minutes])
 }
 
+/// The line for the TV's answer to a pairing prompt.
+func promptAnswerLine(accept: Bool) -> String {
+    jsonLine(["event": "promptAnswer", "answer": accept ? "accept" : "decline"])
+}
+
 /// The line for a key on the on-screen keyboard. A secret field's characters are printed as one `•` each, never as
 /// themselves.
 func keyboardLine(_ action: HomeBridge.KeyboardAction, secret: Bool) -> String {
@@ -219,9 +224,10 @@ private func text(of line: ArraySlice<UInt8>) -> String {
 
 // MARK: Pairing prompts
 
-/// How the simulated user answers every pairing prompt.
+/// Who answers pairing prompts: the simulated user, always the same way, or (`tv`) the user on the TV, through the home
+/// screen's overlay.
 enum PairingMode: String, CaseIterable {
-    case accept, decline, ignore
+    case accept, decline, ignore, tv
 }
 
 /// Answers every prompt as `mode` says. `ignore` answers `.timedOut` after `timeout`, or as soon as the hub withdraws
@@ -240,6 +246,8 @@ struct SimPrompter: PairingPrompter {
             // Throws at once when the task is cancelled; the answer is the same either way.
             try? await Task.sleep(for: timeout)
             return .timedOut
+        case .tv:
+            preconditionFailure("--pairing tv answers on the TV, through TVPairingPrompter")
         }
     }
 }
