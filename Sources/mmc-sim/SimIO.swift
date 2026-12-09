@@ -1,4 +1,5 @@
 import Foundation
+import MMCHome
 import MMCProtocol
 
 // MARK: Standard output
@@ -20,6 +21,16 @@ func eventLine(_ event: ControlEvent) -> String {
 /// The first line `mmc-sim` prints, once the server listens.
 func listeningLine(port: Int, fingerprint: String) -> String {
     jsonLine(["event": "listening", "port": port, "fingerprint": fingerprint])
+}
+
+/// The line `mmc-sim` prints once the home screen listens, with the address a browser on this machine opens.
+func homeScreenLine(url: String) -> String {
+    jsonLine(["event": "homeScreen", "url": url])
+}
+
+/// The line `mmc-sim` prints when the home screen opens an app: the Mac app would open `link` here. Never its query.
+func openLine(app: String, link: String) -> String {
+    jsonLine(["event": "open", "app": app, "uri": LinkRedaction.redacted(link)])
 }
 
 /// `message` is fixed text, never the offending input: an unreadable line could carry a link.
@@ -48,23 +59,41 @@ private func jsonLine(_ object: [String: Any]) -> String {
 /// A command read from standard input.
 enum SimInput: Equatable {
     case state(MMCState)
+    case home(HomeChange)
     case unpair
     case quit
 }
 
-/// Reads `{"command":"state",…}`, `{"command":"unpair"}` or `{"command":"quit"}`. Nil for anything else, including a
-/// state with a field of the wrong type or an unknown value: a mistake in a test script is reported, not guessed at.
+/// What a `home` command changes on the home screen; a field left nil stays as it is.
+struct HomeChange: Equatable {
+    var paired: Bool?
+    var homeControl: HomeControlLink?
+    var language: HomeLanguage?
+
+    /// Sets each field that is given, and nothing else: `homeControl` alone does not pair.
+    func apply(to state: inout HomeState) {
+        if let paired { state.paired = paired }
+        if let homeControl { state.homeControl = homeControl }
+        if let language { state.language = language }
+    }
+}
+
+/// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"unpair"}` or `{"command":"quit"}`. Nil for
+/// anything else, including a field of the wrong type or an unknown value: a mistake in a test script is reported, not
+/// guessed at.
 func parseCommand(_ line: String) -> SimInput? {
     guard let command = try? JSONDecoder().decode(InputLine.self, from: Data(line.utf8)) else { return nil }
     switch command.command {
     case "state": return command.state.map(SimInput.state)
+    case "home": return command.home.map(SimInput.home)
     case "unpair": return .unpair
     case "quit": return .quit
     default: return nil
     }
 }
 
-/// One line of standard input as JSON: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}`.
+/// One line of standard input as JSON: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}` or
+/// `{"command":"home","paired":true,"homeControl":"disconnected","language":"de"}`.
 private struct InputLine: Decodable {
     struct Playing: Decodable {
         var title: String?
@@ -77,6 +106,23 @@ private struct InputLine: Decodable {
     var currentApp: String?
     var power: String?
     var nowPlaying: Playing?
+    var paired: Bool?
+    var homeControl: String?
+    var language: String?
+
+    /// Nil if `homeControl` or `language` is given with an unknown value.
+    var home: HomeChange? {
+        var change = HomeChange(paired: paired)
+        if let homeControl {
+            guard let link = HomeControlLink(rawValue: homeControl) else { return nil }
+            change.homeControl = link
+        }
+        if let language {
+            guard let known = HomeLanguage(rawValue: language) else { return nil }
+            change.language = known
+        }
+        return change
+    }
 
     /// Nil unless `power` is `on` or `off` and `nowPlaying`, when present, has a known `state`.
     var state: MMCState? {

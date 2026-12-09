@@ -1,0 +1,18 @@
+{
+  "name": "mmc-home-ui-tests",
+  "private": true,
+  "description": "Browser and unit tests for the TV home screen. Test tooling only: the home screen itself needs no Node.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "npm run test:unit && npm run test:browser",
+    "test:unit": "node --test unit/*.test.mjs",
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

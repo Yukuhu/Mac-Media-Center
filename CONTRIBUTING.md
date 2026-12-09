@@ -11,7 +11,9 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:
 
 ## Before a pull request
 
-Run `swift test` and make sure it passes.
+Run `swift test` and make sure it passes. A change to the home screen (`Sources/MMCHome`, `Sources/MMCHomeServer` or
+`mmc-sim`'s home screen options) should also pass its unit and browser tests, `npm test` in `Tests/HomeUI`; the
+[README](README.md#build-and-test) says how to set them up.
 
 ## Protocol fixtures
 

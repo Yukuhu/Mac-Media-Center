@@ -39,6 +39,18 @@ private func fileContent(hashes: [String]) -> JSONTree {
         }
     }
 
+    @Test func hasPairingsSaysWhetherAnyKeyIsPaired() throws {
+        try withDataDirectory { directory in
+            let store = try FilePairingStore(directory: directory)
+            #expect(try !store.hasPairings())
+            _ = try store.pairNew()
+            #expect(try store.hasPairings())
+            #expect(try FilePairingStore(directory: directory).hasPairings())
+            try store.unpairAll()
+            #expect(try !store.hasPairings())
+        }
+    }
+
     @Test func onlyTheHashIsStored() throws {
         try withDataDirectory { directory in
             let key = try FilePairingStore(directory: directory).pairNew()
@@ -110,6 +122,7 @@ private func fileContent(hashes: [String]) -> JSONTree {
 
             let store = try FilePairingStore(directory: directory)
             #expect(throws: (any Error).self) { try store.isPaired("a paired key") }
+            #expect(throws: (any Error).self) { try store.hasPairings() }
             #expect(throws: (any Error).self) { try store.pairNew() }
             #expect(throws: (any Error).self) { try store.unpairAll() }
 

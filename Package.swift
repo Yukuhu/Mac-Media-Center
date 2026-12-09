@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "MMCProtocol", targets: ["MMCProtocol"]),
         .library(name: "MMCServer", targets: ["MMCServer"]),
+        .library(name: "MMCHome", targets: ["MMCHome"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
@@ -33,11 +34,28 @@ let package = Package(
                 .product(name: "Crypto", package: "swift-crypto"),
             ]
         ),
+        .target(
+            name: "MMCHome",
+            dependencies: ["MMCProtocol"],
+            // Copied as they are: the web UI keeps its folders, and needs no build step.
+            resources: [.copy("Resources/ui"), .copy("Resources/services.json")]
+        ),
+        .target(
+            name: "MMCHomeServer",
+            dependencies: [
+                "MMCHome",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ]
+        ),
         .executableTarget(
             name: "mmc-sim",
             dependencies: [
                 "MMCProtocol",
                 "MMCServer",
+                "MMCHome",
+                "MMCHomeServer",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -64,8 +82,18 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "MMCHomeTests",
+            dependencies: [
+                "MMCHome",
+                "MMCHomeServer",
+                "MMCProtocol",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+            ]
+        ),
+        .testTarget(
             name: "MMCSimTests",
-            dependencies: ["mmc-sim", "MMCProtocol", "MMCServer"]
+            dependencies: ["mmc-sim", "MMCProtocol", "MMCServer", "MMCHome"]
         ),
     ]
 )

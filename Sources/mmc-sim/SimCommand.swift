@@ -11,6 +11,8 @@
 
 import ArgumentParser
 import Foundation
+import MMCHome
+import MMCHomeServer
 import MMCProtocol
 import MMCServer
 
@@ -28,6 +30,10 @@ struct SimCommand: AsyncParsableCommand {
             (promptShown, paired, connected, disconnected, key, openLink, unpaired, error). Reads one command per \
             line: {"command":"state","currentApp":…,"power":"on"|"off","nowPlaying":{…}}, {"command":"unpair"}, \
             {"command":"quit"}. Stops at quit or end of input.
+
+            With --ui-port it also serves the TV home screen, prints {"event":"homeScreen","url":…} once that \
+            listens and {"event":"open","app":…,"uri":…} when it opens an app, and reads {"command":"home",\
+            "paired":true|false,"homeControl":"connected"|"disconnected","language":"en"|"de"}, each field optional.
             """,
         version: version)
 
@@ -63,8 +69,28 @@ struct SimCommand: AsyncParsableCommand {
             """)
     var idleTimeout: Double = 60
 
+    @Option(help: "Serve the TV home screen on this port, for a browser; 0 picks a free one. Off unless given.")
+    var uiPort: Int?
+
+    @Option(help: "The address the home screen listens on. Keep it on loopback: the page has no login.")
+    var uiHost: String = "127.0.0.1"
+
+    @Option(help: "The home screen's language.")
+    var language: HomeLanguage = .en
+
+    @Option(help: "The home screen's clock.")
+    var clock: HomeClock = .twentyFourHour
+
+    @Option(
+        name: .customLong("installed-app"),
+        help: "Pretend the app with this bundle identifier is installed, so that its tile shows. May be repeated.")
+    var installedApps: [String] = []
+
     func validate() throws {
         guard (0...65_535).contains(port) else { throw ValidationError("--port must be between 0 and 65535.") }
+        if let uiPort, !(0...65_535).contains(uiPort) {
+            throw ValidationError("--ui-port must be between 0 and 65535.")
+        }
         guard (1...3600).contains(promptTimeout) else {
             throw ValidationError("--prompt-timeout must be between 1 and 3600 seconds.")
         }
@@ -94,22 +120,47 @@ struct SimCommand: AsyncParsableCommand {
         setvbuf(stdout, nil, _IOLBF, 0)
         let directory = URL(fileURLWithPath: dataDir, isDirectory: true)
         let identity = try TLSIdentity.loadOrCreate(in: directory)
+        let store = try FilePairingStore(directory: directory)
         let hub = ControlHub(
-            name: name, version: Self.version, store: try FilePairingStore(directory: directory),
+            name: name, version: Self.version, store: store,
             prompter: SimPrompter(mode: pairing, timeout: .seconds(promptTimeout)))
         let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
+        // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
+        // home screen says it is not reachable rather than offering to pair again.
+        let home = try uiPort.map { try homeServer(port: $0, paired: (try? store.hasPairings()) ?? true) }
         let boundPort = try await server.start()
         emit(listeningLine(port: boundPort, fingerprint: identity.fingerprint))
-        await Self.serve(hub, input: standardInputLines())
+        if let home {
+            let homePort = try await home.start()
+            emit(homeScreenLine(url: homeScreenURL(host: uiHost, port: homePort)))
+        }
+        await Self.serve(hub, input: standardInputLines(), home: home?.feed, output: emit)
+        try await home?.stop()
         try await server.stop()
     }
 
-    /// Prints the hub's events and applies the commands from `input` until `quit` or the end of `input`.
-    private static func serve(_ hub: ControlHub, input: AsyncStream<String>) async {
+    /// The home screen's server: it shows what the hub and the commands say, and prints what the page opens.
+    private func homeServer(port: Int, paired: Bool) throws -> HomeUIServer {
+        let registry = try ServiceRegistry.bundled()
+        let feed = HomeStateFeed(initialHomeState(paired: paired, registry: registry))
+        return HomeUIServer(host: uiHost, port: port, feed: feed) { message in
+            if let line = pageMessageLine(message, registry: registry, shown: feed.state.apps) {
+                emit(line)
+            }
+        }
+    }
+
+    /// Prints the hub's events and applies the commands from `input` until `quit` or the end of `input`. Both change
+    /// `home`, the home screen's state, if there is one.
+    static func serve(
+        _ hub: ControlHub, input: AsyncStream<String>, home: HomeStateFeed?,
+        output: @escaping @Sendable (String) -> Void
+    ) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await event in hub.events {
-                    emit(eventLine(event))
+                    home?.update { $0.apply(event) }
+                    output(eventLine(event))
                 }
             }
             group.addTask {
@@ -117,16 +168,23 @@ struct SimCommand: AsyncParsableCommand {
                     switch parseCommand(line) {
                     case .state(let state):
                         await hub.publish(state)
+                        home?.update { $0.show(state) }
+                    case .home(let change):
+                        guard let home else {
+                            output(errorLine("there is no home screen: start mmc-sim with --ui-port"))
+                            continue
+                        }
+                        home.update { change.apply(to: &$0) }
                     case .unpair:
                         do {
                             try await hub.unpairAll()
                         } catch {
-                            emit(errorLine("unpair failed: the pairings could not be saved"))
+                            output(errorLine("unpair failed: the pairings could not be saved"))
                         }
                     case .quit:
                         return
                     case nil:
-                        emit(errorLine("unreadable command"))
+                        output(errorLine("unreadable command"))
                     }
                 }
             }

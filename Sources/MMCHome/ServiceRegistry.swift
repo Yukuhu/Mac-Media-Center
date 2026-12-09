@@ -1,0 +1,237 @@
+import Foundation
+
+/// A tile of the home screen's Apps row, as the page gets it: no link, only how the tile opens.
+public struct AppTile: Sendable, Equatable {
+    /// How OK on the tile opens it.
+    public enum Opening: String, Sendable, Equatable {
+        /// A service's website, at its start page.
+        case website
+        /// Another app on the Mac, by handoff (design §11.4).
+        case app
+        /// The MMC's Jellyfin surface (design §12).
+        case jellyfin
+        /// The MMC's Settings screen (design §9.9), drawn by the home UI itself.
+        case settings
+    }
+
+    public var id: String
+    /// A brand name, shown as it is in every language; nil for the MMC's own screens, which the page names.
+    public var name: String?
+    /// A glyph in the UI's `icons` folder.
+    public var icon: String
+    public var opens: Opening
+
+    public init(id: String, name: String?, icon: String, opens: Opening) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.opens = opens
+    }
+}
+
+/// The service registry (design §9.8) as far as the home screen needs it: one entry per Apps tile, in the row's
+/// order. Read from `services.json`; see `docs/superpowers/specs/2026-12-09-home-screen-design.md`.
+public struct ServiceRegistry: Sendable, Equatable {
+    public struct Entry: Sendable, Equatable {
+        public var id: String
+        public var name: String?
+        public var icon: String
+        /// The link the tile opens. Native code only: the page never gets it.
+        public var link: String
+        /// The tile shows only if an app with this bundle identifier is installed.
+        public var requiresApp: String?
+        /// How the tile opens, from its link.
+        public var opens: AppTile.Opening
+
+        public init(
+            id: String, name: String?, icon: String, link: String, requiresApp: String?, opens: AppTile.Opening
+        ) {
+            self.id = id
+            self.name = name
+            self.icon = icon
+            self.link = link
+            self.requiresApp = requiresApp
+            self.opens = opens
+        }
+    }
+
+    /// The registry breaks its rules; nothing was read.
+    public struct Invalid: Error, Equatable, CustomStringConvertible {
+        /// What is wrong, one sentence each.
+        public let problems: [String]
+
+        public var description: String { "The service registry is invalid: " + problems.joined(separator: " ") }
+    }
+
+    /// The version of `services.json` this build reads.
+    public static let version = 1
+    /// The MMC's own screens that `mmc:` links may name.
+    static let screens: [String: AppTile.Opening] = ["jellyfin": .jellyfin, "settings": .settings]
+
+    public let entries: [Entry]
+
+    /// The registry shipped in this package.
+    public static func bundled() throws -> ServiceRegistry {
+        guard let url = Bundle.module.url(forResource: "services", withExtension: "json") else {
+            throw Invalid(problems: ["services.json is missing from the bundle."])
+        }
+        return try ServiceRegistry(json: Data(contentsOf: url))
+    }
+
+    /// Reads and checks a registry; throws `Invalid` listing every broken rule.
+    public init(json: Data) throws {
+        let file: RawFile
+        do {
+            file = try JSONDecoder().decode(RawFile.self, from: json)
+        } catch {
+            throw Invalid(problems: ["The registry is not a JSON object with a version and a list of apps."])
+        }
+        guard file.version == Self.version else {
+            throw Invalid(problems: ["The registry's version is \(file.version); this build reads version \(Self.version)."])
+        }
+        guard !file.apps.isEmpty else { throw Invalid(problems: ["The registry lists no apps."]) }
+        var problems: [String] = []
+        var entries: [Entry] = []
+        var seen: Set<String> = []
+        for (index, raw) in file.apps.enumerated() {
+            let place = "apps[\(index)] (\(raw.id)):"
+            var own = raw.unknownKeys.sorted().map { "\(place) unknown field \($0)." }
+            if !Self.isID(raw.id) { own.append("\(place) the id must be 1 to 32 of a-z, 0-9 and -.") }
+            if !seen.insert(raw.id).inserted { own.append("\(place) the id is used twice.") }
+            if !Self.isGlyphName(raw.icon) { own.append("\(place) the icon must be a-z, 0-9 and -.") }
+            if let name = raw.name, name.isEmpty || name.count > 40 || name.unicodeScalars.contains(where: isControl) {
+                own.append("\(place) the name is empty or too long.")
+            }
+            if let app = raw.requiresApp, !Self.isBundleIdentifier(app) {
+                own.append("\(place) requiresApp must be a bundle identifier.")
+            }
+            let opens: AppTile.Opening?
+            switch Self.opening(of: raw.link, requiresApp: raw.requiresApp) {
+            case .success(let opening):
+                opens = opening
+                if raw.name == nil && opening != .settings && opening != .jellyfin {
+                    own.append("\(place) a service needs a name.")
+                }
+            case .failure(let problem):
+                opens = nil
+                own.append("\(place) \(problem.text)")
+            }
+            problems += own
+            if own.isEmpty, let opens {
+                entries.append(
+                    Entry(
+                        id: raw.id, name: raw.name, icon: raw.icon, link: raw.link, requiresApp: raw.requiresApp,
+                        opens: opens))
+            }
+        }
+        guard problems.isEmpty else { throw Invalid(problems: problems) }
+        self.entries = entries
+    }
+
+    public func entry(id: String) -> Entry? {
+        entries.first { $0.id == id }
+    }
+
+    /// The Apps row on a Mac where the apps with these bundle identifiers are installed.
+    public func tiles(installedApps: Set<String>) -> [AppTile] {
+        entries
+            .filter { entry in entry.requiresApp.map(installedApps.contains) ?? true }
+            .map { AppTile(id: $0.id, name: $0.name, icon: $0.icon, opens: $0.opens) }
+    }
+
+    // MARK: Rules
+
+    private struct LinkProblem: Error {
+        let text: String
+    }
+
+    /// How `link` opens, or why it may not be a tile's link.
+    private static func opening(of link: String, requiresApp: String?) -> Result<AppTile.Opening, LinkProblem> {
+        guard let parts = URLComponents(string: link), let scheme = parts.scheme?.lowercased(),
+            link.unicodeScalars.allSatisfy({ $0.isASCII && !isControl($0) && $0 != " " })
+        else { return .failure(LinkProblem(text: "the link is not an absolute URL.")) }
+        if parts.query != nil { return .failure(LinkProblem(text: "the link has a query.")) }
+        if parts.fragment != nil { return .failure(LinkProblem(text: "the link has a fragment.")) }
+        if parts.user != nil || parts.password != nil { return .failure(LinkProblem(text: "the link has user info.")) }
+        switch scheme {
+        case "https":
+            guard let host = parts.host, !host.isEmpty else { return .failure(LinkProblem(text: "the link has no host.")) }
+            return .success(.website)
+        case "http":
+            return .failure(LinkProblem(text: "http links are refused; use https."))
+        case "mmc":
+            guard parts.host == nil, let screen = screens[parts.path] else {
+                return .failure(LinkProblem(text: "\(link) is not one of the MMC's screens."))
+            }
+            return .success(screen)
+        case "javascript", "file", "data", "about", "blob", "ftp", "ws", "wss":
+            return .failure(LinkProblem(text: "\(scheme) links are refused."))
+        default:
+            guard requiresApp != nil else {
+                return .failure(LinkProblem(text: "a link to another app needs requiresApp."))
+            }
+            return .success(.app)
+        }
+    }
+
+    static func isID(_ text: String) -> Bool {
+        (1...32).contains(text.utf8.count) && isGlyphName(text)
+    }
+
+    static func isGlyphName(_ text: String) -> Bool {
+        !text.isEmpty && text.utf8.count <= 32
+            && text.utf8.allSatisfy { (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D }
+    }
+
+    private static func isBundleIdentifier(_ text: String) -> Bool {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count >= 2 && text.utf8.count <= 155
+            && parts.allSatisfy { part in
+                !part.isEmpty
+                    && part.utf8.allSatisfy {
+                        (0x61...0x7A).contains($0) || (0x41...0x5A).contains($0) || (0x30...0x39).contains($0)
+                            || $0 == 0x2D
+                    }
+            }
+    }
+}
+
+/// C0 and C1 control characters, and DEL.
+private func isControl(_ scalar: Unicode.Scalar) -> Bool {
+    scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value)
+}
+
+// MARK: The file
+
+private struct RawFile: Decodable {
+    var version: Int
+    var apps: [RawEntry]
+}
+
+private struct RawEntry: Decodable {
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    private static let known: Set<String> = ["id", "name", "icon", "link", "requiresApp"]
+
+    var id: String
+    var name: String?
+    var icon: String
+    var link: String
+    var requiresApp: String?
+    var unknownKeys: [String]
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: AnyKey.self)
+        id = try container.decode(String.self, forKey: AnyKey(stringValue: "id"))
+        name = try container.decodeIfPresent(String.self, forKey: AnyKey(stringValue: "name"))
+        icon = try container.decode(String.self, forKey: AnyKey(stringValue: "icon"))
+        link = try container.decode(String.self, forKey: AnyKey(stringValue: "link"))
+        requiresApp = try container.decodeIfPresent(String.self, forKey: AnyKey(stringValue: "requiresApp"))
+        unknownKeys = container.allKeys.map(\.stringValue).filter { !Self.known.contains($0) }
+    }
+}

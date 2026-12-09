@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { js } from './ui.mjs';
+
+const { GRACE_MS, appFor, createModel, linkView, msUntilLinkChange, readState, receive, rowsFor } = await import(
+  js('model.js')
+);
+
+const T0 = 1_000_000;
+const APPS = [
+  { id: 'youtube', name: 'YouTube', icon: 'play', opens: 'website' },
+  { id: 'settings', icon: 'gear', opens: 'settings' },
+];
+
+function state(fields = {}) {
+  return readState({
+    type: 'state',
+    bridge: 1,
+    language: 'en',
+    clock: '24h',
+    paired: true,
+    homeControl: 'disconnected',
+    nowPlaying: null,
+    apps: APPS,
+    ...fields,
+  });
+}
+
+const connected = state({ homeControl: 'connected' });
+const disconnected = state();
+const unpaired = state({ paired: false });
+
+test('the grace is about 10 to 15 seconds', () => {
+  assert.ok(GRACE_MS >= 10_000 && GRACE_MS <= 15_000);
+});
+
+test('the state message is read tolerantly', () => {
+  assert.equal(readState(null), null);
+  assert.equal(readState('state'), null);
+  assert.equal(readState({ type: 'other' }), null);
+  const odd = readState({
+    type: 'state',
+    language: 'fr',
+    clock: 'sundial',
+    paired: 'yes',
+    homeControl: 'connected',
+    nowPlaying: { state: 'idle', title: 'x' },
+    apps: [
+      { id: 'ok', icon: 'play', opens: 'teleport', name: '' },
+      { id: 'ok', icon: 'play', opens: 'website' },
+      { id: 'Bad ID', icon: 'play' },
+      { id: 'x', icon: '../evil' },
+      null,
+      'youtube',
+    ],
+    address: '',
+    unknown: true,
+  });
+  assert.deepEqual(odd, {
+    language: 'en',
+    clock: '24h',
+    paired: false,
+    // Connected means nothing without a pairing.
+    connected: false,
+    nowPlaying: null,
+    apps: [{ id: 'ok', name: null, icon: 'play', opens: 'other' }],
+    address: null,
+  });
+  assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
+  const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });
+  assert.deepEqual(
+    [playing.language, playing.clock, playing.nowPlaying, playing.address],
+    ['de', '12h', { title: null, state: 'paused' }, '10.0.0.2'],
+  );
+});
+
+test('before the first state the page shows nothing', () => {
+  const model = createModel();
+  assert.equal(linkView(model, T0), 'loading');
+  assert.deepEqual(rowsFor(model), []);
+  assert.equal(msUntilLinkChange(model, T0), null);
+});
+
+test('not paired: the pair card above the Apps row, and no grace', () => {
+  const model = receive(createModel(), unpaired, T0);
+  assert.equal(linkView(model, T0 + 60_000), 'unpaired');
+  assert.equal(msUntilLinkChange(model, T0), null);
+  assert.deepEqual(rowsFor(model), [
+    { id: 'pair', items: ['pair'] },
+    { id: 'apps', items: ['app:youtube', 'app:settings'] },
+  ]);
+});
+
+test('paired but not yet connected: connecting for the grace, then unreachable', () => {
+  const model = receive(createModel(), disconnected, T0);
+  assert.equal(linkView(model, T0), 'connecting');
+  assert.equal(linkView(model, T0 + GRACE_MS - 1), 'connecting');
+  assert.equal(linkView(model, T0 + GRACE_MS), 'unreachable');
+  assert.equal(msUntilLinkChange(model, T0), GRACE_MS);
+  assert.equal(msUntilLinkChange(model, T0 + 5_000), GRACE_MS - 5_000);
+  assert.equal(msUntilLinkChange(model, T0 + GRACE_MS), null);
+  // Only the Apps row: the notice is not focusable.
+  assert.deepEqual(rowsFor(model), [{ id: 'apps', items: ['app:youtube', 'app:settings'] }]);
+});
+
+test('a dropped connection still shows connected during the grace, so a restart does not flicker', () => {
+  let model = receive(createModel(), connected, T0);
+  assert.equal(linkView(model, T0), 'connected');
+  assert.equal(msUntilLinkChange(model, T0), null);
+  model = receive(model, disconnected, T0 + 1_000);
+  assert.equal(linkView(model, T0 + 1_000 + GRACE_MS - 1), 'connected');
+  assert.equal(linkView(model, T0 + 1_000 + GRACE_MS), 'unreachable');
+  // Coming back within the grace ends it.
+  const back = receive(model, connected, T0 + 5_000);
+  assert.equal(linkView(back, T0 + 60_000), 'connected');
+  assert.equal(msUntilLinkChange(back, T0 + 5_000), null);
+});
+
+test('another state while Home Control is gone does not restart the grace', () => {
+  let model = receive(createModel(), connected, T0);
+  model = receive(model, disconnected, T0 + 1_000);
+  model = receive(model, state({ nowPlaying: { title: 'Film', state: 'playing' } }), T0 + 9_000);
+  assert.equal(linkView(model, T0 + 1_000 + GRACE_MS), 'unreachable');
+});
+
+test('unpairing forgets the grace and the connection', () => {
+  let model = receive(createModel(), connected, T0);
+  model = receive(model, disconnected, T0 + 1_000);
+  model = receive(model, unpaired, T0 + 2_000);
+  assert.equal(linkView(model, T0 + 60_000), 'unpaired');
+  model = receive(model, disconnected, T0 + 70_000);
+  // Paired again: never connected since, so connecting, with a new grace.
+  assert.equal(linkView(model, T0 + 70_000), 'connecting');
+  assert.equal(linkView(model, T0 + 70_000 + GRACE_MS), 'unreachable');
+});
+
+test('an app item names its app', () => {
+  const model = receive(createModel(), connected, T0);
+  assert.equal(appFor(model, 'app:youtube').name, 'YouTube');
+  assert.equal(appFor(model, 'app:nope'), null);
+  assert.equal(appFor(model, 'pair'), null);
+  assert.equal(appFor(createModel(), 'app:youtube'), null);
+});
+
+test('with no apps there is no Apps row', () => {
+  const model = receive(createModel(), state({ apps: [] }), T0);
+  assert.deepEqual(rowsFor(model), []);
+});

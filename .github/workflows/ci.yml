@@ -37,3 +37,25 @@ jobs:
       - run: swift --version
       - run: swift build --build-tests
       - run: swift test
+
+  # The TV home screen in a real browser engine, against the page mmc-sim serves. WebKit is the engine the Mac app
+  # shows it in. Node and npm are test tooling only, and come with the runner.
+  home-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Tests/HomeUI
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The job token stays out of .git/config while third-party packages are fetched and built.
+          persist-credentials: false
+      - run: swift --version
+      - run: swift build --product mmc-sim
+        working-directory: .
+      - run: node --version
+      # The lockfile pins every package; none of them needs an install script.
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps webkit
+      - run: npm test
