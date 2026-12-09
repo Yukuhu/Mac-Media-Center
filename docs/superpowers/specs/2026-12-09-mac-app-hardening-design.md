@@ -126,12 +126,13 @@ app reads and writes `Float32` and `UInt32`), and the bytes are passed explicitl
   - the open-file limit: raised to the target when the hard limit allows, never lowered.
 - **MMCHomeTests:** `storeFailed` in the state and the bridge; the hub's event sets it; `restart` is accepted from the
   home page only, and acted on only while `storeFailed`.
-- **MMCUpdateTests:** `RelaunchScript` waits for the process to end and opens the app; it gives up after a minute
-  without opening anything.
+- **MMCUpdateTests:** `RelaunchScript` waits for the process to end and opens the app, its path passed as it is. Its
+  giving up after a minute is not tested, as `InstallScript`'s is not: the test would take a minute.
 - **Node:** the link view, Settings' rows and action, and both languages' strings.
 - **Browser (WebKit and Chromium), with mmc-sim's unreadable pairings:** the status, the notice and Settings show the
   failure from the start; OK on Restart prints `restart`; with readable pairings, a `restart` from the page does nothing.
-- **MMCMacTests (macOS):** the relaunch's arguments, and the app raising its limit.
+- **MMCMacTests (macOS):** the relaunch's arguments for an app bundle, none for a build run from its folder, and the
+  app raising its limit.
 
 ## Checked by hand on a Mac
 
