@@ -119,6 +119,8 @@ public struct HomeState: Sendable, Equatable {
     /// The surface in front of the home screen: a service's id, `web` for a link no service claims, or nil while the
     /// home screen is in front. The pages do not get it: it is not part of the bridge's `state` message.
     public var service: String?
+    /// The pointer over the surface in front, while pointer mode is on; the overlay draws it.
+    public var pointer: HomePointer?
 
     /// The idle times Settings offers, in minutes.
     public static let idleOffChoices = [0, 15, 30, 60, 120]
@@ -128,7 +130,7 @@ public struct HomeState: Sendable, Equatable {
         language: HomeLanguage, clock: HomeClock, paired: Bool, homeControl: HomeControlLink,
         nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?, version: String = "",
         fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil,
-        prompt: HomePrompt? = nil, service: String? = nil
+        prompt: HomePrompt? = nil, service: String? = nil, pointer: HomePointer? = nil
     ) {
         self.language = language
         self.clock = clock
@@ -143,6 +145,7 @@ public struct HomeState: Sendable, Equatable {
         self.keyboard = keyboard
         self.prompt = prompt
         self.service = service
+        self.pointer = pointer
     }
 
     /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both.

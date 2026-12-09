@@ -218,6 +218,26 @@ body {
     box-shadow 120ms ease-out;
 }
 
+/* The pointer of pointer mode: a ring over the whole screen, as the Mac maps it onto the surface; below the prompt and
+   the toasts, and never in the mouse's way */
+
+.pointer {
+  position: fixed;
+  left: calc(var(--pointer-x, 0.5) * 100vw);
+  top: calc(var(--pointer-y, 0.5) * 100vh);
+  z-index: 10;
+  width: 2.4rem;
+  height: 2.4rem;
+  margin: -1.2rem 0 0 -1.2rem;
+  border: 0.3rem solid #fff;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 25%);
+  box-shadow:
+    0 0 0.6rem rgb(0 0 0 / 70%),
+    inset 0 0 0.3rem rgb(0 0 0 / 50%);
+  pointer-events: none;
+}
+
 /* A toast: at the top, in the middle, taking no focus */
 
 .toast-safe {

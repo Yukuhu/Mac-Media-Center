@@ -42,5 +42,10 @@ import Testing
         #expect(frontLine(surface: "youtube") == #"{"event":"front","surface":"youtube"}"#)
         #expect(
             serviceKeyLine(.right, isRepeat: true) == #"{"command":"right","event":"serviceKey","repeat":true}"#)
+        #expect(pointerLine(.move(.init(x: 0.52, y: 0.5))) == #"{"action":"move","event":"pointer","x":0.52,"y":0.5}"#)
+        #expect(
+            pointerLine(.scroll(dx: 0, dy: 1, at: .init(x: 0.5, y: 1)))
+                == #"{"action":"scroll","dx":0,"dy":1,"event":"pointer","x":0.5,"y":1}"#)
+        #expect(pointerLine(.hide) == #"{"action":"hide","event":"pointer"}"#)
     }
 }

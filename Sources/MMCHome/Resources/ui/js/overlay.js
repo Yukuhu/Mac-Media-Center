@@ -4,7 +4,9 @@
  *   `prompt`: it takes every key, and an open keyboard waits behind it;
  * - the on-screen keyboard (docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md), while the state has
  *   `keyboard`: each key goes to the host at once; Enter submits and closes, Done and Back close;
- * - toasts, one-shot `toast` messages, for a few seconds, taking no keys.
+ * - toasts, one-shot `toast` messages, for a few seconds, taking no keys;
+ * - the pointer of pointer mode (docs/superpowers/specs/2026-12-09-pointer-mode-design.md), while the state has
+ *   `pointer`, below the prompt: the host moves it, and it takes no keys.
  * Both the prompt and the keyboard close when the host says so.
  */
 import { connectBridge } from './bridge.js';
@@ -27,6 +29,7 @@ const promptView = {
   deny: $('prompt-deny'),
 };
 const toastView = $('toast');
+const pointerView = $('pointer');
 
 /** The host's last state, read as the home page reads it. */
 let state = null;
@@ -195,6 +198,15 @@ function draw() {
     toastView.dataset.toast = toast;
     toastView.textContent = t(language, `toast.${toast}`);
   }
+  drawPointer(state.pointer);
+}
+
+/** The pointer over the whole screen, as the Mac app maps it onto the surface; hidden without pointer mode. */
+function drawPointer(pointer) {
+  pointerView.hidden = pointer === null;
+  if (pointer === null) return;
+  pointerView.style.setProperty('--pointer-x', String(pointer.x));
+  pointerView.style.setProperty('--pointer-y', String(pointer.y));
 }
 
 function renderPrompt(language) {

@@ -57,6 +57,30 @@ func frontLine(surface: String) -> String {
     jsonLine(["event": "front", "surface": surface])
 }
 
+/// What the pointer did in the surface in front, with where it is.
+func pointerLine(_ action: PointerAction) -> String {
+    switch action {
+    case .show(let at): pointerLine("show", at: at)
+    case .move(let at): pointerLine("move", at: at)
+    case .click(let at): pointerLine("click", at: at)
+    case .scroll(let dx, let dy, let at): pointerLine("scroll", at: at, extra: ["dx": dx, "dy": dy])
+    case .hide: jsonLine(["event": "pointer", "action": "hide"])
+    }
+}
+
+/// Written by hand, with the keys sorted as `jsonLine` sorts them: `JSONSerialization` writes 0.52 as
+/// 0.52000000000000002 on macOS, where Swift's own shortest form is the same on every system.
+private func pointerLine(_ action: String, at pointer: HomePointer, extra: [String: Int] = [:]) -> String {
+    var fields = ["action": #""\#(action)""#, "event": #""pointer""#, "x": number(pointer.x), "y": number(pointer.y)]
+    for (key, value) in extra { fields[key] = String(value) }
+    return "{" + fields.sorted { $0.key < $1.key }.map { #""\#($0.key)":\#($0.value)"# }.joined(separator: ",") + "}"
+}
+
+/// A share of the screen as JSON: `1` rather than `1.0`, and `0.52` rather than `0.52000000000000002`.
+private func number(_ share: Double) -> String {
+    share == share.rounded() ? String(Int(share)) : String(share)
+}
+
 /// A command the surface in front got.
 func serviceKeyLine(_ command: RemoteCommand, isRepeat: Bool) -> String {
     jsonLine(["event": "serviceKey", "command": command.rawValue, "repeat": isRepeat])

@@ -70,6 +70,7 @@ test('the state message is read tolerantly', () => {
     idleOff: null,
     keyboard: null,
     prompt: null,
+    pointer: null,
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });
@@ -100,6 +101,14 @@ test('Settings’ and the keyboard’s fields are read tolerantly', () => {
   assert.deepEqual([absent.version, absent.fingerprint, absent.idleOff, absent.keyboard], ['', null, null, null]);
   assert.equal(state({ keyboard: 'open' }).keyboard, null);
   assert.equal(state({ keyboard: { label: 'x'.repeat(100) } }).keyboard.label.length, 64);
+});
+
+test('the pointer is read only as two shares of the screen', () => {
+  assert.deepEqual(state({ pointer: { x: 0.25, y: 1 } }).pointer, { x: 0.25, y: 1 });
+  assert.equal(state().pointer, null);
+  for (const pointer of [null, 'middle', [0.5, 0.5], { x: 0.5 }, { x: -0.1, y: 0.5 }, { x: 0.5, y: 1.5 }, { x: '0.5', y: 0.5 }]) {
+    assert.equal(state({ pointer }).pointer, null, JSON.stringify(pointer));
+  }
 });
 
 test('before the first state the page shows nothing', () => {

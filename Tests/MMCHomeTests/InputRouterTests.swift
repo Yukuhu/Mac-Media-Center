@@ -17,11 +17,12 @@ import Testing
         for (key, command) in expected {
             #expect(RemoteCommand(remoteKey: key) == command, "\(key)")
         }
+        // pointerToggle has no key of its own: a long press of OK makes it (RoutingToServicesTests).
         // The other two of the 22, and anything else, are ignored.
         for key in ["SETTINGS", "GUIDE", "dpad_up", "", "OK", "VOLUME"] {
             #expect(RemoteCommand(remoteKey: key) == nil, "\(key)")
         }
-        #expect(Set(expected.values) == Set(RemoteCommand.allCases))
+        #expect(Set(expected.values) == Set(RemoteCommand.allCases).subtracting([.pointerToggle]))
     }
 
     @Test func pageCommandsHaveTheKeysThePagesRead() {
@@ -31,10 +32,12 @@ import Testing
             .next: "MediaTrackNext", .previous: "MediaTrackPrevious", .stop: "MediaStop", .rewind: "MediaRewind",
             .fastForward: "MediaFastForward",
         ]
-        for command in RemoteCommand.allCases {
+        for command in RemoteCommand.allCases where command != .pointerToggle {
             #expect(command.domKey == expected[command], "\(command)")
             #expect(command.isNative == (expected[command] == nil), "\(command)")
         }
+        // The pointer is neither a page's key nor native: only a surface gets it.
+        #expect(RemoteCommand.pointerToggle.domKey == nil && !RemoteCommand.pointerToggle.isNative)
         #expect(Set(RemoteCommand.allCases.filter(\.isNative)) == [.volumeUp, .volumeDown, .mute, .power, .wake])
         #expect(Set(RemoteCommand.allCases.filter(\.repeats)) == [.up, .down, .left, .right, .volumeUp, .volumeDown])
     }
@@ -201,6 +204,25 @@ import Testing
         #expect(router.deliveries == [.service(.right, isRepeat: false), .service(.right, isRepeat: true)])
         router.press("DPAD_RIGHT", .endLong)
         try await router.sleeper.waitUntilNothingPending()
+    }
+
+    @Test func aLongPressOfOKTogglesThePointerOnlyOverASurface() {
+        let router = RouterHarness()
+        // On the home screen it is one OK, as before.
+        router.press("DPAD_CENTER", .startLong)
+        router.feed.update { $0.service = "prime" }
+        router.press("DPAD_CENTER", .startLong)
+        router.press("DPAD_CENTER", .endLong)
+        router.press("DPAD_CENTER", .short)
+        // With the overlay open it is the overlay's OK.
+        router.feed.update { $0.keyboard = HomeKeyboard(label: nil, secret: false) }
+        router.press("DPAD_CENTER", .startLong)
+        #expect(
+            router.deliveries == [
+                .page(.home, key: "Enter", isRepeat: false), .service(.pointerToggle, isRepeat: false),
+                .service(.ok, isRepeat: false), .page(.overlay, key: "Enter", isRepeat: false),
+            ])
+        #expect(router.sleeper.pending.isEmpty)
     }
 
     @Test func theServiceInFrontIsNotSentToThePages() throws {

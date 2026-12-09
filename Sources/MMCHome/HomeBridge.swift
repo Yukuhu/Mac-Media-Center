@@ -204,7 +204,19 @@ private struct StateMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, homeControl, nowPlaying, apps, address, version, fingerprint,
-            idleOff, keyboard, prompt
+            idleOff, keyboard, prompt, pointer
+    }
+
+    private struct Pointer: Encodable {
+        let pointer: HomePointer
+
+        private enum CodingKeys: String, CodingKey { case x, y }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(pointer.x, forKey: .x)
+            try container.encode(pointer.y, forKey: .y)
+        }
     }
 
     private struct Prompt: Encodable {
@@ -298,6 +310,11 @@ private struct StateMessage: Encodable {
             try container.encode(Prompt(prompt: prompt), forKey: .prompt)
         } else {
             try container.encodeNil(forKey: .prompt)
+        }
+        if let pointer = state.pointer {
+            try container.encode(Pointer(pointer: pointer), forKey: .pointer)
+        } else {
+            try container.encodeNil(forKey: .pointer)
         }
     }
 }

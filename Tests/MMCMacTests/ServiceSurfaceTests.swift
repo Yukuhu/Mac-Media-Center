@@ -32,6 +32,47 @@ import WebKit
         #expect(keys == ["ArrowUp", "Enter", " "])
     }
 
+    @Test func thePointersEventsAreAtThePointerInTheSurfacesWindow() throws {
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let pointer = HomePointer(x: 0.25, y: 0.25)
+        // Outside a window, there is nothing to send.
+        #expect(surface.moveEvent(at: pointer) == nil)
+        #expect(surface.clickEvents(at: pointer).isEmpty)
+        #expect(surface.scrollEvent(dx: 0, dy: 1, at: pointer) == nil)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = surface.webView
+        // On screen, as the app's window always is: a wheel event finds its window only among those shown. Showing
+        // it needs no key window, which this test process cannot have.
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        // A quarter of the way across and down the 800 by 600 page: x 200, and y 450 from the window's bottom.
+        let inWindow = NSPoint(x: 200, y: 450)
+
+        let move = try #require(surface.moveEvent(at: pointer))
+        #expect(move.type == .mouseMoved)
+        #expect(move.locationInWindow == inWindow)
+        #expect(move.windowNumber == window.windowNumber)
+
+        let click = surface.clickEvents(at: pointer)
+        #expect(click.map(\.type) == [.leftMouseDown, .leftMouseUp])
+        #expect(click.allSatisfy { $0.locationInWindow == inWindow && $0.clickCount == 1 })
+        #expect(click.allSatisfy { $0.windowNumber == window.windowNumber })
+
+        // Down the page: the content moves up, as a wheel turned towards the user moves it.
+        let scroll = try #require(surface.scrollEvent(dx: 0, dy: 1, at: pointer))
+        #expect(scroll.type == .scrollWheel)
+        #expect(scroll.scrollingDeltaY < 0 && scroll.scrollingDeltaX == 0)
+        // At the pointer in the window, where WebKit reads it from, whether or not AppKit attached the window.
+        #expect(scroll.window == nil || scroll.window === window)
+        #expect(abs(scroll.locationInWindow.x - inWindow.x) <= 1 && abs(scroll.locationInWindow.y - inWindow.y) <= 1)
+        let right = try #require(surface.scrollEvent(dx: 1, dy: 0, at: pointer))
+        #expect(right.scrollingDeltaX < 0 && right.scrollingDeltaY == 0)
+    }
+
     @Test func theUserAgentEndsWithSafarisToken() async throws {
         let token = "Version/26.2 Safari/605.1.15"
         let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: token)
@@ -118,16 +159,21 @@ private let keyPage = """
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
 @MainActor
 private func load(_ surface: ServiceSurface, _ start: () -> Void) async throws {
-    let finished = Finished()
+    let finished = Finished(what: "the page to load")
     surface.onFinish = { finished.done() }
     start()
     try await finished.wait()
 }
 
-/// A load that the test waits for, at most 5 s.
+/// Something the test waits for, at most 5 s.
 @MainActor
 private final class Finished {
+    private let what: String
     private var isDone = false
+
+    init(what: String) {
+        self.what = what
+    }
     private var waiter: CheckedContinuation<Void, any Error>?
 
     func done() {
@@ -144,7 +190,7 @@ private final class Finished {
                 try? await Task.sleep(for: .seconds(5))
                 if let waiter = self.waiter {
                     self.waiter = nil
-                    waiter.resume(throwing: SurfaceTimedOut())
+                    waiter.resume(throwing: SurfaceTimedOut(what: self.what))
                 }
             }
         }
@@ -152,5 +198,6 @@ private final class Finished {
 }
 
 private struct SurfaceTimedOut: Error, CustomStringConvertible {
-    var description: String { "waited 5 s for the page to load" }
+    let what: String
+    var description: String { "waited 5 s for \(what)" }
 }
