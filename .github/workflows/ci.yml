@@ -9,7 +9,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A newer push to a pull request replaces its run. A run on main has a group of its own: GitHub cancels a pending run
+  # when a newer one joins its group, even without cancel-in-progress, and every push to main keeps its result.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
