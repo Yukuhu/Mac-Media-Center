@@ -129,12 +129,18 @@ public final class ServiceSurface: NSObject {
         else { return nil }
         // A wheel event says where it is in global coordinates, from the top left of the main display, and which
         // window is under it.
-        let onScreen = window.convertPoint(toScreen: webView.convert(point(for: pointer), to: nil))
+        let inWindow = webView.convert(point(for: pointer), to: nil)
+        let onScreen = window.convertPoint(toScreen: inWindow)
         let mainHeight = NSScreen.screens.first?.frame.height ?? window.frame.maxY
         wheel.location = CGPoint(x: onScreen.x, y: mainHeight - onScreen.y)
         let windowNumber = Int64(window.windowNumber)
         wheel.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: windowNumber)
         wheel.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: windowNumber)
+        guard let event = NSEvent(cgEvent: wheel) else { return nil }
+        if event.window != nil { return event }
+        // AppKit attached no window: such an event's location is read as the window's own, which is where WebKit
+        // reads it from, so it says the point in the window instead.
+        wheel.location = CGPoint(x: inWindow.x, y: mainHeight - inWindow.y)
         return NSEvent(cgEvent: wheel)
     }
 

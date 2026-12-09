@@ -66,7 +66,8 @@ import WebKit
         let scroll = try #require(surface.scrollEvent(dx: 0, dy: 1, at: pointer))
         #expect(scroll.type == .scrollWheel)
         #expect(scroll.scrollingDeltaY < 0 && scroll.scrollingDeltaX == 0)
-        #expect(scroll.window === window)
+        // At the pointer in the window, where WebKit reads it from, whether or not AppKit attached the window.
+        #expect(scroll.window == nil || scroll.window === window)
         #expect(abs(scroll.locationInWindow.x - inWindow.x) <= 1 && abs(scroll.locationInWindow.y - inWindow.y) <= 1)
         let right = try #require(surface.scrollEvent(dx: 1, dy: 0, at: pointer))
         #expect(right.scrollingDeltaX < 0 && right.scrollingDeltaY == 0)
