@@ -5,7 +5,14 @@ import { LANGUAGES, t } from './i18n.js';
 import { claims, commandFor, hostKey } from './keys.js';
 import { appFor, createModel, linkView, msUntilLinkChange, readState, receive, rowsFor } from './model.js';
 import { createView, render } from './render.js';
-import { IDLE_CHOICES, fingerprintText, settingsAction, settingsRemembered, settingsRows } from './settings.js';
+import {
+  IDLE_CHOICES,
+  fingerprintText,
+  homeControlItem,
+  settingsAction,
+  settingsRemembered,
+  settingsRows,
+} from './settings.js';
 
 /** How long focus rests before the hero shows its item (design §10). */
 const HERO_DELAY_MS = 250;
@@ -16,7 +23,11 @@ const STATUS = {
   connecting: { dot: 'is-wait', key: 'status.connecting' },
   connected: { dot: 'is-on', key: 'status.connected' },
   unreachable: { dot: 'is-down', key: 'status.unreachable' },
+  storeFailed: { dot: 'is-down', key: 'status.storeFailed' },
 };
+
+/** The notice under the hero, for the links that need one. */
+const NOTICES = { unreachable: 'unreachable', storeFailed: 'storeFailed' };
 
 const view = createView(document);
 let model = createModel();
@@ -239,8 +250,8 @@ function scene(now) {
           address: state.address === null ? null : t(language, 'pair.address', { address: state.address }),
         },
     notice:
-      link === 'unreachable'
-        ? { title: t(language, 'unreachable.title'), body: t(language, 'unreachable.body') }
+      Object.hasOwn(NOTICES, link)
+        ? { title: t(language, `${NOTICES[link]}.title`), body: t(language, `${NOTICES[link]}.body`) }
         : null,
     appsTitle: t(language, 'row.apps'),
     apps: state.apps.map((app, index) => ({
@@ -265,6 +276,13 @@ function scene(now) {
   };
 }
 
+const BUTTON_LABELS = { restart: 'settings.restart', unpair: 'settings.unpair', 'pair-help': 'settings.pairHelp' };
+
+function settingsButton(state, language) {
+  const item = homeControlItem(state);
+  return { item, label: t(language, BUTTON_LABELS[item]) };
+}
+
 function settingsScene(state, link, language) {
   const choice = (item, label, selected) => ({ item, label, selected });
   return {
@@ -274,9 +292,7 @@ function settingsScene(state, link, language) {
       link,
       status: t(language, `settings.status.${link}`),
       address: state.address === null ? null : t(language, 'settings.address', { address: state.address }),
-      button: state.paired
-        ? { item: 'unpair', label: t(language, 'settings.unpair') }
-        : { item: 'pair-help', label: t(language, 'settings.pairHelp') },
+      button: settingsButton(state, language),
     },
     language: {
       heading: t(language, 'settings.language'),

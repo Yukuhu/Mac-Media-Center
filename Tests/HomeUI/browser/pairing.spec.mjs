@@ -137,7 +137,9 @@ test.describe('with a pairings file that cannot be read', () => {
     // Turned away, not told it is unpaired: Home Control keeps its key and tries again later.
     expect(homeControl.messages).toEqual([]);
     await sim.event((event) => event.event === 'storeFailed', 'storeFailed line');
-    await expect(overlay.toast).toHaveText('This Mac’s pairings can’t be read. Restart Mac Media Center.');
+    await expect(overlay.toast).toHaveText(
+      'This Mac’s pairings can’t be read. Restart Mac Media Center from Settings.',
+    );
     await expect(overlay.toast).toHaveAttribute('data-toast', 'storeFailed');
     await expect(overlay.prompt).toBeHidden();
   });

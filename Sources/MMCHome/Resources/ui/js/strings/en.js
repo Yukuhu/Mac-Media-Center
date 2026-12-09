@@ -6,6 +6,7 @@ export default Object.freeze({
   'status.connected': 'Home Control',
   'status.connecting': 'Connecting to Home Control…',
   'status.unreachable': 'Home Control not reachable',
+  'status.storeFailed': 'Pairings can’t be read',
   'status.unpaired': 'Not paired',
 
   'hero.ok': 'OK',
@@ -26,15 +27,19 @@ export default Object.freeze({
 
   'unreachable.title': 'Home Control isn’t reachable',
   'unreachable.body': 'The apps still work.',
+  'storeFailed.title': 'This Mac’s pairings can’t be read',
+  'storeFailed.body': 'Home Control can connect again once Mac Media Center restarts. Restart it from Settings.',
 
   'settings.title': 'Settings',
   'settings.homeControl': 'Home Control',
   'settings.status.connected': 'Connected',
   'settings.status.connecting': 'Connecting…',
   'settings.status.unreachable': 'Not reachable',
+  'settings.status.storeFailed': 'Pairings can’t be read',
   'settings.status.unpaired': 'Not paired',
   'settings.address': 'This Mac’s address: {address}',
   'settings.unpair': 'Unpair Home Control',
+  'settings.restart': 'Restart Mac Media Center',
   'settings.pairHelp': 'How to pair',
   'settings.language': 'Language',
   'settings.display': 'Display and power',
@@ -75,7 +80,7 @@ export default Object.freeze({
 
   'toast.paired': 'Home Control is paired',
   'toast.pairingFailed': 'Pairing failed. Try again from Home Control’s Setup.',
-  'toast.storeFailed': 'This Mac’s pairings can’t be read. Restart Mac Media Center.',
+  'toast.storeFailed': 'This Mac’s pairings can’t be read. Restart Mac Media Center from Settings.',
 
   'volume.level': 'Volume',
   'volume.muted': 'Muted',

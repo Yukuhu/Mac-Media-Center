@@ -40,6 +40,7 @@ export function readState(message) {
     language: LANGUAGES.includes(message.language) ? message.language : 'en',
     clock: message.clock === '12h' ? '12h' : '24h',
     paired: message.paired === true,
+    storeFailed: message.storeFailed === true,
     connected: message.paired === true && message.homeControl === 'connected',
     nowPlaying,
     apps: Object.freeze(apps),
@@ -98,13 +99,15 @@ export function receive(model, state, now) {
 }
 
 /**
- * What the home screen shows about Home Control at `now`: `loading` (no state yet), `unpaired`, `connecting` (never
- * connected since the page loaded, within the grace), `connected` (also within the grace after a drop, so that a
- * restart does not flicker) or `unreachable`.
+ * What the home screen shows about Home Control at `now`: `loading` (no state yet), `storeFailed` (this Mac's pairings
+ * cannot be read, so Home Control is turned away until the app restarts), `unpaired`, `connecting` (never connected
+ * since the page loaded, within the grace), `connected` (also within the grace after a drop, so that a restart does
+ * not flicker) or `unreachable`.
  */
 export function linkView(model, now) {
   const { state, downSince } = model;
   if (state === null) return 'loading';
+  if (state.storeFailed) return 'storeFailed';
   if (!state.paired) return 'unpaired';
   if (state.connected) return 'connected';
   if (now - downSince >= GRACE_MS) return 'unreachable';
@@ -113,7 +116,7 @@ export function linkView(model, now) {
 
 /** Milliseconds until `linkView` changes by itself (the grace ends), or null if it will not. */
 export function msUntilLinkChange(model, now) {
-  if (model.state === null || model.downSince === null) return null;
+  if (model.state === null || model.state.storeFailed || model.downSince === null) return null;
   const left = model.downSince + GRACE_MS - now;
   return left > 0 ? left : null;
 }
