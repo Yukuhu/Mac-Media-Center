@@ -39,6 +39,8 @@ func homeScreenURL(host: String, port: Int) -> String {
 func hostEventLine(_ event: HomeHost.Event) -> String {
     switch event {
     case .hub(let event): eventLine(event)
+    case .front(.home): frontLine(surface: "home")
+    case .front(.surface(let id, _, _)): frontLine(surface: id)
     case .open(let entry): openLine(app: entry.id, link: entry.link)
     case .openRefused: errorLine("the home screen asked to open an app it does not show")
     case .screen(let screen): screenLine(screen)
@@ -51,9 +53,9 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
 }
 
 extension SimCommand {
-    /// `mmc-sim`'s host: a key goes to every page, which ignores keys for another; native commands and what happened
-    /// print as lines; POWER toggles, and WAKEUP sets, the power state reported to Home Control (§9.7), as display
-    /// sleep will in the Mac app.
+    /// `mmc-sim`'s host: a key goes to every page, which ignores keys for another; native commands, the surface's keys
+    /// and what happened print as lines; POWER toggles, and WAKEUP sets, the power state reported to Home Control
+    /// (§9.7), as display sleep will in the Mac app. A surface has no page to go back to, so Back leaves it.
     static func makeHost(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
         reported: ReportedState, output: @escaping @Sendable (String) -> Void
@@ -70,6 +72,8 @@ extension SimCommand {
                     default: break
                     }
                 },
+                serviceKey: { command, isRepeat in output(serviceKeyLine(command, isRepeat: isRepeat)) },
+                back: { false },
                 report: { event in output(hostEventLine(event)) }))
     }
 }

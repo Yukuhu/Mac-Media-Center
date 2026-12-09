@@ -52,6 +52,16 @@ func commandLine(_ command: RemoteCommand) -> String {
 }
 
 /// The line for the TV's answer to a pairing prompt.
+/// What is in front: a surface's id, or `home`.
+func frontLine(surface: String) -> String {
+    jsonLine(["event": "front", "surface": surface])
+}
+
+/// A command the surface in front got.
+func serviceKeyLine(_ command: RemoteCommand, isRepeat: Bool) -> String {
+    jsonLine(["event": "serviceKey", "command": command.rawValue, "repeat": isRepeat])
+}
+
 func promptAnswerLine(accept: Bool) -> String {
     jsonLine(["event": "promptAnswer", "answer": accept ? "accept" : "decline"])
 }

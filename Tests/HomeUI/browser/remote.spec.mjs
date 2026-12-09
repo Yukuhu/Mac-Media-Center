@@ -12,11 +12,18 @@ test('the remote moves the focus on the home page and opens a tile', async ({ ho
   await expect(home.heroTitle).toHaveText('YouTube');
   sim.key('DPAD_CENTER');
   expect((await sim.event((event) => event.event === 'open', 'open line')).app).toBe('youtube');
-  // Keys the router ignores change nothing.
+  await sim.event((event) => event.event === 'front' && event.surface === 'youtube', 'front line');
+  // YouTube is in front now (docs/superpowers/specs/2026-12-09-service-surfaces-design.md): its keys go to it, not to
+  // the home page; keys the router ignores change nothing.
   sim.key('SETTINGS');
   sim.key('GUIDE');
   sim.key('DPAD_LEFT');
-  await home.expectFocus('app:jellyfin');
+  await sim.event((event) => event.event === 'serviceKey' && event.command === 'left', 'serviceKey line');
+  await home.expectFocus('app:youtube');
+  // Home brings the home screen back, at its start.
+  sim.key('HOME');
+  await sim.event((event) => event.event === 'front' && event.surface === 'home', 'home line');
+  await home.expectFocus('pair');
 });
 
 test('the remote opens Settings, chooses a language and goes back', async ({ home, sim }) => {

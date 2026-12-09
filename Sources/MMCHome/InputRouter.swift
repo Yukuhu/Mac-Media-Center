@@ -100,6 +100,10 @@ public final class InputRouter: Sendable {
         /// A key for a page; `isRepeat` as `KeyboardEvent.repeat`.
         case page(KeyTarget, key: String, isRepeat: Bool)
         case native(RemoteCommand)
+        /// A page command for the surface in front of the home screen (`HomeState.service`).
+        case service(RemoteCommand, isRepeat: Bool)
+        /// Home with a surface in front: the home screen comes to the front again. Sent before the home page's Home.
+        case leaveService
     }
 
     private struct Held {
@@ -135,7 +139,8 @@ public final class InputRouter: Sendable {
         self.sleep = sleep
     }
 
-    /// Where a page command goes in `state`. Native commands go to no page.
+    /// Which pages a page command goes to in `state`. Native commands go to no page. With a surface in front and
+    /// nothing open in the overlay, every page command but Home goes to the surface instead (`Delivery.service`).
     public static func targets(for command: RemoteCommand, in state: HomeState) -> [KeyTarget] {
         guard !command.isNative else { return [] }
         let overlayHasInput = state.prompt != nil || state.keyboard != nil
@@ -213,8 +218,15 @@ public final class InputRouter: Sendable {
             deliver(.native(command))
             return
         }
+        let state = currentState()
+        let overlayHasInput = state.prompt != nil || state.keyboard != nil
+        if state.service != nil, command != .home, !overlayHasInput {
+            deliver(.service(command, isRepeat: isRepeat))
+            return
+        }
         guard let key = command.domKey else { return }
-        for target in Self.targets(for: command, in: currentState()) {
+        for target in Self.targets(for: command, in: state) {
+            if target == .home, command == .home, state.service != nil { deliver(.leaveService) }
             deliver(.page(target, key: key, isRepeat: isRepeat))
         }
     }
