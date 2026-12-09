@@ -1,0 +1,158 @@
+# The pairing prompt on the TV (Phase 1)
+
+**Status:** proposed, and built in the same draft pull request, for the owner to review.
+Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
+[the home screen](2026-12-09-home-screen-design.md) and on [Settings and the keyboard](2026-12-09-settings-and-keyboard-design.md),
+whose bridge, overlay page and tests this extends. Points only the owner can settle are listed at the end, under "Open
+questions for the owner"; everything else marked **[designer's call]** may still be changed.
+
+## Why now
+
+Pairing is how a household starts (§9.3, §17 step 5): Home Control connects, the TV asks "Allow Home Control at
+<IP>?", and OK on the remote answers. Until now `mmc-sim` answered every prompt itself (`--pairing accept`), and the
+home screen's pairing help told the user to press OK on a prompt that did not exist. The overlay page that holds the
+keyboard is where the prompt belongs (§9.2), and it can be built and tested on Linux like the rest of the TV's UI.
+
+## Goals
+
+- The full-screen pairing prompt in the overlay, above every surface, answered with the remote: who asks (always the
+  requester's address, §9.3), the name Home Control will use for this Mac, how long the prompt stays, Allow and Don't
+  allow.
+- The prompt's logic as portable Swift that the Mac app reuses as it is: a `PairingPrompter` that shows the prompt
+  through the bridge, waits for the answer, times out, withdraws when Home Control gives up, and rate-limits repeated
+  prompts (§9.3; the protocol README leaves rate-limiting to the Mac app).
+- Short toasts for the outcome: paired, or pairing failed. A failed pairing was invisible on the Mac (the plan 1b
+  carry-over's first item); the hub now reports it.
+- `mmc-sim --pairing tv`, where the TV answers; tested end to end in WebKit with a real wss client.
+
+## Scope
+
+**In:**
+- `ControlEvent.pairingFailed(host:)` when the store cannot keep a new pairing.
+- `TVPairingPrompter` in `MMCHome`.
+- The bridge's prompt state, the page's answer, and one-shot toast messages.
+- The prompt and toasts in `overlay.html`.
+- `mmc-sim --pairing tv`, and tests.
+
+**Out:**
+- Pairing during first-run setup (§17); the wizard itself is later.
+- Showing the prompt on the home page: it lives in the overlay only.
+- Other toasts (Home Control's play reasons come with the feed in Phase 3).
+- Any change to protocol v1's wire format or to Home Control: the prompt answers through the existing
+  `PairingPrompter` and `rejected` reasons.
+
+## The prompter
+
+`TVPairingPrompter` (in `MMCHome`, portable) implements `PairingPrompter`:
+
+- **`approve(host:deviceName:)`** shows the prompt by putting it into the home state's `prompt`, with a new `id`, and
+  waits. It returns:
+  - `.accept` or `.decline` when the page answers that `id`;
+  - `.timedOut` when the prompt's time runs out (the host's prompt timeout: `--prompt-timeout` in `mmc-sim`, 60 s by
+    default);
+  - at once when the hub cancels it because Home Control gave up. The hub then ignores the answer.
+
+  In every case the prompt leaves the state.
+- **`answer(id:accept:)`** takes the page's answer. An answer to any other `id` (a prompt already over) is ignored.
+- **Rate limit [designer's call]:** after a prompt from an address is declined or times out, another request from that
+  address within 30 s is declined at once, without a prompt. A withdrawn prompt (Home Control gave up) and an accepted
+  one start no wait. With the hub's rule of one open prompt at a time, this keeps a device on the network from
+  covering the TV with prompts.
+- The hub already allows one prompt at a time (`rejected {busy}` for a second), so the prompter holds at most one.
+
+## The bridge, extended
+
+Everything is additive; the bridge's version stays 1.
+
+### Host → page
+
+- `state` gains **`prompt`**: `null`, or `{"id": 3, "host": "10.0.0.7", "name": "Living Room Mac" | null, "timeout": 60}`.
+  `name` is the `deviceName` from Home Control's `hello` (the name it will show for this Mac), cut to 64 characters.
+  `timeout` is the prompt's whole time in seconds; the page counts down from when it first sees that `id`.
+- A new one-shot message, **`{"type": "toast", "toast": "paired"}`** or `"pairingFailed"`, sent to the pages that are
+  open when it happens and never kept in the state, so a page loaded later does not show an old toast. The host sends
+  `paired` on the hub's `paired` event and `pairingFailed` on its new `pairingFailed` event.
+
+### Page → host
+
+| Message | From | What the host does |
+|---|---|---|
+| `{"type":"prompt","id":3,"answer":"accept"}` or `…"decline"` | overlay | `TVPairingPrompter.answer(id:accept:)`; the Mac app accepts it only from the overlay's handler |
+
+## The overlay
+
+- **The prompt** is a full-screen layer above the keyboard: a dimmed background and a card, inside the safe area.
+  - The card reads "Allow Home Control?", then "Home Control at 10.0.0.7 wants to control this Mac.", then, when Home
+    Control sent a name, "It will call this Mac “Living Room Mac”.".
+  - A countdown reads "Closes in 45 s", redrawn each second.
+  - The buttons are **Allow** and **Don't allow**. **Focus starts on Allow [designer's call]**, because the pairing
+    help and §9.3 say "press OK". Left and right move between the buttons. OK answers, and a held OK answers once.
+    Back and Home answer Don't allow.
+  - After an answer, keys do nothing until the prompt is gone.
+- **Keys:** while a prompt is open it takes every key. An open keyboard stays as it was, behind it, and gets the keys
+  back when the prompt closes.
+- **Toasts** show at the top of the safe area, in the middle, for 4 s, one at a time (a new one replaces the old):
+  "Home Control is paired" and "Pairing failed. Try again from Home Control's Setup." They take no focus and no keys.
+- Every text goes in with `textContent`: the name comes from Home Control, which got it from whoever typed it.
+
+## mmc-sim
+
+- **`--pairing tv`** answers prompts on the TV: the hub's prompter is `TVPairingPrompter`, with `--prompt-timeout` as
+  its time. It needs `--ui-port`; without it `mmc-sim` refuses to start. `accept`, `decline` and `ignore` are
+  unchanged, and `accept` stays the default, so the end-to-end script works as before.
+- **Lines:**
+  - a page's answer prints `{"event":"promptAnswer","answer":"accept"}`, then the hub's `paired` follows;
+  - the hub's new event prints `{"event":"pairingFailed","host":…}`.
+- **Toasts:** `mmc-sim` sends them to the pages on `paired` and `pairingFailed`, whatever the pairing mode.
+
+## English and German
+
+All new strings go into `en.js` and `de.js`, with the same keys and placeholders, using "du".
+
+## Tests
+
+- **Swift:**
+  - **the prompter:** shown with its id, address, name and time; Allow and Don't allow; an answer to an old id
+    ignored; the timeout; a withdrawn prompt returning at once and leaving the state; the rate limit, on a clock the
+    test moves;
+  - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
+  - **the feed:** one-shot messages reach the subscribers and are not kept;
+  - **the hub:** `pairingFailed` on a store failure;
+  - **`mmc-sim`:** `--pairing tv` and its check; with a real hub and a recorded connection, a `hello` without a key
+    prompts on the TV, the page's Allow sends `paired`, and Don't allow sends `rejected {declined}`; toasts on the
+    hub's events.
+- **Node:** the overlay's prompt model (focus, answer once, countdown text) and string parity.
+- **Playwright, WebKit:** a minimal Home Control stand-in in the test tools, a wss client that pins `mmc-sim`'s
+  certificate fingerprint as Home Control does, sends `hello` without a key and reads the answers. The specs cover:
+  - Allow → `paired` with a 64-hex key (never printed), the toast, then the toast gone after 4 s on the fake clock;
+  - Don't allow and Back → `rejected {declined}`;
+  - the rate limit → a second request declined with no prompt;
+  - a short `--prompt-timeout` → `rejected {timedOut}` and the prompt gone;
+  - the client closing → the prompt withdrawn;
+  - the prompt above an open keyboard, which keeps its state;
+  - German;
+  - the layout at 1080p and 2160p;
+  - screenshots.
+
+## Out of scope (recap)
+
+First-run setup, a prompt on the home page, other toasts, and any change to protocol v1 or Home Control.
+
+## Decisions made here [designer's call]
+
+| # | Decision |
+|---|---|
+| P1 | The prompt lives in the overlay, above every surface and above the keyboard, and takes every key while open |
+| P2 | Focus starts on Allow, so that OK allows, as the pairing help says |
+| P3 | Back and Home answer Don't allow |
+| P4 | After a declined or timed-out prompt, the same address is declined without a prompt for 30 s |
+| P5 | Toasts are one-shot messages, not state, so a page loaded later shows none |
+| P6 | The hub reports a failed pairing as `pairingFailed`, shown as a toast |
+| P7 | `--pairing tv` needs `--ui-port`; `accept` stays the default |
+
+## Open questions for the owner
+
+1. **Focus on Allow.** OK allows, as the pairing help says. The safer default would be Don't allow, at the cost of one
+   more key press. Keep Allow?
+2. **The rate limit.** 30 s per address after a decline or a timeout. Longer, or a limit for all addresses together?
+3. **The prompt's time.** 60 s by default, with a visible countdown. Is a minute right for finding the remote?
