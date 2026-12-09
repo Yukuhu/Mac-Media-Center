@@ -40,6 +40,43 @@ jobs:
       # Here the package also builds and tests the Mac app (MMCMac), which Linux does not declare.
       - run: swift build --build-tests
       - run: swift test
+      # When the test process crashes, the parallel run cannot say where: macOS's crash report names the crashing
+      # thread's code, and a run one test at a time names the test.
+      - name: Print the crashed test process's stack
+        if: failure()
+        run: |
+          shopt -s nullglob
+          report=""
+          for _ in $(seq 1 30); do
+            reports=(~/Library/Logs/DiagnosticReports/MacMediaCenterPackageTests*.ips
+              /Library/Logs/DiagnosticReports/MacMediaCenterPackageTests*.ips)
+            if [ ${#reports[@]} -gt 0 ]; then
+              report=$(ls -t "${reports[@]}" | head -1)
+              break
+            fi
+            sleep 1
+          done
+          if [ -z "$report" ]; then
+            echo "no crash report"
+            exit 0
+          fi
+          python3 - "$report" <<'PY'
+          import json, sys
+          text = open(sys.argv[1]).read()
+          crash = json.loads(text.split("\n", 1)[1])
+          print(json.dumps(crash.get("asi", {}), indent=1))
+          images = crash.get("usedImages", [])
+          for thread in crash.get("threads", []):
+              if not thread.get("triggered"):
+                  continue
+              for frame in thread.get("frames", []):
+                  index = frame.get("imageIndex")
+                  image = images[index].get("name", "?") if index is not None and index < len(images) else "?"
+                  print(image, frame.get("symbol", hex(frame.get("imageOffset", 0))), frame.get("symbolLocation", ""))
+          PY
+      - name: Run the tests one at a time, to name the one that crashed
+        if: failure()
+        run: swift test --skip-build --no-parallel 2>&1 | tail -40
       # The development app bundle: built in release mode, its Info.plist linted and its ad-hoc signature verified.
       - run: scripts/build-app.sh
 
