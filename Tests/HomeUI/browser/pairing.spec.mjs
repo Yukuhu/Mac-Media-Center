@@ -1,7 +1,7 @@
 // Pairing on the TV (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md): a Home Control stand-in asks over
 // wss, the overlay shows who asks, the remote answers, and Home Control hears the answer.
 import { expect, test } from './fixtures.mjs';
-import { HELLO_PAIRING, connectHomeControl } from './home-control.mjs';
+import { HELLO_PAIRING, connectHomeControl, helloPaired } from './home-control.mjs';
 import { SCREENS, inside, measure } from './looks.mjs';
 
 test.use({ simArgs: ['--pairing', 'tv'] });
@@ -124,6 +124,23 @@ test('pairing on the TV takes the home screen out of “Not paired”', async ({
   await expect(home.pairCard).toBeHidden();
   // The home page gets the toast too, and ignores it: the fixture fails the test on any error.
   await expect(overlayPage.locator('#toast')).toBeVisible();
+});
+
+test.describe('with a pairings file that cannot be read', () => {
+  test.use({ unreadablePairings: true });
+
+  test('a paired Home Control is turned away, and the TV asks for a restart', async ({ overlay, sim }) => {
+    const homeControl = await connectHomeControl(sim);
+    homeControl.send(helloPaired('0'.repeat(64)));
+    await homeControl.waitUntilClosed();
+    expect(homeControl.closeReason).toBe('error');
+    // Turned away, not told it is unpaired: Home Control keeps its key and tries again later.
+    expect(homeControl.messages).toEqual([]);
+    await sim.event((event) => event.event === 'storeFailed', 'storeFailed line');
+    await expect(overlay.toast).toHaveText('This Mac’s pairings can’t be read. Restart Mac Media Center.');
+    await expect(overlay.toast).toHaveAttribute('data-toast', 'storeFailed');
+    await expect(overlay.prompt).toBeHidden();
+  });
 });
 
 test.describe('with a short prompt time', () => {
