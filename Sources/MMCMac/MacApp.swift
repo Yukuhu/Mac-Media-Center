@@ -1,0 +1,188 @@
+import AppKit
+import Foundation
+import MMCHome
+import MMCProtocol
+import MMCServer
+import SystemConfiguration
+
+/// The Mac app (`docs/superpowers/specs/2026-12-09-mac-app-shell-design.md`): the wss server and hub, the home screen
+/// in its window, and the Mac's own keys, around one `HomeHost`.
+@MainActor
+public final class MacApp: NSObject, NSApplicationDelegate {
+    public static let version = "0.1.0"
+
+    private var server: ControlServer?
+    private var running: Task<Void, Never>?
+    private var window: HomeWindow?
+    private let keys = LocalKeyMonitor()
+
+    public override init() {
+        super.init()
+    }
+
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = Self.mainMenu()
+    }
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        // While the app is active: no Dock, no menu bar, no switching to another app (§9.2).
+        NSApp.presentationOptions = [.hideDock, .hideMenuBar, .disableProcessSwitching]
+        NSCursor.setHiddenUntilMouseMoves(true)
+        Task { await start() }
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        keys.stop()
+        running?.cancel()
+        guard let server else { return .terminateNow }
+        Task {
+            // Home Control sees its connection close.
+            try? await server.stop()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    // MARK: Starting
+
+    /// What could not start, in words for the alert: no paths, no keys.
+    enum StartFailure: Error, Equatable {
+        case dataDirectory, identity, pairings, bundle, port
+
+        var reason: String {
+            switch self {
+            case .dataDirectory: "Its folder in Application Support could not be created."
+            case .identity: "Its TLS identity could not be read or created. Home Control would not recognise this Mac."
+            case .pairings: "Its pairings could not be read."
+            case .bundle: "Its home screen is missing from the app."
+            case .port:
+                "Port \(ProtocolV1.port) could not be opened. Is another copy of Mac Media Center running?"
+            }
+        }
+    }
+
+    private func start() async {
+        let identity: TLSIdentity
+        let store: FilePairingStore
+        let registry: ServiceRegistry
+        do {
+            let directory = try Self.attempt(.dataDirectory) { try Self.dataDirectory() }
+            identity = try Self.attempt(.identity) { try TLSIdentity.loadOrCreate(in: directory) }
+            store = try Self.attempt(.pairings) { try FilePairingStore(directory: directory) }
+            registry = try Self.attempt(.bundle) { try ServiceRegistry.bundled() }
+        } catch {
+            return fail(error as? StartFailure ?? .dataDirectory)
+        }
+        let settings = HomeSettings(defaults: .standard)
+        // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
+        // home screen says it is not reachable rather than offering to pair again.
+        let feed = HomeStateFeed(
+            HomeState(
+                language: settings.language ?? .preferred(from: Locale.preferredLanguages),
+                clock: HomeClock(hourCycle: Locale.current.hourCycle), paired: (try? store.hasPairings()) ?? true,
+                homeControl: .disconnected, nowPlaying: nil,
+                apps: registry.tiles(installedApps: Self.installedApps(of: registry)),
+                address: HomeState.address(choosingFrom: NetworkInterface.current()), version: Self.version,
+                fingerprint: identity.fingerprint, idleOff: settings.idleOff ?? HomeState.defaultIdleOff))
+        let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(60))
+        let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
+        let host = HomeHost(
+            hub: hub, feed: feed, registry: registry, prompter: prompter, reported: ReportedState(hub: hub),
+            platform: platform())
+        // Every IPv4 interface, on protocol v1's fixed port.
+        let server = ControlServer(identity: identity, hub: hub)
+        do {
+            _ = try await server.start()
+        } catch {
+            return fail(.port)
+        }
+        self.server = server
+        running = Task { await host.run() }
+        let window = HomeWindow(feed: feed) { message in host.received(message) }
+        self.window = window
+        window.show()
+        NSApp.activate()
+        keys.start { command in host.router.handle(command) }
+        Log.app.info("listening on port \(ProtocolV1.port, privacy: .public)")
+    }
+
+    /// What this app does its own way: keys go to the page they are for; native commands wait for Phase 0; settings
+    /// are kept; everything is logged without links.
+    private func platform() -> HomeHost.Platform {
+        HomeHost.Platform(
+            deliverKey: { [weak self] target, message in
+                // The main queue keeps a page's keys in order with its states.
+                let app = self
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { app?.window?.view(for: target).deliver(message) }
+                }
+            },
+            perform: { command in
+                // What volume and power do on a Mac is Phase 0's question (§9.6, §9.7).
+                Log.host.info("native command \(command.rawValue, privacy: .public): not done yet")
+            },
+            report: { event in
+                HomeSettings.save(event, to: .standard)
+                Log.host.info("\(event.description, privacy: .public)")
+            })
+    }
+
+    /// `body`'s value, or `failure` if it throws.
+    private static func attempt<Value>(_ failure: StartFailure, _ body: () throws -> Value) throws -> Value {
+        do {
+            return try body()
+        } catch {
+            throw failure
+        }
+    }
+
+    private func fail(_ failure: StartFailure) {
+        Log.app.error("could not start: \(failure.reason, privacy: .public)")
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Mac Media Center could not start"
+        alert.informativeText = failure.reason
+        alert.addButton(withTitle: "Quit")
+        alert.runModal()
+        NSApp.terminate(nil)
+    }
+
+    // MARK: The Mac
+
+    /// `~/Library/Application Support/Mac Media Center/`, readable by this user only.
+    static func dataDirectory() throws -> URL {
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let directory = support.appendingPathComponent("Mac Media Center", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
+    /// The bundle identifiers of the registry's apps that are installed on this Mac.
+    static func installedApps(of registry: ServiceRegistry) -> Set<String> {
+        Set(
+            registry.entries.compactMap(\.requiresApp).filter {
+                NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
+            })
+    }
+
+    /// The Mac's computer name, which the owner knows it by, for Home Control to show.
+    static func computerName() -> String {
+        guard let name = SCDynamicStoreCopyComputerName(nil, nil) else { return "Mac Media Center" }
+        return name as String
+    }
+
+    /// Only Quit (⌘Q): hidden with the menu bar, its key equivalent still works.
+    static func mainMenu() -> NSMenu {
+        let appMenu = NSMenu()
+        appMenu.addItem(
+            NSMenuItem(
+                title: "Quit Mac Media Center", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let appItem = NSMenuItem()
+        appItem.submenu = appMenu
+        let menu = NSMenu()
+        menu.addItem(appItem)
+        return menu
+    }
+}

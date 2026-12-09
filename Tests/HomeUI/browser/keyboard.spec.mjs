@@ -91,7 +91,13 @@ test('a secret field shows dots, and mmc-sim prints none of its characters', asy
   await expect(overlay.echo).toHaveText('•••');
   await expect.poll(() => overlay.keys().length).toBe(3);
   expect(overlay.keys()).toEqual([{ insert: '•' }, { insert: '•' }, { insert: '•' }]);
-  expect(JSON.stringify(overlay.sim.events)).not.toMatch(/[pw7]"/);
+  // Every line after the start lines, whose random fingerprint may hold any of these characters.
+  const typed = overlay.sim.events.filter((event) => !['listening', 'homeScreen'].includes(event.event));
+  expect(typed).toEqual([
+    { event: 'keyboard', insert: '•' },
+    { event: 'keyboard', insert: '•' },
+    { event: 'keyboard', insert: '•' },
+  ]);
 });
 
 test('focus on the keyboard never moves by itself', async ({ overlay }) => {

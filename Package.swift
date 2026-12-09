@@ -97,3 +97,14 @@ let package = Package(
         ),
     ]
 )
+
+// The Mac app (docs/superpowers/specs/2026-12-09-mac-app-shell-design.md). It needs AppKit and WebKit, so it is declared
+// only when this manifest is read on macOS: Linux builds and tests everything else, as before.
+#if os(macOS)
+    package.products.append(.executable(name: "MacMediaCenter", targets: ["MacMediaCenter"]))
+    package.targets += [
+        .target(name: "MMCMac", dependencies: ["MMCHome", "MMCProtocol", "MMCServer"]),
+        .executableTarget(name: "MacMediaCenter", dependencies: ["MMCMac"]),
+        .testTarget(name: "MMCMacTests", dependencies: ["MMCMac", "MMCHome", "MMCProtocol"]),
+    ]
+#endif
