@@ -119,6 +119,10 @@ public final class HomeHost: Sendable {
     private let powerInputs: AsyncStream<PowerInput>
     private let powerSink: AsyncStream<PowerInput>.Continuation
     private let surfaceCommands: AsyncStream<SurfaceCommand>
+    private let surfaceSink: AsyncStream<SurfaceCommand>.Continuation
+    /// What the surface in front, or the one last left, was read to play
+    /// (docs/superpowers/specs/2026-12-09-now-playing-design.md).
+    private let playing = Mutex(Playing())
     /// Whether the screen is on, as the host last made it or the platform reported it (§9.7). It starts on.
     private let screenOn = Mutex(true)
     private let idle: IdleCountdown
@@ -138,10 +142,17 @@ public final class HomeHost: Sendable {
         case displayChanged(asleep: Bool)
     }
 
-    /// What the surface in front is asked to do, in order.
+    /// What the surface in front is asked to do, or was read to play, in order.
     private enum SurfaceCommand {
         case key(RemoteCommand, isRepeat: Bool)
         case leave
+        case media(SurfaceMedia)
+    }
+
+    /// The service now playing is for, and what Home Control was last told.
+    private struct Playing {
+        var service: String?
+        var nowPlaying: NowPlaying?
     }
 
     /// - Parameter idleSleep: waits out the idle time chosen in Settings; tests pass their own.
@@ -162,7 +173,7 @@ public final class HomeHost: Sendable {
         idle = IdleCountdown(sleep: idleSleep) { generation in power.yield(.idle(generation: generation)) }
         // The surface's commands too: Back may leave it, which the keys after it must see.
         let (surfaceCommands, surface) = AsyncStream<SurfaceCommand>.makeStream()
-        self.surfaceCommands = surfaceCommands
+        (self.surfaceCommands, surfaceSink) = (surfaceCommands, surface)
         router = InputRouter(
             timing: timing, state: { feed.state },
             deliver: { delivery in
@@ -200,6 +211,12 @@ public final class HomeHost: Sendable {
         }
         idle.restart(minutes: feed.state.idleOff)
         router.handle(key)
+    }
+
+    /// A reading of the surface in front: its page's title and WebKit's playback state. Home Control and the home
+    /// screen are told what it plays if that changed; a reading for a surface no longer in front is ignored.
+    public func surfaceMedia(_ media: SurfaceMedia) {
+        surfaceSink.yield(.media(media))
     }
 
     /// The platform's word that the display went to sleep or woke for a reason of its own (the Mac's keyboard or
@@ -267,7 +284,17 @@ public final class HomeHost: Sendable {
             $0.pointer = nil
             $0.keyboard = nil
         }
-        await reported.report { $0.currentApp = id }
+        // Another service's now playing is not this one's; the same service keeps it until its page is read again.
+        let cleared = playing.withLock { playing -> Bool in
+            guard playing.service != id else { return false }
+            defer { playing = Playing(service: id, nowPlaying: nil) }
+            return playing.nowPlaying != nil
+        }
+        if cleared { feed.update { $0.show(nowPlaying: nil) } }
+        await reported.report {
+            $0.currentApp = id
+            if cleared { $0.nowPlaying = nil }
+        }
         platform.report(.front(.surface(id: id, link: link, resume: resume)))
     }
 
@@ -283,7 +310,17 @@ public final class HomeHost: Sendable {
             $0.pointer = nil
         }
         let screen = screen.withLock { $0 }
-        await reported.report { $0.currentApp = screen.rawValue }
+        // The platform pauses the surface it leaves.
+        let left = playing.withLock { playing -> (changed: Bool, nowPlaying: NowPlaying?) in
+            let left = playing.nowPlaying?.onceLeft
+            defer { playing.nowPlaying = left }
+            return (left != playing.nowPlaying, left)
+        }
+        if left.changed { feed.update { $0.show(nowPlaying: left.nowPlaying) } }
+        await reported.report {
+            $0.currentApp = screen.rawValue
+            if left.changed { $0.nowPlaying = left.nowPlaying }
+        }
         platform.report(.front(.home))
     }
 
@@ -373,6 +410,8 @@ public final class HomeHost: Sendable {
         switch command {
         case .leave:
             await showHome()
+        case .media(let media):
+            await read(media)
         case .key(.keyboard, _):
             // The MMC cannot see the field, so the keyboard echoes dots: no password is ever shown in full on the TV.
             // Pointer mode, if on, waits behind it.
@@ -393,6 +432,22 @@ public final class HomeHost: Sendable {
             default:
                 platform.serviceKey(command, isRepeat)
             }
+        }
+    }
+
+    /// Tells Home Control and the home screen what the surface in front plays, if that changed.
+    private func read(_ media: SurfaceMedia) async {
+        guard showsSurface.withLock({ $0 }), feed.state.service == media.surface else { return }
+        let nowPlaying = NowPlaying(reading: media, serviceName: registry.entry(id: media.surface)?.name)
+        let changed = playing.withLock { playing -> Bool in
+            defer { playing = Playing(service: media.surface, nowPlaying: nowPlaying) }
+            return playing.nowPlaying != nowPlaying
+        }
+        guard changed else { return }
+        feed.update { $0.show(nowPlaying: nowPlaying) }
+        // Another surface may have come to the front since: then this reading is not Home Control's to hear.
+        await reported.report { state in
+            if state.currentApp == media.surface { state.nowPlaying = nowPlaying }
         }
     }
 
