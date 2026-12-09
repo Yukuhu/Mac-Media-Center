@@ -30,6 +30,29 @@ public struct HomeNowPlaying: Sendable, Equatable {
     }
 }
 
+/// The on-screen keyboard, while it is open: the field it types into. See
+/// `docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md`.
+public struct HomeKeyboard: Sendable, Equatable {
+    /// Labels come from web pages: longer ones are cut.
+    public static let maxLabelLength = 64
+
+    /// The field's name, such as "Email"; nil when unknown.
+    public var label: String?
+    /// A password field: the keyboard echoes dots, and nothing prints its characters.
+    public var secret: Bool
+
+    public init(label: String?, secret: Bool) {
+        let cut = label.map { String($0.prefix(Self.maxLabelLength)) }
+        self.label = cut?.isEmpty == false ? cut : nil
+        self.secret = secret
+    }
+}
+
+/// The screen the page shows, which the host reports to Home Control as `currentApp` (design §9.5).
+public enum HomeScreen: String, Sendable, Equatable, CaseIterable {
+    case home, settings
+}
+
 /// Everything the home screen page is told (the bridge's `state` message). See
 /// `docs/superpowers/specs/2026-12-09-home-screen-design.md`, "The state bridge".
 public struct HomeState: Sendable, Equatable {
@@ -43,10 +66,23 @@ public struct HomeState: Sendable, Equatable {
     public var apps: [AppTile]
     /// The address Home Control should dial, for the pairing card; nil when unknown.
     public var address: String?
+    /// The MMC's version, for Settings' About.
+    public var version: String
+    /// The SHA-256 of the MMC's TLS certificate as hex, for About; nil when unknown.
+    public var fingerprint: String?
+    /// Minutes of idle time before the screen turns off, one of `idleOffChoices`; 0 is never.
+    public var idleOff: Int
+    /// The on-screen keyboard, while it is open.
+    public var keyboard: HomeKeyboard?
+
+    /// The idle times Settings offers, in minutes.
+    public static let idleOffChoices = [0, 15, 30, 60, 120]
+    public static let defaultIdleOff = 60
 
     public init(
         language: HomeLanguage, clock: HomeClock, paired: Bool, homeControl: HomeControlLink,
-        nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?
+        nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?, version: String = "",
+        fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil
     ) {
         self.language = language
         self.clock = clock
@@ -55,6 +91,10 @@ public struct HomeState: Sendable, Equatable {
         self.nowPlaying = nowPlaying
         self.apps = apps
         self.address = address
+        self.version = version
+        self.fingerprint = fingerprint
+        self.idleOff = idleOff
+        self.keyboard = keyboard
     }
 
     /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both.

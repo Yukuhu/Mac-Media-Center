@@ -38,5 +38,8 @@ func pageMessageLine(_ message: HomeBridge.PageMessage, registry: ServiceRegistr
             return errorLine("the home screen asked to open an app it does not show")
         }
         return openLine(app: id, link: entry.link)
+    case .screen, .setLanguage, .setIdleOff, .unpair, .keyboard:
+        // Not handled yet.
+        return nil
     }
 }

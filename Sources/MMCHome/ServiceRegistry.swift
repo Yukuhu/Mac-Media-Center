@@ -197,7 +197,7 @@ public struct ServiceRegistry: Sendable, Equatable {
 }
 
 /// C0 and C1 control characters, and DEL.
-private func isControl(_ scalar: Unicode.Scalar) -> Bool {
+func isControl(_ scalar: Unicode.Scalar) -> Bool {
     scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value)
 }
 

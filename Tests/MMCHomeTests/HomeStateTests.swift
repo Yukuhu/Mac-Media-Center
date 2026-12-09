@@ -69,8 +69,26 @@ import Testing
                     ["id": "youtube", "name": "YouTube", "icon": "play", "opens": "website"],
                     ["id": "settings", "icon": "gear", "opens": "settings"],
                 ],
-                "address": "127.0.0.1",
+                "address": "127.0.0.1", "version": "0.1.0", "fingerprint": .string(String(repeating: "ab", count: 32)),
+                "idleOff": 60, "keyboard": nil,
             ])
+    }
+
+    @Test func anOpenKeyboardNamesItsFieldAndWhetherItIsSecret() throws {
+        var state = HomeState.sample()
+        state.keyboard = HomeKeyboard(label: "Email", secret: false)
+        #expect(try JSONTree.parse(HomeBridge.message(for: state))["keyboard"] == ["label": "Email", "secret": false])
+        state.keyboard = HomeKeyboard(label: nil, secret: true)
+        #expect(try JSONTree.parse(HomeBridge.message(for: state))["keyboard"] == ["label": nil, "secret": true])
+        // A label comes from a web page: a long one is cut, and an empty one is no label.
+        #expect(HomeKeyboard(label: String(repeating: "x", count: 500), secret: false).label?.count == 64)
+        #expect(HomeKeyboard(label: "", secret: false).label == nil)
+    }
+
+    @Test func aMissingFingerprintIsLeftOut() throws {
+        var state = HomeState.sample()
+        state.fingerprint = nil
+        #expect(try JSONTree.parse(HomeBridge.message(for: state))["fingerprint"] == nil)
     }
 
     @Test func nothingPlayingIsAnExplicitNullAndAMissingAddressIsLeftOut() throws {
@@ -117,6 +135,58 @@ import Testing
         let huge = #"{"type":"ready","pad":""# + String(repeating: "x", count: HomeBridge.maxPageMessageBytes) + #""}"#
         #expect(HomeBridge.pageMessage(huge) == nil)
     }
+
+    @Test func settingsMessagesAreReadWithinTheirSets() {
+        #expect(HomeBridge.pageMessage(#"{"type":"screen","screen":"settings"}"#) == .screen(.settings))
+        #expect(HomeBridge.pageMessage(#"{"type":"screen","screen":"home"}"#) == .screen(.home))
+        #expect(HomeBridge.pageMessage(#"{"type":"setLanguage","language":"de"}"#) == .setLanguage(.de))
+        #expect(HomeBridge.pageMessage(#"{"type":"setLanguage","language":"en"}"#) == .setLanguage(.en))
+        for minutes in HomeState.idleOffChoices {
+            #expect(HomeBridge.pageMessage(#"{"type":"setIdleOff","minutes":\#(minutes)}"#) == .setIdleOff(minutes: minutes))
+        }
+        #expect(HomeBridge.pageMessage(#"{"type":"unpair"}"#) == .unpair)
+        for refused in [
+            #"{"type":"screen","screen":"jellyfin"}"#, #"{"type":"screen"}"#,
+            #"{"type":"setLanguage","language":"fr"}"#, #"{"type":"setLanguage","language":1}"#,
+            #"{"type":"setIdleOff","minutes":45}"#, #"{"type":"setIdleOff","minutes":-1}"#,
+            #"{"type":"setIdleOff","minutes":"30"}"#, #"{"type":"setIdleOff","minutes":true}"#,
+            #"{"type":"setIdleOff","minutes":30.5}"#, #"{"type":"setIdleOff"}"#,
+        ] {
+            #expect(HomeBridge.pageMessage(refused) == nil, "\(refused)")
+        }
+    }
+
+    @Test func keyboardMessagesCarryShortPrintableText() {
+        #expect(
+            HomeBridge.pageMessage(#"{"type":"keyboard","action":"insert","text":"a"}"#) == .keyboard(.insert("a")))
+        #expect(
+            HomeBridge.pageMessage(#"{"type":"keyboard","action":"insert","text":".com"}"#)
+                == .keyboard(.insert(".com")))
+        #expect(
+            HomeBridge.pageMessage(#"{"type":"keyboard","action":"insert","text":"ü"}"#) == .keyboard(.insert("ü")))
+        #expect(
+            HomeBridge.pageMessage(#"{"type":"keyboard","action":"insert","text":" "}"#) == .keyboard(.insert(" ")))
+        #expect(HomeBridge.pageMessage(#"{"type":"keyboard","action":"delete"}"#) == .keyboard(.delete))
+        #expect(HomeBridge.pageMessage(#"{"type":"keyboard","action":"enter"}"#) == .keyboard(.enter))
+        #expect(HomeBridge.pageMessage(#"{"type":"keyboard","action":"close"}"#) == .keyboard(.close))
+        let sixteen = String(repeating: "x", count: HomeBridge.maxInsertLength)
+        #expect(
+            HomeBridge.pageMessage(#"{"type":"keyboard","action":"insert","text":"\#(sixteen)"}"#)
+                == .keyboard(.insert(sixteen)))
+        for refused in [
+            #"{"type":"keyboard","action":"insert","text":""}"#,
+            #"{"type":"keyboard","action":"insert","text":"\#(sixteen)x"}"#,
+            #"{"type":"keyboard","action":"insert","text":"a\nb"}"#,
+            #"{"type":"keyboard","action":"insert","text":"\u0007"}"#,
+            #"{"type":"keyboard","action":"insert","text":"\u009b"}"#,
+            #"{"type":"keyboard","action":"insert"}"#,
+            #"{"type":"keyboard","action":"insert","text":7}"#,
+            #"{"type":"keyboard","action":"paste","text":"a"}"#,
+            #"{"type":"keyboard"}"#,
+        ] {
+            #expect(HomeBridge.pageMessage(refused) == nil, "\(refused)")
+        }
+    }
 }
 
 @Suite struct HomeStateFeedTests {
@@ -158,6 +228,7 @@ extension HomeState {
                 AppTile(id: "youtube", name: "YouTube", icon: "play", opens: .website),
                 AppTile(id: "settings", name: nil, icon: "gear", opens: .settings),
             ],
-            address: "127.0.0.1")
+            address: "127.0.0.1", version: "0.1.0", fingerprint: String(repeating: "ab", count: 32), idleOff: 60,
+            keyboard: nil)
     }
 }
