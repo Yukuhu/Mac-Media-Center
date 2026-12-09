@@ -80,6 +80,35 @@ jobs:
         run: swift test --skip-build --no-parallel 2>&1 | tail -40
       # The development app bundle: built in release mode, its Info.plist linted and its ad-hoc signature verified.
       - run: scripts/build-app.sh
+      # A release's path (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md), with a throwaway identity
+      # in a temporary keychain and a throwaway update key: the app is signed with that certificate and carries the
+      # update settings, and a second identity of the same name is refused.
+      - name: Build the app as a release is built, with a throwaway identity
+        timeout-minutes: 10
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 16)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # Trusting it for the user would ask for a password: CI trusts it as administrator instead.
+          MMC_IDENTITY_NAME="MMC CI Signing" MMC_KEYCHAIN_PASSWORD="$password" MMC_SKIP_TRUST=1 \
+            scripts/make-signing-identity.sh "$keychain"
+          security find-certificate -c "MMC CI Signing" -p "$keychain" >"$RUNNER_TEMP/ci-signing.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/ci-signing.pem"
+          security find-identity -v -p codesigning "$keychain"
+          public_key="$("$(swift build --show-bin-path)/mmc-release" keygen --key-file "$RUNNER_TEMP/update-key")"
+          MMC_SIGNING_IDENTITY="MMC CI Signing" MMC_SIGNING_KEYCHAIN="$keychain" \
+            MMC_UPDATE_REPOSITORY=example/Mac-Media-Center MMC_UPDATE_PUBLIC_KEY="$public_key" scripts/build-app.sh
+          app=".build/app/Mac Media Center.app"
+          codesign --display --requirements - "$app" 2>/dev/null | grep -E "certificate (leaf|root) = H"
+          test "$(plutil -extract MMCUpdateRepository raw "$app/Contents/Info.plist")" = example/Mac-Media-Center
+          test "$(plutil -extract MMCUpdatePublicKey raw "$app/Contents/Info.plist")" = "$public_key"
+          if MMC_IDENTITY_NAME="MMC CI Signing" scripts/make-signing-identity.sh "$keychain"; then exit 1; fi
+          # The runner is discarded after the job, its trust settings with it: removing them waits for an
+          # authorization no one gives.
+          security delete-keychain "$keychain"
 
   # The TV home screen in a real browser engine, against the page mmc-sim serves. WebKit is the engine the Mac app
   # shows it in. Node and npm are test tooling only, and come with the runner.

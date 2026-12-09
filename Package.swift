@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "MMCProtocol", targets: ["MMCProtocol"]),
         .library(name: "MMCServer", targets: ["MMCServer"]),
         .library(name: "MMCHome", targets: ["MMCHome"]),
+        .library(name: "MMCUpdate", targets: ["MMCUpdate"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
@@ -39,6 +40,16 @@ let package = Package(
             dependencies: ["MMCProtocol"],
             // Copied as they are: the web UI keeps its folders, and needs no build step.
             resources: [.copy("Resources/ui"), .copy("Resources/services.json")]
+        ),
+        // Updates (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md): portable, so that Linux tests
+        // them.
+        .target(
+            name: "MMCUpdate",
+            dependencies: [.product(name: "Crypto", package: "swift-crypto")]
+        ),
+        .executableTarget(
+            name: "mmc-release",
+            dependencies: ["MMCUpdate", .product(name: "ArgumentParser", package: "swift-argument-parser")]
         ),
         .target(
             name: "MMCHomeServer",
@@ -92,6 +103,10 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "MMCUpdateTests",
+            dependencies: ["MMCUpdate"]
+        ),
+        .testTarget(
             name: "MMCSimTests",
             dependencies: ["mmc-sim", "MMCProtocol", "MMCServer", "MMCHome"]
         ),
@@ -103,8 +118,8 @@ let package = Package(
 #if os(macOS)
     package.products.append(.executable(name: "MacMediaCenter", targets: ["MacMediaCenter"]))
     package.targets += [
-        .target(name: "MMCMac", dependencies: ["MMCHome", "MMCProtocol", "MMCServer"]),
+        .target(name: "MMCMac", dependencies: ["MMCHome", "MMCProtocol", "MMCServer", "MMCUpdate"]),
         .executableTarget(name: "MacMediaCenter", dependencies: ["MMCMac"]),
-        .testTarget(name: "MMCMacTests", dependencies: ["MMCMac", "MMCHome", "MMCProtocol"]),
+        .testTarget(name: "MMCMacTests", dependencies: ["MMCMac", "MMCHome", "MMCProtocol", "MMCUpdate"]),
     ]
 #endif

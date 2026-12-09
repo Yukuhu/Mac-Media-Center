@@ -27,6 +27,7 @@ for Home Control households that do not have an NVIDIA Shield.
 | [`Sources/MMCHome`](Sources/MMCHome) | The TV home screen: its web UI (HTML, CSS and plain ES modules, no build step), the Apps row's service registry, and the state and messages the page shares with its host |
 | [`Sources/MMCHomeServer`](Sources/MMCHomeServer) | A small loopback HTTP server that shows the home screen in a browser while `mmc-sim` runs |
 | [`Sources/MMCMac`](Sources/MMCMac), [`Sources/MacMediaCenter`](Sources/MacMediaCenter) | The Mac app (macOS only): its window, the home screen's web views and their bridge, and the Mac's own keys |
+| [`Sources/MMCUpdate`](Sources/MMCUpdate), [`Sources/mmc-release`](Sources/mmc-release) | Updates: the updater's portable logic, and `mmc-release`, which makes the update key and signs release archives |
 | [`Sources/mmc-sim`](Sources/mmc-sim) | `mmc-sim`, a command-line stand-in for the Mac app, used for testing on Linux |
 | [`Tests/HomeUI`](Tests/HomeUI) | The home screen's unit tests (Node) and browser tests (Playwright, WebKit); test tooling only |
 | [`docs/protocol/v1`](docs/protocol/v1/README.md) | The Home Control ⇄ MMC protocol, version 1, and its JSON fixtures |
@@ -34,7 +35,7 @@ for Home Control households that do not have an NVIDIA Shield.
 | [`docs/superpowers/plans`](docs/superpowers/plans) | Implementation plans: the protocol core and simulator, then CI and server hardening (both done), and what the Mac app inherits |
 | [`docs/research`](docs/research/README.md) | The research notes the design cites |
 | [`docs/design/home-layout.html`](docs/design/home-layout.html) | The chosen home-screen mockup |
-| [`scripts`](scripts) | The fixture check, the end-to-end run against Home Control, and the Mac app's development bundle |
+| [`scripts`](scripts) | The fixture check, the end-to-end run against Home Control, the Mac app's bundle, its signing identity and its releases |
 
 ## Build and test
 
@@ -128,13 +129,37 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [now playing's](docs/superpowers/specs/2026-12-09-now-playing-design.md#checked-by-hand-on-a-mac).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
-idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. The bundle's identifier is not final, and its ad-hoc signature
-changes with every build, so macOS asks again for the firewall and other permissions after each rebuild. To follow
-what it does:
+idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. A
+development build's ad-hoc signature changes with every build, so macOS asks again for the firewall and other
+permissions after each rebuild; releases are signed with one identity, so that they keep them. To follow what it does:
 
 ```sh
 log stream --predicate 'subsystem == "MacMediaCenter"'
 ```
+
+## Releases and updates
+
+A release build updates itself
+([design](docs/superpowers/specs/2026-12-09-updates-and-signing-design.md)): once a day it asks GitHub for the latest
+release, downloads a newer one, checks the archive's Ed25519 signature, the app inside it, and its code signature, and
+installs it the next time the TV is off and nothing plays. Development builds carry no update settings and never update.
+
+Releases are made on the owner's Mac. Once, the signing identity and the update key:
+
+```sh
+scripts/make-signing-identity.sh
+swift run mmc-release keygen
+```
+
+The first goes to the login keychain, trusted for code signing (macOS asks for your password once), the second to
+`~/.config/mac-media-center/update-key`; keep a backup of both, offline. Neither ever goes into the repository. Then, for each release, after raising `MacApp.version` on main:
+
+```sh
+scripts/release.sh
+```
+
+It builds the app signed with the identity, archives it, signs the archive, checks both signatures, and, once you
+confirm, publishes them as the GitHub release `v<version>` with `gh`.
 
 ## Run the simulator
 
