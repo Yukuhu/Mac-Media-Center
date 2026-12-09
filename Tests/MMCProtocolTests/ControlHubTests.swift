@@ -86,6 +86,8 @@ private func clientKey(in message: JSONTree) -> String? {
 
     @Test func anUnknownKeyIsRejectedUnpairedWithoutAPrompt() async throws {
         let prompter = StubPrompter()
+        // Held, so that B's prompt stays open and nothing follows it.
+        prompter.hold()
         let hub = makeHub(prompter: prompter)
         let events = EventLog(hub)
         let a = RecordingConnection(id: 1)
@@ -96,13 +98,45 @@ private func clientKey(in message: JSONTree) -> String? {
 
         #expect(a.decodedSent() == [try tree(.rejected(.unpaired))])
         #expect(a.closeReasons == ["rejected"])
+        #expect(prompter.requests.isEmpty)
         // No prompt was opened for A: B gets one (not busy), and it is the first one shown.
         let b = RecordingConnection(id: 2)
         await hub.opened(b.handle)
         await hub.received(try Fixtures.text("hello-pairing.json"), from: b.id)
         try await b.waitForSent(count: 1)
         #expect(b.decodedSent() == [try tree(.pairPrompt(name: macName))])
+        // The prompter itself was asked once, for B: never for A.
+        try await prompter.waitUntilAsked(count: 1)
+        #expect(prompter.requests == [StubPrompter.Request(host: hcHost, deviceName: "Living Room Mac")])
         #expect(try await events.waitFor(count: 1) == [.promptShown(host: hcHost)])
+        prompter.release(.decline)
+    }
+
+    /// A connection that has just paired is done: Home Control closes it and dials again with its new key. Nothing it
+    /// says on it counts, not even a hello with that key.
+    @Test func aConnectionThatHasJustPairedGetsNothingMore() async throws {
+        let hub = makeHub(prompter: StubPrompter(answer: .accept))
+        let events = EventLog(hub)
+        let a = RecordingConnection(id: 1)
+        await hub.opened(a.handle)
+        await hub.received(try Fixtures.text("hello-pairing.json"), from: a.id)
+        try await a.waitForSent(count: 2)
+        let key = try #require(clientKey(in: a.decodedSent()[1]))
+
+        await hub.received(HCMessage.hello(clientKey: key), from: a.id)
+        await hub.received(try Fixtures.text("key.json"), from: a.id)
+        await hub.received(try Fixtures.text("open-link.json"), from: a.id)
+        await hub.closed(a.id)
+        #expect(a.decodedSent() == [try tree(.pairPrompt(name: macName)), try tree(.paired(clientKey: key, name: macName))])
+        #expect(a.closeReasons.isEmpty)
+        // A last event, waited for exactly, shows that nothing came between: no welcome, key, link or disconnect.
+        let b = RecordingConnection(id: 2)
+        await hub.opened(b.handle)
+        await hub.received(try Fixtures.text("hello-pairing.json"), from: b.id)
+        #expect(
+            try await events.waitFor(count: 4) == [
+                .promptShown(host: hcHost), .paired(host: hcHost), .promptShown(host: hcHost), .paired(host: hcHost),
+            ])
     }
 
     @Test func anAcceptedPromptSendsANewKeyThatIsThenPaired() async throws {
@@ -222,10 +256,14 @@ private func clientKey(in message: JSONTree) -> String? {
         await hub.closed(a.id)
         try await prompter.waitUntilCancelled()
         #expect(prompter.wasCancelled)
-
-        // The next attempt gets a prompt, not busy, and completes.
+        // The hub has had that late OK before anything below: it made no key, and A heard nothing more.
+        try await prompter.waitUntilReturned(count: 1)
         let b = RecordingConnection(id: 2)
         await hub.opened(b.handle)
+        #expect(store.pairNewCalls == 0)
+        #expect(a.decodedSent() == [try tree(.pairPrompt(name: macName))])
+
+        // The next attempt gets a prompt, not busy, and completes.
         await hub.received(try Fixtures.text("hello-pairing.json"), from: b.id)
         try await prompter.waitUntilAsked(count: 2)
         #expect(b.decodedSent() == [try tree(.pairPrompt(name: macName))])
@@ -237,9 +275,15 @@ private func clientKey(in message: JSONTree) -> String? {
         #expect(store.pairNewCalls == 1)
         #expect(try store.isPaired(key))
         #expect(a.decodedSent() == [try tree(.pairPrompt(name: macName))])
+        // A last prompt, waited for exactly: no event from A came between.
+        let c = RecordingConnection(id: 3)
+        await hub.opened(c.handle)
+        await hub.received(try Fixtures.text("hello-pairing.json"), from: c.id)
         #expect(
-            try await events.waitFor(count: 3)
-                == [.promptShown(host: hcHost), .promptShown(host: hcHost), .paired(host: hcHost)])
+            try await events.waitFor(count: 4) == [
+                .promptShown(host: hcHost), .promptShown(host: hcHost), .paired(host: hcHost), .promptShown(host: hcHost),
+            ])
+        prompter.release(.decline)
     }
 
     @Test func pairingAndControlConnectionsOverlap() async throws {
@@ -286,10 +330,16 @@ private func clientKey(in message: JSONTree) -> String? {
         await hub.received(try Fixtures.text("key.json"), from: b.id)
         await hub.closed(a.id)
         await hub.closed(b.id)
+        // A last event, waited for exactly: had A's close been a disconnect, it would come before it.
+        let c = RecordingConnection(id: 3)
+        await hub.opened(c.handle)
+        await hub.received(try Fixtures.text("hello-pairing.json"), from: c.id)
+        // The stub answers that prompt with OK at once, so a pairing follows it.
         #expect(
-            try await events.waitFor(count: 4) == [
+            try await events.waitFor(count: 6) == [
                 .connected(host: hcHost), .connected(host: hcHost),
-                .key(KeyCommand(key: "DPAD_UP", press: .short)), .disconnected,
+                .key(KeyCommand(key: "DPAD_UP", press: .short)), .disconnected, .promptShown(host: hcHost),
+                .paired(host: hcHost),
             ])
     }
 

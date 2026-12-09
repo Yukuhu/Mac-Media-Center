@@ -157,6 +157,8 @@ final class StubPrompter: PairingPrompter {
         var held: [Int: CheckedContinuation<PairingDecision, Never>] = [:]
         var nextCall = 0
         var cancellations = 0
+        /// How many `approve` calls have returned their answer to the hub.
+        var returned = 0
     }
 
     private let answer: PairingDecision
@@ -191,7 +193,14 @@ final class StubPrompter: PairingPrompter {
         try await state.wait(for: "a prompt to be cancelled") { $0.cancellations > 0 }
     }
 
+    /// Returns once `count` answers have gone back to the hub. The hub handles an answer in the prompt's task, right
+    /// after `approve` returns, so a hub call made after this waits behind it.
+    func waitUntilReturned(count: Int) async throws {
+        try await state.wait(for: "\(count) answers") { $0.returned >= count }
+    }
+
     func approve(host: String, deviceName: String?) async -> PairingDecision {
+        defer { state.update { $0.returned += 1 } }
         let request = Request(host: host, deviceName: deviceName)
         let call: Int? = state.update { state in
             guard state.holding else {
