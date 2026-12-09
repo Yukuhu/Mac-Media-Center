@@ -12,8 +12,10 @@ import Testing
 private func welcomedClient(port: Int) async throws -> TestWebSocketClient {
     let client = try await TestWebSocketClient.connect(port: port)
     try await client.send(try Fixtures.text("hello-paired.json"))
-    #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
-    #expect(messageType(try await client.next(timeout: .seconds(5))) == "state")
+    for expected in ["welcome", "state"] {
+        let message = try await client.next(timeout: .seconds(5))
+        #expect(messageType(message) == expected, "closed first, reason: \(client.serverCloseReason ?? "none")")
+    }
     return client
 }
 
@@ -475,17 +477,23 @@ private final class SentMessages: Sendable {
 
     // MARK: Liveness, overload and RFC 6455
 
-    /// A ping every 100 ms, and the idle close after 1 s rather than the plan's 400 ms: a client that answers is only
-    /// closed if no answer arrives for about ten ping intervals, more than a slow runner stalls.
-    private static let quickLiveness = ControlServer.Limits(pingInterval: .milliseconds(100), idleTimeout: .seconds(1))
+    /// A ping every 100 ms, and the idle close after 3 s. The client and the server share this process: when it gets
+    /// no CPU for a while, the server's ping timer can come round before the client has had a turn to answer, and an
+    /// answering client looks idle for as long as the stall lasts. macOS CI has stalled for 2.0 to 2.4 s at the start
+    /// of a parallel run, and a freeze of the test process (SIGSTOP) for 1.5 s closed a 1 s idle timeout's connection
+    /// every time. Home Control, on another machine, keeps answering while the Mac stalls, and the server reads what
+    /// waits before it runs its timers.
+    private static let quickLiveness = ControlServer.Limits(pingInterval: .milliseconds(100), idleTimeout: .seconds(3))
 
     @Test func aClientThatAnswersPingsStaysConnected() async throws {
         try await withServer(limits: Self.quickLiveness) { server in
             let client = try await welcomedClient(port: server.port)
 
-            // Fifteen pings take at least 1.5 s, half as long again as the idle timeout. Meanwhile the client sends
-            // nothing but the answers to them.
-            try await client.waitForPings(15, timeout: .seconds(5))  // throws if the connection closes first
+            // 45 pings take at least 4.4 s, half as long again as the idle timeout, waited for in three parts of at
+            // most 5 s each. Meanwhile the client sends nothing but the answers to them.
+            for pings in [15, 30, 45] {
+                try await client.waitForPings(pings, timeout: .seconds(5))  // throws if the connection closes first
+            }
             try await expectServed(client)
             try await client.close()
         }
