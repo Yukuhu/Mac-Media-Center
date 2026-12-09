@@ -47,6 +47,10 @@ let package = Package(
             name: "MMCUpdate",
             dependencies: [.product(name: "Crypto", package: "swift-crypto")]
         ),
+        .executableTarget(
+            name: "mmc-release",
+            dependencies: ["MMCUpdate", .product(name: "ArgumentParser", package: "swift-argument-parser")]
+        ),
         .target(
             name: "MMCHomeServer",
             dependencies: [
