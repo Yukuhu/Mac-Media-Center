@@ -13,6 +13,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
 
     private var server: ControlServer?
     private var running: Task<Void, Never>?
+    /// Reads the surface in front once a second, for now playing.
+    private var reading: Task<Void, Never>?
     private var window: HomeWindow?
     private let keys = LocalKeyMonitor()
     private let power = DisplayPower()
@@ -36,6 +38,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         keys.stop()
+        reading?.cancel()
         controllers.stop()
         mediaKeys.stop()
         power.stop()
@@ -120,6 +123,17 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         power.start { asleep in
             Log.host.info("the display \(asleep ? "slept" : "woke", privacy: .public)")
             host.displayChanged(asleep: asleep)
+        }
+        // Now playing: the page's title and WebKit's playback state, once a second; the host tells Home Control only
+        // what changed (docs/superpowers/specs/2026-12-09-now-playing-design.md).
+        reading = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let app = self else { return }
+                if let media = await app.window?.front?.media() {
+                    host.surfaceMedia(media)
+                }
+            }
         }
         Log.app.info("listening on port \(ProtocolV1.port, privacy: .public)")
     }
