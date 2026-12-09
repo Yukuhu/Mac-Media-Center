@@ -48,6 +48,21 @@ export function readState(message) {
     fingerprint: typeof message.fingerprint === 'string' && FINGERPRINT.test(message.fingerprint) ? message.fingerprint : null,
     idleOff: IDLE_CHOICES.has(message.idleOff) ? message.idleOff : null,
     keyboard: readKeyboard(message.keyboard),
+    prompt: readPrompt(message.prompt),
+  });
+}
+
+/** The open pairing prompt, or null. Its name, from Home Control, is cut as the host cuts it. */
+function readPrompt(prompt) {
+  if (prompt === null || typeof prompt !== 'object' || Array.isArray(prompt)) return null;
+  const { id, host, name, timeout } = prompt;
+  if (!Number.isInteger(id) || id < 1 || typeof host !== 'string' || host === '') return null;
+  if (!Number.isInteger(timeout) || timeout < 1) return null;
+  return Object.freeze({
+    id,
+    host,
+    name: typeof name === 'string' && name !== '' ? name.slice(0, MAX_LABEL) : null,
+    timeout,
   });
 }
 

@@ -66,6 +66,16 @@ export default Object.freeze({
   'keyboard.symbols': '?123',
   'keyboard.letters': 'ABC',
 
+  'prompt.title': 'Home Control erlauben?',
+  'prompt.body': 'Home Control unter {host} möchte diesen Mac steuern.',
+  'prompt.name': 'Es nennt diesen Mac „{name}“.',
+  'prompt.countdown': 'Schließt in {seconds} s',
+  'prompt.allow': 'Erlauben',
+  'prompt.deny': 'Nicht erlauben',
+
+  'toast.paired': 'Home Control ist gekoppelt',
+  'toast.pairingFailed': 'Koppeln fehlgeschlagen. Versuche es im Setup von Home Control erneut.',
+
   'pairHelp.title': 'Mit Home Control koppeln',
   'pairHelp.step1': 'Öffne Home Control auf deinem Handy oder Computer.',
   'pairHelp.step2': 'Öffne das Setup und füge diesen Mac über seine Adresse hinzu.',

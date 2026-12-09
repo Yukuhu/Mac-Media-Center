@@ -69,6 +69,7 @@ test('the state message is read tolerantly', () => {
     fingerprint: null,
     idleOff: null,
     keyboard: null,
+    prompt: null,
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });

@@ -11,6 +11,9 @@
 </head>
 <body>
 <div class="stage" id="stage">
+  <div class="safe toast-safe">
+    <div class="toast" id="toast" role="status" hidden></div>
+  </div>
   <div class="safe overlay-safe">
     <section class="keyboard" id="keyboard" hidden>
       <div class="keyboard-field">
@@ -19,6 +22,20 @@
       </div>
       <div class="keyboard-keys" id="keyboard-keys"></div>
     </section>
+  </div>
+  <div class="prompt" id="prompt" hidden>
+    <div class="safe prompt-safe">
+      <div class="prompt-box" role="alertdialog" aria-labelledby="prompt-title">
+        <h1 class="prompt-title" id="prompt-title"></h1>
+        <p class="prompt-body" id="prompt-body"></p>
+        <p class="prompt-name" id="prompt-name"></p>
+        <p class="prompt-countdown" id="prompt-countdown"></p>
+        <div class="prompt-buttons">
+          <div class="button" id="prompt-allow" data-item="allow"></div>
+          <div class="button" id="prompt-deny" data-item="deny"></div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 </body>
