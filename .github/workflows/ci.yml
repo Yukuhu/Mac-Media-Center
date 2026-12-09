@@ -37,8 +37,11 @@ jobs:
           persist-credentials: false
       - run: xcodebuild -version
       - run: swift --version
+      # Here the package also builds and tests the Mac app (MMCMac), which Linux does not declare.
       - run: swift build --build-tests
       - run: swift test
+      # The development app bundle: built in release mode, its Info.plist linted and its ad-hoc signature verified.
+      - run: scripts/build-app.sh
 
   # The TV home screen in a real browser engine, against the page mmc-sim serves. WebKit is the engine the Mac app
   # shows it in. Node and npm are test tooling only, and come with the runner.
