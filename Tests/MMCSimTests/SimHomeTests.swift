@@ -36,6 +36,16 @@ import Testing
         #expect(error.map { SimCommand.message(for: $0) } == "--ui-port must be between 0 and 65535.")
     }
 
+    @Test func theTVAnswersPromptsOnlyWithAHomeScreen() throws {
+        let error = #expect(throws: (any Error).self) { try SimCommand.parse(["--data-dir", "data", "--pairing", "tv"]) }
+        #expect(
+            error.map { SimCommand.message(for: $0) }
+                == "--pairing tv needs --ui-port: the TV answers on the home screen's overlay.")
+        let command = try SimCommand.parse(["--data-dir", "data", "--pairing", "tv", "--ui-port", "0"])
+        #expect(command.pairing == .tv)
+        #expect(try SimCommand.parse(["--data-dir", "data"]).pairing == .accept)
+    }
+
     @Test(arguments: [["--language", "fr"], ["--clock", "24"]])
     func anUnknownLanguageOrClockIsRefused(options: [String]) {
         #expect(throws: (any Error).self) { try SimCommand.parse(["--data-dir", "data"] + options) }
@@ -139,6 +149,8 @@ import Testing
         #expect(keyboardLine(.delete, secret: false) == #"{"delete":true,"event":"keyboard"}"#)
         #expect(keyboardLine(.enter, secret: true) == #"{"enter":true,"event":"keyboard"}"#)
         #expect(keyboardLine(.close, secret: false) == #"{"close":true,"event":"keyboard"}"#)
+        #expect(promptAnswerLine(accept: true) == #"{"answer":"accept","event":"promptAnswer"}"#)
+        #expect(promptAnswerLine(accept: false) == #"{"answer":"decline","event":"promptAnswer"}"#)
         #expect(
             openLine(app: "youtube", link: "https://www.youtube.com/")
                 == #"{"app":"youtube","event":"open","uri":"https://www.youtube.com/"}"#)
@@ -275,10 +287,107 @@ import Testing
     }
 }
 
+@Suite struct SimPairingOnTheTVTests {
+    /// What Home Control sends to pair: a hello without a client key (`hello-pairing.json`).
+    static let hello =
+        #"{"type":"hello","protocol":1,"hc":{"version":"0.42.0"},"features":["control.v1"],"deviceName":"Living Room Mac"}"#
+
+    @Test func allowOnTheTVPairsHomeControlAndShowsAToast() async throws {
+        try await withSimulator(home: true, tv: true) { sim in
+            let homeControl = await sim.connect(host: "10.0.0.7")
+            await sim.hub.received(Self.hello, from: homeControl.id)
+            try await sim.waitForHome("the prompt") { $0.prompt?.host == "10.0.0.7" }
+            let prompt = try #require(sim.feed?.state.prompt)
+            #expect(prompt.name == "Living Room Mac")
+            #expect(prompt.timeout == 5)
+
+            sim.page(.answerPrompt(id: prompt.id, accept: true))
+            try await sim.waitForLine("the hub's paired event") { $0 == #"{"event":"paired","host":"10.0.0.7"}"# }
+            try await sim.waitForHome("the prompt gone, and paired") { $0.prompt == nil && $0.paired }
+            let answer = try #require(sim.output.firstIndex(of: #"{"answer":"accept","event":"promptAnswer"}"#))
+            #expect(answer < sim.output.firstIndex(of: #"{"event":"paired","host":"10.0.0.7"}"#)!)
+            try await sim.wait(for: "two messages to Home Control") { homeControl.sent.count >= 2 }
+            #expect(homeControl.types == ["pairPrompt", "paired"])
+            // The key goes to Home Control only, never to the output.
+            let key = try #require(homeControl.clientKey)
+            #expect(!sim.output.joined().contains(key))
+            try await sim.waitForToast("paired")
+        }
+    }
+
+    @Test func dontAllowOnTheTVDeclines() async throws {
+        try await withSimulator(home: true, tv: true) { sim in
+            let homeControl = await sim.connect(host: "10.0.0.7")
+            await sim.hub.received(Self.hello, from: homeControl.id)
+            try await sim.waitForHome("the prompt") { $0.prompt != nil }
+            let prompt = try #require(sim.feed?.state.prompt)
+            sim.page(.answerPrompt(id: prompt.id, accept: false))
+            try await sim.wait(for: "two messages to Home Control") { homeControl.sent.count >= 2 }
+            #expect(homeControl.types == ["pairPrompt", "rejected"])
+            #expect(homeControl.sent.last?.contains(#""reasonCode":"declined""#) == true)
+            try await sim.waitForHome("the prompt gone") { $0.prompt == nil && !$0.paired }
+            #expect(sim.output.contains(#"{"answer":"decline","event":"promptAnswer"}"#))
+            #expect(sim.toasts.isEmpty)
+            #expect(try !sim.store.hasPairings())
+        }
+    }
+
+    @Test func withoutTheTVAnAnswerFromThePageDoesNothing() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.page(.answerPrompt(id: 1, accept: true))
+            sim.page(.setIdleOff(minutes: 15))
+            try await sim.waitForLine("the next message's line") { $0 == #"{"event":"setting","idleOff":15}"# }
+            #expect(!sim.output.contains { $0.contains("promptAnswer") })
+        }
+    }
+}
+
 extension HomeState {
     fileprivate static let simSample = HomeState(
         language: .en, clock: .twentyFourHour, paired: false, homeControl: .disconnected, nowPlaying: nil,
         apps: try! ServiceRegistry.bundled().tiles(installedApps: []), address: nil)
+}
+
+/// A Home Control's connection as the hub sees it: what the hub sends on it is kept, and each message wakes the
+/// simulator's waits.
+private final class HomeControlConnection: Sendable {
+    private final class Recorder: Sendable {
+        let messages = Mutex<[String]>([])
+    }
+
+    let id: ConnectionID
+    let handle: ConnectionHandle
+    private let recorder: Recorder
+
+    init(id: ConnectionID, host: String, onSend: @escaping @Sendable () -> Void) {
+        self.id = id
+        let recorder = Recorder()
+        self.recorder = recorder
+        handle = ConnectionHandle(
+            id: id, remoteHost: host,
+            send: { message in
+                recorder.messages.withLock { $0.append(message) }
+                onSend()
+            },
+            close: { _ in onSend() })
+    }
+
+    var sent: [String] { recorder.messages.withLock { $0 } }
+
+    /// Each sent message's `type`.
+    var types: [String] {
+        sent.compactMap { (try? JSONDecoder().decode(Kind.self, from: Data($0.utf8)))?.type }
+    }
+
+    /// The client key of a `paired` message, if one was sent.
+    var clientKey: String? {
+        sent.lazy.compactMap { (try? JSONDecoder().decode(Kind.self, from: Data($0.utf8)))?.clientKey }.first
+    }
+
+    private struct Kind: Decodable {
+        var type: String
+        var clientKey: String?
+    }
 }
 
 private struct TimedOut: Error, CustomStringConvertible {
@@ -291,6 +400,9 @@ private struct TimedOut: Error, CustomStringConvertible {
 private final class Simulator: Sendable {
     let home: SimHome?
     let store: FilePairingStore
+    let hub: ControlHub
+    private let toastLog = Mutex<[String]>([])
+    private let nextConnection = Mutex<ConnectionID>(1)
     var feed: HomeStateFeed? { home?.feed }
     /// The last state reported to Home Control.
     private let reported = Mutex<MMCState?>(nil)
@@ -300,9 +412,10 @@ private final class Simulator: Sendable {
     private let changed: AsyncStream<Void>.Continuation
     let changes: AsyncStream<Void>
 
-    init(home: SimHome?, store: FilePairingStore, input: AsyncStream<String>.Continuation) {
+    init(home: SimHome?, store: FilePairingStore, hub: ControlHub, input: AsyncStream<String>.Continuation) {
         self.home = home
         self.store = store
+        self.hub = hub
         self.input = input
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
@@ -329,6 +442,34 @@ private final class Simulator: Sendable {
         changed.yield()
     }
 
+    /// The toasts the pages were sent, in order.
+    var toasts: [String] { toastLog.withLock { $0 } }
+
+    /// Reads a message the pages were sent: keeps a toast. Runs while the feed is locked, so it reads only the message.
+    func notePageMessage(_ message: String) {
+        if let toast = try? JSONDecoder().decode([String: String].self, from: Data(message.utf8)),
+            toast["type"] == "toast", let name = toast["toast"]
+        {
+            toastLog.withLock { $0.append(name) }
+        }
+        changed.yield()
+    }
+
+    func waitForToast(_ name: String) async throws {
+        try await wait(for: "the \(name) toast") { self.toasts.contains(name) }
+    }
+
+    /// A Home Control connecting from `host`, as the server would hand it to the hub.
+    func connect(host: String) async -> HomeControlConnection {
+        let id = nextConnection.withLock { id in
+            defer { id += 1 }
+            return id
+        }
+        let connection = HomeControlConnection(id: id, host: host, onSend: noteChange)
+        await hub.opened(connection.handle)
+        return connection
+    }
+
     func noteReported(_ state: MMCState) {
         reported.withLock { $0 = state }
         changed.yield()
@@ -352,8 +493,8 @@ private final class Simulator: Sendable {
         try await wait(for: what) { self.reported.withLock { $0.map(done) ?? false } }
     }
 
-    /// Checks `done` now and after every change, for at most 5 s.
-    private func wait(for what: String, until done: @escaping @Sendable () -> Bool) async throws {
+    /// Checks `done` now and after every change (a line, a page message, a message to Home Control), for at most 5 s.
+    func wait(for what: String, until done: @escaping @Sendable () -> Bool) async throws {
         let changes = changes
         try await withThrowingTaskGroup(of: Bool.self) { group in
             group.addTask {
@@ -373,19 +514,23 @@ private final class Simulator: Sendable {
 
 /// Runs `body` against `SimCommand.serve`, then quits it, waiting at most 5 s for it to end.
 private func withSimulator(
-    home: Bool, paired: Bool = false, _ body: (Simulator) async throws -> Void
+    home: Bool, paired: Bool = false, tv: Bool = false, _ body: (Simulator) async throws -> Void
 ) async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-sim-home-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try FilePairingStore(directory: directory)
     if paired { _ = try store.pairNew() }
+    let feed = HomeStateFeed(.simSample)
+    // The TV's prompts last 5 s here, the longest any wait in these tests takes.
+    let tvPrompter = tv ? TVPairingPrompter(feed: feed, timeout: .seconds(5)) : nil
     let hub = ControlHub(
-        name: "Test Mac", version: "0.1.0", store: store, prompter: SimPrompter(mode: .accept, timeout: .seconds(1)))
-    let simHome = home ? SimHome(feed: HomeStateFeed(.simSample), registry: try ServiceRegistry.bundled()) : nil
+        name: "Test Mac", version: "0.1.0", store: store,
+        prompter: tvPrompter ?? SimPrompter(mode: .accept, timeout: .seconds(1)) as any PairingPrompter)
+    let simHome = home ? SimHome(feed: feed, registry: try ServiceRegistry.bundled(), prompter: tvPrompter) : nil
     let (input, sink) = AsyncStream<String>.makeStream()
-    let sim = Simulator(home: simHome, store: store, input: sink)
+    let sim = Simulator(home: simHome, store: store, hub: hub, input: sink)
     let reported = ReportedState(hub: hub, onReport: sim.noteReported)
-    let subscription = simHome?.feed.subscribe { _ in sim.noteChange() }
+    let subscription = simHome?.feed.subscribe { message in sim.notePageMessage(message) }
     defer { subscription?.cancel() }
     let serving = Task {
         await SimCommand.serve(hub, input: input, home: simHome, reported: reported, output: sim.record)

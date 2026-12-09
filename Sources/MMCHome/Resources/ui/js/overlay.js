@@ -1,28 +1,59 @@
 /**
- * The overlay page's controller (docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md): the on-screen
- * keyboard, open while the host's state has `keyboard`. Each key goes to the host at once, which types it into the
- * surface in front; Enter submits and closes, Done and Back close. The keyboard closes when the host says so.
+ * The overlay page's controller. The Mac app keeps the page above every surface; it shows, top first:
+ * - the pairing prompt (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md), while the host's state has
+ *   `prompt`: it takes every key, and an open keyboard waits behind it;
+ * - the on-screen keyboard (docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md), while the state has
+ *   `keyboard`: each key goes to the host at once; Enter submits and closes, Done and Back close;
+ * - toasts, one-shot `toast` messages, for a few seconds, taking no keys.
+ * Both the prompt and the keyboard close when the host says so.
  */
 import { connectBridge } from './bridge.js';
+import { t } from './i18n.js';
 import { claims, commandFor } from './keys.js';
 import { createKeyboard, moveFocus, pressKey, typeKey } from './keyboard.js';
 import { createKeyboardView, renderKeyboard } from './keyboard-view.js';
 import { readState } from './model.js';
+import { TOAST_MS, TOASTS, msToNextSecond, openPrompt, promptKey, secondsLeft } from './prompt.js';
 
+const $ = (id) => document.getElementById(id);
 const view = createKeyboardView(document);
+const promptView = {
+  root: $('prompt'),
+  title: $('prompt-title'),
+  body: $('prompt-body'),
+  name: $('prompt-name'),
+  countdown: $('prompt-countdown'),
+  allow: $('prompt-allow'),
+  deny: $('prompt-deny'),
+};
+const toastView = $('toast');
+
 /** The host's last state, read as the home page reads it. */
 let state = null;
 /** The keyboard while it is open, and the field it was opened for. */
 let keyboard = null;
 let field = null;
-/** Set once the page has asked to close, until the host's state says it is closed: keys in between are dropped. */
+/** Set once the page has asked to close the keyboard, until the host's state says it is closed. */
 let closing = false;
+/** The open pairing prompt (prompt.js), and the timer that redraws its countdown. */
+let prompt = null;
+let countdownTimer = 0;
+/** The toast showing, and the timer that hides it. */
+let toast = null;
+let toastTimer = 0;
 
 const bridge = connectBridge((message) => {
+  if (message?.type === 'toast') return showToast(message.toast);
   const next = readState(message);
   if (next === null) return;
   state = next;
-  const wanted = state.keyboard;
+  followKeyboard(state.keyboard);
+  followPrompt(state.prompt);
+  draw();
+  document.body.dataset.ready = '';
+}, 'mmcOverlay');
+
+function followKeyboard(wanted) {
   if (wanted === null) {
     keyboard = null;
     field = null;
@@ -33,14 +64,45 @@ const bridge = connectBridge((message) => {
     keyboard = createKeyboard({ language: state.language, secret: wanted.secret });
     closing = false;
   }
+}
+
+function followPrompt(asked) {
+  if (asked === null) {
+    prompt = null;
+    clearTimeout(countdownTimer);
+    return;
+  }
+  if (prompt?.id === asked.id) return;
+  // A new prompt: its countdown starts now.
+  prompt = openPrompt(asked, Date.now());
+  tickCountdown();
+}
+
+function tickCountdown() {
+  clearTimeout(countdownTimer);
+  if (prompt === null) return;
   draw();
-  document.body.dataset.ready = '';
-}, 'mmcOverlay');
+  countdownTimer = setTimeout(tickCountdown, msToNextSecond(prompt, Date.now()));
+}
 
 document.addEventListener('keydown', (event) => {
-  if (keyboard === null) return;
+  if (prompt === null && keyboard === null) return;
   const command = commandFor(event);
   if (command !== null && claims(command)) event.preventDefault();
+  if (prompt !== null) return promptKeyDown(command, event);
+  keyboardKeyDown(command, event);
+});
+
+function promptKeyDown(command, event) {
+  // A held OK answers once: the prompt is answered at the first press.
+  if (command === 'ok' && event.repeat) return;
+  const { prompt: next, answer } = promptKey(prompt, command);
+  prompt = next;
+  if (answer !== null) bridge.send({ type: 'prompt', id: prompt.id, answer });
+  draw();
+}
+
+function keyboardKeyDown(command, event) {
   if (closing) return;
   switch (command) {
     case 'up':
@@ -60,7 +122,7 @@ document.addEventListener('keydown', (event) => {
       return;
     case 'back':
     case 'home':
-      close();
+      closeKeyboard();
       return;
     case null:
       break;
@@ -74,7 +136,7 @@ document.addEventListener('keydown', (event) => {
   if (typed === null) return;
   event.preventDefault();
   apply(typed);
-});
+}
 
 /** Takes a key's result: the new keyboard, and the effect sent to the host. */
 function apply({ state: next, effect }) {
@@ -90,22 +152,56 @@ function apply({ state: next, effect }) {
       return;
     case 'enter':
       bridge.send({ type: 'keyboard', action: 'enter' });
-      close();
+      closeKeyboard();
       return;
     case 'done':
-      close();
+      closeKeyboard();
       return;
     default:
       return;
   }
 }
 
-function close() {
+function closeKeyboard() {
   closing = true;
   bridge.send({ type: 'keyboard', action: 'close' });
 }
 
+function showToast(name) {
+  if (!TOASTS.includes(name)) return;
+  toast = name;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast = null;
+    draw();
+  }, TOAST_MS);
+  draw();
+}
+
 function draw() {
   if (state === null) return;
-  renderKeyboard(view, keyboard, { label: field?.label ?? null, language: state.language });
+  const { language } = state;
+  document.documentElement.lang = language;
+  renderKeyboard(view, keyboard, { label: field?.label ?? null, language });
+  renderPrompt(language);
+  toastView.hidden = toast === null;
+  if (toast !== null) {
+    toastView.dataset.toast = toast;
+    toastView.textContent = t(language, `toast.${toast}`);
+  }
+}
+
+function renderPrompt(language) {
+  promptView.root.hidden = prompt === null;
+  if (prompt === null) return;
+  promptView.title.textContent = t(language, 'prompt.title');
+  promptView.body.textContent = t(language, 'prompt.body', { host: prompt.host });
+  promptView.name.textContent = prompt.name === null ? '' : t(language, 'prompt.name', { name: prompt.name });
+  promptView.name.hidden = prompt.name === null;
+  promptView.countdown.textContent = t(language, 'prompt.countdown', { seconds: secondsLeft(prompt, Date.now()) });
+  promptView.allow.textContent = t(language, 'prompt.allow');
+  promptView.deny.textContent = t(language, 'prompt.deny');
+  // Once answered, the ring goes: nothing more can be chosen while the host closes the prompt.
+  promptView.allow.classList.toggle('is-focused', !prompt.answered && prompt.focused === 'allow');
+  promptView.deny.classList.toggle('is-focused', !prompt.answered && prompt.focused === 'deny');
 }

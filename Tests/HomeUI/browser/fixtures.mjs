@@ -173,6 +173,13 @@ class Overlay {
     this.focused = page.locator('#keyboard .is-focused');
     this.label = page.locator('#keyboard-label');
     this.echo = page.locator('#keyboard-echo');
+    this.prompt = page.locator('#prompt');
+    this.promptFocused = page.locator('#prompt .is-focused');
+    this.toast = page.locator('#toast');
+  }
+
+  run(ms) {
+    return this.page.clock.runFor(ms);
   }
 
   /** Opens the keyboard from mmc-sim, as the Mac app's input router or a helper will. */
@@ -249,6 +256,9 @@ export const test = base.extend({
     });
     const sim = new Simulator(child);
     try {
+      const control = await sim.event((event) => event.event === 'listening', 'listening line');
+      sim.hcPort = control.port;
+      sim.fingerprint = control.fingerprint;
       const listening = await sim.event((event) => event.event === 'homeScreen', 'homeScreen line');
       sim.url = listening.url;
       sim.overlayUrl = listening.overlay;
@@ -284,6 +294,7 @@ export const test = base.extend({
 
   overlay: async ({ page, sim }, use) => {
     const problems = watchProblems(page);
+    await page.clock.install();
     await page.goto(sim.overlayUrl);
     await expect(page.locator('body[data-ready]')).toBeAttached();
     await use(new Overlay(page, sim));

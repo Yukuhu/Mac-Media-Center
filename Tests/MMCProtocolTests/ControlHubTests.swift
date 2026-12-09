@@ -455,8 +455,12 @@ private func clientKey(in message: JSONTree) -> String? {
         await hub.received(try Fixtures.text("hello-pairing.json"), from: next.id)
         #expect(next.decodedSent().first == (try tree(.pairPrompt(name: macName))))
         try await next.waitForClose()
+        // The Mac hears of each failure too, so that it can say so.
         #expect(
-            try await events.waitFor(count: 2) == [.promptShown(host: hcHost), .promptShown(host: hcHost)])
+            try await events.waitFor(count: 4) == [
+                .promptShown(host: hcHost), .pairingFailed(host: hcHost), .promptShown(host: hcHost),
+                .pairingFailed(host: hcHost),
+            ])
     }
 
     @Test func aSecondHomeControlIsRefusedUntilTheFirstLeaves() async throws {

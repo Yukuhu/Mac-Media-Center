@@ -7,8 +7,10 @@ unless they say otherwise; line numbers are as of the end of the hardening branc
 
 ## Protocol core
 
-- Store failures (`isPaired` or `pairNew` throwing) are invisible on the Mac: there is no `ControlEvent` for them. The
-  app needs a `.pairingFailed`-style signal.
+- Store failures (`isPaired` or `pairNew` throwing) were invisible on the Mac. `pairNew` throwing is now reported as
+  `ControlEvent.pairingFailed(host:)`, which the overlay shows as a toast
+  ([the pairing prompt design](../specs/2026-12-09-pairing-prompt-design.md)). `isPaired` throwing, which turns a paired
+  Home Control away with `error`, is still invisible.
 - The prompt slot is freed on cancel, not when the prompt is dismissed. The `PairingPrompter` contract says nothing
   about overlapping `approve` calls (`ControlHub.swift`).
 - `ControlHub.events` is unbounded and never finishes (its single consumer is now documented).

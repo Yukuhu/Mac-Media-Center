@@ -149,6 +149,99 @@ body {
   background: var(--hc-focus);
 }
 
+/* The pairing prompt: above everything, the keyboard included */
+
+.prompt {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--hc-bg) 88%, transparent);
+}
+
+.prompt-safe {
+  align-items: center;
+  justify-content: center;
+}
+
+.prompt-box {
+  width: 72rem;
+  padding: 3.5rem 4rem;
+  background: var(--hc-hero-mid);
+  border: 0.0625rem solid var(--hc-chip-border);
+  border-radius: 1.5rem;
+  box-shadow: 0 2rem 6rem var(--hc-shadow);
+}
+
+.prompt-title {
+  font-size: 3.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.prompt-body,
+.prompt-name {
+  margin-top: 1.25rem;
+  font-size: 2rem;
+  color: var(--hc-text);
+}
+
+.prompt-name {
+  margin-top: 0.5rem;
+  overflow: hidden;
+  color: var(--hc-tile-text-soft);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.prompt-countdown {
+  margin-top: 1.25rem;
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--hc-muted);
+}
+
+.prompt-buttons {
+  display: flex;
+  gap: 1.5rem;
+  margin-top: 2.5rem;
+}
+
+.button {
+  padding: 1rem 2.5rem;
+  font-size: 2rem;
+  font-weight: 600;
+  background: var(--hc-chip);
+  border: 0.0625rem solid var(--hc-chip-border);
+  border-radius: 0.75rem;
+  transition:
+    transform 120ms ease-out,
+    box-shadow 120ms ease-out;
+}
+
+/* A toast: at the top, in the middle, taking no focus */
+
+.toast-safe {
+  z-index: 30;
+  align-items: center;
+  pointer-events: none;
+}
+
+.toast {
+  max-width: 80rem;
+  padding: 1rem 2.25rem;
+  font-size: 1.75rem;
+  font-weight: 600;
+  color: var(--hc-on-focus);
+  background: var(--hc-dot);
+  border-radius: 99rem;
+  box-shadow: 0 1rem 3rem var(--hc-shadow);
+}
+
+.toast[data-toast="pairingFailed"] {
+  color: var(--hc-on-live);
+  background: var(--hc-live);
+}
+
 /* The home screen's focus ring (design §10). */
 .is-focused {
   z-index: 2;

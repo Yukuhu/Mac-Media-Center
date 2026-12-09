@@ -27,6 +27,8 @@ public enum HomeBridge {
         case unpair
         /// A key on the on-screen keyboard (overlay page).
         case keyboard(KeyboardAction)
+        /// The answer to the pairing prompt `id`: Allow or Don't allow (overlay page).
+        case answerPrompt(id: Int, accept: Bool)
     }
 
     /// What one key on the on-screen keyboard does to the field in front.
@@ -38,6 +40,19 @@ public enum HomeBridge {
         case enter
         /// Closes the keyboard.
         case close
+    }
+
+    /// The one-shot `toast` message for `toast`, as one line of JSON.
+    public static func toastMessage(_ toast: HomeToast) -> String {
+        line(["type": "toast", "toast": toast.rawValue])
+    }
+
+    private static func line(_ fields: [String: String]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // A dictionary of strings is always encodable.
+        guard let data = try? encoder.encode(fields) else { preconditionFailure("a toast is not encodable") }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// The `state` message for `state`, as one line of JSON.
@@ -73,6 +88,13 @@ public enum HomeBridge {
             return .unpair
         case "keyboard":
             return keyboardAction(raw).map(PageMessage.keyboard)
+        case "prompt":
+            guard let id = raw.number else { return nil }
+            switch raw.answer {
+            case "accept": return .answerPrompt(id: id, accept: true)
+            case "decline": return .answerPrompt(id: id, accept: false)
+            default: return nil
+            }
         default:
             return nil
         }
@@ -101,8 +123,11 @@ private struct RawPageMessage: Decodable {
     var minutes: Int?
     var action: String?
     var text: String?
+    /// `id` as a whole number, as a prompt's answer names its prompt.
+    var number: Int?
+    var answer: String?
 
-    private enum CodingKeys: String, CodingKey { case type, id, screen, language, minutes, action, text }
+    private enum CodingKeys: String, CodingKey { case type, id, screen, language, minutes, action, text, answer }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -115,6 +140,8 @@ private struct RawPageMessage: Decodable {
         minutes = try? container.decodeIfPresent(Int.self, forKey: .minutes)
         action = try? container.decodeIfPresent(String.self, forKey: .action)
         text = try? container.decodeIfPresent(String.self, forKey: .text)
+        number = try? container.decodeIfPresent(Int.self, forKey: .id)
+        answer = try? container.decodeIfPresent(String.self, forKey: .answer)
     }
 }
 
@@ -127,7 +154,25 @@ private struct StateMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, homeControl, nowPlaying, apps, address, version, fingerprint,
-            idleOff, keyboard
+            idleOff, keyboard, prompt
+    }
+
+    private struct Prompt: Encodable {
+        let prompt: HomePrompt
+
+        private enum CodingKeys: String, CodingKey { case id, host, name, timeout }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(prompt.id, forKey: .id)
+            try container.encode(prompt.host, forKey: .host)
+            if let name = prompt.name {
+                try container.encode(name, forKey: .name)
+            } else {
+                try container.encodeNil(forKey: .name)
+            }
+            try container.encode(prompt.timeout, forKey: .timeout)
+        }
     }
 
     private struct Keyboard: Encodable {
@@ -198,6 +243,11 @@ private struct StateMessage: Encodable {
             try container.encode(Keyboard(keyboard: keyboard), forKey: .keyboard)
         } else {
             try container.encodeNil(forKey: .keyboard)
+        }
+        if let prompt = state.prompt {
+            try container.encode(Prompt(prompt: prompt), forKey: .prompt)
+        } else {
+            try container.encodeNil(forKey: .prompt)
         }
     }
 }
