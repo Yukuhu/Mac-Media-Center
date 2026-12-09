@@ -11,10 +11,11 @@ rows of its home screen. A local remote on the Mac, a Bluetooth media remote or 
 it is used for pairing and keeps the Mac's Apps row usable when Home Control is unreachable. Mac Media Center is meant
 for Home Control households that do not have an NVIDIA Shield.
 
-> **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator and the TV's first screens exist:
-> the home screen without content rows, Settings and the on-screen keyboard. There is no Mac app yet, but CI builds and tests the package on macOS as well as on Linux, and
-> tests the home screen in WebKit. Protocol v1 may still change until the first
-> release. Do not rely on it for anything that matters.
+> **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator, the TV's first screens (the home
+> screen without content rows, Settings, the on-screen keyboard and the pairing prompt) and a first shell of the Mac
+> app exist. The Mac app shows the home screen and pairs with Home Control, but opens no services yet. CI builds and
+> tests the package on macOS as well as on Linux, and tests the home screen in WebKit. Protocol v1 may still change
+> until the first release. Do not rely on it for anything that matters.
 
 ## What is in this repository
 
@@ -24,14 +25,15 @@ for Home Control households that do not have an NVIDIA Shield.
 | [`Sources/MMCServer`](Sources/MMCServer) | The wss server (SwiftNIO) with a self-signed TLS identity that is created on first run and kept |
 | [`Sources/MMCHome`](Sources/MMCHome) | The TV home screen: its web UI (HTML, CSS and plain ES modules, no build step), the Apps row's service registry, and the state and messages the page shares with its host |
 | [`Sources/MMCHomeServer`](Sources/MMCHomeServer) | A small loopback HTTP server that shows the home screen in a browser while `mmc-sim` runs |
-| [`Sources/mmc-sim`](Sources/mmc-sim) | `mmc-sim`, a command-line stand-in for the future macOS app, used for testing on Linux |
+| [`Sources/MMCMac`](Sources/MMCMac), [`Sources/MacMediaCenter`](Sources/MacMediaCenter) | The Mac app (macOS only): its window, the home screen's web views and their bridge, and the Mac's own keys |
+| [`Sources/mmc-sim`](Sources/mmc-sim) | `mmc-sim`, a command-line stand-in for the Mac app, used for testing on Linux |
 | [`Tests/HomeUI`](Tests/HomeUI) | The home screen's unit tests (Node) and browser tests (Playwright, WebKit); test tooling only |
 | [`docs/protocol/v1`](docs/protocol/v1/README.md) | The Home Control ⇄ MMC protocol, version 1, and its JSON fixtures |
 | [`docs/superpowers/specs`](docs/superpowers/specs/2026-12-06-mac-media-center-design.md) | The design of the whole project: the Mac app, services, Jellyfin, the Home Control changes, security, delivery phases; and [the home screen's](docs/superpowers/specs/2026-12-09-home-screen-design.md) |
 | [`docs/superpowers/plans`](docs/superpowers/plans) | Implementation plans: the protocol core and simulator, then CI and server hardening (both done), and what the Mac app inherits |
 | [`docs/research`](docs/research/README.md) | The research notes the design cites |
 | [`docs/design/home-layout.html`](docs/design/home-layout.html) | The chosen home-screen mockup |
-| [`scripts`](scripts) | The fixture check and the end-to-end run against Home Control |
+| [`scripts`](scripts) | The fixture check, the end-to-end run against Home Control, and the Mac app's development bundle |
 
 ## Build and test
 
@@ -45,9 +47,11 @@ swift build
 swift test
 ```
 
+On macOS the package also builds and tests the Mac app (`MMCMac`), its web views included; Linux leaves it out.
+
 The home screen's own tests need Node 20 or later, for the test tools only: the page itself needs no Node, bundler or
 third-party code. The browser tests start `mmc-sim` from `.build/debug`, so build it first. CI runs them on Linux in
-WebKit, the engine the Mac app will show the page in; `HOME_UI_CHROMIUM=1` adds Chromium.
+WebKit, the engine the Mac app shows the page in; `HOME_UI_CHROMIUM=1` adds Chromium.
 
 ```sh
 swift build --product mmc-sim
@@ -59,6 +63,40 @@ npm test
 
 `npm run test:unit` runs only the Node tests, `npm run test:browser` only the browser tests. The browser tests save a
 screenshot of each look of the home screen, at 1080p and 2160p, in `Tests/HomeUI/test-results/screenshots`.
+
+## Run the Mac app
+
+On a Mac with macOS 15 or later, connected to the TV:
+
+```sh
+swift run MacMediaCenter
+```
+
+Or as an app bundle, which `scripts/build-app.sh` builds and signs ad hoc:
+
+```sh
+scripts/build-app.sh
+open ".build/app/Mac Media Center.app"
+```
+
+It shows the home screen full screen on the main display, hides the Dock and the menu bar, and listens for Home
+Control on port 47800 on every network interface. Add the Mac in Home Control by the address that Settings shows; the
+TV asks whether Home Control may pair, and OK allows. Home Control's remote, and the arrow keys, Return, Escape and
+Home on the Mac's keyboard, then drive the TV. ⌘Q quits.
+
+It does not yet open services (OK on a tile is only logged), change the volume or power, take the local remote, a
+game controller or media keys, or offer pointer mode, first-run setup or updates. The
+[design](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac) lists what to check by
+hand on a Mac.
+
+The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, and the language and
+idle time chosen in Settings in its user defaults. The bundle's identifier is not final, and its ad-hoc signature
+changes with every build, so macOS asks again for the firewall and other permissions after each rebuild. To follow
+what it does:
+
+```sh
+log stream --predicate 'subsystem == "MacMediaCenter"'
+```
 
 ## Run the simulator
 
@@ -118,7 +156,7 @@ your network can then pair with it while it runs.
 
 ### Open the home screen
 
-With `--ui-port`, `mmc-sim` also serves the TV home screen that the Mac app will show:
+With `--ui-port`, `mmc-sim` also serves the TV home screen that the Mac app shows:
 
 ```sh
 swift run mmc-sim --data-dir data --ui-port 8080
@@ -153,7 +191,7 @@ confirmation), and sets the language and when the screen turns off when idle. `m
 An unpair goes through the hub, so it prints `{"event":"unpaired"}` as the `unpair` command does. The screen is also
 reported to Home Control as `currentApp`.
 
-**The on-screen keyboard** lives in the overlay page, which the Mac app will keep above every surface. Open `overlay`
+**The on-screen keyboard** lives in the overlay page, which the Mac app keeps above every surface. Open `overlay`
 in a browser and open the keyboard for a field; `"open":false` closes it:
 
 ```json
