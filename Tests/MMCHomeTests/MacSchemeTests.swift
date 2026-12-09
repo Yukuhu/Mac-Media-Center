@@ -44,4 +44,13 @@ import Testing
         // Both pages are served.
         #expect(HomeUI.response(for: HomeUI.url(for: .overlay)).status == 200)
     }
+
+    @Test func aPageMayNavigateOnlyWithinTheScheme() {
+        #expect(HomeUI.allowsNavigation(to: HomeUI.url(for: .home)))
+        #expect(HomeUI.allowsNavigation(to: URL(string: "mmc-home://app/settings-help.html")))
+        #expect(!HomeUI.allowsNavigation(to: URL(string: "https://www.youtube.com/")))
+        #expect(!HomeUI.allowsNavigation(to: URL(string: "mmc-home://elsewhere/index.html")))
+        #expect(!HomeUI.allowsNavigation(to: URL(string: "about:blank")))
+        #expect(!HomeUI.allowsNavigation(to: nil))
+    }
 }

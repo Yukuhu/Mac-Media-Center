@@ -142,6 +142,23 @@ import Testing
         }
     }
 
+    @Test func anEventsDescriptionHoldsNoLinkAndNoTypedCharacter() throws {
+        let youtube = try #require(try ServiceRegistry.bundled().entry(id: "youtube"))
+        #expect(HomeHost.Event.open(youtube).description == "open youtube")
+        #expect(!HomeHost.Event.open(youtube).description.contains("http"))
+        #expect(
+            HomeHost.Event.hub(.openLink("https://jf.local/a?ApiKey=s3cret")).description
+                == ControlEvent.openLink("https://jf.local/a?ApiKey=s3cret").description)
+        #expect(!HomeHost.Event.keyboard(.insert("pw"), secret: false).description.contains("pw"))
+        #expect(HomeHost.Event.keyboard(.delete, secret: true).description == "keyboard delete")
+        #expect(HomeHost.Event.promptAnswer(accept: true).description == "prompt answered: allow")
+        #expect(HomeHost.Event.language(.de).description == "language de")
+        #expect(HomeHost.Event.idleOff(minutes: 30).description == "idle time 30 minutes")
+        #expect(HomeHost.Event.screen(.settings).description == "screen settings")
+        #expect(HomeHost.Event.openRefused(appID: "dazn").description == "open dazn refused: not on the Apps row")
+        #expect(HomeHost.Event.unpairFailed.description == "unpair failed: the pairings could not be saved")
+    }
+
     @Test func runEndsWhenItsTaskIsCancelled() async throws {
         let store = MemoryStore()
         let feed = HomeStateFeed(.sample(paired: false))

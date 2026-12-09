@@ -73,6 +73,13 @@ public enum HomeUI {
         return Response(status: 200, headers: headers, body: file.data)
     }
 
+    /// Whether a page may navigate to `url`: only within `mmc-home://app/`. Links and service surfaces are the host's,
+    /// later.
+    public static func allowsNavigation(to url: URL?) -> Bool {
+        guard let url else { return false }
+        return url.scheme?.lowercased() == scheme && url.host == schemeHost
+    }
+
     /// Content types by extension; no other file is served.
     static let contentTypes = [
         "html": "text/html; charset=utf-8",

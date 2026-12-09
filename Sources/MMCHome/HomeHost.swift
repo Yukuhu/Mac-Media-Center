@@ -184,3 +184,33 @@ public final class HomeHost: Sendable {
         }
     }
 }
+
+extension HomeHost.Event: CustomStringConvertible {
+    /// For logs: a hub event as its own (redacted) description, a tile by its id; never a link, and never what the
+    /// on-screen keyboard typed.
+    public var description: String {
+        switch self {
+        case .hub(let event): event.description
+        case .open(let entry): "open \(entry.id)"
+        case .openRefused(let id): "open \(id) refused: not on the Apps row"
+        case .screen(let screen): "screen \(screen.rawValue)"
+        case .language(let language): "language \(language.rawValue)"
+        case .idleOff(let minutes): "idle time \(minutes) minutes"
+        case .keyboard(let action, _): "keyboard \(action.name)"
+        case .promptAnswer(let accept): "prompt answered: \(accept ? "allow" : "don't allow")"
+        case .unpairFailed: "unpair failed: the pairings could not be saved"
+        }
+    }
+}
+
+extension HomeBridge.KeyboardAction {
+    /// The action's name, without what it types.
+    fileprivate var name: String {
+        switch self {
+        case .insert: "insert"
+        case .delete: "delete"
+        case .enter: "enter"
+        case .close: "close"
+        }
+    }
+}
