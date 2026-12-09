@@ -102,18 +102,23 @@ import Testing
 
 /// A feed, a prompter on a clock the test moves, and the prompt as the pages see it.
 private final class PromptHarness: Sendable {
-    let feed = HomeStateFeed(HomeState.sample(paired: false))
+    let feed: HomeStateFeed
     let prompter: TVPairingPrompter
     /// The last state message's `prompt`, and how many different prompts have shown.
-    private let watched = Watched<(prompt: JSONTree, ids: Set<Int>)>((.null, []))
+    private let watched: Watched<(prompt: JSONTree, ids: Set<Int>)>
     /// The prompter's clock, which only `advance` moves.
-    private let elapsed = Watched(Duration.zero)
+    private let elapsed: Watched<Duration>
     private let subscription: HomeStateFeed.Subscription
 
     init(timeout: Duration = .seconds(60)) {
-        let elapsed = elapsed
+        // Made here and handed on, rather than read back from `self` before it is initialized.
+        let feed = HomeStateFeed(HomeState.sample(paired: false))
+        self.feed = feed
+        let elapsed = Watched(Duration.zero)
+        self.elapsed = elapsed
         prompter = TVPairingPrompter(feed: feed, timeout: timeout, now: { elapsed.value })
-        let watched = watched
+        let watched = Watched<(prompt: JSONTree, ids: Set<Int>)>((.null, []))
+        self.watched = watched
         // Runs while the feed is locked: it reads the message, never the feed.
         subscription = feed.subscribe { message in
             guard let prompt = (try? JSONTree.parse(message))?["prompt"] else { return }

@@ -66,11 +66,13 @@ public final class TVPairingPrompter: PairingPrompter {
             return id
         }
         guard let id else { return .decline }
-        feed.update { $0.prompt = HomePrompt(id: id, host: host, name: deviceName, timeout: timeout) }
-        let timeout = timeout
+        // A local of its own name, declared before any closure uses it: Swift 6.3 refuses a closure that names a local
+        // declared after it, even when the name also means the property.
+        let promptTime = timeout
+        feed.update { $0.prompt = HomePrompt(id: id, host: host, name: deviceName, timeout: promptTime) }
         let timer = Task { [weak self] in
             // Throws when cancelled, once the prompt is over.
-            guard (try? await Task.sleep(for: timeout)) != nil else { return }
+            guard (try? await Task.sleep(for: promptTime)) != nil else { return }
             self?.finish(id, .timedOut)
         }
         defer { timer.cancel() }

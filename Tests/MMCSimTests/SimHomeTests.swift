@@ -357,11 +357,12 @@ private final class HomeControlConnection: Sendable {
 
     let id: ConnectionID
     let handle: ConnectionHandle
-    private let recorder = Recorder()
+    private let recorder: Recorder
 
     init(id: ConnectionID, host: String, onSend: @escaping @Sendable () -> Void) {
         self.id = id
-        let recorder = recorder
+        let recorder = Recorder()
+        self.recorder = recorder
         handle = ConnectionHandle(
             id: id, remoteHost: host,
             send: { message in
