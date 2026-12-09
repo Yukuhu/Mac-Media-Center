@@ -1,4 +1,6 @@
+import Foundation
 import MMCProtocol
+import Synchronization
 
 /// The state a host reports to Home Control (design §9.5), changed piece by piece and published to the hub after each
 /// change.
@@ -33,17 +35,27 @@ public final class HomeHost: Sendable {
         public var deliverKey: @Sendable (KeyTarget, String) -> Void
         /// Does a native command (volume, power). Commands come one at a time, in order.
         public var perform: @Sendable (RemoteCommand) async -> Void
-        /// Tells the host what happened, in order, for printing or logging, and for `open` and `keyboard`, which it
-        /// acts on. It must return soon.
+        /// Sends a page command to the surface in front (the Mac app: as a native key event, `NativeKey`). Commands
+        /// come one at a time, in order; never Back, which `back` decides.
+        public var serviceKey: @Sendable (RemoteCommand, _ isRepeat: Bool) -> Void
+        /// Back in the surface in front (`SurfaceBack`): true if the surface went back itself, false if there was
+        /// nothing to go back to, and the surface is to be left.
+        public var back: @Sendable () async -> Bool
+        /// Tells the host what happened, in order, for printing or logging, and for `front`, `open` and `keyboard`,
+        /// which it acts on. It must return soon.
         public var report: @Sendable (Event) -> Void
 
         public init(
             deliverKey: @escaping @Sendable (KeyTarget, String) -> Void,
             perform: @escaping @Sendable (RemoteCommand) async -> Void,
+            serviceKey: @escaping @Sendable (RemoteCommand, _ isRepeat: Bool) -> Void,
+            back: @escaping @Sendable () async -> Bool,
             report: @escaping @Sendable (Event) -> Void
         ) {
             self.deliverKey = deliverKey
             self.perform = perform
+            self.serviceKey = serviceKey
+            self.back = back
             self.report = report
         }
     }
@@ -52,6 +64,8 @@ public final class HomeHost: Sendable {
     public enum Event: Sendable, Equatable {
         /// A hub event, once the home state has changed for it.
         case hub(ControlEvent)
+        /// What is in front changed: the host shows it. Home Control has been told (`currentApp`).
+        case front(Front)
         /// OK on a tile the home page shows: the host opens `entry`'s link.
         case open(ServiceRegistry.Entry)
         /// The home page asked to open an app it does not show.
@@ -81,6 +95,18 @@ public final class HomeHost: Sendable {
     private let pageMessages: AsyncStream<HomeBridge.PageMessage>
     private let pageSink: AsyncStream<HomeBridge.PageMessage>.Continuation
     private let nativeCommands: AsyncStream<RemoteCommand>
+    private let surfaceCommands: AsyncStream<SurfaceCommand>
+    /// The home page's screen, which `currentApp` names while the home screen is in front.
+    private let screen = Mutex(HomeScreen.home)
+    /// Whether the platform shows a surface. `HomeState.service` turns nil at once on Home, for the router; this one
+    /// when the platform has been told.
+    private let showsSurface = Mutex(false)
+
+    /// What the surface in front is asked to do, in order.
+    private enum SurfaceCommand {
+        case key(RemoteCommand, isRepeat: Bool)
+        case leave
+    }
 
     public init(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
@@ -96,6 +122,9 @@ public final class HomeHost: Sendable {
         // Native commands are done by one task, in order, because power changes what Home Control is told.
         let (nativeCommands, native) = AsyncStream<RemoteCommand>.makeStream()
         self.nativeCommands = nativeCommands
+        // The surface's commands too: Back may leave it, which the keys after it must see.
+        let (surfaceCommands, surface) = AsyncStream<SurfaceCommand>.makeStream()
+        self.surfaceCommands = surfaceCommands
         router = InputRouter(
             timing: timing, state: { feed.state },
             deliver: { delivery in
@@ -104,6 +133,12 @@ public final class HomeHost: Sendable {
                     platform.deliverKey(target, HomeBridge.keyMessage(to: target, key: key, isRepeat: isRepeat))
                 case .native(let command):
                     native.yield(command)
+                case .service(let command, let isRepeat):
+                    surface.yield(.key(command, isRepeat: isRepeat))
+                case .leaveService:
+                    // At once, so that the next key goes to the home screen; Home Control is told in order.
+                    feed.update { $0.service = nil }
+                    surface.yield(.leave)
                 }
             })
     }
@@ -121,7 +156,10 @@ public final class HomeHost: Sendable {
                 for await command in nativeCommands { await platform.perform(command) }
             }
             group.addTask { [self] in
-                for await event in hub.events { handle(event) }
+                for await command in surfaceCommands { await handle(command) }
+            }
+            group.addTask { [self] in
+                for await event in hub.events { await handle(event) }
             }
             group.addTask { [self] in
                 for await message in pageMessages { await handle(message) }
@@ -131,7 +169,7 @@ public final class HomeHost: Sendable {
         router.stop()
     }
 
-    private func handle(_ event: ControlEvent) {
+    private func handle(_ event: ControlEvent) async {
         switch event {
         case .key(let key): router.handle(key)
         case .disconnected: router.stop()
@@ -142,6 +180,53 @@ public final class HomeHost: Sendable {
             feed.announce(HomeBridge.toastMessage(toast))
         }
         platform.report(.hub(event))
+        if case .openLink(let link) = event {
+            await open(link: link)
+        }
+    }
+
+    /// A link from Home Control opens in the service that claims it, or in the web surface; a link that is not
+    /// `https` (another app's) is not opened.
+    private func open(link: String) async {
+        if let service = registry.service(for: link) {
+            return await show(service: service.id, link: link, resume: false)
+        }
+        guard URLComponents(string: link)?.scheme?.lowercased() == "https" else { return }
+        await show(service: Surfaces.web, link: link, resume: false)
+    }
+
+    private func show(service id: String, link: String, resume: Bool) async {
+        showsSurface.withLock { $0 = true }
+        feed.update { $0.service = id }
+        await reported.report { $0.currentApp = id }
+        platform.report(.front(.surface(id: id, link: link, resume: resume)))
+    }
+
+    /// The home screen comes to the front again; the surface stays alive. Nothing happens if it is in front already.
+    private func showHome() async {
+        let showedSurface = showsSurface.withLock { shows in
+            defer { shows = false }
+            return shows
+        }
+        guard showedSurface else { return }
+        feed.update { $0.service = nil }
+        let screen = screen.withLock { $0 }
+        await reported.report { $0.currentApp = screen.rawValue }
+        platform.report(.front(.home))
+    }
+
+    private func handle(_ command: SurfaceCommand) async {
+        switch command {
+        case .leave:
+            await showHome()
+        case .key(.back, _):
+            // The router sent it while the surface was in front, but an earlier Back may have left it since.
+            guard showsSurface.withLock({ $0 }) else { return }
+            if await !platform.back() { await showHome() }
+        case .key(let command, let isRepeat):
+            // The router sent it while the surface was in front, and anything that leaves the surface comes after it.
+            platform.serviceKey(command, isRepeat)
+        }
     }
 
     private func handle(_ message: HomeBridge.PageMessage) async {
@@ -153,8 +238,16 @@ public final class HomeHost: Sendable {
                 return platform.report(.openRefused(appID: id))
             }
             platform.report(.open(entry))
+            // A website comes to the front; one still alive is resumed as it was left.
+            if entry.opens == .website {
+                await show(service: entry.id, link: entry.link, resume: true)
+            }
         case .screen(let screen):
-            await reported.report { $0.currentApp = screen.rawValue }
+            self.screen.withLock { $0 = screen }
+            // While a surface is in front, Home Control is told about the screen when the home screen is back.
+            if feed.state.service == nil {
+                await reported.report { $0.currentApp = screen.rawValue }
+            }
             platform.report(.screen(screen))
         case .setLanguage(let language):
             feed.update { $0.language = language }
@@ -191,6 +284,8 @@ extension HomeHost.Event: CustomStringConvertible {
     public var description: String {
         switch self {
         case .hub(let event): event.description
+        case .front(.home): "front home"
+        case .front(.surface(let id, _, _)): "front \(id)"
         case .open(let entry): "open \(entry.id)"
         case .openRefused(let id): "open \(id) refused: not on the Apps row"
         case .screen(let screen): "screen \(screen.rawValue)"

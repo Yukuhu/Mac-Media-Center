@@ -205,6 +205,42 @@ import Testing
         }
     }
 
+    @Test func aWebsiteTileComesToTheFrontItsKeysPrintAndBackLeavesIt() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.page(.open(appID: "youtube"))
+            try await sim.waitForLine("the front line") { $0 == #"{"event":"front","surface":"youtube"}"# }
+            sim.send(#"{"command":"key","key":"DPAD_DOWN","press":"startLong"}"#)
+            sim.send(#"{"command":"key","key":"DPAD_DOWN","press":"endLong"}"#)
+            sim.send(#"{"command":"key","key":"PLAY_PAUSE"}"#)
+            // mmc-sim's surface has no page to go back to: Back leaves it.
+            sim.send(#"{"command":"key","key":"BACK"}"#)
+            try await sim.waitForLine("the home line") { $0 == #"{"event":"front","surface":"home"}"# }
+            #expect(
+                sim.output.filter { $0.contains("serviceKey") } == [
+                    #"{"command":"down","event":"serviceKey","repeat":false}"#,
+                    #"{"command":"playPause","event":"serviceKey","repeat":false}"#,
+                ])
+            #expect(sim.feed?.state.service == nil)
+        }
+    }
+
+    @Test func aHomeControlLinkComesToTheFront() async throws {
+        try await withSimulator(home: true, paired: true) { sim in
+            let homeControl = await sim.connect(host: "10.0.0.7")
+            let key = try #require(sim.clientKey)
+            await sim.hub.received(
+                #"{"type":"hello","protocol":1,"hc":{"version":"0.42.0"},"features":["control.v1"],"clientKey":"\#(key)"}"#,
+                from: homeControl.id)
+            try await sim.wait(for: "the welcome") { homeControl.types.contains("welcome") }
+            let link = #"{"type":"openLink","uri":"https://example.com/news?id=s3cret"}"#
+            await sim.hub.received(link, from: homeControl.id)
+            try await sim.waitForLine("the front line") { $0 == #"{"event":"front","surface":"web"}"# }
+            // The hub's own line comes first, without the link's query.
+            #expect(sim.output.contains(#"{"event":"openLink","uri":"https://example.com/news?…"}"#))
+            #expect(!sim.output.joined().contains("s3cret"))
+        }
+    }
+
     @Test func aLineTooLongIsAnErrorAndTheNextLineIsRead() async throws {
         let served = try await withSimulator(home: false) { sim in
             sim.send(.lineTooLong)

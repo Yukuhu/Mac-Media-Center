@@ -13,9 +13,10 @@ for Home Control households that do not have an NVIDIA Shield.
 
 > **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator, the TV's first screens (the home
 > screen without content rows, Settings, the on-screen keyboard and the pairing prompt) and a first shell of the Mac
-> app exist. The Mac app shows the home screen and pairs with Home Control, but opens no services yet. CI builds and
-> tests the package on macOS as well as on Linux, and tests the home screen in WebKit. Protocol v1 may still change
-> until the first release. Do not rely on it for anything that matters.
+> app exist. The Mac app shows the home screen, pairs with Home Control and opens YouTube, Prime Video and DAZN in
+> their own web views; whether they play there is still to be tested on a real Mac. CI builds and tests the package on
+> macOS as well as on Linux, and tests the home screen in WebKit. Protocol v1 may still change until the first
+> release. Do not rely on it for anything that matters.
 
 ## What is in this repository
 
@@ -84,13 +85,20 @@ Control on port 47800 on every network interface. Add the Mac in Home Control by
 TV asks whether Home Control may pair, and OK allows. Home Control's remote, and the arrow keys, Return, Escape and
 Home on the Mac's keyboard, then drive the TV. ⌘Q quits.
 
-It does not yet open services (OK on a tile is only logged), change the volume or power, take the local remote, a
-game controller or media keys, or offer pointer mode, first-run setup or updates. The
-[design](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac) lists what to check by
-hand on a Mac.
+OK on YouTube, Prime Video or DAZN opens the service full screen in its own web view, which keeps its sign-in; a link
+Home Control sends opens in the service that claims it, or in a plain web view. The remote's arrows, OK and play/pause
+reach the service as keyboard keys, Back goes back inside it and leaves it at its first page, and Home returns to the
+home screen, where OK on the tile resumes the service. A keyboard attached to the Mac types into the service, to sign
+in.
 
-The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, and the language and
-idle time chosen in Settings in its user defaults. The bundle's identifier is not final, and its ad-hoc signature
+It does not yet open Jellyfin or Steam, inject helper scripts into services, type with the on-screen keyboard into a
+service, change the volume or power, take the local remote, a game controller or media keys, or offer pointer mode,
+first-run setup or updates. The designs list what to check by hand on a Mac: the
+[shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac) and the
+[service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac).
+
+The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
+idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. The bundle's identifier is not final, and its ad-hoc signature
 changes with every build, so macOS asks again for the firewall and other permissions after each rebuild. To follow
 what it does:
 
@@ -167,7 +175,11 @@ open `url` in a browser on the same machine, best full screen. Home Control's re
 So does the browser's keyboard: the arrow keys move the focus, Enter is OK, Escape is Back and Home is Home
 (the [design](docs/superpowers/specs/2026-12-09-home-screen-design.md#key-mapping) maps Home Control's keys and a
 remote's to the same keys). OK on a tile prints `{"event":"open","app":…,"uri":…}`, the link the Mac app would open,
-without its user info, query or fragment.
+without its user info, query or fragment. A website then comes to the front as the Mac app's would:
+`{"event":"front","surface":"youtube"}`. While it is in front, the remote's keys print
+`{"event":"serviceKey","command":"down","repeat":false}` instead of moving the home page's focus, and Back or Home
+bring the home page back with `{"event":"front","surface":"home"}`. A link from Home Control does the same, in the
+service that claims it or in the `web` surface.
 
 The page shows what `mmc-sim` knows: whether a Home Control is paired, whether it is connected, and what is playing.
 Pairing, connecting, disconnecting and `unpair` change it, and so does the `state` command. One more command sets what

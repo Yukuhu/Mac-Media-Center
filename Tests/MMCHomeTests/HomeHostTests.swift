@@ -12,10 +12,12 @@ import Testing
             // Not on the Apps row (the sample shows YouTube and Settings only), and not in the registry at all.
             host.page(.open(appID: "dazn"))
             host.page(.open(appID: "nope"))
-            try await host.wait(for: "three answers") { $0.count == 3 }
+            try await host.wait(for: "the answers") { $0.contains(.event(.openRefused(appID: "nope"))) }
+            let youtube = try #require(host.host.registry.entry(id: "youtube"))
             #expect(
                 host.records == [
-                    .event(.open(try #require(host.host.registry.entry(id: "youtube")))),
+                    .event(.open(youtube)), .reported(currentApp: "youtube"),
+                    .event(.front(.surface(id: "youtube", link: youtube.link, resume: true))),
                     .event(.openRefused(appID: "dazn")), .event(.openRefused(appID: "nope")),
                 ])
         }
@@ -157,6 +159,117 @@ import Testing
         #expect(HomeHost.Event.screen(.settings).description == "screen settings")
         #expect(HomeHost.Event.openRefused(appID: "dazn").description == "open dazn refused: not on the Apps row")
         #expect(HomeHost.Event.unpairFailed.description == "unpair failed: the pairings could not be saved")
+        #expect(
+            HomeHost.Event.front(.surface(id: "youtube", link: "https://www.youtube.com/watch?v=s3cret", resume: false))
+                .description == "front youtube")
+        #expect(HomeHost.Event.front(.home).description == "front home")
+    }
+
+    @Test func aWebsiteTileBringsItsServiceToTheFront() async throws {
+        try await withHost { host in
+            let youtube = try #require(host.host.registry.entry(id: "youtube"))
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front") { $0.count == 3 }
+            #expect(
+                host.records == [
+                    .event(.open(youtube)), .reported(currentApp: "youtube"),
+                    .event(.front(.surface(id: "youtube", link: youtube.link, resume: true))),
+                ])
+            #expect(host.host.feed.state.service == "youtube")
+        }
+    }
+
+    @Test func otherTilesOnlyOpen() async throws {
+        try await withHost { host in
+            host.host.feed.update { $0.apps = try! ServiceRegistry.bundled().tiles(installedApps: []) }
+            let jellyfin = try #require(host.host.registry.entry(id: "jellyfin"))
+            host.page(.open(appID: "jellyfin"))
+            try await host.wait(for: "the open") { $0 == [.event(.open(jellyfin))] }
+            #expect(host.host.feed.state.service == nil)
+        }
+    }
+
+    @Test func theServiceGetsTheKeysAndHomeBringsTheHomeScreenBack() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front") { $0.count == 3 }
+            host.host.router.handle(KeyCommand(key: "DPAD_DOWN", press: .short))
+            host.host.router.handle(KeyCommand(key: "PLAY_PAUSE", press: .short))
+            host.host.router.handle(KeyCommand(key: "HOME", press: .short))
+            let homeKey = Record.key(.home, HomeBridge.keyMessage(to: .home, key: "Home", isRepeat: false))
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) && $0.contains(homeKey) }
+            // The home page's Home goes out at once, beside the surface's own order: its keys, then Home Control is
+            // told, then the home screen is shown.
+            let after = Array(host.records.dropFirst(3))
+            #expect(after.filter { $0 == homeKey }.count == 1)
+            #expect(
+                after.filter { $0 != homeKey } == [
+                    .serviceKey(.down, isRepeat: false), .serviceKey(.playPause, isRepeat: false),
+                    .reported(currentApp: "home"), .event(.front(.home)),
+                ])
+            #expect(host.host.feed.state.service == nil)
+            // OK on the tile again resumes the service.
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the service again") { $0.count == 11 }
+            let resumed = HomeHost.Event.front(.surface(id: "youtube", link: "https://www.youtube.com/", resume: true))
+            #expect(host.records.last == .event(resumed))
+        }
+    }
+
+    @Test func backGoesBackInsideTheServiceUntilThereIsNothingLeft() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front") { $0.count == 3 }
+            host.surfaceGoesBack.value = true
+            host.host.router.handle(KeyCommand(key: "BACK", press: .short))
+            try await host.wait(for: "the first back") { $0.count == 4 }
+            #expect(host.host.feed.state.service == "youtube")
+            host.surfaceGoesBack.value = false
+            host.host.router.handle(KeyCommand(key: "BACK", press: .short))
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
+            #expect(
+                Array(host.records.dropFirst(3)) == [
+                    .back, .back, .reported(currentApp: "home"), .event(.front(.home)),
+                ])
+            #expect(host.host.feed.state.service == nil)
+        }
+    }
+
+    @Test func aHomeControlLinkOpensWhereItBelongs() async throws {
+        try await withHost(pairedKey: true) { host in
+            let control = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
+            let video = "https://www.youtube.com/watch?v=abc"
+            let page = "https://news.example/article"
+            for link in [video, "steam://open/bigpicture", page] {
+                await host.host.hub.received(#"{"type":"openLink","uri":"\#(link)"}"#, from: control.id)
+            }
+            let web = Record.event(.front(.surface(id: "web", link: page, resume: false)))
+            try await host.wait(for: "the web surface") { $0.contains(web) }
+            let fronts = host.records.filter { if case .event(.front) = $0 { true } else { false } }
+            #expect(
+                fronts == [
+                    .event(.front(.surface(id: "youtube", link: video, resume: false))),
+                    // A link to another app is not opened.
+                    .event(.front(.surface(id: "web", link: page, resume: false))),
+                ])
+            #expect(host.records.contains(.reported(currentApp: "web")))
+            #expect(host.host.feed.state.service == "web")
+        }
+    }
+
+    @Test func currentAppNamesTheServiceThenTheHomePagesScreenAgain() async throws {
+        try await withHost { host in
+            host.page(.screen(.settings))
+            host.page(.open(appID: "youtube"))
+            // The home page reports its screen while hidden: it counts once the home screen is back.
+            host.page(.screen(.home))
+            try await host.wait(for: "the screen") { $0.contains(.event(.screen(.home))) }
+            host.host.router.handle(KeyCommand(key: "HOME", press: .short))
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
+            let reported = host.records.compactMap { if case .reported(let app) = $0 { app } else { nil } }
+            #expect(reported == ["settings", "youtube", "home"])
+        }
     }
 
     @Test func runEndsWhenItsTaskIsCancelled() async throws {
@@ -168,7 +281,8 @@ import Testing
         let host = HomeHost(
             hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: nil,
             reported: ReportedState(hub: hub),
-            platform: HomeHost.Platform(deliverKey: { _, _ in }, perform: { _ in }, report: { _ in }))
+            platform: HomeHost.Platform(
+                deliverKey: { _, _ in }, perform: { _ in }, serviceKey: { _, _ in }, back: { false }, report: { _ in }))
         let running = Task { await host.run() }
         running.cancel()
         let ended = Watched(false)
@@ -184,6 +298,16 @@ private let helloPairing = #"{"type":"hello","protocol":1,"hc":{"version":"0.42.
 
 private func helloPaired(_ key: String) -> String {
     #"{"type":"hello","protocol":1,"hc":{"version":"0.42.0"},"features":["control.v1"],"clientKey":"\#(key)"}"#
+}
+
+/// A Boolean the test sets and a platform closure reads.
+private final class Flag: Sendable {
+    private let state = Mutex(false)
+
+    var value: Bool {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
 }
 
 /// Client keys in memory; saving can be made to fail.
@@ -216,6 +340,8 @@ private final class MemoryStore: PairingStore {
 private enum Record: Equatable, Sendable {
     case key(KeyTarget, String)
     case native(RemoteCommand)
+    case serviceKey(RemoteCommand, isRepeat: Bool)
+    case back
     case event(HomeHost.Event)
     case reported(currentApp: String?)
 }
@@ -255,6 +381,8 @@ private final class HostHarness: Sendable {
     private let feedLog: Watched<[String]>
     private let nextConnection = Mutex<ConnectionID>(1)
     private let subscription: HomeStateFeed.Subscription
+    /// What the surface in front answers to Back: true if it went back itself.
+    let surfaceGoesBack = Flag()
 
     init(store: MemoryStore, pairedKey: Bool) throws {
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -273,6 +401,11 @@ private final class HostHarness: Sendable {
             platform: HomeHost.Platform(
                 deliverKey: { target, message in log.update { $0.append(.key(target, message)) } },
                 perform: { command in log.update { $0.append(.native(command)) } },
+                serviceKey: { command, isRepeat in log.update { $0.append(.serviceKey(command, isRepeat: isRepeat)) } },
+                back: { [surfaceGoesBack] in
+                    log.update { $0.append(.back) }
+                    return surfaceGoesBack.value
+                },
                 report: { event in log.update { $0.append(.event(event)) } }))
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }

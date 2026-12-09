@@ -39,5 +39,8 @@ import Testing
             listeningLine(port: 47800, fingerprint: "AB12")
                 == #"{"event":"listening","fingerprint":"AB12","port":47800}"#)
         #expect(errorLine("unreadable command") == #"{"event":"error","message":"unreadable command"}"#)
+        #expect(frontLine(surface: "youtube") == #"{"event":"front","surface":"youtube"}"#)
+        #expect(
+            serviceKeyLine(.right, isRepeat: true) == #"{"command":"right","event":"serviceKey","repeat":true}"#)
     }
 }

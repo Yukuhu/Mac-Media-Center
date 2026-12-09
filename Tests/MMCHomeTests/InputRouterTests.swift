@@ -161,6 +161,56 @@ import Testing
     }
 }
 
+@Suite struct RoutingToServicesTests {
+    @Test func aServiceInFrontGetsThePageCommandsAndHomeLeavesIt() {
+        let router = RouterHarness()
+        router.feed.update { $0.service = "youtube" }
+        for key in ["DPAD_DOWN", "DPAD_CENTER", "BACK", "PLAY_PAUSE", "MENU"] { router.press(key, .short) }
+        router.press("VOLUME_UP", .short)
+        router.press("HOME", .short)
+        #expect(
+            router.deliveries == [
+                .service(.down, isRepeat: false), .service(.ok, isRepeat: false), .service(.back, isRepeat: false),
+                .service(.playPause, isRepeat: false), .service(.menu, isRepeat: false), .native(.volumeUp),
+                // The home screen comes to the front, then its page goes back to its start.
+                .leaveService, .page(.home, key: "Home", isRepeat: false),
+            ])
+    }
+
+    @Test func theOverlayStillComesFirst() {
+        let router = RouterHarness()
+        router.feed.update {
+            $0.service = "youtube"
+            $0.keyboard = HomeKeyboard(label: nil, secret: false)
+        }
+        router.press("DPAD_DOWN", .short)
+        router.press("HOME", .short)
+        #expect(
+            router.deliveries == [
+                .page(.overlay, key: "ArrowDown", isRepeat: false), .page(.overlay, key: "Home", isRepeat: false),
+                .leaveService, .page(.home, key: "Home", isRepeat: false),
+            ])
+    }
+
+    @Test func aHeldArrowRepeatsInTheService() async throws {
+        let router = RouterHarness()
+        router.feed.update { $0.service = "web" }
+        router.press("DPAD_RIGHT", .startLong)
+        _ = try await router.sleeper.advance()
+        try await router.waitFor(deliveries: 2)
+        #expect(router.deliveries == [.service(.right, isRepeat: false), .service(.right, isRepeat: true)])
+        router.press("DPAD_RIGHT", .endLong)
+        try await router.sleeper.waitUntilNothingPending()
+    }
+
+    @Test func theServiceInFrontIsNotSentToThePages() throws {
+        var state = HomeState.sample()
+        let message = HomeBridge.message(for: state)
+        state.service = "youtube"
+        #expect(HomeBridge.message(for: state) == message)
+    }
+}
+
 /// A router on a sleeper the test drives, delivering into a list.
 private final class RouterHarness: Sendable {
     let feed: HomeStateFeed

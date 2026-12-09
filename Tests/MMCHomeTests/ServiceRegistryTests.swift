@@ -47,8 +47,69 @@ import Testing
         #expect(
             registry.entries == [
                 ServiceRegistry.Entry(
-                    id: "a", name: "A", icon: "play", link: "https://a.example/", requiresApp: nil, opens: .website)
+                    id: "a", name: "A", icon: "play", link: "https://a.example/", requiresApp: nil, opens: .website,
+                    hosts: ["a.example"])
             ])
+    }
+
+    @Test func aWebsiteClaimsItsHostsAndTheirSubdomains() throws {
+        let shipped = try ServiceRegistry.bundled()
+        #expect(shipped.entry(id: "youtube")?.hosts == ["youtube.com", "youtu.be"])
+        #expect(shipped.service(for: "https://www.youtube.com/watch?v=abc")?.id == "youtube")
+        #expect(shipped.service(for: "https://m.youtube.com/")?.id == "youtube")
+        #expect(shipped.service(for: "https://youtu.be/abc")?.id == "youtube")
+        #expect(shipped.service(for: "https://app.primevideo.com/detail?gti=x")?.id == "prime")
+        #expect(shipped.service(for: "https://www.dazn.com/de-DE/home")?.id == "dazn")
+        #expect(shipped.service(for: "HTTPS://WWW.YOUTUBE.COM/")?.id == "youtube")
+        // Not a subdomain, not https, or no service's.
+        #expect(shipped.service(for: "https://notyoutube.com/") == nil)
+        #expect(shipped.service(for: "http://www.youtube.com/") == nil)
+        #expect(shipped.service(for: "https://example.com/") == nil)
+        #expect(shipped.service(for: "steam://open/bigpicture") == nil)
+        #expect(shipped.service(for: "not a link") == nil)
+        // A website without hosts claims its own link's host; other tiles claim none.
+        let plain = try ServiceRegistry(json: registry(#"{"id":"a","name":"A","icon":"play","link":"https://a.example/"}"#))
+        #expect(plain.service(for: "https://www.a.example/x")?.id == "a")
+        #expect(shipped.entry(id: "settings")?.hosts == [])
+    }
+
+    @Test(arguments: [
+        (
+            #"{"id":"a","name":"A","icon":"play","link":"https://a.example/","hosts":["b.example"]}"#,
+            "apps[0] (a): its hosts do not claim its own link."
+        ),
+        (
+            #"{"id":"a","name":"A","icon":"play","link":"https://a.example/","hosts":[]}"#,
+            "apps[0] (a): its hosts do not claim its own link."
+        ),
+        (
+            #"{"id":"a","name":"A","icon":"play","link":"https://a.example/","hosts":["A.example"]}"#,
+            "apps[0] (a): a host must be a lowercase DNS name with a dot."
+        ),
+        (
+            #"{"id":"a","name":"A","icon":"play","link":"https://a.example/","hosts":["localhost"]}"#,
+            "apps[0] (a): a host must be a lowercase DNS name with a dot."
+        ),
+        (
+            #"{"id":"a","name":"A","icon":"play","link":"https://a.example/","hosts":["-a.example"]}"#,
+            "apps[0] (a): a host must be a lowercase DNS name with a dot."
+        ),
+        (
+            #"{"id":"a","icon":"gear","link":"mmc:settings","hosts":["a.example"]}"#,
+            "apps[0] (a): only a website has hosts."
+        ),
+    ])
+    func brokenHostsAreRefused(entry: String, problem: String) {
+        let error = #expect(throws: ServiceRegistry.Invalid.self) { try ServiceRegistry(json: registry(entry)) }
+        #expect(error?.problems == [problem])
+    }
+
+    @Test func aHostClaimedTwiceIsRefused() {
+        let a = #"{"id":"a","name":"A","icon":"play","link":"https://a.example/","hosts":["a.example"]}"#
+        // b's host is a subdomain of a's: a link to it would belong to both.
+        let b = #"{"id":"b","name":"B","icon":"play","link":"https://b.a.example/","hosts":["b.a.example"]}"#
+        let error = #expect(throws: ServiceRegistry.Invalid.self) { try ServiceRegistry(json: registry(a, b)) }
+        #expect(error?.problems == ["apps[1] (b): the host b.a.example is already claimed."])
     }
 
     @Test(arguments: [
