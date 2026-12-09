@@ -2,7 +2,8 @@
 // screenshot adds a stylesheet to the page, which the page's Content Security Policy refuses, so these pages run
 // without it; every other test keeps it and fails on any refusal.
 import path from 'node:path';
-import { test } from './fixtures.mjs';
+import { expect, test } from './fixtures.mjs';
+import { HELLO_PAIRING, connectHomeControl } from './home-control.mjs';
 import { LOOKS, SCREENS, shotName } from './looks.mjs';
 
 test.use({ bypassCSP: true });
@@ -51,5 +52,21 @@ for (const screen of SCREENS) {
         await page.screenshot({ path: path.join(info.project.outputDir, 'screenshots', `${shotName(screen, look)}.png`) });
       });
     }
+  });
+}
+
+for (const screen of SCREENS) {
+  test.describe(`pairing prompt screenshots at ${screen.name}`, () => {
+    test.use({ viewport: { width: screen.width, height: screen.height }, simArgs: ['--pairing', 'tv'] });
+
+    test('pairing prompt', async ({ overlay, sim, page }, info) => {
+      const homeControl = await connectHomeControl(sim);
+      homeControl.send(HELLO_PAIRING);
+      await expect(overlay.prompt).toBeVisible();
+      await page.screenshot({ path: path.join(info.project.outputDir, 'screenshots', `${shotName(screen, 'pairing prompt')}.png`) });
+      await page.keyboard.press('Enter');
+      await expect(overlay.toast).toBeVisible();
+      await page.screenshot({ path: path.join(info.project.outputDir, 'screenshots', `${shotName(screen, 'paired toast')}.png`) });
+    });
   });
 }
