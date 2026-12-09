@@ -72,7 +72,7 @@ public struct ServiceRegistry: Sendable, Equatable {
 
     /// The registry shipped in this package.
     public static func bundled() throws -> ServiceRegistry {
-        guard let url = Bundle.module.url(forResource: "services", withExtension: "json") else {
+        guard let url = HomeResources.bundle.url(forResource: "services", withExtension: "json") else {
             throw Invalid(problems: ["services.json is missing from the bundle."])
         }
         return try ServiceRegistry(json: Data(contentsOf: url))

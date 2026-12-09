@@ -53,4 +53,10 @@ import Testing
         #expect(!HomeUI.allowsNavigation(to: URL(string: "about:blank")))
         #expect(!HomeUI.allowsNavigation(to: nil))
     }
+
+    @Test func theResourcesAreFoundUnderSwiftPMsNameForThem() {
+        // An app bundle keeps them under this name in Contents/Resources (`scripts/build-app.sh`).
+        #expect(HomeResources.bundle.bundleURL.lastPathComponent == HomeResources.bundleName)
+        #expect(HomeResources.bundle.url(forResource: "ui", withExtension: nil) != nil)
+    }
 }

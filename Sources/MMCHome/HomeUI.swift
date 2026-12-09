@@ -11,9 +11,9 @@ public enum HomeUI {
         public let contentType: String
     }
 
-    /// The UI's folder inside this package's resource bundle.
+    /// The UI's folder inside this package's resource bundle (`HomeResources`).
     public static var root: URL {
-        guard let url = Bundle.module.url(forResource: "ui", withExtension: nil) else {
+        guard let url = HomeResources.bundle.url(forResource: "ui", withExtension: nil) else {
             preconditionFailure("the home UI is missing from the MMCHome bundle")
         }
         return url
