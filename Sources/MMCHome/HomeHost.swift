@@ -146,7 +146,10 @@ public final class HomeHost: Sendable {
     private enum SurfaceCommand {
         case key(RemoteCommand, isRepeat: Bool)
         case leave
-        case media(SurfaceMedia)
+        /// Boxed, so that the stream's element stays a word or two. Unboxed, its 33 bytes made macOS's concurrency
+        /// runtime abort ("freed pointer was not the last allocation") when `run` was cancelled before its streams
+        /// were first read; Linux's runtime does not. The streams' other elements are as small.
+        indirect case media(SurfaceMedia)
     }
 
     /// The service now playing is for, and what Home Control was last told.
