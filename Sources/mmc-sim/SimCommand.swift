@@ -20,7 +20,7 @@ import MMCServer
 /// hub's events on standard output and commands from standard input, one JSON object per line.
 @main
 struct SimCommand: AsyncParsableCommand {
-    private static let version = "0.1.0"
+    static let version = "0.1.0"
 
     static let configuration = CommandConfiguration(
         commandName: "mmc-sim",
@@ -31,9 +31,11 @@ struct SimCommand: AsyncParsableCommand {
             line: {"command":"state","currentApp":…,"power":"on"|"off","nowPlaying":{…}}, {"command":"unpair"}, \
             {"command":"quit"}. Stops at quit or end of input.
 
-            With --ui-port it also serves the TV home screen, prints {"event":"homeScreen","url":…} once that \
-            listens and {"event":"open","app":…,"uri":…} when it opens an app, and reads {"command":"home",\
-            "paired":true|false,"homeControl":"connected"|"disconnected","language":"en"|"de"}, each field optional.
+            With --ui-port it also serves the TV home screen and its overlay (the on-screen keyboard), prints \
+            {"event":"homeScreen","url":…,"overlay":…} once they listen, and one line for what they do (open, \
+            screen, setting, keyboard). It then also reads {"command":"home","paired":true|false,"homeControl":\
+            "connected"|"disconnected","language":"en"|"de"} and {"command":"keyboard","label":…,"secret":true|false} \
+            ({"command":"keyboard","open":false} closes it), each field optional.
             """,
         version: version)
 
@@ -127,54 +129,70 @@ struct SimCommand: AsyncParsableCommand {
         let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
         // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
         // home screen says it is not reachable rather than offering to pair again.
-        let home = try uiPort.map { try homeServer(port: $0, paired: (try? store.hasPairings()) ?? true) }
+        let home = try uiPort.map {
+            try homeServer(port: $0, paired: (try? store.hasPairings()) ?? true, fingerprint: identity.fingerprint)
+        }
         let boundPort = try await server.start()
         emit(listeningLine(port: boundPort, fingerprint: identity.fingerprint))
         if let home {
-            let homePort = try await home.start()
-            emit(homeScreenLine(url: homeScreenURL(host: uiHost, port: homePort)))
+            let homePort = try await home.server.start()
+            let url = homeScreenURL(host: uiHost, port: homePort)
+            emit(homeScreenLine(url: url, overlay: url + "overlay.html"))
         }
-        await Self.serve(hub, input: standardInputLines(), home: home?.feed, output: emit)
-        try await home?.stop()
+        await Self.serve(
+            hub, input: standardInputLines(), home: home?.home, reported: ReportedState(hub: hub), output: emit)
+        try await home?.server.stop()
         try await server.stop()
     }
 
-    /// The home screen's server: it shows what the hub and the commands say, and prints what the page opens.
-    private func homeServer(port: Int, paired: Bool) throws -> HomeUIServer {
+    /// The home screen's server: its pages show what the hub and the commands say, and ask through `SimHome`.
+    private func homeServer(port: Int, paired: Bool, fingerprint: String) throws -> (home: SimHome, server: HomeUIServer) {
         let registry = try ServiceRegistry.bundled()
-        let feed = HomeStateFeed(initialHomeState(paired: paired, registry: registry))
-        return HomeUIServer(host: uiHost, port: port, feed: feed) { message in
-            if let line = pageMessageLine(message, registry: registry, shown: feed.state.apps) {
-                emit(line)
-            }
-        }
+        let home = SimHome(
+            feed: HomeStateFeed(initialHomeState(paired: paired, registry: registry, fingerprint: fingerprint)),
+            registry: registry)
+        return (home, HomeUIServer(host: uiHost, port: port, feed: home.feed, onMessage: home.received))
     }
 
-    /// Prints the hub's events and applies the commands from `input` until `quit` or the end of `input`. Both change
-    /// `home`, the home screen's state, if there is one.
+    /// Prints the hub's events and applies the commands from `input` until `quit` or the end of `input`. Both, and the
+    /// pages' messages, change the home screen's state, if there is one.
     static func serve(
-        _ hub: ControlHub, input: AsyncStream<String>, home: HomeStateFeed?,
+        _ hub: ControlHub, input: AsyncStream<String>, home: SimHome?, reported: ReportedState,
         output: @escaping @Sendable (String) -> Void
     ) async {
+        let noHome = errorLine("there is no home screen: start mmc-sim with --ui-port")
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await event in hub.events {
-                    home?.update { $0.apply(event) }
+                    home?.feed.update { $0.apply(event) }
                     output(eventLine(event))
+                }
+            }
+            if let home {
+                group.addTask {
+                    for await message in home.messages {
+                        await handle(message, home: home, hub: hub, reported: reported, output: output)
+                    }
                 }
             }
             group.addTask {
                 for await line in input {
                     switch parseCommand(line) {
                     case .state(let state):
-                        await hub.publish(state)
-                        home?.update { $0.show(state) }
+                        await reported.report { $0 = state }
+                        home?.feed.update { $0.show(state) }
                     case .home(let change):
                         guard let home else {
-                            output(errorLine("there is no home screen: start mmc-sim with --ui-port"))
+                            output(noHome)
                             continue
                         }
-                        home.update { change.apply(to: &$0) }
+                        home.feed.update { change.apply(to: &$0) }
+                    case .keyboard(let keyboard):
+                        guard let home else {
+                            output(noHome)
+                            continue
+                        }
+                        home.feed.update { $0.keyboard = keyboard }
                     case .unpair:
                         do {
                             try await hub.unpairAll()
@@ -188,7 +206,7 @@ struct SimCommand: AsyncParsableCommand {
                     }
                 }
             }
-            // The hub's events never end, so the first task to finish is the input's.
+            // The hub's events and the pages' messages never end, so the first task to finish is the input's.
             await group.next()
             group.cancelAll()
         }

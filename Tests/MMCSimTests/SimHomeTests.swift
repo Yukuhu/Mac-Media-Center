@@ -46,19 +46,23 @@ import Testing
         let command = try SimCommand.parse([
             "--data-dir", "data", "--host", "192.168.1.20", "--language", "de", "--clock", "12h",
         ])
-        let state = command.initialHomeState(paired: false, registry: registry)
+        let state = command.initialHomeState(paired: false, registry: registry, fingerprint: "AB12")
         #expect(state.language == .de)
         #expect(state.clock == .twelveHour)
         #expect(!state.paired)
         #expect(state.homeControl == .disconnected)
         #expect(state.nowPlaying == nil)
         #expect(state.address == "192.168.1.20")
+        #expect(state.version == "0.1.0")
+        #expect(state.fingerprint == "AB12")
+        #expect(state.idleOff == 60)
+        #expect(state.keyboard == nil)
         #expect(state.apps.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "settings"])
 
         let steam = try SimCommand.parse([
             "--data-dir", "data", "--host", "0.0.0.0", "--installed-app", "com.valvesoftware.steam",
         ])
-        let withSteam = steam.initialHomeState(paired: true, registry: registry)
+        let withSteam = steam.initialHomeState(paired: true, registry: registry, fingerprint: nil)
         #expect(withSteam.paired)
         // A wildcard names no one address, so the card asks for the Mac's address instead.
         #expect(withSteam.address == nil)
@@ -107,9 +111,34 @@ import Testing
         #expect(parseCommand(line) == nil)
     }
 
+    @Test func aKeyboardCommandOpensOrClosesTheKeyboard() {
+        #expect(
+            parseCommand(#"{"command":"keyboard","label":"Email","secret":false}"#)
+                == .keyboard(HomeKeyboard(label: "Email", secret: false)))
+        #expect(
+            parseCommand(#"{"command":"keyboard","secret":true}"#) == .keyboard(HomeKeyboard(label: nil, secret: true)))
+        #expect(parseCommand(#"{"command":"keyboard"}"#) == .keyboard(HomeKeyboard(label: nil, secret: false)))
+        #expect(parseCommand(#"{"command":"keyboard","open":false}"#) == .keyboard(nil))
+        #expect(parseCommand(#"{"command":"keyboard","open":true,"label":"Search"}"#) == .keyboard(HomeKeyboard(label: "Search", secret: false)))
+        for mistyped in [
+            #"{"command":"keyboard","secret":"yes"}"#, #"{"command":"keyboard","label":7}"#,
+            #"{"command":"keyboard","open":"no"}"#,
+        ] {
+            #expect(parseCommand(mistyped) == nil, "\(mistyped)")
+        }
+    }
+
     @Test func theHomeScreensLinesAreJson() {
         #expect(
-            homeScreenLine(url: "http://127.0.0.1:8080/") == #"{"event":"homeScreen","url":"http://127.0.0.1:8080/"}"#)
+            homeScreenLine(url: "http://127.0.0.1:8080/", overlay: "http://127.0.0.1:8080/overlay.html")
+                == #"{"event":"homeScreen","overlay":"http://127.0.0.1:8080/overlay.html","url":"http://127.0.0.1:8080/"}"#)
+        #expect(screenLine(.settings) == #"{"event":"screen","screen":"settings"}"#)
+        #expect(settingLine(language: .de) == #"{"event":"setting","language":"de"}"#)
+        #expect(settingLine(idleOff: 30) == #"{"event":"setting","idleOff":30}"#)
+        #expect(keyboardLine(.insert("a"), secret: false) == #"{"event":"keyboard","insert":"a"}"#)
+        #expect(keyboardLine(.delete, secret: false) == #"{"delete":true,"event":"keyboard"}"#)
+        #expect(keyboardLine(.enter, secret: true) == #"{"enter":true,"event":"keyboard"}"#)
+        #expect(keyboardLine(.close, secret: false) == #"{"close":true,"event":"keyboard"}"#)
         #expect(
             openLine(app: "youtube", link: "https://www.youtube.com/")
                 == #"{"app":"youtube","event":"open","uri":"https://www.youtube.com/"}"#)
@@ -117,17 +146,21 @@ import Testing
         #expect(!openLine(app: "x", link: "https://x.example/a?token=s3cret").contains("s3cret"))
     }
 
+    @Test func aSecretFieldsCharactersAreNeverPrinted() {
+        #expect(keyboardLine(.insert("pw"), secret: true) == #"{"event":"keyboard","insert":"••"}"#)
+        #expect(keyboardLine(.insert(".com"), secret: true) == #"{"event":"keyboard","insert":"••••"}"#)
+    }
+
     @Test func openingAShownAppPrintsItsLinkAndAnythingElseIsAnError() throws {
         let registry = try ServiceRegistry.bundled()
         let shown = registry.tiles(installedApps: [])
         #expect(
-            pageMessageLine(.open(appID: "dazn"), registry: registry, shown: shown)
+            openRequestLine(appID: "dazn", registry: registry, shown: shown)
                 == #"{"app":"dazn","event":"open","uri":"https://www.dazn.com/"}"#)
-        #expect(pageMessageLine(.ready, registry: registry, shown: shown) == nil)
         let refused = #"{"event":"error","message":"the home screen asked to open an app it does not show"}"#
         // Steam is not installed here, so it has no tile.
-        #expect(pageMessageLine(.open(appID: "steam"), registry: registry, shown: shown) == refused)
-        #expect(pageMessageLine(.open(appID: "nope"), registry: registry, shown: shown) == refused)
+        #expect(openRequestLine(appID: "steam", registry: registry, shown: shown) == refused)
+        #expect(openRequestLine(appID: "nope", registry: registry, shown: shown) == refused)
     }
 }
 
@@ -151,12 +184,93 @@ import Testing
         }
     }
 
-    @Test func withoutAHomeScreenAHomeCommandIsAnError() async throws {
+    @Test func withoutAHomeScreenAHomeOrKeyboardCommandIsAnError() async throws {
         try await withSimulator(home: false) { sim in
             sim.send(#"{"command":"home","paired":true}"#)
-            try await sim.waitForLine("an error") {
-                $0 == #"{"event":"error","message":"there is no home screen: start mmc-sim with --ui-port"}"#
+            sim.send(#"{"command":"keyboard"}"#)
+            try await sim.waitForOutput("two errors") { lines in
+                lines.count {
+                    $0 == #"{"event":"error","message":"there is no home screen: start mmc-sim with --ui-port"}"#
+                } == 2
             }
+        }
+    }
+
+    @Test func settingsFromThePageChangeTheStateAndArePrinted() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.page(.setLanguage(.de))
+            try await sim.waitForHome("German") { $0.language == .de }
+            try await sim.waitForLine("the language line") { $0 == #"{"event":"setting","language":"de"}"# }
+            sim.page(.setIdleOff(minutes: 30))
+            try await sim.waitForHome("30 minutes") { $0.idleOff == 30 }
+            try await sim.waitForLine("the idle line") { $0 == #"{"event":"setting","idleOff":30}"# }
+            sim.page(.open(appID: "youtube"))
+            try await sim.waitForLine("the open line") {
+                $0 == #"{"app":"youtube","event":"open","uri":"https://www.youtube.com/"}"#
+            }
+        }
+    }
+
+    @Test func theScreenTheUserSeesIsReportedToHomeControlInOrder() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.send(#"{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{"title":"Film","state":"paused"}}"#)
+            try await sim.waitForReported("youtube") { $0.currentApp == "youtube" }
+            sim.page(.screen(.settings))
+            sim.page(.screen(.home))
+            sim.page(.screen(.settings))
+            try await sim.waitForOutput("three screen lines") { lines in
+                lines.count { $0.contains(#""event":"screen""#) } == 3
+            }
+            // The rest of the last state stays as it was.
+            try await sim.waitForReported("settings") {
+                $0 == MMCState(currentApp: "settings", powerOn: true, nowPlaying: NowPlaying(title: "Film", state: .paused))
+            }
+        }
+    }
+
+    @Test func unpairingFromThePageGoesThroughTheHub() async throws {
+        try await withSimulator(home: true, paired: true) { sim in
+            sim.send(#"{"command":"home","paired":true}"#)
+            try await sim.waitForHome("paired") { $0.paired }
+            sim.page(.unpair)
+            try await sim.waitForLine("the hub's unpaired event") { $0 == #"{"event":"unpaired"}"# }
+            try await sim.waitForHome("unpaired") { !$0.paired }
+            #expect(try !sim.store.hasPairings())
+        }
+    }
+
+    @Test func theKeyboardOpensOnACommandAndPrintsWhatIsTyped() async throws {
+        try await withSimulator(home: true) { sim in
+            // Keys from a page while no keyboard is open are ignored.
+            sim.page(.keyboard(.insert("x")))
+            sim.send(#"{"command":"keyboard","label":"Search"}"#)
+            try await sim.waitForHome("the keyboard") { $0.keyboard == HomeKeyboard(label: "Search", secret: false) }
+            for action in [HomeBridge.KeyboardAction.insert("a"), .insert(".com"), .delete, .enter, .close] {
+                sim.page(.keyboard(action))
+            }
+            try await sim.waitForHome("the keyboard closed") { $0.keyboard == nil }
+            try await sim.waitForLine("the close line") { $0 == #"{"close":true,"event":"keyboard"}"# }
+            #expect(
+                sim.output.filter { $0.contains(#""event":"keyboard""#) } == [
+                    #"{"event":"keyboard","insert":"a"}"#, #"{"event":"keyboard","insert":".com"}"#,
+                    #"{"delete":true,"event":"keyboard"}"#, #"{"enter":true,"event":"keyboard"}"#,
+                    #"{"close":true,"event":"keyboard"}"#,
+                ])
+        }
+    }
+
+    @Test func aSecretFieldsTypingNeverReachesTheOutput() async throws {
+        try await withSimulator(home: true) { sim in
+            sim.send(#"{"command":"keyboard","label":"Password","secret":true}"#)
+            try await sim.waitForHome("the keyboard") { $0.keyboard?.secret == true }
+            sim.page(.keyboard(.insert("s3")))
+            sim.page(.keyboard(.insert("cret")))
+            // Before the close, which comes through another task: keys after it are rightly dropped.
+            try await sim.waitForOutput("both inserts") { lines in lines.count { $0.contains("insert") } == 2 }
+            sim.send(#"{"command":"keyboard","open":false}"#)
+            try await sim.waitForHome("the keyboard closed") { $0.keyboard == nil }
+            #expect(!sim.output.joined().contains("s3") && !sim.output.joined().contains("cret"))
+            #expect(sim.output.contains(#"{"event":"keyboard","insert":"••••"}"#))
         }
     }
 }
@@ -164,7 +278,7 @@ import Testing
 extension HomeState {
     fileprivate static let simSample = HomeState(
         language: .en, clock: .twentyFourHour, paired: false, homeControl: .disconnected, nowPlaying: nil,
-        apps: [], address: nil)
+        apps: try! ServiceRegistry.bundled().tiles(installedApps: []), address: nil)
 }
 
 private struct TimedOut: Error, CustomStringConvertible {
@@ -172,17 +286,23 @@ private struct TimedOut: Error, CustomStringConvertible {
     var description: String { "waited 5 s for \(what)" }
 }
 
-/// `SimCommand.serve` with a real hub, fed by `send` and watched through its output and the home screen's state.
+/// `SimCommand.serve` with a real hub, fed by `send` and `page`, and watched through its output, the home screen's
+/// state and what it reports to Home Control.
 private final class Simulator: Sendable {
-    let feed: HomeStateFeed?
+    let home: SimHome?
+    let store: FilePairingStore
+    var feed: HomeStateFeed? { home?.feed }
+    /// The last state reported to Home Control.
+    private let reported = Mutex<MMCState?>(nil)
     private let input: AsyncStream<String>.Continuation
     private let lines = Mutex<[String]>([])
     /// Told about every new output line and every change of the home screen's state.
     private let changed: AsyncStream<Void>.Continuation
     let changes: AsyncStream<Void>
 
-    init(feed: HomeStateFeed?, input: AsyncStream<String>.Continuation) {
-        self.feed = feed
+    init(home: SimHome?, store: FilePairingStore, input: AsyncStream<String>.Continuation) {
+        self.home = home
+        self.store = store
         self.input = input
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
@@ -191,12 +311,26 @@ private final class Simulator: Sendable {
         input.yield(line)
     }
 
-    func output(_ line: String) {
+    /// A message from the page, as the home screen's server hands it on.
+    func page(_ message: HomeBridge.PageMessage) {
+        home?.received(message)
+    }
+
+    /// Every line printed so far.
+    var output: [String] { lines.withLock { $0 } }
+
+    /// Keeps a line `serve` printed.
+    func record(_ line: String) {
         lines.withLock { $0.append(line) }
         changed.yield()
     }
 
     func noteChange() {
+        changed.yield()
+    }
+
+    func noteReported(_ state: MMCState) {
+        reported.withLock { $0 = state }
         changed.yield()
     }
 
@@ -206,7 +340,16 @@ private final class Simulator: Sendable {
     }
 
     func waitForLine(_ what: String, until done: @escaping @Sendable (String) -> Bool) async throws {
-        try await wait(for: what) { self.lines.withLock { $0.contains(where: done) } }
+        try await waitForOutput(what) { $0.contains(where: done) }
+    }
+
+    /// Waits until `done` holds for every line printed so far. `done` gets a copy, so it may read `output` itself.
+    func waitForOutput(_ what: String, until done: @escaping @Sendable ([String]) -> Bool) async throws {
+        try await wait(for: what) { done(self.output) }
+    }
+
+    func waitForReported(_ what: String, until done: @escaping @Sendable (MMCState) -> Bool) async throws {
+        try await wait(for: what) { self.reported.withLock { $0.map(done) ?? false } }
     }
 
     /// Checks `done` now and after every change, for at most 5 s.
@@ -229,18 +372,24 @@ private final class Simulator: Sendable {
 }
 
 /// Runs `body` against `SimCommand.serve`, then quits it, waiting at most 5 s for it to end.
-private func withSimulator(home: Bool, _ body: (Simulator) async throws -> Void) async throws {
+private func withSimulator(
+    home: Bool, paired: Bool = false, _ body: (Simulator) async throws -> Void
+) async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-sim-home-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try FilePairingStore(directory: directory)
+    if paired { _ = try store.pairNew() }
     let hub = ControlHub(
-        name: "Test Mac", version: "0.1.0", store: try FilePairingStore(directory: directory),
-        prompter: SimPrompter(mode: .accept, timeout: .seconds(1)))
-    let feed = home ? HomeStateFeed(.simSample) : nil
+        name: "Test Mac", version: "0.1.0", store: store, prompter: SimPrompter(mode: .accept, timeout: .seconds(1)))
+    let simHome = home ? SimHome(feed: HomeStateFeed(.simSample), registry: try ServiceRegistry.bundled()) : nil
     let (input, sink) = AsyncStream<String>.makeStream()
-    let sim = Simulator(feed: feed, input: sink)
-    let subscription = feed?.subscribe { _ in sim.noteChange() }
+    let sim = Simulator(home: simHome, store: store, input: sink)
+    let reported = ReportedState(hub: hub, onReport: sim.noteReported)
+    let subscription = simHome?.feed.subscribe { _ in sim.noteChange() }
     defer { subscription?.cancel() }
-    let serving = Task { await SimCommand.serve(hub, input: input, home: feed, output: sim.output) }
+    let serving = Task {
+        await SimCommand.serve(hub, input: input, home: simHome, reported: reported, output: sim.record)
+    }
     do {
         try await body(sim)
     } catch {
