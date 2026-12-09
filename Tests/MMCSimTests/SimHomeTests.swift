@@ -138,6 +138,35 @@ import Testing
         }
     }
 
+    @Test func controllerAndMediaCommandsAreReadStrictly() {
+        // docs/superpowers/specs/2026-12-09-local-remote-design.md
+        #expect(
+            parseCommand(#"{"command":"controller","button":"a","pressed":true}"#)
+                == .controller(.button(.a, pressed: true)))
+        #expect(
+            parseCommand(#"{"command":"controller","button":"leftTrigger","pressed":false}"#)
+                == .controller(.button(.leftTrigger, pressed: false)))
+        #expect(parseCommand(#"{"command":"controller","stick":{"x":0,"y":1}}"#) == .controller(.stick(x: 0, y: 1)))
+        #expect(
+            parseCommand(#"{"command":"controller","stick":{"x":-0.5,"y":0.25}}"#)
+                == .controller(.stick(x: -0.5, y: 0.25)))
+        #expect(parseCommand(#"{"command":"media","action":"togglePlayPause"}"#) == .media(.togglePlayPause))
+        #expect(parseCommand(#"{"command":"media","action":"seekBackward"}"#) == .media(.seekBackward))
+        for mistyped in [
+            #"{"command":"controller","button":"start","pressed":true}"#,
+            #"{"command":"controller","button":"a"}"#,
+            #"{"command":"controller","button":"a","pressed":"yes"}"#,
+            #"{"command":"controller"}"#,
+            #"{"command":"controller","button":"a","pressed":true,"stick":{"x":0,"y":0}}"#,
+            #"{"command":"controller","stick":{"x":1.5,"y":0}}"#,
+            #"{"command":"controller","stick":{"x":0}}"#,
+            #"{"command":"media","action":"rewind"}"#,
+            #"{"command":"media"}"#,
+        ] {
+            #expect(parseCommand(mistyped) == nil, "\(mistyped)")
+        }
+    }
+
     @Test func theHomeScreensLinesAreJson() {
         #expect(
             homeScreenLine(url: "http://127.0.0.1:8080/", overlay: "http://127.0.0.1:8080/overlay.html")
@@ -519,6 +548,25 @@ import Testing
             #expect(sim.output.last == #"{"event":"volume","level":0.5625,"muted":false}"#)
             // Native commands never reach a page.
             #expect(sim.keys.isEmpty)
+        }
+    }
+
+    @Test func aControllerAndTheMediaKeysGoThroughTheRouter() async throws {
+        try await withSimulator(home: true) { sim in
+            // The D-pad is held until it is let go, A is OK, and play/pause is the remote's PLAY_PAUSE.
+            sim.send(#"{"command":"controller","button":"down","pressed":true}"#)
+            sim.send(#"{"command":"controller","button":"down","pressed":false}"#)
+            sim.send(#"{"command":"controller","button":"a","pressed":true}"#)
+            sim.send(#"{"command":"controller","button":"a","pressed":false}"#)
+            sim.send(#"{"command":"controller","stick":{"x":0.9,"y":0}}"#)
+            sim.send(#"{"command":"controller","stick":{"x":0,"y":0}}"#)
+            sim.send(#"{"command":"media","action":"togglePlayPause"}"#)
+            try await sim.waitForKeys(4)
+            #expect(
+                sim.keys == [
+                    PageKey(to: "home", key: "ArrowDown"), PageKey(to: "home", key: "Enter"),
+                    PageKey(to: "home", key: "ArrowRight"), PageKey(to: "home", key: "MediaPlayPause"),
+                ])
         }
     }
 
