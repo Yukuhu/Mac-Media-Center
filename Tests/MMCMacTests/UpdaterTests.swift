@@ -39,8 +39,11 @@ import Testing
         try Data("x".utf8).write(to: source.appendingPathComponent("other"))
         let two = folder.appendingPathComponent("two.zip")
         try ditto(["-c", "-k", source.path, two.path])
-        #expect(throws: UpdateRefused.self) {
+        do {
             _ = try Updater.unpack(two, into: folder.appendingPathComponent("two"))
+            Issue.record("an archive with more than the app was unpacked")
+        } catch is UpdateRefused {
+            // Refused, as it should be.
         }
     }
 
