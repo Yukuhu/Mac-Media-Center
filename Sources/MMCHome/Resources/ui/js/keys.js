@@ -36,6 +36,16 @@ export function commandFor(event) {
   return COMMANDS.get(event.key) ?? null;
 }
 
+/**
+ * A key the host's input router sent this page (`{type: 'key', to, key, repeat}`), as `{key, repeat}` for a keydown;
+ * null for another page's key, a key the page does not know, or anything else.
+ */
+export function hostKey(message, page) {
+  if (message === null || typeof message !== 'object' || message.type !== 'key' || message.to !== page) return null;
+  if (!COMMANDS.has(message.key) || typeof message.repeat !== 'boolean') return null;
+  return { key: message.key, repeat: message.repeat };
+}
+
 /** Whether the browser's own handling of this command's key is to be prevented. */
 export function claims(command) {
   return CLAIMED.has(command);

@@ -2,7 +2,7 @@ import { connectBridge } from './bridge.js';
 import { clockText, msToNextMinute } from './clock.js';
 import { move, reconcile, startFocus } from './focus.js';
 import { LANGUAGES, t } from './i18n.js';
-import { claims, commandFor } from './keys.js';
+import { claims, commandFor, hostKey } from './keys.js';
 import { appFor, createModel, linkView, msUntilLinkChange, readState, receive, rowsFor } from './model.js';
 import { createView, render } from './render.js';
 import { IDLE_CHOICES, fingerprintText, settingsAction, settingsRemembered, settingsRows } from './settings.js';
@@ -36,6 +36,12 @@ let linkTimer = 0;
 let clockTimer = 0;
 
 const bridge = connectBridge((message) => {
+  // A key from the host's input router (Home Control's remote) goes through the same code as a keyboard's.
+  const key = hostKey(message, 'home');
+  if (key !== null) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
+    return;
+  }
   const state = readState(message);
   if (state === null) return;
   model = receive(model, state, Date.now());

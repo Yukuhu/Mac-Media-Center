@@ -46,3 +46,29 @@ test('only navigation keys are kept from the browser', () => {
   for (const command of ['up', 'down', 'left', 'right', 'ok', 'back', 'home']) assert.ok(claims(command), command);
   for (const command of ['menu', 'info', 'playPause', 'next']) assert.ok(!claims(command), command);
 });
+
+const { hostKey } = await import(js('keys.js'));
+
+test('a host’s key message becomes a keydown for the page it names', () => {
+  assert.deepEqual(hostKey({ type: 'key', to: 'home', key: 'ArrowDown', repeat: false }, 'home'), {
+    key: 'ArrowDown',
+    repeat: false,
+  });
+  assert.deepEqual(hostKey({ type: 'key', to: 'overlay', key: 'Enter', repeat: true }, 'overlay'), {
+    key: 'Enter',
+    repeat: true,
+  });
+  // Another page's key, an unknown key, and anything malformed are not this page's.
+  for (const message of [
+    { type: 'key', to: 'overlay', key: 'ArrowDown', repeat: false },
+    { type: 'key', to: 'home', key: 'a', repeat: false },
+    { type: 'key', to: 'home', key: 'Tab', repeat: false },
+    { type: 'key', to: 'home', key: 'ArrowDown' },
+    { type: 'key', to: 'home', key: 'ArrowDown', repeat: 'no' },
+    { type: 'state', to: 'home', key: 'ArrowDown', repeat: false },
+    null,
+    'key',
+  ]) {
+    assert.equal(hostKey(message, 'home'), null, JSON.stringify(message));
+  }
+});
