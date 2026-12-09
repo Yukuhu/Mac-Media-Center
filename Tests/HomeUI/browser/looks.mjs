@@ -49,7 +49,7 @@ export const LOOKS = {
 };
 
 /** A file name for a look at a screen. */
-export const shotName = (screen, look) => `${screen.name}-${look.replaceAll(/[^a-z0-9]+/g, '-')}`;
+export const shotName = (screen, look) => `${screen.name}-${look.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`;
 
 /** Measures, in the page: the safe area, and every visible box, text size and focus ring that must keep to it. */
 export function measure() {
