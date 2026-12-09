@@ -66,12 +66,20 @@ public final class ServiceSurface: NSObject {
         for type: NSEvent.EventType in [.keyDown, .keyUp] {
             guard
                 let event = NSEvent.keyEvent(
-                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: key.characters,
-                    charactersIgnoringModifiers: key.characters, isARepeat: isRepeat && type == .keyDown,
-                    keyCode: key.keyCode)
+                    with: type, location: .zero, modifierFlags: key.shift ? [.shift] : [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: key.characters, charactersIgnoringModifiers: key.charactersIgnoringModifiers,
+                    isARepeat: isRepeat && type == .keyDown, keyCode: key.keyCode)
             else { continue }
             window.sendEvent(event)
+        }
+    }
+
+    /// Types a key of the on-screen keyboard into the field focused in the page, as a keyboard attached to the Mac
+    /// would (docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md).
+    public func type(_ action: HomeBridge.KeyboardAction) {
+        for key in NativeKey.forTyping(action) {
+            press(key, isRepeat: false)
         }
     }
 

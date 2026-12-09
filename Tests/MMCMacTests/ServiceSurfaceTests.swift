@@ -10,26 +10,25 @@ import WebKit
 /// The service surfaces in real web views (docs/superpowers/specs/2026-12-09-service-surfaces-design.md).
 @Suite(.serialized) @MainActor struct ServiceSurfaceTests {
     @Test func aSurfaceGetsTheRemotesKeysAsKeyEvents() async throws {
-        NSApplication.shared.activate()
         let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = surface.webView
-        window.makeKeyAndOrderFront(nil)
+        let window = try await showKeyPage(in: surface)
         defer { window.orderOut(nil) }
-        let base = URL(string: "https://surface.test/")
-        try await load(surface) { surface.webView.loadHTMLString(keyPage, baseURL: base) }
         for command: RemoteCommand in [.up, .ok, .playPause] {
             surface.press(try #require(NativeKey.forService(command)), isRepeat: false)
         }
-        let keys = try await within5s("the keys") {
-            let seen = try await surface.webView.callAsyncJavaScript(
-                "return await window.keysSeen(3);", contentWorld: .page)
-            return seen as? [String]
+        #expect(try await keysSeen(3, in: surface) == ["ArrowUp", "Enter", " "])
+    }
+
+    /// Whether the focused field also takes the text needs a key window, which the test process cannot have: that is
+    /// checked by hand (docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md).
+    @Test func theKeyboardsKeysReachThePageAsAKeyboardWouldSendThem() async throws {
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let window = try await showKeyPage(in: surface)
+        defer { window.orderOut(nil) }
+        for action: HomeBridge.KeyboardAction in [.insert("aB@ä"), .delete, .enter] {
+            surface.type(action)
         }
-        #expect(keys == ["ArrowUp", "Enter", " "])
+        #expect(try await keysSeen(6, in: surface) == ["a", "Shift+B", "Shift+@", "ä", "Backspace", "Enter"])
     }
 
     @Test func thePointersEventsAreAtThePointerInTheSurfacesWindow() throws {
@@ -139,14 +138,15 @@ extension HomeState {
         address: nil)
 }
 
-/// A page that keeps the keys it gets; `keysSeen(n)` resolves once it has `n`.
+/// A page that keeps the keys it gets, as `Shift+` and the key when Shift is down; `keysSeen(n)` resolves once it has
+/// `n`.
 private let keyPage = """
     <!DOCTYPE html>
     <html><body><script>
     const keys = [];
     let waiting = null;
     addEventListener('keydown', (event) => {
-      keys.push(event.key);
+      keys.push((event.shiftKey ? 'Shift+' : '') + event.key);
       if (waiting && keys.length >= waiting.count) waiting.resolve(keys);
     });
     window.keysSeen = (count) => new Promise((resolve) => {
@@ -155,6 +155,31 @@ private let keyPage = """
     });
     </script></body></html>
     """
+
+/// Puts `surface` in a window in front and loads the key page in it. The caller orders the window out.
+@MainActor
+private func showKeyPage(in surface: ServiceSurface) async throws -> NSWindow {
+    NSApplication.shared.activate()
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+        defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = surface.webView
+    window.makeKeyAndOrderFront(nil)
+    let base = URL(string: "https://surface.test/")
+    try await load(surface) { surface.webView.loadHTMLString(keyPage, baseURL: base) }
+    return window
+}
+
+/// The keys the key page has seen, once it has `count`, within 5 s.
+@MainActor
+private func keysSeen(_ count: Int, in surface: ServiceSurface) async throws -> [String]? {
+    try await within5s("\(count) keys") {
+        let seen = try await surface.webView.callAsyncJavaScript(
+            "return await window.keysSeen(count);", arguments: ["count": count], contentWorld: .page)
+        return seen as? [String]
+    }
+}
 
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
 @MainActor

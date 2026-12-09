@@ -115,6 +115,11 @@ public final class HomeWindow {
         front.press(key, isRepeat: isRepeat)
     }
 
+    /// Types a key of the on-screen keyboard into the surface in front, if there is one.
+    public func type(_ action: HomeBridge.KeyboardAction) {
+        front?.type(action)
+    }
+
     /// Shows `view` and hides the other web views below the overlay; `view` takes the keyboard.
     private func showOnly(_ view: NSView) {
         home.webView.isHidden = view !== home.webView
