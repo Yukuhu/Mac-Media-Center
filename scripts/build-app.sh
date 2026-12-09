@@ -51,9 +51,22 @@ fi
 plutil -lint "$info"
 
 if [[ -n ${MMC_SIGNING_IDENTITY:-} ]]; then
+    identity="$MMC_SIGNING_IDENTITY"
     keychain=()
-    if [[ -n ${MMC_SIGNING_KEYCHAIN:-} ]]; then keychain=(--keychain "$MMC_SIGNING_KEYCHAIN"); fi
-    codesign --force --sign "$MMC_SIGNING_IDENTITY" ${keychain[@]+"${keychain[@]}"} --timestamp=none "$app"
+    if [[ -n ${MMC_SIGNING_KEYCHAIN:-} ]]; then keychain=("$MMC_SIGNING_KEYCHAIN"); fi
+    # codesign finds an identity by name only if macOS trusts its certificate for code signing, which it does not
+    # trust a self-signed one for; by its certificate's SHA-1 it finds any.
+    if [[ ! $identity =~ ^[0-9A-Fa-f]{40}$ ]]; then
+        identity="$(security find-certificate -c "$identity" -Z ${keychain[@]+"${keychain[@]}"} 2>/dev/null |
+            sed -n 's/^SHA-1 hash: //p' | head -1)"
+        if [[ -z $identity ]]; then
+            echo "no certificate named \"$MMC_SIGNING_IDENTITY\": scripts/make-signing-identity.sh makes it" >&2
+            exit 1
+        fi
+    fi
+    keychain_option=()
+    if [[ -n ${MMC_SIGNING_KEYCHAIN:-} ]]; then keychain_option=(--keychain "$MMC_SIGNING_KEYCHAIN"); fi
+    codesign --force --sign "$identity" ${keychain_option[@]+"${keychain_option[@]}"} --timestamp=none "$app"
 else
     codesign --force --sign - --timestamp=none "$app"
 fi
