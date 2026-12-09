@@ -146,6 +146,21 @@ import Testing
         }
     }
 
+    /// The server keeps reading while it streams, which is how it notices a browser that went away (kqueue on macOS
+    /// reports a closed peer only to a reader). A request on the stream's connection is the visible sign: it closes it.
+    @Test func aRequestOnAnEventStreamsConnectionClosesIt() async throws {
+        try await withServer { server, port in
+            let connection = try await RawConnection.connect(port: port)
+            // Kept alive, as a browser's EventSource asks.
+            try await connection.send("GET /bridge/events HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n")
+            try await connection.read("an event") { events(in: $0.text).count == 1 }
+            try await connection.send("GET / HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n")
+            let received = try await connection.waitUntilClosed()
+            #expect(!received.text.contains("<!DOCTYPE html>"))
+            try await server.subscribers.wait(for: "the stream to end") { $0 == 0 }
+        }
+    }
+
     @Test func connectionsAreCapped() async throws {
         var limits = HomeUIServer.Limits.standard
         limits.maxConnections = 2

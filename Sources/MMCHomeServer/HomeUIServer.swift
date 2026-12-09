@@ -93,7 +93,11 @@ public final class HomeUIServer: Sendable {
                 }
                 return channel.eventLoop.makeCompletedFuture {
                     let pipeline = channel.pipeline.syncOperations
-                    try pipeline.configureHTTPServerPipeline(withErrorHandling: true)
+                    // No pipelining assistance: it stops reading until a response ends, and an event stream's never
+                    // does, so a browser that goes away would go unnoticed (kqueue reports a closed peer only to a
+                    // reader) until a heartbeat fails. Every other response is written whole while its request is
+                    // handled, so responses keep their requests' order without it.
+                    try pipeline.configureHTTPServerPipeline(withPipeliningAssistance: false, withErrorHandling: true)
                     try pipeline.addHandler(
                         IdleStateHandler(allTimeout: TimeAmount(limits.idleTimeout)))
                     try pipeline.addHandler(HomeHTTPHandler(server: self))
@@ -211,6 +215,11 @@ private final class HomeHTTPHandler: ChannelInboundHandler, RemovableChannelHand
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         switch unwrapInboundIn(data) {
         case .head(let head):
+            // An event stream's response never ends, so nothing may follow its request on the same connection.
+            guard stream == nil else {
+                context.close(promise: nil)
+                return
+            }
             self.head = head
             body.clear()
             bodyTooLarge = false
