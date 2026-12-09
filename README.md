@@ -99,13 +99,21 @@ the screen scrolls the page, and Back or another long press of OK hides it.
 reaches the field focused in the service as the key a keyboard attached to the Mac would send, with Shift for upper case
 and shifted symbols. The keyboard cannot see the field, so it echoes dots, never characters.
 
-It does not yet open Jellyfin or Steam, inject helper scripts into services, open the keyboard by itself on a text
-field, change the volume or power, take the local remote, a game controller or media keys, or offer first-run setup
-or updates. The designs list what to check by hand on a Mac: the
-[shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
+**Power and volume:** POWER on Home Control turns the screen off (display sleep) and on again, and WAKEUP turns it
+on; Home Control shows the power state. While the screen is off, any other key turns it on and does nothing else. The
+screen also turns off after the idle time chosen in Settings, but never while a video plays. The Mac itself stays
+awake, so that Home Control can always reach it. The volume keys change the Mac's output volume where macOS can
+(built-in, USB or Bluetooth speakers), and the overlay shows the level for 2 seconds; on HDMI it says that the TV sets
+the volume.
+
+It does not yet open Jellyfin or Steam, inject helper scripts into services (so no in-page volume either), open the
+keyboard by itself on a text field, send the volume or power to the TV through Home Control, take the local remote, a
+game controller or media keys, or offer first-run setup or updates. The designs list what to check by hand on a Mac:
+the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
 [service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac),
-[pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac) and
-[typing's](docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md#checked-by-hand-on-a-mac).
+[pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac),
+[typing's](docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md#checked-by-hand-on-a-mac) and
+[power and volume's](docs/superpowers/specs/2026-12-09-power-display-volume-design.md#checked-by-hand-on-a-mac).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
 idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. The bundle's identifier is not final, and its ad-hoc signature
@@ -142,6 +150,7 @@ swift run mmc-sim --data-dir data
 | `--language en\|de` | `en` | The home screen's language |
 | `--clock 24h\|12h` | `24h` | The home screen's clock |
 | `--installed-app <bundle id>` | none | Pretend the app with this bundle identifier is installed, so that its tile shows (for example `com.valvesoftware.steam`); may be repeated |
+| `--fixed-volume` | off | Play an output whose volume the Mac cannot change, as on HDMI: the volume keys say that the TV sets it. Without it, the simulated output starts at half volume |
 
 Settings starts from these options, and the screen's idle time from 1 hour. What is chosen in Settings lasts until
 `mmc-sim` exits.
@@ -165,8 +174,11 @@ input cannot be read, `mmc-sim` prints an `error` line and exits with status 1.
 Home Control's remote keys, and the `key` command, which sends the same keys without a Home Control, go through the
 [input router](docs/superpowers/specs/2026-12-09-input-router-design.md). `key` is any of Home Control's `RemoteKey`
 names, and `press` is `short` (the default), `startLong` or `endLong`; a held arrow repeats until its `endLong`.
-Volume and power keys print `{"event":"command","command":"volumeUp"}`. POWER and WAKEUP also put the display to
-sleep and wake it in the state reported to Home Control.
+Volume and power keys print `{"event":"command","command":"volumeUp"}`. POWER and WAKEUP then turn the display off or
+on, as `{"event":"display","action":"sleep"}` or `"wake"`, and Home Control is told the power state. While the display
+sleeps, any other key wakes it and does nothing else. The volume keys then print what the overlay shows,
+`{"event":"volume","level":0.5625,"muted":false}`, or `{"event":"volume","fixed":true}` with `--fixed-volume`. The
+idle time chosen in Settings turns the display off too, after that long without a key.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
