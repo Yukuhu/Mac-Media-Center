@@ -36,6 +36,8 @@ public struct ConnectionHandle: Sendable {
 public enum ControlEvent: Sendable, Equatable {
     case promptShown(host: String)
     case paired(host: String)
+    /// The user allowed the pairing, but the store could not keep it; Home Control was told `failed`.
+    case pairingFailed(host: String)
     /// A connection was welcomed; it is now the control connection.
     case connected(host: String)
     /// The control connection is gone (a replaced one is not reported: its successor's `connected` is).
@@ -256,6 +258,7 @@ public actor ControlHub {
             do {
                 clientKey = try store.pairNew()
             } catch {
+                eventSink.yield(.pairingFailed(host: connection.handle.remoteHost))
                 return reject(connection, .failed)
             }
             connections[id]?.phase = .paired

@@ -110,7 +110,7 @@ public struct HomeState: Sendable, Equatable {
         case .unpaired:
             paired = false
             homeControl = .disconnected
-        case .promptShown, .key, .openLink:
+        case .promptShown, .pairingFailed, .key, .openLink:
             return
         }
     }

@@ -23,6 +23,7 @@ import Testing
     @Test(arguments: [
         (ControlEvent.promptShown(host: "10.0.0.7"), #"{"event":"promptShown","host":"10.0.0.7"}"#),
         (.paired(host: "10.0.0.7"), #"{"event":"paired","host":"10.0.0.7"}"#),
+        (.pairingFailed(host: "10.0.0.7"), #"{"event":"pairingFailed","host":"10.0.0.7"}"#),
         (.connected(host: "::1"), #"{"event":"connected","host":"::1"}"#),
         (.disconnected, #"{"event":"disconnected"}"#),
         (.key(KeyCommand(key: "OK", press: .endLong)), #"{"event":"key","key":"OK","press":"endLong"}"#),

@@ -45,6 +45,7 @@ private func renderings(of value: Any) -> [String] {
         #expect(String(describing: Outbound.pairPrompt(name: "Mac")).contains("Mac"))
         #expect(String(describing: Inbound.key(KeyCommand(key: "BACK", press: .short))).contains("BACK"))
         #expect(String(describing: ControlEvent.promptShown(host: "tv")).contains("tv"))
+        #expect(String(describing: ControlEvent.pairingFailed(host: "tv")) == #"pairingFailed(host: "tv")"#)
     }
 
     @Test func anIgnoredPayloadIsShort() {

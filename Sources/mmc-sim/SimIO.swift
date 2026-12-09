@@ -10,6 +10,7 @@ func eventLine(_ event: ControlEvent) -> String {
     switch event {
     case .promptShown(let host): jsonLine(["event": "promptShown", "host": host])
     case .paired(let host): jsonLine(["event": "paired", "host": host])
+    case .pairingFailed(let host): jsonLine(["event": "pairingFailed", "host": host])
     case .connected(let host): jsonLine(["event": "connected", "host": host])
     case .disconnected: jsonLine(["event": "disconnected"])
     case .key(let command): jsonLine(["event": "key", "key": command.key, "press": command.press.rawValue])
