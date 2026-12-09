@@ -1,5 +1,6 @@
 import AppKit
 import MMCHome
+import WebKit
 
 /// The app's one window: borderless over the main screen (the TV, §9.2). The home page is at the bottom and the
 /// overlay on top; the service surfaces are between them, and only the one in front is shown.
