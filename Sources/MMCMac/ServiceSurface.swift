@@ -75,6 +75,59 @@ public final class ServiceSurface: NSObject {
         }
     }
 
+    // MARK: Pointer mode (docs/superpowers/specs/2026-12-09-pointer-mode-design.md)
+
+    /// The pointer moved here: a mouse-moved event, so the page's hover menus open. The system cursor does not move.
+    public func pointerMove(to pointer: HomePointer) {
+        guard let event = mouseEvent(.mouseMoved, at: pointer, clickCount: 0, pressure: 0) else { return }
+        webView.mouseMoved(with: event)
+    }
+
+    /// A click at the pointer: a left mouse-down and mouse-up, through the window, which gives them to the view under
+    /// the point. Unlike a script's `click()`, it counts as a user gesture (T2-F18).
+    public func pointerClick(at pointer: HomePointer) {
+        guard let window = webView.window else { return }
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let pressure: Float = type == .leftMouseDown ? 1 : 0
+            guard let event = mouseEvent(type, at: pointer, clickCount: 1, pressure: pressure) else { continue }
+            window.sendEvent(event)
+        }
+    }
+
+    /// Scrolls the page one step, 120 points, that way (`dx` and `dy` each -1, 0 or 1) at the pointer.
+    public func pointerScroll(dx: Int, dy: Int, at pointer: HomePointer) {
+        guard let window = webView.window,
+            let wheel = CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(-dy * 120),
+                wheel2: Int32(-dx * 120), wheel3: 0)
+        else { return }
+        // A wheel event says where it is in global coordinates, from the top left of the main display.
+        let onScreen = window.convertPoint(toScreen: webView.convert(point(for: pointer), to: nil))
+        let mainHeight = NSScreen.screens.first?.frame.height ?? window.frame.maxY
+        wheel.location = CGPoint(x: onScreen.x, y: mainHeight - onScreen.y)
+        guard let event = NSEvent(cgEvent: wheel) else { return }
+        webView.scrollWheel(with: event)
+    }
+
+    /// The point in the web view for shares of it from its top left.
+    func point(for pointer: HomePointer) -> NSPoint {
+        let bounds = webView.bounds
+        let fromTop = pointer.y * bounds.height
+        return NSPoint(
+            x: bounds.minX + pointer.x * bounds.width,
+            y: webView.isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
+    }
+
+    private func mouseEvent(
+        _ type: NSEvent.EventType, at pointer: HomePointer, clickCount: Int, pressure: Float
+    ) -> NSEvent? {
+        guard let window = webView.window else { return nil }
+        return NSEvent.mouseEvent(
+            with: type, location: webView.convert(point(for: pointer), to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: clickCount, pressure: pressure)
+    }
+
     /// Back inside the surface (`SurfaceBack`): true if it left full screen or went back a page, false if there was
     /// nothing to go back to.
     public func back() -> Bool {

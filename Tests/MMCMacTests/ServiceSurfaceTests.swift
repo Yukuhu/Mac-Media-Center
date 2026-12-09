@@ -32,6 +32,34 @@ import WebKit
         #expect(keys == ["ArrowUp", "Enter", " "])
     }
 
+    @Test func thePointerMovesClicksAndScrollsInThePage() async throws {
+        NSApplication.shared.activate()
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = surface.webView
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        let base = URL(string: "https://surface.test/")
+        try await load(surface) { surface.webView.loadHTMLString(mousePage, baseURL: base) }
+        // A quarter of the way across, half way down: 200 and 300 points into the 800 by 600 page.
+        let pointer = HomePointer(x: 0.25, y: 0.5)
+        surface.pointerMove(to: pointer)
+        surface.pointerClick(at: pointer)
+        surface.pointerScroll(dx: 0, dy: 1, at: pointer)
+        let seen = try await within5s("the mouse events") {
+            let seen = try await surface.webView.callAsyncJavaScript(
+                "return await window.clickAndWheelSeen();", contentWorld: .page)
+            return seen as? [String]
+        }
+        // Trusted events, as a user's: a move and a click at the pointer, and a wheel down.
+        #expect(seen?.contains("move 200 300 true") == true)
+        #expect(seen?.contains("click 200 300 true") == true)
+        #expect(seen?.contains("wheel down true") == true)
+    }
+
     @Test func theUserAgentEndsWithSafarisToken() async throws {
         let token = "Version/26.2 Safari/605.1.15"
         let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: token)
@@ -111,6 +139,29 @@ private let keyPage = """
     window.keysSeen = (count) => new Promise((resolve) => {
       if (keys.length >= count) resolve(keys);
       else waiting = { count, resolve };
+    });
+    </script></body></html>
+    """
+
+/// A page that keeps the mouse events it gets; `clickAndWheelSeen()` resolves once it has a click and a wheel.
+private let mousePage = """
+    <!DOCTYPE html>
+    <html><body style="margin: 0; height: 3000px"><script>
+    const seen = [];
+    let done = null;
+    const note = (text) => {
+      seen.push(text);
+      const has = (kind) => seen.some((entry) => entry.startsWith(kind));
+      if (done && has('click') && has('wheel')) done(seen);
+    };
+    addEventListener('mousemove', (event) => note(`move ${event.clientX} ${event.clientY} ${event.isTrusted}`));
+    addEventListener('click', (event) => note(`click ${event.clientX} ${event.clientY} ${event.isTrusted}`));
+    addEventListener('wheel', (event) => note(`wheel ${event.deltaY > 0 ? 'down' : 'up'} ${event.isTrusted}`), {
+      passive: true,
+    });
+    window.clickAndWheelSeen = () => new Promise((resolve) => {
+      done = resolve;
+      note('asked');
     });
     </script></body></html>
     """

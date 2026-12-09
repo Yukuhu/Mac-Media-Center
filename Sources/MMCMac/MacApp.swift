@@ -138,6 +138,14 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 guard let app = self else { return false }
                 return await app.backInFront()
             },
+            pointer: { [weak self] action in
+                Log.host.debug("\(action.description, privacy: .public)")
+                // In order with the surfaces' keys and what is in front, which also go through the main queue.
+                let app = self
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { app?.window?.pointer(action) }
+                }
+            },
             report: { [weak self] event in
                 HomeSettings.save(event, to: .standard)
                 Log.host.info("\(event.description, privacy: .public)")

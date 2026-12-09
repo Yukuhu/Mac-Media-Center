@@ -98,6 +98,17 @@ public final class HomeWindow {
         }
     }
 
+    /// Does a pointer action in the surface in front. The overlay draws the pointer from the state.
+    public func pointer(_ action: PointerAction) {
+        guard let front else { return }
+        switch action {
+        case .show(let pointer), .move(let pointer): front.pointerMove(to: pointer)
+        case .click(let pointer): front.pointerClick(at: pointer)
+        case .scroll(let dx, let dy, let pointer): front.pointerScroll(dx: dx, dy: dy, at: pointer)
+        case .hide: break
+        }
+    }
+
     /// Sends a command to the surface in front as its native key, if it has one.
     public func press(_ command: RemoteCommand, isRepeat: Bool) {
         guard let front, let key = NativeKey.forService(command) else { return }
