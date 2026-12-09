@@ -16,6 +16,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     private var window: HomeWindow?
     private let keys = LocalKeyMonitor()
     private let power = DisplayPower()
+    private let controllers = GameControllers()
+    private let mediaKeys = MediaKeys()
 
     public override init() {
         super.init()
@@ -34,6 +36,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         keys.stop()
+        controllers.stop()
+        mediaKeys.stop()
         power.stop()
         running?.cancel()
         guard let server else { return .terminateNow }
@@ -109,7 +113,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         self.window = window
         window.show()
         NSApp.activate()
+        // The local remote (D16): the Mac's keys and a keyboard-class remote's, a game controller, the media keys.
         keys.start { command in host.key(command) }
+        controllers.start { command in host.key(command) }
+        mediaKeys.start { command in host.key(command) }
         power.start { asleep in
             Log.host.info("the display \(asleep ? "slept" : "woke", privacy: .public)")
             host.displayChanged(asleep: asleep)
@@ -165,7 +172,15 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 case .front(let front):
                     let app = self
                     DispatchQueue.main.async {
-                        MainActor.assumeIsolated { app?.window?.show(front) }
+                        MainActor.assumeIsolated {
+                            app?.window?.show(front)
+                            // The Now Playing app gets the media keys: `playing` over a service, `paused` at home.
+                            if case .surface = front {
+                                app?.mediaKeys.showAs(playing: true)
+                            } else {
+                                app?.mediaKeys.showAs(playing: false)
+                            }
+                        }
                     }
                 case .keyboard(let action, _):
                     // In the order typed: the main queue is serial.

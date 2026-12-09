@@ -22,11 +22,13 @@ import Testing
                 == .take(KeyCommand(key: remoteKey, press: .endLong)))
     }
 
-    @Test(arguments: [UInt16(36), 76])
-    func returnIsAShortPressThatNeverTogglesThePointer(keyCode: UInt16) {
+    @Test(arguments: [(UInt16(36), "DPAD_CENTER"), (76, "DPAD_CENTER"), (110, "MENU")])
+    func returnAndMenuAreShortPressesThatNeverTogglePointerModeOrOpenTheKeyboard(keyCode: UInt16, remoteKey: String) {
+        // The contextual Menu key is what many media remotes send for Menu
+        // (docs/superpowers/specs/2026-12-09-local-remote-design.md).
         #expect(
             LocalKeys.outcome(keyCode: keyCode, phase: .down, hasCommandControlOrOption: false)
-                == .take(KeyCommand(key: "DPAD_CENTER", press: .short)))
+                == .take(KeyCommand(key: remoteKey, press: .short)))
         let systemRepeat = LocalKeys.outcome(keyCode: keyCode, phase: .systemRepeat, hasCommandControlOrOption: false)
         #expect(systemRepeat == .take(nil))
         #expect(LocalKeys.outcome(keyCode: keyCode, phase: .up, hasCommandControlOrOption: false) == .take(nil))

@@ -152,8 +152,19 @@ enum SimInput: Equatable {
     case keyboard(HomeKeyboard?)
     /// A remote key, as if Home Control had sent it.
     case key(KeyCommand)
+    /// A game controller's button or left stick, as the local remote's
+    /// (docs/superpowers/specs/2026-12-09-local-remote-design.md).
+    case controller(ControllerInput)
+    /// A media key, as macOS's Now Playing sends it.
+    case media(MediaCommand)
     case unpair
     case quit
+}
+
+/// A game controller's button going down or up, or its left stick's position.
+enum ControllerInput: Equatable {
+    case button(ControllerKeys.Button, pressed: Bool)
+    case stick(x: Double, y: Double)
 }
 
 /// What a `home` command changes on the home screen; a field left nil stays as it is.
@@ -171,7 +182,8 @@ struct HomeChange: Equatable {
 }
 
 /// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"key",…}`,
-/// `{"command":"unpair"}` or `{"command":"quit"}`, by its `command` first. `unpair` and `quit` take no fields and ignore
+/// `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"unpair"}` or `{"command":"quit"}`, by its
+/// `command` first. `unpair` and `quit` take no fields and ignore
 /// any they are sent, so a script can always stop mmc-sim. The others are read strictly: nil for a field of the wrong
 /// type or an unknown value, so a mistake in a test script is reported, not guessed at. Nil for anything else.
 func parseCommand(_ line: String) -> SimInput? {
@@ -190,6 +202,10 @@ func parseCommand(_ line: String) -> SimInput? {
         return .keyboard(command.open == false ? nil : HomeKeyboard(label: command.label, secret: command.secret ?? false))
     case "key":
         return command.keyCommand.map(SimInput.key)
+    case "controller":
+        return command.controller.map(SimInput.controller)
+    case "media":
+        return command.action.flatMap(MediaCommand.init(rawValue:)).map(SimInput.media)
     default: return nil
     }
 }
@@ -202,8 +218,15 @@ private struct CommandName: Decodable {
 /// The fields of a command that takes any: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}`,
 /// `{"command":"home","paired":true,"homeControl":"disconnected","language":"de"}` or
 /// `{"command":"keyboard","label":"Email","secret":false}` (`"open":false` closes the keyboard) or
-/// `{"command":"key","key":"DPAD_DOWN","press":"short"}`.
+/// `{"command":"key","key":"DPAD_DOWN","press":"short"}` or
+/// `{"command":"controller","button":"a","pressed":true}`, `{"command":"controller","stick":{"x":0,"y":1}}` or
+/// `{"command":"media","action":"togglePlayPause"}`.
 private struct CommandFields: Decodable {
+    struct Stick: Decodable {
+        var x: Double
+        var y: Double
+    }
+
     struct Playing: Decodable {
         var title: String?
         var state: String
@@ -223,6 +246,25 @@ private struct CommandFields: Decodable {
     var open: Bool?
     var key: String?
     var press: String?
+    var button: String?
+    var pressed: Bool?
+    var stick: Stick?
+    var action: String?
+
+    /// Either a known `button` with `pressed`, or a `stick` with each axis from -1 to 1; nil for both, neither or
+    /// anything else.
+    var controller: ControllerInput? {
+        switch (button, stick) {
+        case (let name?, nil):
+            guard let button = ControllerKeys.Button(rawValue: name), let pressed else { return nil }
+            return .button(button, pressed: pressed)
+        case (nil, let stick?):
+            guard (-1...1).contains(stick.x), (-1...1).contains(stick.y) else { return nil }
+            return .stick(x: stick.x, y: stick.y)
+        default:
+            return nil
+        }
+    }
 
     /// Nil without `key`, or with a `press` that is not `short`, `startLong` or `endLong`.
     var keyCommand: KeyCommand? {

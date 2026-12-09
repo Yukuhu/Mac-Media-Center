@@ -40,7 +40,9 @@ struct SimCommand: AsyncParsableCommand {
             screen's pages, or, for volume and power, printed as {"event":"command","command":…}. POWER and WAKEUP \
             then print {"event":"display","action":"sleep"|"wake"}, and the volume keys \
             {"event":"volume","level":…,"muted":…}. While the display sleeps, any other key wakes it and does \
-            nothing else.
+            nothing else. {"command":"controller","button":"a","pressed":true}, \
+            {"command":"controller","stick":{"x":0,"y":1}} and {"command":"media","action":"togglePlayPause"} press \
+            a game controller's buttons, move its left stick and send media keys, as the local remote does.
             """,
         version: version)
 
@@ -182,6 +184,8 @@ struct SimCommand: AsyncParsableCommand {
             group.addTask { await host.run() }
             // The host runs until it is cancelled: the input decides when serving ends.
             var inputRead = true
+            // One simulated game controller, which keeps what it holds.
+            var controller = ControllerKeys()
             reading: for await item in input {
                 let line: String
                 switch item {
@@ -213,6 +217,12 @@ struct SimCommand: AsyncParsableCommand {
                     host.feed.update { $0.keyboard = keyboard }
                 case .key(let key):
                     host.key(key)
+                case .controller(.button(let button, let pressed)):
+                    for key in controller.button(button, pressed: pressed) { host.key(key) }
+                case .controller(.stick(let x, let y)):
+                    for key in controller.stick(x: x, y: y) { host.key(key) }
+                case .media(let command):
+                    host.key(command.key)
                 case .unpair:
                     do {
                         try await host.hub.unpairAll()

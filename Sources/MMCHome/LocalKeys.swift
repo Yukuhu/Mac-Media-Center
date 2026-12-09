@@ -1,8 +1,9 @@
 import MMCProtocol
 
-/// The Mac's own keyboard as a remote, until the local remote of D16 is built
-/// (`docs/superpowers/specs/2026-12-09-mac-app-shell-design.md`, "Local keys"): its arrows, Return, Escape and Home
-/// feed the input router as Home Control's keys do.
+/// The Mac's own keyboard, and a keyboard-class remote (D16), as a remote
+/// (`docs/superpowers/specs/2026-12-09-mac-app-shell-design.md`, "Local keys", and
+/// `docs/superpowers/specs/2026-12-09-local-remote-design.md`): its arrows, Return, Escape, Home and contextual Menu
+/// key feed the input router as Home Control's keys do.
 public enum LocalKeys {
     /// Which key event the app sees.
     public enum Phase: Sendable {
@@ -30,21 +31,24 @@ public enum LocalKeys {
         53: "BACK",
         // Home, which is fn ← on a Mac laptop's keyboard.
         115: "HOME",
+        // The contextual Menu key of a PC keyboard, which many media remotes send.
+        110: "MENU",
     ]
 
     /// A key's first `down` starts a hold and its `up` ends it, as Home Control's long presses do, so the router
-    /// repeats a held arrow with its own timing; macOS's repeats are taken and dropped. Return is a short press each
-    /// time, so that it never turns pointer mode on (a long press of OK does). A key with ⌘, ⌃ or ⌥ held is left
-    /// alone, so shortcuts such as ⌘Q still work; its `up` still ends a hold.
+    /// repeats a held arrow with its own timing; macOS's repeats are taken and dropped. Return and Menu are a short
+    /// press each time, so that they never turn pointer mode on or open the keyboard over a service (a long press of
+    /// OK or MENU does). A key with ⌘, ⌃ or ⌥ held is left alone, so shortcuts such as ⌘Q still work; its `up` still
+    /// ends a hold.
     public static func outcome(keyCode: UInt16, phase: Phase, hasCommandControlOrOption: Bool) -> Outcome {
         guard let key = remoteKeys[keyCode] else { return .leave }
-        let isOK = key == "DPAD_CENTER"
+        let isShort = key == "DPAD_CENTER" || key == "MENU"
         switch phase {
         case .down:
             guard !hasCommandControlOrOption else { return .leave }
-            return .take(KeyCommand(key: key, press: isOK ? .short : .startLong))
+            return .take(KeyCommand(key: key, press: isShort ? .short : .startLong))
         case .systemRepeat: return hasCommandControlOrOption ? .leave : .take(nil)
-        case .up: return .take(isOK ? nil : KeyCommand(key: key, press: .endLong))
+        case .up: return .take(isShort ? nil : KeyCommand(key: key, press: .endLong))
         }
     }
 }
