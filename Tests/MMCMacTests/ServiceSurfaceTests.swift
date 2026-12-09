@@ -45,6 +45,10 @@ import WebKit
             defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = surface.webView
+        // On screen, as the app's window always is: a wheel event finds its window only among those shown. Showing
+        // it needs no key window, which this test process cannot have.
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
         // A quarter of the way across and down the 800 by 600 page: x 200, and y 450 from the window's bottom.
         let inWindow = NSPoint(x: 200, y: 450)
 
