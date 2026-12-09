@@ -101,10 +101,14 @@ public final class ServiceSurface: NSObject {
                 scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(-dy * 120),
                 wheel2: Int32(-dx * 120), wheel3: 0)
         else { return }
-        // A wheel event says where it is in global coordinates, from the top left of the main display.
+        // A wheel event says where it is in global coordinates, from the top left of the main display, and which
+        // window is under it.
         let onScreen = window.convertPoint(toScreen: webView.convert(point(for: pointer), to: nil))
         let mainHeight = NSScreen.screens.first?.frame.height ?? window.frame.maxY
         wheel.location = CGPoint(x: onScreen.x, y: mainHeight - onScreen.y)
+        let windowNumber = Int64(window.windowNumber)
+        wheel.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: windowNumber)
+        wheel.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: windowNumber)
         guard let event = NSEvent(cgEvent: wheel) else { return }
         webView.scrollWheel(with: event)
     }

@@ -159,8 +159,10 @@ private let mousePage = """
     addEventListener('wheel', (event) => note(`wheel ${event.deltaY > 0 ? 'down' : 'up'} ${event.isTrusted}`), {
       passive: true,
     });
+    // Resolves once a click and a wheel are in, or after 2.5 s with what is, so that a failure says what is missing.
     window.clickAndWheelSeen = () => new Promise((resolve) => {
       done = resolve;
+      setTimeout(() => resolve(seen), 2500);
       note('asked');
     });
     </script></body></html>
