@@ -128,7 +128,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         // what changed (docs/superpowers/specs/2026-12-09-now-playing-design.md).
         reading = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await cancellableSleep(for: .seconds(1))
                 guard let app = self else { return }
                 if let media = await app.window?.front?.media() {
                     host.surfaceMedia(media)

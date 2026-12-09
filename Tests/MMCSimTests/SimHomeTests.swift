@@ -858,7 +858,7 @@ private final class Simulator: Sendable {
                 return false
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(5))
+                try await cancellableSleep(for: .seconds(5))
                 return false
             }
             defer { group.cancelAll() }
@@ -906,7 +906,7 @@ private func withSimulator(
     return try await withThrowingTaskGroup(of: Bool.self) { group in
         group.addTask { await serving.value }
         group.addTask {
-            try await Task.sleep(for: .seconds(5))
+            try await cancellableSleep(for: .seconds(5))
             throw TimedOut(what: "mmc-sim to quit")
         }
         defer { group.cancelAll() }

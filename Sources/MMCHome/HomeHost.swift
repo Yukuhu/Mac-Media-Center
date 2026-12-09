@@ -146,10 +146,7 @@ public final class HomeHost: Sendable {
     private enum SurfaceCommand {
         case key(RemoteCommand, isRepeat: Bool)
         case leave
-        /// Boxed, so that the stream's element stays a word or two. Unboxed, its 33 bytes made macOS's concurrency
-        /// runtime abort ("freed pointer was not the last allocation") when `run` was cancelled before its streams
-        /// were first read; Linux's runtime does not. The streams' other elements are as small.
-        indirect case media(SurfaceMedia)
+        case media(SurfaceMedia)
     }
 
     /// The service now playing is for, and what Home Control was last told.
@@ -167,7 +164,7 @@ public final class HomeHost: Sendable {
     public init(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
         reported: ReportedState, platform: Platform, timing: InputRouter.Timing = .standard,
-        idleSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        idleSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.hub = hub
         self.feed = feed
@@ -178,6 +175,8 @@ public final class HomeHost: Sendable {
         (pageMessages, pageSink) = AsyncStream.makeStream()
         let (powerInputs, power) = AsyncStream<PowerInput>.makeStream()
         (self.powerInputs, powerSink) = (powerInputs, power)
+        // Not an async closure as the default argument: see `cancellableSleep(for:)`.
+        let idleSleep = idleSleep ?? { try await cancellableSleep(for: $0) }
         idle = IdleCountdown(sleep: idleSleep) { generation in power.yield(.idle(generation: generation)) }
         // The surface's commands too: Back may leave it, which the keys after it must see.
         let (surfaceCommands, surface) = AsyncStream<SurfaceCommand>.makeStream()

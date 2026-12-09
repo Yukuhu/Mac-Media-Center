@@ -442,7 +442,7 @@ struct SimPrompter: PairingPrompter {
             return .decline
         case .ignore:
             // Throws at once when the task is cancelled; the answer is the same either way.
-            try? await Task.sleep(for: timeout)
+            try? await cancellableSleep(for: timeout)
             return .timedOut
         case .tv:
             preconditionFailure("--pairing tv answers on the TV, through TVPairingPrompter")

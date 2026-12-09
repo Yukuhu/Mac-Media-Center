@@ -246,7 +246,7 @@ private final class MessageLog {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
             waiters[id] = (isDone, done)
             Task {
-                try? await Task.sleep(for: .seconds(5))
+                try? await cancellableSleep(for: .seconds(5))
                 if let waiter = self.waiters.removeValue(forKey: id) {
                     waiter.done.resume(throwing: TimedOut(what: what))
                 }
@@ -270,7 +270,7 @@ func within5s<Value: Sendable>(
             }
         }
         Task {
-            try? await Task.sleep(for: .seconds(5))
+            try? await cancellableSleep(for: .seconds(5))
             once.resume(with: .failure(TimedOut(what: what)))
         }
     }

@@ -141,12 +141,13 @@ public final class InputRouter: Sendable {
     public init(
         timing: Timing = .standard, state: @escaping @Sendable () -> HomeState,
         deliver: @escaping @Sendable (Delivery) -> Void,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.timing = timing
         currentState = state
         self.deliver = deliver
-        self.sleep = sleep
+        // Not an async closure as the default argument: see `cancellableSleep(for:)`.
+        self.sleep = sleep ?? { try await cancellableSleep(for: $0) }
     }
 
     /// Which pages a page command goes to in `state`. Native commands go to no page. With a surface in front and

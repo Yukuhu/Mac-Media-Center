@@ -141,7 +141,7 @@ public actor ControlHub {
         // Like the prompt's task, the timer runs on the hub, so `helloTimedOut` sees any `hello` or `closed` before it.
         let timer = Task {
             do {
-                try await Task.sleep(for: helloTimeout)
+                try await cancellableSleep(for: helloTimeout)
             } catch {
                 return  // cancelled
             }

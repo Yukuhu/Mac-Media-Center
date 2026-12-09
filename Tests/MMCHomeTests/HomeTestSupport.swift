@@ -1,4 +1,5 @@
 import Foundation
+import MMCProtocol
 import NIOCore
 import NIOPosix
 import Synchronization
@@ -54,7 +55,7 @@ final class Watched<Value: Sendable>: Sendable {
             return state.nextWaiter
         }
         let timer = Task { [self] in
-            try? await Task.sleep(for: min(timeout, .seconds(5)))
+            try? await cancellableSleep(for: min(timeout, .seconds(5)))
             if Task.isCancelled { return }
             let waiter = state.withLock { state in
                 let waiter = state.waiters.removeValue(forKey: id)

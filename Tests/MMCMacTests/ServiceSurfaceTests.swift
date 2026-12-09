@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MMCHome
+import MMCProtocol
 import Synchronization
 import Testing
 import WebKit
@@ -227,7 +228,7 @@ private final class Finished {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             waiter = continuation
             Task {
-                try? await Task.sleep(for: .seconds(5))
+                try? await cancellableSleep(for: .seconds(5))
                 if let waiter = self.waiter {
                     self.waiter = nil
                     waiter.resume(throwing: SurfaceTimedOut(what: self.what))

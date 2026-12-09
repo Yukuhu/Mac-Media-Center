@@ -223,7 +223,7 @@ private func withinFiveSeconds<Value: Sendable>(
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask { await body() }
         group.addTask {
-            try await Task.sleep(for: .seconds(5))
+            try await cancellableSleep(for: .seconds(5))
             throw TimedOut()
         }
         defer { group.cancelAll() }
