@@ -123,29 +123,40 @@ struct HomeChange: Equatable {
     }
 }
 
-/// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"unpair"}` or
-/// `{"command":"quit"}`. Nil for anything else, including a field of the wrong type or an unknown value: a mistake in a test script is reported, not
-/// guessed at.
+/// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"key",…}`,
+/// `{"command":"unpair"}` or `{"command":"quit"}`, by its `command` first. `unpair` and `quit` take no fields and ignore
+/// any they are sent, so a script can always stop mmc-sim. The others are read strictly: nil for a field of the wrong
+/// type or an unknown value, so a mistake in a test script is reported, not guessed at. Nil for anything else.
 func parseCommand(_ line: String) -> SimInput? {
-    guard let command = try? JSONDecoder().decode(InputLine.self, from: Data(line.utf8)) else { return nil }
-    switch command.command {
+    let json = Data(line.utf8)
+    guard let name = try? JSONDecoder().decode(CommandName.self, from: json).command else { return nil }
+    switch name {
+    case "unpair": return .unpair
+    case "quit": return .quit
+    default: break
+    }
+    guard let command = try? JSONDecoder().decode(CommandFields.self, from: json) else { return nil }
+    switch name {
     case "state": return command.state.map(SimInput.state)
     case "home": return command.home.map(SimInput.home)
     case "keyboard":
         return .keyboard(command.open == false ? nil : HomeKeyboard(label: command.label, secret: command.secret ?? false))
     case "key":
         return command.keyCommand.map(SimInput.key)
-    case "unpair": return .unpair
-    case "quit": return .quit
     default: return nil
     }
 }
 
-/// One line of standard input as JSON: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}`,
+/// A line's `command`, read before anything else.
+private struct CommandName: Decodable {
+    var command: String
+}
+
+/// The fields of a command that takes any: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}`,
 /// `{"command":"home","paired":true,"homeControl":"disconnected","language":"de"}` or
 /// `{"command":"keyboard","label":"Email","secret":false}` (`"open":false` closes the keyboard) or
 /// `{"command":"key","key":"DPAD_DOWN","press":"short"}`.
-private struct InputLine: Decodable {
+private struct CommandFields: Decodable {
     struct Playing: Decodable {
         var title: String?
         var state: String

@@ -38,6 +38,20 @@ import Testing
             parseCommand(#"{"command":"state","power":"on","nowPlaying":{"state":"paused","position":true}}"#) == nil)
     }
 
+    @Test func aCommandIsReadByItsNameFirst() {
+        // A command that takes no fields ignores any it is sent: a script can always stop mmc-sim.
+        #expect(parseCommand(#"{"command":"quit","power":1}"#) == .quit)
+        #expect(parseCommand(#"{"command":"unpair","paired":"yes","extra":[1,{}]}"#) == .unpair)
+        // One that takes fields is still read strictly, every field it could take included.
+        #expect(parseCommand(#"{"command":"state","power":"on","label":5}"#) == nil)
+        #expect(parseCommand(#"{"command":"key","key":"HOME","press":7}"#) == nil)
+        #expect(parseCommand(#"{"command":"home","paired":"yes"}"#) == nil)
+        // A name that is not a string, or no name, is no command.
+        #expect(parseCommand(#"{"command":5}"#) == nil)
+        #expect(parseCommand(#"{"power":"on"}"#) == nil)
+        #expect(parseCommand(#"{"command":"quit""#) == nil)
+    }
+
     @Test func theSimulatedUserAnswersAsTold() async {
         func answer(_ mode: PairingMode, after timeout: Duration = .seconds(60)) async -> PairingDecision {
             await SimPrompter(mode: mode, timeout: timeout).approve(host: "h", deviceName: nil)
