@@ -159,6 +159,59 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// The limit is the largest message that is read, not the first that is refused.
+    @Test func aMessageOfExactlyTheLimitIsWelcomed() async throws {
+        try await withServer { server in
+            let base = try helloPaired(deviceName: "")
+            let full = try helloPaired(
+                deviceName: String(repeating: "x", count: ProtocolV1.maxMessageBytes - base.utf8.count))
+            #expect(full.utf8.count == ProtocolV1.maxMessageBytes)
+            let client = try await TestWebSocketClient.connect(port: server.port)
+            try await client.send(full)
+            #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
+            try await client.close()
+        }
+    }
+
+    @Test(arguments: [
+        // Fragments that add up to one byte more than the limit.
+        (ProtocolV1.maxMessageBytes + 1, 8),
+        // More fragments than the server reassembles, however small.
+        (300, 300),
+    ])
+    func aMessageTooLargeOrInTooManyPiecesIsClosedWith1009(bytes: Int, parts: Int) async throws {
+        try await withServer { server in
+            let client = try await TestWebSocketClient.connect(port: server.port)
+            do {
+                try await client.sendFragmented(String(repeating: "x", count: bytes), parts: parts)
+            } catch {
+                // The server closed the connection while the fragments were still being written.
+            }
+            #expect(try await client.closeFrame(timeout: .seconds(5))?.code == 1009)
+            try await client.close()
+
+            let other = try await welcomedClient(port: server.port)
+            try await other.close()
+        }
+    }
+
+    @Test func aConnectionDroppedWithoutACloseFrameReachesTheHub() async throws {
+        try await withServer { server in
+            let client = try await welcomedClient(port: server.port)
+            // A TCP close, as a Home Control that crashed or lost the network would leave it.
+            await client.disconnect()
+            try await waitForEvent(.disconnected, from: server.hub)
+        }
+    }
+
+    @Test func a404IsFollowedByTheClose() async throws {
+        try await withServer { server in
+            let socket = try await TestWebSocketClient.openTLS(
+                port: server.port, sending: "GET /other HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            #expect(await socket.waitUntilClosed(timeout: .seconds(5)))
+        }
+    }
+
     @Test func anotherPathGets404AndHcStillWorks() async throws {
         try await withServer { server in
             let refused = await #expect(throws: TestWebSocketClient.UpgradeRefused.self) {
