@@ -30,10 +30,10 @@ struct TestWebSocketClient {
         self.inbox = inbox
     }
 
-    /// Connects to `wss://127.0.0.1:<port><path>` and upgrades; gives up after `timeout` (at most 5 s). With
-    /// `answersPings` false, the client never answers the server's WebSocket pings.
+    /// Connects to `wss://127.0.0.1:<port><path>` and upgrades; gives up after `timeout` (at most 5 s). The client
+    /// answers the server's WebSocket pings until `stopAnsweringPings()`.
     static func connect(
-        port: Int, path: String = ProtocolV1.path, answersPings: Bool = true, timeout: Duration = .seconds(5)
+        port: Int, path: String = ProtocolV1.path, timeout: Duration = .seconds(5)
     ) async throws -> TestWebSocketClient {
         let timeout = TimeAmount(min(timeout, .seconds(5)))
         let sslContext = try NIOSSLContext(configuration: clientTLS)
@@ -57,7 +57,7 @@ struct TestWebSocketClient {
                                     NIOWebSocketFrameAggregator(
                                         minNonFinalFragmentSize: 0, maxAccumulatedFrameCount: 256,
                                         maxAccumulatedFrameSize: ProtocolV1.maxMessageBytes),
-                                    InboundFrameHandler(inbox: inbox, answersPings: answersPings))
+                                    InboundFrameHandler(inbox: inbox))
                                 upgraded.succeed(())
                             }
                         })
@@ -97,6 +97,14 @@ struct TestWebSocketClient {
             try? await channel.close().get()
             throw error
         }
+    }
+
+    /// From now on the client answers none of the server's WebSocket pings, and sends nothing unless told to.
+    func stopAnsweringPings() async throws {
+        let channel = channel
+        try await channel.eventLoop.submit {
+            try channel.pipeline.syncOperations.handler(type: InboundFrameHandler.self).answersPings = false
+        }.get()
     }
 
     /// Sends `text` in one text frame.
@@ -445,18 +453,18 @@ private final class UpgradeRequester: ChannelInboundHandler, RemovableChannelHan
     }
 }
 
-/// Delivers the server's text messages to the inbox, counts its pings and answers them (unless told not to). A close
-/// frame from the server ends the connection (the server closes it anyway).
+/// Delivers the server's text messages to the inbox, counts its pings and answers them (until told not to: the flag
+/// is only touched on the channel's event loop). A close frame from the server ends the connection (the server closes
+/// it anyway).
 private final class InboundFrameHandler: ChannelInboundHandler {
     typealias InboundIn = WebSocketFrame
     typealias OutboundOut = WebSocketFrame
 
     private let inbox: Inbox
-    private let answersPings: Bool
+    var answersPings = true
 
-    init(inbox: Inbox, answersPings: Bool) {
+    init(inbox: Inbox) {
         self.inbox = inbox
-        self.answersPings = answersPings
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {

@@ -166,6 +166,23 @@ import Testing
 }
 
 @Suite struct RoutingToServicesTests {
+    @Test func whileAnotherAppIsInFrontOnlyHomeAndNativeKeysAct() {
+        // docs/superpowers/specs/2026-12-09-steam-handoff-design.md
+        let router = RouterHarness()
+        router.feed.update { $0.handoff = "steam" }
+        for key in ["DPAD_DOWN", "DPAD_CENTER", "BACK", "PLAY_PAUSE", "MENU", "SETTINGS"] { router.press(key, .short) }
+        router.press("DPAD_CENTER", .startLong)
+        router.press("VOLUME_UP", .short)
+        router.press("POWER", .short)
+        router.press("HOME", .short)
+        #expect(
+            router.deliveries == [
+                .native(.volumeUp), .native(.power),
+                // The home screen comes to the front, then its page goes back to its start.
+                .leaveService, .page(.home, key: "Home", isRepeat: false),
+            ])
+    }
+
     @Test func aServiceInFrontGetsThePageCommandsAndHomeLeavesIt() {
         let router = RouterHarness()
         router.feed.update { $0.service = "youtube" }

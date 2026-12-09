@@ -17,6 +17,11 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     private var reading: Task<Void, Never>?
     /// Nil in a build without update settings, such as every development build.
     private var updater: Updater?
+    private var host: HomeHost?
+    /// Another app is in front by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md).
+    private var handingOver = false
+    private lazy var handoff = Handoff { [weak self] in self?.host?.handoffEnded() }
+    private lazy var homeHotKey = HomeHotKey { [weak self] in self?.goHome() }
     private var window: HomeWindow?
     private let keys = LocalKeyMonitor()
     private let power = DisplayPower()
@@ -41,6 +46,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         keys.stop()
         reading?.cancel()
+        homeHotKey.unregister()
+        handoff.finish()
         updater?.stop()
         controllers.stop()
         mediaKeys.stop()
@@ -120,8 +127,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         window.show()
         NSApp.activate()
         // The local remote (D16): the Mac's keys and a keyboard-class remote's, a game controller, the media keys.
+        self.host = host
         keys.start { command in host.key(command) }
         controllers.start { command in host.key(command) }
+        controllers.onHomeHeld { [weak self] in self?.goHome() }
         mediaKeys.start { command in host.key(command) }
         power.start { [weak self] asleep in
             Log.host.info("the display \(asleep ? "slept" : "woke", privacy: .public)")
@@ -197,15 +206,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 case .front(let front):
                     let app = self
                     DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            app?.window?.show(front)
-                            // The Now Playing app gets the media keys: `playing` over a service, `paused` at home.
-                            if case .surface = front {
-                                app?.mediaKeys.showAs(playing: true)
-                            } else {
-                                app?.mediaKeys.showAs(playing: false)
-                            }
-                        }
+                        MainActor.assumeIsolated { app?.show(front) }
                     }
                 case .keyboard(let action, _):
                     // In the order typed: the main queue is serial.
@@ -220,6 +221,39 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     break
                 }
             })
+    }
+
+    /// Shows what is in front: a surface or the home screen in the window, or another app by handoff, which opens it
+    /// and makes the controllers' held Home button and the remote's Home key take the screen back.
+    private func show(_ front: Front) {
+        window?.show(front)
+        switch front {
+        case .handoff(_, let link):
+            handingOver = true
+            handoff.begin(link: link)
+            controllers.handoff = true
+            if !homeHotKey.register() {
+                Log.app.error("the Home key could not be registered: only Home Control and the controller come back")
+            }
+        case .home, .surface:
+            if handingOver {
+                handingOver = false
+                handoff.takeBack()
+                controllers.handoff = false
+                homeHotKey.unregister()
+            }
+        }
+        // The Now Playing app gets the media keys: `playing` over a service, `paused` elsewhere.
+        if case .surface = front {
+            mediaKeys.showAs(playing: true)
+        } else {
+            mediaKeys.showAs(playing: false)
+        }
+    }
+
+    /// HOME, as the remote's Home key or the controller's held Home button sends it during a handoff.
+    private func goHome() {
+        host?.key(KeyCommand(key: "HOME", press: .short))
     }
 
     /// Tells the updater: an update installs while the screen is off.

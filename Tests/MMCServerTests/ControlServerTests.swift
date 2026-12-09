@@ -8,10 +8,9 @@ import Testing
 
 @testable import MMCServer
 
-/// Connects to the server and says hello with the fixture's client key; returns once welcome and state arrived. With
-/// `answersPings` false, the client never answers the server's WebSocket pings.
-private func welcomedClient(port: Int, answersPings: Bool = true) async throws -> TestWebSocketClient {
-    let client = try await TestWebSocketClient.connect(port: port, answersPings: answersPings)
+/// Connects to the server and says hello with the fixture's client key; returns once welcome and state arrived.
+private func welcomedClient(port: Int) async throws -> TestWebSocketClient {
+    let client = try await TestWebSocketClient.connect(port: port)
     try await client.send(try Fixtures.text("hello-paired.json"))
     #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
     #expect(messageType(try await client.next(timeout: .seconds(5))) == "state")
@@ -494,9 +493,13 @@ private final class SentMessages: Sendable {
 
     @Test func aClientThatGoesSilentIsClosed() async throws {
         try await withServer(limits: Self.quickLiveness) { server in
-            let client = try await welcomedClient(port: server.port, answersPings: false)
+            // Silent only once welcomed: the hub answers hello in its own time, which on a stalled runner can take
+            // longer than the idle timeout, and a client that never answered a ping would be closed before its welcome
+            // (so the hub would never hear it connect, nor disconnect).
+            let client = try await welcomedClient(port: server.port)
+            try await client.stopAnsweringPings()
 
-            let frame = try await client.closeFrame(timeout: .seconds(3))
+            let frame = try await client.closeFrame(timeout: .seconds(5))
             #expect(frame?.code == 1001)
             #expect(frame?.reason == "timeout")
             try await waitForEvent(.disconnected, from: server.hub)

@@ -42,6 +42,7 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .hub(let event): eventLine(event)
     case .front(.home): frontLine(surface: "home")
     case .front(.surface(let id, _, _)): frontLine(surface: id)
+    case .front(.handoff(let id, _)): handoffLine(app: id)
     case .open(let entry): openLine(app: entry.id, link: entry.link)
     case .openRefused: errorLine("the home screen asked to open an app it does not show")
     case .screen(let screen): screenLine(screen)

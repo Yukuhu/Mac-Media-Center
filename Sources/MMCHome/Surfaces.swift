@@ -8,6 +8,9 @@ public enum Front: Sendable, Equatable {
     /// A surface: a service's id, or `Surfaces.web` for a link no service claims. `link` is the page to load; with
     /// `resume`, a surface that is still alive shows where it was left instead.
     case surface(id: String, link: String, resume: Bool)
+    /// Another app, by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md): the platform opens `link`,
+    /// which brings the app `id` names to the front. The MMC's home screen waits behind it.
+    case handoff(id: String, link: String)
 }
 
 public enum Surfaces {

@@ -81,6 +81,11 @@ private func number(_ share: Double) -> String {
     share == share.rounded() ? String(Int(share)) : String(share)
 }
 
+/// Another app came to the front by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md).
+func handoffLine(app: String) -> String {
+    jsonLine(["event": "front", "handoff": app])
+}
+
 /// What the display did: `sleep` turns the screen off, `wake` on (design §9.7).
 func displayLine(_ action: DisplayAction) -> String {
     jsonLine(["event": "display", "action": action.rawValue])
@@ -160,6 +165,8 @@ enum SimInput: Equatable {
     /// What the surface in front shows, as the Mac app reads it
     /// (docs/superpowers/specs/2026-12-09-now-playing-design.md).
     case surface(title: String?, playback: SurfacePlayback)
+    /// The app handed over to has gone, or the MMC was brought back, as the Mac app would see it.
+    case handoffEnded
     case unpair
     case quit
 }
@@ -185,16 +192,18 @@ struct HomeChange: Equatable {
 }
 
 /// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"key",…}`,
-/// `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"surface",…}`, `{"command":"unpair"}` or
-/// `{"command":"quit"}`, by its `command` first. `unpair` and `quit` take no fields and ignore
-/// any they are sent, so a script can always stop mmc-sim. The others are read strictly: nil for a field of the wrong
-/// type or an unknown value, so a mistake in a test script is reported, not guessed at. Nil for anything else.
+/// `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"surface",…}`, `{"command":"handoffEnded"}`,
+/// `{"command":"unpair"}` or `{"command":"quit"}`, by its `command` first. `handoffEnded`, `unpair` and `quit` take no
+/// fields and ignore any they are sent, so a script can always stop mmc-sim. The others are read strictly: nil for a
+/// field of the wrong type or an unknown value, so a mistake in a test script is reported, not guessed at. Nil for
+/// anything else.
 func parseCommand(_ line: String) -> SimInput? {
     let json = Data(line.utf8)
     guard let name = try? JSONDecoder().decode(CommandName.self, from: json).command else { return nil }
     switch name {
     case "unpair": return .unpair
     case "quit": return .quit
+    case "handoffEnded": return .handoffEnded
     default: break
     }
     guard let command = try? JSONDecoder().decode(CommandFields.self, from: json) else { return nil }
