@@ -42,7 +42,9 @@ struct SimCommand: AsyncParsableCommand {
             {"event":"volume","level":…,"muted":…}. While the display sleeps, any other key wakes it and does \
             nothing else. {"command":"controller","button":"a","pressed":true}, \
             {"command":"controller","stick":{"x":0,"y":1}} and {"command":"media","action":"togglePlayPause"} press \
-            a game controller's buttons, move its left stick and send media keys, as the local remote does.
+            a game controller's buttons, move its left stick and send media keys, as the local remote does. \
+            {"command":"surface","title":…,"playback":"playing"|"paused"|"none"} says what the surface in front shows, \
+            as the Mac app reads it: Home Control and the home screen are told what plays.
             """,
         version: version)
 
@@ -223,6 +225,12 @@ struct SimCommand: AsyncParsableCommand {
                     for key in controller.stick(x: x, y: y) { host.key(key) }
                 case .media(let command):
                     host.key(command.key)
+                case .surface(let title, let playback):
+                    guard let surface = host.feed.state.service else {
+                        output(errorLine("there is no surface in front"))
+                        continue
+                    }
+                    host.surfaceMedia(SurfaceMedia(surface: surface, title: title, playback: playback))
                 case .unpair:
                     do {
                         try await host.hub.unpairAll()
