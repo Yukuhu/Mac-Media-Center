@@ -1,0 +1,168 @@
+import Foundation
+import Testing
+
+@testable import MMCUpdate
+
+/// Updates (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md).
+@Suite struct AppVersionTests {
+    @Test func aVersionIsThreeWholeNumbersWithOrWithoutAV() {
+        #expect(AppVersion("0.2.0") == AppVersion(major: 0, minor: 2, patch: 0))
+        #expect(AppVersion("v1.10.3") == AppVersion(major: 1, minor: 10, patch: 3))
+        #expect(AppVersion("v1.10.3")?.description == "1.10.3")
+        let refused = [
+            "", "1.2", "1.2.3.4", "1..3", "v", "V1.2.3", "1.2.3-beta", " 1.2.3", "+1.2.3", "1.2.x", "1234567.0.0", "١.٢.٣",
+        ]
+        for text in refused {
+            #expect(AppVersion(text) == nil, "\(text)")
+        }
+    }
+
+    @Test func versionsAreOrderedPartByPart() throws {
+        let versions = try ["0.1.0", "0.1.1", "0.2.0", "0.10.0", "1.0.0"].map { try #require(AppVersion($0)) }
+        #expect(versions == versions.sorted())
+        #expect(try #require(AppVersion("0.10.0")) > #require(AppVersion("0.9.9")))
+    }
+}
+
+@Suite struct UpdateCandidateTests {
+    private let current = AppVersion(major: 0, minor: 1, patch: 0)
+
+    private func release(
+        tag: String = "v0.2.0", draft: Bool = false, prerelease: Bool = false,
+        names: [String] = ["Mac-Media-Center-0.2.0.zip", "Mac-Media-Center-0.2.0.zip.sig"], size: Int = 1000,
+        scheme: String = "https"
+    ) -> GitHubRelease {
+        GitHubRelease(
+            tagName: tag, draft: draft, prerelease: prerelease,
+            assets: names.map { name in
+                GitHubRelease.Asset(
+                    name: name, browserDownloadURL: URL(string: "\(scheme)://example.com/download/\(name)")!,
+                    size: name.hasSuffix(".sig") ? 89 : size)
+            })
+    }
+
+    @Test func githubsAnswerIsRead() throws {
+        let json = """
+            {"tag_name":"v0.2.0","draft":false,"prerelease":false,"name":"0.2.0","assets":[
+            {"name":"Mac-Media-Center-0.2.0.zip","size":12345,"browser_download_url":"https://example.com/a.zip"},
+            {"name":"Mac-Media-Center-0.2.0.zip.sig","size":89,"browser_download_url":"https://example.com/a.zip.sig"}]}
+            """
+        let release = try JSONDecoder().decode(GitHubRelease.self, from: Data(json.utf8))
+        #expect(release.tagName == "v0.2.0")
+        #expect(release.assets.map(\.size) == [12345, 89])
+        let candidate = try #require(UpdateCandidate(release: release, current: current))
+        #expect(candidate.version.description == "0.2.0")
+        #expect(candidate.archive.absoluteString == "https://example.com/a.zip")
+        #expect(candidate.signature.absoluteString == "https://example.com/a.zip.sig")
+    }
+
+    @Test func onlyANewerReadyReleaseWithBothAssetsIsACandidate() {
+        #expect(UpdateCandidate(release: release(), current: current) != nil)
+        // Not newer.
+        #expect(UpdateCandidate(release: release(tag: "v0.1.0", names: []), current: current) == nil)
+        #expect(
+            UpdateCandidate(
+                release: release(
+                    tag: "v0.0.9", names: ["Mac-Media-Center-0.0.9.zip", "Mac-Media-Center-0.0.9.zip.sig"]),
+                current: current) == nil)
+        // Not ready, or not a version.
+        #expect(UpdateCandidate(release: release(draft: true), current: current) == nil)
+        #expect(UpdateCandidate(release: release(prerelease: true), current: current) == nil)
+        #expect(UpdateCandidate(release: release(tag: "latest"), current: current) == nil)
+        // An asset missing, named for another version, too large, or not over https.
+        #expect(UpdateCandidate(release: release(names: ["Mac-Media-Center-0.2.0.zip"]), current: current) == nil)
+        #expect(
+            UpdateCandidate(
+                release: release(names: ["Mac-Media-Center-0.3.0.zip", "Mac-Media-Center-0.3.0.zip.sig"]),
+                current: current) == nil)
+        #expect(UpdateCandidate(release: release(size: UpdateCandidate.maxArchiveSize + 1), current: current) == nil)
+        #expect(UpdateCandidate(release: release(size: 0), current: current) == nil)
+        #expect(UpdateCandidate(release: release(scheme: "http"), current: current) == nil)
+    }
+}
+
+@Suite struct UpdateSigningTests {
+    @Test func anArchiveSignedWithTheKeyChecksOut() throws {
+        let pair = UpdateSigning.makeKeyPair()
+        let archive = Data("an app".utf8)
+        let signature = try UpdateSigning.sign(archive, privateKey: pair.privateKey)
+        #expect(UpdateSigning.isValid(signature: signature, of: archive, publicKey: pair.publicKey))
+        // A line break after it, as a file holds it, changes nothing.
+        #expect(UpdateSigning.isValid(signature: signature + "\n", of: archive, publicKey: pair.publicKey))
+        #expect(try UpdateSigning.publicKey(of: pair.privateKey) == pair.publicKey)
+        #expect(UpdateSigning.isPublicKey(pair.publicKey))
+    }
+
+    @Test func aChangedArchiveAnotherKeyOrAnythingMalformedIsRefused() throws {
+        let pair = UpdateSigning.makeKeyPair()
+        let archive = Data("an app".utf8)
+        let signature = try UpdateSigning.sign(archive, privateKey: pair.privateKey)
+        #expect(!UpdateSigning.isValid(signature: signature, of: Data("an app!".utf8), publicKey: pair.publicKey))
+        let other = UpdateSigning.makeKeyPair()
+        #expect(!UpdateSigning.isValid(signature: signature, of: archive, publicKey: other.publicKey))
+        #expect(!UpdateSigning.isValid(signature: "not base64!", of: archive, publicKey: pair.publicKey))
+        #expect(!UpdateSigning.isValid(signature: signature, of: archive, publicKey: "AAAA"))
+        #expect(!UpdateSigning.isPublicKey("AAAA"))
+        #expect(throws: UpdateSigning.InvalidKey.self) { try UpdateSigning.sign(archive, privateKey: "AAAA") }
+    }
+}
+
+@Suite struct UpdateSettingsTests {
+    private let key = UpdateSigning.makeKeyPair().publicKey
+
+    @Test func theSettingsComeFromTheBundlesInfo() throws {
+        let settings = try #require(
+            UpdateSettings(info: ["MMCUpdateRepository": "owner/Mac-Media-Center", "MMCUpdatePublicKey": key]))
+        let latest = "https://api.github.com/repos/owner/Mac-Media-Center/releases/latest"
+        #expect(settings.latestRelease.absoluteString == latest)
+        // A development build has none.
+        #expect(UpdateSettings(info: [:]) == nil)
+        #expect(UpdateSettings(info: ["MMCUpdateRepository": "owner/name"]) == nil)
+    }
+
+    @Test func aMalformedRepositoryOrKeyIsNoSettings() {
+        for repository in ["owner", "owner/name/more", "/name", "owner/", "own er/name", "owner/..", "owner/na?me",
+            "owner/name#x", "../x"]
+        {
+            #expect(UpdateSettings(repository: repository, publicKey: key) == nil, "\(repository)")
+        }
+        #expect(UpdateSettings(repository: "owner/name", publicKey: "not a key") == nil)
+        #expect(UpdateSettings(repository: "owner/name.with-dots_1", publicKey: key) != nil)
+    }
+
+    @Test func theNewAppMustBeTheSameAppAtTheReleasesVersion() {
+        let version = AppVersion(major: 0, minor: 2, patch: 0)
+        let good: [String: Any] = ["CFBundleIdentifier": "app.id", "CFBundleShortVersionString": "0.2.0"]
+        #expect(UpdateBundleCheck.problem(newInfo: good, runningIdentifier: "app.id", version: version) == nil)
+        #expect(UpdateBundleCheck.problem(newInfo: good, runningIdentifier: "other.id", version: version) != nil)
+        var older = good
+        older["CFBundleShortVersionString"] = "0.1.9"
+        #expect(UpdateBundleCheck.problem(newInfo: older, runningIdentifier: "app.id", version: version) != nil)
+        #expect(UpdateBundleCheck.problem(newInfo: [:], runningIdentifier: "app.id", version: version) != nil)
+    }
+
+    @Test func anUpdateInstallsOnlyWhileTheScreenIsOffAndNothingPlays() {
+        #expect(UpdateTiming.mayInstall(screenOn: false, playing: false))
+        #expect(!UpdateTiming.mayInstall(screenOn: true, playing: false))
+        #expect(!UpdateTiming.mayInstall(screenOn: false, playing: true))
+        #expect(!UpdateTiming.mayInstall(screenOn: true, playing: true))
+    }
+}
+
+@Suite struct KeyFileTests {
+    @Test func theKeyFileIsTheOwnersOnlyAndNeverReplaced() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-key-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("keys/update-key").path
+        let pair = UpdateSigning.makeKeyPair()
+        try KeyFile.write(pair.privateKey, to: path)
+        #expect(try KeyFile.read(from: path) == pair.privateKey)
+        let attributes = try FileManager.default.attributesOfItem(atPath: path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        let keyFolder = (path as NSString).deletingLastPathComponent
+        let folderAttributes = try FileManager.default.attributesOfItem(atPath: keyFolder)
+        #expect((folderAttributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+        #expect(throws: KeyFile.Exists.self) { try KeyFile.write(UpdateSigning.makeKeyPair().privateKey, to: path) }
+        #expect(try KeyFile.read(from: path) == pair.privateKey)
+    }
+}

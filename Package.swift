@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "MMCProtocol", targets: ["MMCProtocol"]),
         .library(name: "MMCServer", targets: ["MMCServer"]),
         .library(name: "MMCHome", targets: ["MMCHome"]),
+        .library(name: "MMCUpdate", targets: ["MMCUpdate"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
@@ -39,6 +40,12 @@ let package = Package(
             dependencies: ["MMCProtocol"],
             // Copied as they are: the web UI keeps its folders, and needs no build step.
             resources: [.copy("Resources/ui"), .copy("Resources/services.json")]
+        ),
+        // Updates (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md): portable, so that Linux tests
+        // them.
+        .target(
+            name: "MMCUpdate",
+            dependencies: [.product(name: "Crypto", package: "swift-crypto")]
         ),
         .target(
             name: "MMCHomeServer",
@@ -90,6 +97,10 @@ let package = Package(
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
             ]
+        ),
+        .testTarget(
+            name: "MMCUpdateTests",
+            dependencies: ["MMCUpdate"]
         ),
         .testTarget(
             name: "MMCSimTests",
