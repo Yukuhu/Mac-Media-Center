@@ -50,7 +50,9 @@ The Mac's own keys stay as they are: the arrows, Return (and the keypad's Enter)
 |---|---|---|
 | Contextual Menu (a PC keyboard's Menu key, which many media remotes send) | 110 | `MENU` |
 
-A long press of it opens the on-screen keyboard over a service, as Home Control's MENU does.
+It is a short press each time, as Return is (pointer mode design, P2): a key that goes down sends at once, so a quick
+press over a service would otherwise open the on-screen keyboard. A keyboard-class remote therefore has no long press:
+over a service, pointer mode and the on-screen keyboard need Home Control or a game controller (open question 3).
 
 **What macOS keeps:**
 - **Volume keys:** macOS changes its own output volume and shows its own indicator; on HDMI it shows that it cannot.
@@ -145,7 +147,7 @@ Any controller with the extended gamepad profile (two sticks, a D-pad, four face
 
 | # | Decision |
 |---|---|
-| L1 | The contextual Menu key is MENU; the remote's other keys are the Mac's own keys, as before |
+| L1 | The contextual Menu key is MENU, a short press each time; the remote's other keys are the Mac's own keys, as before |
 | L2 | Media keys come through `MPRemoteCommandCenter`, each as a short press of its remote key |
 | L3 | The MMC sets its playback state from its first start: `playing` over a service, `paused` at home |
 | L4 | The controller's mapping in the table above, with X and Y as long presses of OK and MENU |
@@ -159,5 +161,7 @@ Any controller with the extended gamepad profile (two sticks, a D-pad, four face
    (§17). Worth asking for?
 2. **The power key.** If the hand check shows that it sleeps the Mac, should setup recommend a remote without one, or
    should the MMC ask for Input Monitoring after all?
-3. **The controller's mapping.** X for pointer mode and Y for the keyboard, the triggers for the volume: right for the
-   players and games you have in mind?
+3. **The controller's mapping, and a long press on the remote.** X for pointer mode and Y for the keyboard, the
+   triggers for the volume: right for the players you have in mind? And should a held Return or Menu key on the
+   remote become a long press after macOS's key repeat delay, so that the remote alone reaches pointer mode and the
+   keyboard?
