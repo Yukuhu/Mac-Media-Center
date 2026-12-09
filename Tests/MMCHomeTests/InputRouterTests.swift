@@ -1,0 +1,265 @@
+import Foundation
+import MMCProtocol
+import Synchronization
+import Testing
+
+@testable import MMCHome
+
+@Suite struct RemoteCommandTests {
+    @Test func everyHomeControlKeyHasItsCommand() {
+        let expected: [String: RemoteCommand] = [
+            "DPAD_UP": .up, "DPAD_DOWN": .down, "DPAD_LEFT": .left, "DPAD_RIGHT": .right, "DPAD_CENTER": .ok,
+            "BACK": .back, "HOME": .home, "MENU": .menu, "POWER": .power, "WAKEUP": .wake, "VOLUME_UP": .volumeUp,
+            "VOLUME_DOWN": .volumeDown, "VOLUME_MUTE": .mute, "PLAY_PAUSE": .playPause, "MEDIA_NEXT": .next,
+            "MEDIA_PREVIOUS": .previous, "MEDIA_STOP": .stop, "REWIND": .rewind, "FAST_FORWARD": .fastForward,
+            "INFO": .info,
+        ]
+        for (key, command) in expected {
+            #expect(RemoteCommand(remoteKey: key) == command, "\(key)")
+        }
+        // The other two of the 22, and anything else, are ignored.
+        for key in ["SETTINGS", "GUIDE", "dpad_up", "", "OK", "VOLUME"] {
+            #expect(RemoteCommand(remoteKey: key) == nil, "\(key)")
+        }
+        #expect(Set(expected.values) == Set(RemoteCommand.allCases))
+    }
+
+    @Test func pageCommandsHaveTheKeysThePagesRead() {
+        let expected: [RemoteCommand: String] = [
+            .up: "ArrowUp", .down: "ArrowDown", .left: "ArrowLeft", .right: "ArrowRight", .ok: "Enter",
+            .back: "Escape", .home: "Home", .menu: "ContextMenu", .info: "Info", .playPause: "MediaPlayPause",
+            .next: "MediaTrackNext", .previous: "MediaTrackPrevious", .stop: "MediaStop", .rewind: "MediaRewind",
+            .fastForward: "MediaFastForward",
+        ]
+        for command in RemoteCommand.allCases {
+            #expect(command.domKey == expected[command], "\(command)")
+            #expect(command.isNative == (expected[command] == nil), "\(command)")
+        }
+        #expect(Set(RemoteCommand.allCases.filter(\.isNative)) == [.volumeUp, .volumeDown, .mute, .power, .wake])
+        #expect(Set(RemoteCommand.allCases.filter(\.repeats)) == [.up, .down, .left, .right, .volumeUp, .volumeDown])
+    }
+
+    @Test func theOverlayTakesTheKeysWhileItHasInputAndHomeGoesToBoth() {
+        var state = HomeState.sample()
+        #expect(InputRouter.targets(for: .down, in: state) == [.home])
+        #expect(InputRouter.targets(for: .home, in: state) == [.home])
+        state.keyboard = HomeKeyboard(label: nil, secret: false)
+        #expect(InputRouter.targets(for: .down, in: state) == [.overlay])
+        #expect(InputRouter.targets(for: .home, in: state) == [.overlay, .home])
+        state.keyboard = nil
+        state.prompt = HomePrompt(id: 1, host: "10.0.0.7", name: nil, timeout: .seconds(60))
+        #expect(InputRouter.targets(for: .ok, in: state) == [.overlay])
+        #expect(InputRouter.targets(for: .home, in: state) == [.overlay, .home])
+        #expect(InputRouter.targets(for: .volumeUp, in: state) == [])
+    }
+
+    @Test func aKeyMessageNamesItsPage() throws {
+        #expect(
+            try JSONTree.parse(HomeBridge.keyMessage(to: .home, key: "ArrowDown", isRepeat: false)) == [
+                "type": "key", "to": "home", "key": "ArrowDown", "repeat": false,
+            ])
+        #expect(
+            try JSONTree.parse(HomeBridge.keyMessage(to: .overlay, key: "Enter", isRepeat: true)) == [
+                "type": "key", "to": "overlay", "key": "Enter", "repeat": true,
+            ])
+    }
+}
+
+@Suite struct InputRouterTests {
+    @Test func aShortPressActsOnce() async throws {
+        let router = RouterHarness()
+        router.press("DPAD_DOWN", .short)
+        #expect(router.deliveries == [.page(.home, key: "ArrowDown", isRepeat: false)])
+        #expect(router.sleeper.pending.isEmpty)
+    }
+
+    @Test func aHeldArrowRepeatsUntilItIsLetGo() async throws {
+        let router = RouterHarness()
+        router.press("DPAD_RIGHT", .startLong)
+        #expect(router.deliveries == [.page(.home, key: "ArrowRight", isRepeat: false)])
+        #expect(try await router.sleeper.advance() == InputRouter.Timing.standard.initialDelay)
+        try await router.waitFor(deliveries: 2)
+        #expect(try await router.sleeper.advance() == InputRouter.Timing.standard.interval)
+        try await router.waitFor(deliveries: 3)
+        #expect(router.deliveries.dropFirst().allSatisfy { $0 == .page(.home, key: "ArrowRight", isRepeat: true) })
+
+        router.press("DPAD_RIGHT", .endLong)
+        try await router.sleeper.waitUntilNothingPending()
+        #expect(router.deliveries.count == 3)
+    }
+
+    @Test func anotherKeyOrALostConnectionStopsARepeat() async throws {
+        let router = RouterHarness()
+        router.press("DPAD_RIGHT", .startLong)
+        try await router.sleeper.waitForPending(1)
+        router.press("DPAD_DOWN", .short)
+        try await router.sleeper.waitUntilNothingPending()
+        #expect(
+            router.deliveries == [
+                .page(.home, key: "ArrowRight", isRepeat: false), .page(.home, key: "ArrowDown", isRepeat: false),
+            ])
+
+        router.press("DPAD_UP", .startLong)
+        try await router.sleeper.waitForPending(1)
+        router.router.stop()
+        try await router.sleeper.waitUntilNothingPending()
+        // An endLong for a key that is not held does nothing either.
+        router.press("DPAD_LEFT", .endLong)
+        #expect(router.deliveries.count == 3)
+    }
+
+    @Test func aRepeatEndsByItselfAfterTheLongestHold() async throws {
+        let timing = InputRouter.Timing(initialDelay: .milliseconds(400), interval: .milliseconds(120), maxHold: .milliseconds(640))
+        let router = RouterHarness(timing: timing)
+        router.press("DPAD_DOWN", .startLong)
+        for _ in 0..<3 { _ = try await router.sleeper.advance() }
+        try await router.waitFor(deliveries: 4)
+        try await router.sleeper.waitUntilNothingPending()
+        #expect(router.deliveries.count == 4)
+    }
+
+    @Test func aHeldOKActsOnceAndAKeyNobodyKnowsDoesNothing() async throws {
+        let router = RouterHarness()
+        router.press("DPAD_CENTER", .startLong)
+        router.press("DPAD_CENTER", .endLong)
+        router.press("SETTINGS", .short)
+        router.press("GUIDE", .startLong)
+        #expect(router.deliveries == [.page(.home, key: "Enter", isRepeat: false)])
+        #expect(router.sleeper.pending.isEmpty)
+    }
+
+    @Test func volumeAndPowerAreNative() async throws {
+        let router = RouterHarness()
+        router.press("POWER", .short)
+        router.press("WAKEUP", .startLong)
+        router.press("VOLUME_MUTE", .short)
+        #expect(router.deliveries == [.native(.power), .native(.wake), .native(.mute)])
+        #expect(router.sleeper.pending.isEmpty)
+        router.press("VOLUME_UP", .startLong)
+        _ = try await router.sleeper.advance()
+        try await router.waitFor(deliveries: 5)
+        #expect(router.deliveries.suffix(2) == [.native(.volumeUp), .native(.volumeUp)])
+        router.press("VOLUME_UP", .endLong)
+        try await router.sleeper.waitUntilNothingPending()
+    }
+
+    @Test func eachKeyGoesWhereTheStateSaysAtThatMoment() async throws {
+        let router = RouterHarness()
+        router.press("DPAD_DOWN", .startLong)
+        try await router.sleeper.waitForPending(1)
+        // The keyboard opens while the arrow is held: the next repeat goes to it.
+        router.feed.update { $0.keyboard = HomeKeyboard(label: nil, secret: false) }
+        _ = try await router.sleeper.advance()
+        try await router.waitFor(deliveries: 2)
+        #expect(router.deliveries.last == .page(.overlay, key: "ArrowDown", isRepeat: true))
+        router.router.stop()
+        router.press("HOME", .short)
+        #expect(
+            router.deliveries.suffix(2) == [
+                .page(.overlay, key: "Home", isRepeat: false), .page(.home, key: "Home", isRepeat: false),
+            ])
+    }
+}
+
+/// A router on a sleeper the test drives, delivering into a list.
+private final class RouterHarness: Sendable {
+    let feed: HomeStateFeed
+    let sleeper: ManualSleeper
+    let router: InputRouter
+    private let delivered: Watched<[InputRouter.Delivery]>
+
+    init(timing: InputRouter.Timing = .standard) {
+        let feed = HomeStateFeed(HomeState.sample())
+        let sleeper = ManualSleeper()
+        let delivered = Watched<[InputRouter.Delivery]>([])
+        self.feed = feed
+        self.sleeper = sleeper
+        self.delivered = delivered
+        router = InputRouter(
+            timing: timing, state: { feed.state }, deliver: { delivery in delivered.update { $0.append(delivery) } },
+            sleep: { try await sleeper.sleep(for: $0) })
+    }
+
+    var deliveries: [InputRouter.Delivery] { delivered.value }
+
+    func press(_ key: String, _ press: Press) {
+        router.handle(KeyCommand(key: key, press: press))
+    }
+
+    func waitFor(deliveries count: Int) async throws {
+        try await delivered.wait(for: "\(count) deliveries") { $0.count >= count }
+    }
+}
+
+/// A sleep that ends when the test says: `advance` ends the oldest one, and a cancelled one ends at once.
+private final class ManualSleeper: Sendable {
+    private struct Sleeping {
+        let id: Int
+        let duration: Duration
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private struct State {
+        var nextID = 0
+        var sleeping: [Sleeping] = []
+        var cancelledEarly: Set<Int> = []
+    }
+
+    private let state = Mutex(State())
+    /// The durations still sleeping, oldest first, for waiting on.
+    private let watched = Watched<[Duration]>([])
+
+    var pending: [Duration] { watched.value }
+
+    func sleep(for duration: Duration) async throws {
+        let id = state.withLock { state in
+            defer { state.nextID += 1 }
+            return state.nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let cancelled = state.withLock { state in
+                    if state.cancelledEarly.remove(id) != nil { return true }
+                    state.sleeping.append(Sleeping(id: id, duration: duration, continuation: continuation))
+                    publish(state)
+                    return false
+                }
+                if cancelled { continuation.resume(throwing: CancellationError()) }
+            }
+        } onCancel: {
+            let sleeping = state.withLock { state -> Sleeping? in
+                guard let index = state.sleeping.firstIndex(where: { $0.id == id }) else {
+                    state.cancelledEarly.insert(id)
+                    return nil
+                }
+                defer { publish(state) }
+                return state.sleeping.remove(at: index)
+            }
+            sleeping?.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    /// Waits for a sleep, ends the oldest, and returns how long it was asked to be.
+    func advance() async throws -> Duration {
+        try await waitForPending(1)
+        let oldest = state.withLock { state in
+            defer { publish(state) }
+            return state.sleeping.removeFirst()
+        }
+        oldest.continuation.resume()
+        return oldest.duration
+    }
+
+    func waitForPending(_ count: Int) async throws {
+        try await watched.wait(for: "\(count) sleeping") { $0.count >= count }
+    }
+
+    func waitUntilNothingPending() async throws {
+        try await watched.wait(for: "nothing sleeping") { $0.isEmpty }
+    }
+
+    /// Called with the lock held, so that what waiters see is never older than the list.
+    private func publish(_ state: State) {
+        watched.update { $0 = state.sleeping.map(\.duration) }
+    }
+}
