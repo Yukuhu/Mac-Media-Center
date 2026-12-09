@@ -4,15 +4,41 @@ import MMCHome
 import MMCProtocol
 
 /// Game controllers as the local remote (D16; docs/superpowers/specs/2026-12-09-local-remote-design.md): each
-/// extended gamepad's buttons, D-pad and left stick become remote keys (`ControllerKeys`). Read while the MMC is the
-/// active app; reading them behind another app comes with the handoff to Steam (§11.4).
+/// extended gamepad's buttons, D-pad and left stick become remote keys (`ControllerKeys`), while the MMC is the active
+/// app. While another app is in front by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md), they are
+/// read in the background, every control is that app's, and holding the Home button for a second takes the screen
+/// back.
 @MainActor
 public final class GameControllers {
+    /// How long the Home button is held, during a handoff, to take the screen back.
+    static let homeHold: Duration = .seconds(1)
+
     private var keys: [ObjectIdentifier: ControllerKeys] = [:]
     private var observers: [any NSObjectProtocol] = []
     private var handle: (@MainActor @Sendable (KeyCommand) -> Void)?
+    private var homeHeld: (@MainActor () -> Void)?
+    private var holding: Task<Void, Never>?
+
+    /// While another app is in front: the controllers are read in the background, and only a held Home button counts.
+    public var handoff = false {
+        didSet {
+            GCController.shouldMonitorBackgroundEvents = handoff
+            holding?.cancel()
+            holding = nil
+            // What was held before belongs to no one now.
+            keys = keys.mapValues { _ in ControllerKeys() }
+        }
+    }
+
+    /// Whether a Home button is being held during a handoff, for tests.
+    var isTimingHomeHold: Bool { holding != nil }
 
     public init() {}
+
+    /// During a handoff, `action` runs when a Home button has been held for `homeHold`.
+    public func onHomeHeld(_ action: @escaping @MainActor () -> Void) {
+        homeHeld = action
+    }
 
     /// Reads every controller connected now or later; `handle` gets each key for the router.
     public func start(handle: @escaping @MainActor @Sendable (KeyCommand) -> Void) {
@@ -80,11 +106,24 @@ public final class GameControllers {
         }
     }
 
-    private func press(_ button: ControllerKeys.Button, pressed: Bool, on id: ObjectIdentifier) {
-        send(keys[id]?.button(button, pressed: pressed) ?? [])
+    /// A button of the controller `id` went down or up: what its handler calls.
+    func press(_ button: ControllerKeys.Button, pressed: Bool, on id: ObjectIdentifier) {
+        guard handoff else { return send(keys[id]?.button(button, pressed: pressed) ?? []) }
+        // A short press of Home is the other app's (Steam opens its menu with it); only a held one takes the screen
+        // back.
+        guard button == .home else { return }
+        holding?.cancel()
+        holding = nil
+        guard pressed else { return }
+        holding = Task { [weak self] in
+            guard (try? await cancellableSleep(for: Self.homeHold)) != nil, let controllers = self else { return }
+            controllers.holding = nil
+            controllers.homeHeld?()
+        }
     }
 
     private func stick(x: Double, y: Double, on id: ObjectIdentifier) {
+        guard !handoff else { return }
         send(keys[id]?.stick(x: x, y: y) ?? [])
     }
 
