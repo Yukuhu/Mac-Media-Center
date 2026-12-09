@@ -70,8 +70,35 @@ import Testing
                     ["id": "settings", "icon": "gear", "opens": "settings"],
                 ],
                 "address": "127.0.0.1", "version": "0.1.0", "fingerprint": .string(String(repeating: "ab", count: 32)),
-                "idleOff": 60, "keyboard": nil,
+                "idleOff": 60, "keyboard": nil, "prompt": nil,
             ])
+    }
+
+    @Test func anOpenPromptShowsWhoAsksAndForHowLong() throws {
+        var state = HomeState.sample()
+        state.prompt = HomePrompt(id: 3, host: "10.0.0.7", name: "Living Room Mac", timeout: .seconds(60))
+        #expect(
+            try JSONTree.parse(HomeBridge.message(for: state))["prompt"] == [
+                "id": 3, "host": "10.0.0.7", "name": "Living Room Mac", "timeout": 60,
+            ])
+        state.prompt = HomePrompt(id: 4, host: "::1", name: nil, timeout: .milliseconds(1500))
+        #expect(
+            try JSONTree.parse(HomeBridge.message(for: state))["prompt"] == [
+                "id": 4, "host": "::1", "name": nil, "timeout": 2,
+            ])
+        // The name comes from whoever typed it in Home Control: a long one is cut, and an empty one is no name.
+        #expect(HomePrompt(id: 1, host: "h", name: String(repeating: "x", count: 500), timeout: .seconds(1)).name?.count == 64)
+        #expect(HomePrompt(id: 1, host: "h", name: "", timeout: .seconds(1)).name == nil)
+    }
+
+    @Test func toastsAreTheirOwnMessage() throws {
+        #expect(try JSONTree.parse(HomeBridge.toastMessage(.paired)) == ["type": "toast", "toast": "paired"])
+        #expect(
+            try JSONTree.parse(HomeBridge.toastMessage(.pairingFailed)) == ["type": "toast", "toast": "pairingFailed"])
+        #expect(HomeToast(for: .paired(host: "10.0.0.7")) == .paired)
+        #expect(HomeToast(for: .pairingFailed(host: "10.0.0.7")) == .pairingFailed)
+        #expect(HomeToast(for: .connected(host: "10.0.0.7")) == nil)
+        #expect(HomeToast(for: .unpaired) == nil)
     }
 
     @Test func anOpenKeyboardNamesItsFieldAndWhetherItIsSecret() throws {
@@ -156,6 +183,18 @@ import Testing
         }
     }
 
+    @Test func promptAnswersNameTheirPrompt() {
+        #expect(HomeBridge.pageMessage(#"{"type":"prompt","id":3,"answer":"accept"}"#) == .answerPrompt(id: 3, accept: true))
+        #expect(HomeBridge.pageMessage(#"{"type":"prompt","id":3,"answer":"decline"}"#) == .answerPrompt(id: 3, accept: false))
+        for refused in [
+            #"{"type":"prompt","id":3,"answer":"maybe"}"#, #"{"type":"prompt","id":3}"#,
+            #"{"type":"prompt","answer":"accept"}"#, #"{"type":"prompt","id":"3","answer":"accept"}"#,
+            #"{"type":"prompt","id":1.5,"answer":"accept"}"#, #"{"type":"prompt","id":true,"answer":"accept"}"#,
+        ] {
+            #expect(HomeBridge.pageMessage(refused) == nil, "\(refused)")
+        }
+    }
+
     @Test func keyboardMessagesCarryShortPrintableText() {
         #expect(
             HomeBridge.pageMessage(#"{"type":"keyboard","action":"insert","text":"a"}"#) == .keyboard(.insert("a")))
@@ -204,6 +243,22 @@ import Testing
         feed.update { $0.paired = false }
         #expect(received.withLock(\.count) == 4)
         #expect(feed.subscriberCount == 0)
+    }
+
+    @Test func anAnnouncementReachesTheSubscribersOnceAndIsNotKept() throws {
+        let feed = HomeStateFeed(HomeState.sample())
+        let received = Mutex<[String]>([])
+        let subscription = feed.subscribe { message in received.withLock { $0.append(message) } }
+        feed.announce(HomeBridge.toastMessage(.paired))
+        feed.update { $0.paired = false }
+        let types = try received.withLock { try $0.map { try JSONTree.parse($0)["type"] } }
+        #expect(types == ["state", "toast", "state"])
+        // A page that connects later gets the state only.
+        let later = Mutex<[String]>([])
+        let second = feed.subscribe { message in later.withLock { $0.append(message) } }
+        #expect(try later.withLock { try $0.map { try JSONTree.parse($0)["type"] } } == ["state"])
+        subscription.cancel()
+        second.cancel()
     }
 
     @Test func anUpdateThatChangesNothingSendsNothing() {

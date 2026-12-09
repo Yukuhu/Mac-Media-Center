@@ -48,6 +48,45 @@ public struct HomeKeyboard: Sendable, Equatable {
     }
 }
 
+/// An open pairing prompt: who asks, the name Home Control will show for this Mac, and how long it stays. See
+/// `docs/superpowers/specs/2026-12-09-pairing-prompt-design.md`.
+public struct HomePrompt: Sendable, Equatable {
+    /// Names come from whoever typed them in Home Control: longer ones are cut.
+    public static let maxNameLength = 64
+
+    /// Names this prompt in the page's answer.
+    public var id: Int
+    /// The address Home Control asks from (design §9.3: the prompt always shows it).
+    public var host: String
+    /// The name Home Control will show for this Mac; nil when it sent none.
+    public var name: String?
+    /// The prompt's whole time, in whole seconds rounded up.
+    public var timeout: Int
+
+    public init(id: Int, host: String, name: String?, timeout: Duration) {
+        self.id = id
+        self.host = host
+        let cut = name.map { String($0.prefix(Self.maxNameLength)) }
+        self.name = cut?.isEmpty == false ? cut : nil
+        let (seconds, attoseconds) = timeout.components
+        self.timeout = Int(seconds) + (attoseconds > 0 ? 1 : 0)
+    }
+}
+
+/// A short message the overlay shows for a moment, sent once and never kept in the state.
+public enum HomeToast: String, Sendable, Equatable {
+    case paired, pairingFailed
+
+    /// The toast for a hub event, if it has one.
+    public init?(for event: ControlEvent) {
+        switch event {
+        case .paired: self = .paired
+        case .pairingFailed: self = .pairingFailed
+        case .promptShown, .connected, .disconnected, .key, .openLink, .unpaired: return nil
+        }
+    }
+}
+
 /// The screen the page shows, which the host reports to Home Control as `currentApp` (design §9.5).
 public enum HomeScreen: String, Sendable, Equatable, CaseIterable {
     case home, settings
@@ -74,6 +113,8 @@ public struct HomeState: Sendable, Equatable {
     public var idleOff: Int
     /// The on-screen keyboard, while it is open.
     public var keyboard: HomeKeyboard?
+    /// The pairing prompt, while one is open.
+    public var prompt: HomePrompt?
 
     /// The idle times Settings offers, in minutes.
     public static let idleOffChoices = [0, 15, 30, 60, 120]
@@ -82,7 +123,8 @@ public struct HomeState: Sendable, Equatable {
     public init(
         language: HomeLanguage, clock: HomeClock, paired: Bool, homeControl: HomeControlLink,
         nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?, version: String = "",
-        fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil
+        fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil,
+        prompt: HomePrompt? = nil
     ) {
         self.language = language
         self.clock = clock
@@ -95,6 +137,7 @@ public struct HomeState: Sendable, Equatable {
         self.fingerprint = fingerprint
         self.idleOff = idleOff
         self.keyboard = keyboard
+        self.prompt = prompt
     }
 
     /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both.

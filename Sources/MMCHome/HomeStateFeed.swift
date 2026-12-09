@@ -46,6 +46,14 @@ public final class HomeStateFeed: Sendable {
         }
     }
 
+    /// Sends a one-shot message, such as a toast, to every subscriber now, in order with the state messages. It is not
+    /// kept: a page that subscribes later never sees it.
+    public func announce(_ message: String) {
+        locked.withLock { state in
+            for deliver in state.subscribers.values { deliver(message) }
+        }
+    }
+
     /// Calls `deliver` with the current `state` message at once, then with each new one. `deliver` runs while the feed
     /// is locked, so that messages arrive in order: it must hand the message on (to an event loop, a queue) and never
     /// call back into the feed.

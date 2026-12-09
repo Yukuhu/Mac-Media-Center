@@ -112,6 +112,9 @@ extension SimCommand {
             if action == .close {
                 home.feed.update { $0.keyboard = nil }
             }
+        case .answerPrompt:
+            // Not handled yet.
+            return
         }
     }
 }
