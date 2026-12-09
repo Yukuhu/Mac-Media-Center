@@ -141,6 +141,13 @@ struct SimCommand: AsyncParsableCommand {
     func run() async throws {
         // stdio fully buffers a pipe, and the end-to-end script reads each event as it happens.
         setvbuf(stdout, nil, _IOLBF, 0)
+        // As the Mac app does: a peer that cycles connections must not use up the descriptors the server accepts with.
+        // Standard output carries only events, so a failure goes to standard error; the server runs either way.
+        do {
+            try OpenFileLimit.raise()
+        } catch {
+            fputs("mmc-sim: the open-file limit could not be raised (errno \(error.errno))\n", stderr)
+        }
         let directory = URL(fileURLWithPath: dataDir, isDirectory: true)
         let identity = try TLSIdentity.loadOrCreate(in: directory)
         let store = try FilePairingStore(directory: directory)
