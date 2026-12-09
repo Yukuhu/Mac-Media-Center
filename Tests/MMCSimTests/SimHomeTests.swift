@@ -604,6 +604,22 @@ import Testing
         }
     }
 
+    @Test func anAppsTileHandsOverAndHandoffEndedBringsTheHomeScreenBack() async throws {
+        // docs/superpowers/specs/2026-12-09-steam-handoff-design.md
+        #expect(parseCommand(#"{"command":"handoffEnded"}"#) == .handoffEnded)
+        try await withSimulator(home: true) { sim in
+            let steam = AppTile(id: "steam", name: "Steam", icon: "gamepad", opens: .app)
+            sim.host.feed.update { $0.apps.append(steam) }
+            sim.host.received(.open(appID: "steam"))
+            try await sim.waitForLine("the handoff") { $0 == #"{"event":"front","handoff":"steam"}"# }
+            // Meanwhile, keys move nothing.
+            sim.send(#"{"command":"key","key":"DPAD_DOWN"}"#)
+            sim.send(#"{"command":"handoffEnded"}"#)
+            try await sim.waitForLine("the home screen") { $0 == #"{"event":"front","surface":"home"}"# }
+            #expect(sim.keys.isEmpty)
+        }
+    }
+
     @Test func withoutAHomeScreenNativeCommandsStillWork() async throws {
         try await withSimulator(home: false) { sim in
             sim.send(#"{"command":"key","key":"DPAD_UP"}"#)

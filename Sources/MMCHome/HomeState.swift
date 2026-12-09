@@ -119,6 +119,9 @@ public struct HomeState: Sendable, Equatable {
     /// The surface in front of the home screen: a service's id, `web` for a link no service claims, or nil while the
     /// home screen is in front. The pages do not get it: it is not part of the bridge's `state` message.
     public var service: String?
+    /// The app in front of the MMC by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md), such as
+    /// `steam`, or nil. The pages do not get it either.
+    public var handoff: String?
     /// The pointer over the surface in front, while pointer mode is on; the overlay draws it.
     public var pointer: HomePointer?
 

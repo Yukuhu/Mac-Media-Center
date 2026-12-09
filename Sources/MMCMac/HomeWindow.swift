@@ -73,7 +73,8 @@ public final class HomeWindow {
     public func show(_ front: Front) {
         self.front?.pause()
         switch front {
-        case .home:
+        // By handoff, another app is in front; the home screen waits behind it.
+        case .home, .handoff:
             self.front = nil
             showOnly(home.webView)
         case .surface(let id, let link, let resume):

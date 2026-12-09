@@ -196,6 +196,7 @@ public final class HomeHost: Sendable {
                     feed.update {
                         $0.service = nil
                         $0.pointer = nil
+                        $0.handoff = nil
                     }
                     surface.yield(.leave)
                 }
@@ -216,7 +217,7 @@ public final class HomeHost: Sendable {
             if key.press != .endLong { powerSink.yield(.wake) }
             return
         }
-        idle.restart(minutes: feed.state.idleOff)
+        restartIdle()
         router.handle(key)
     }
 
@@ -224,6 +225,15 @@ public final class HomeHost: Sendable {
     /// screen are told what it plays if that changed; a reading for a surface no longer in front is ignored.
     public func surfaceMedia(_ media: SurfaceMedia) {
         surfaceSink.yield(.media(media))
+    }
+
+    /// The platform's word that the app handed over to has gone, or the MMC was brought to the front some other way:
+    /// the home screen is in front again (docs/superpowers/specs/2026-12-09-steam-handoff-design.md). Nothing happens
+    /// if nothing was handed over.
+    public func handoffEnded() {
+        guard feed.state.handoff != nil else { return }
+        feed.update { $0.handoff = nil }
+        surfaceSink.yield(.leave)
     }
 
     /// The platform's word that the display went to sleep or woke for a reason of its own (the Mac's keyboard or
@@ -235,7 +245,7 @@ public final class HomeHost: Sendable {
     /// Handles the hub's events, the native commands and the pages' messages until the task running it is cancelled.
     /// Run it once: the hub's events have one consumer.
     public func run() async {
-        idle.restart(minutes: feed.state.idleOff)
+        restartIdle()
         await withTaskGroup(of: Void.self) { group in
             group.addTask { [self] in
                 for await input in powerInputs { await handle(input) }
@@ -285,12 +295,15 @@ public final class HomeHost: Sendable {
 
     private func show(service id: String, link: String, resume: Bool) async {
         showsSurface.withLock { $0 = true }
-        // Another surface, or a new page in this one: pointer mode starts off, and the keyboard is closed.
+        // Another surface, or a new page in this one: pointer mode starts off, and the keyboard is closed. A link that
+        // comes during a handoff takes the screen back.
         feed.update {
             $0.service = id
             $0.pointer = nil
             $0.keyboard = nil
+            $0.handoff = nil
         }
+        restartIdle()
         // Another service's now playing is not this one's; the same service keeps it until its page is read again.
         let cleared = clearNowPlaying(for: id)
         await reported.report {
@@ -310,7 +323,9 @@ public final class HomeHost: Sendable {
         feed.update {
             $0.service = nil
             $0.pointer = nil
+            $0.handoff = nil
         }
+        restartIdle()
         let screen = screen.withLock { $0 }
         // The platform pauses the surface it leaves.
         let left = leaveNowPlaying()
@@ -319,6 +334,31 @@ public final class HomeHost: Sendable {
             if let left { $0.nowPlaying = left.nowPlaying }
         }
         platform.report(.front(.home))
+    }
+
+    /// Hands the screen to another app (docs/superpowers/specs/2026-12-09-steam-handoff-design.md): Home Control hears
+    /// its id as `currentApp`, and the platform opens its link. The idle time stops: playing sends the MMC no keys.
+    private func handOff(to entry: ServiceRegistry.Entry) async {
+        showsSurface.withLock { $0 = true }
+        feed.update {
+            $0.service = nil
+            $0.pointer = nil
+            $0.keyboard = nil
+            $0.handoff = entry.id
+        }
+        idle.stop()
+        let cleared = clearNowPlaying(for: entry.id)
+        await reported.report {
+            $0.currentApp = entry.id
+            if cleared { $0.nowPlaying = nil }
+        }
+        platform.report(.front(.handoff(id: entry.id, link: entry.link)))
+    }
+
+    /// Starts the idle time again where it counts: with the screen on and nothing handed over. Elsewhere it stops.
+    private func restartIdle() {
+        guard screenOn.withLock({ $0 }), feed.state.handoff == nil else { return idle.stop() }
+        idle.restart(minutes: feed.state.idleOff)
     }
 
     // MARK: Power, display and volume (docs/superpowers/specs/2026-12-09-power-display-volume-design.md)
@@ -344,7 +384,7 @@ public final class HomeHost: Sendable {
             guard idle.isCurrent(generation), screenOn.withLock({ $0 }) else { return }
             // Playing video never counts as idle: wait another full idle time.
             if await platform.isPlaying() {
-                idle.restart(minutes: feed.state.idleOff)
+                restartIdle()
             } else {
                 await turnOff()
             }
@@ -358,7 +398,7 @@ public final class HomeHost: Sendable {
                 idle.stop()
                 router.stop()
             } else {
-                idle.restart(minutes: feed.state.idleOff)
+                restartIdle()
             }
             await reported.report { $0.powerOn = !asleep }
         }
@@ -386,7 +426,7 @@ public final class HomeHost: Sendable {
         guard !wasOn else { return }
         await platform.display(.wake)
         await reported.report { $0.powerOn = true }
-        idle.restart(minutes: feed.state.idleOff)
+        restartIdle()
     }
 
     /// Steps the output's volume, or says that the Mac cannot; the overlay shows the result for a moment.
@@ -514,9 +554,11 @@ public final class HomeHost: Sendable {
                 return platform.report(.openRefused(appID: id))
             }
             platform.report(.open(entry))
+            switch entry.opens {
             // A website comes to the front; one still alive is resumed as it was left.
-            if entry.opens == .website {
-                await show(service: entry.id, link: entry.link, resume: true)
+            case .website: await show(service: entry.id, link: entry.link, resume: true)
+            case .app: await handOff(to: entry)
+            case .jellyfin, .settings: break
             }
         case .screen(let screen):
             self.screen.withLock { $0 = screen }
@@ -530,7 +572,7 @@ public final class HomeHost: Sendable {
             platform.report(.language(language))
         case .setIdleOff(let minutes):
             feed.update { $0.idleOff = minutes }
-            if screenOn.withLock({ $0 }) { idle.restart(minutes: minutes) }
+            restartIdle()
             platform.report(.idleOff(minutes: minutes))
         case .unpair:
             // The hub's `unpaired` event changes the home screen.
@@ -563,6 +605,7 @@ extension HomeHost.Event: CustomStringConvertible {
         case .hub(let event): event.description
         case .front(.home): "front home"
         case .front(.surface(let id, _, _)): "front \(id)"
+        case .front(.handoff(let id, _)): "front \(id), by handoff"
         case .open(let entry): "open \(entry.id)"
         case .openRefused(let id): "open \(id) refused: not on the Apps row"
         case .screen(let screen): "screen \(screen.rawValue)"

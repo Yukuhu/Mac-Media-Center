@@ -112,7 +112,8 @@ public final class InputRouter: Sendable {
         case native(RemoteCommand)
         /// A page command for the surface in front of the home screen (`HomeState.service`).
         case service(RemoteCommand, isRepeat: Bool)
-        /// Home with a surface in front: the home screen comes to the front again. Sent before the home page's Home.
+        /// Home with a surface or another app in front: the home screen comes to the front again. Sent before the home
+        /// page's Home.
         case leaveService
     }
 
@@ -240,13 +241,18 @@ public final class InputRouter: Sendable {
             return
         }
         let state = currentState()
+        // Another app is in front: the MMC cannot send it a key, and nothing may move on the hidden pages. Home takes
+        // the screen back.
+        if state.handoff != nil, command != .home { return }
         if command != .home, Self.surfaceTakesKeys(in: state) {
             deliver(.service(command, isRepeat: isRepeat))
             return
         }
         guard let key = command.domKey else { return }
         for target in Self.targets(for: command, in: state) {
-            if target == .home, command == .home, state.service != nil { deliver(.leaveService) }
+            if target == .home, command == .home, state.service != nil || state.handoff != nil {
+                deliver(.leaveService)
+            }
             deliver(.page(target, key: key, isRepeat: isRepeat))
         }
     }

@@ -44,7 +44,9 @@ struct SimCommand: AsyncParsableCommand {
             {"command":"controller","stick":{"x":0,"y":1}} and {"command":"media","action":"togglePlayPause"} press \
             a game controller's buttons, move its left stick and send media keys, as the local remote does. \
             {"command":"surface","title":…,"playback":"playing"|"paused"|"none"} says what the surface in front shows, \
-            as the Mac app reads it: Home Control and the home screen are told what plays.
+            as the Mac app reads it: Home Control and the home screen are told what plays. OK on an app's tile \
+            (Steam's, with --installed-app com.valvesoftware.steam) prints {"event":"front","handoff":"steam"}, and \
+            {"command":"handoffEnded"} stands in for that app quitting.
             """,
         version: version)
 
@@ -225,6 +227,8 @@ struct SimCommand: AsyncParsableCommand {
                     for key in controller.stick(x: x, y: y) { host.key(key) }
                 case .media(let command):
                     host.key(command.key)
+                case .handoffEnded:
+                    host.handoffEnded()
                 case .surface(let title, let playback):
                     guard let surface = host.feed.state.service else {
                         output(errorLine("there is no surface in front"))
