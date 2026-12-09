@@ -33,15 +33,21 @@ import WebKit
     }
 
     @Test func thePointerMovesClicksAndScrollsInThePage() async throws {
+        // As in the app: a regular app, active, its window key and under the real cursor. A command-line test runner
+        // cannot be active by default, and AppKit passes no click to a view in a window that is not key; WebKit
+        // ignores mouse moves while another window is under the cursor.
+        NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
         let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let cursor = NSEvent.mouseLocation
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
-            defer: false)
+            contentRect: NSRect(x: cursor.x - 400, y: cursor.y - 300, width: 800, height: 600), styleMask: [.titled],
+            backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = surface.webView
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
+        try await becomeKey(window)
         let base = URL(string: "https://surface.test/")
         try await load(surface) { surface.webView.loadHTMLString(mousePage, baseURL: base) }
         // A quarter of the way across, half way down: 200 and 300 points into the 800 by 600 page.
@@ -55,9 +61,8 @@ import WebKit
             return seen as? [String]
         }
         // Trusted events, as a user's: a move and a click at the pointer, and a wheel down.
-        #expect(seen?.contains("move 200 300 true") == true)
-        #expect(seen?.contains("click 200 300 true") == true)
-        #expect(seen?.contains("wheel down true") == true)
+        let wanted: Set = ["move 200 300 true", "click 200 300 true", "wheel down true"]
+        #expect(wanted.isSubset(of: Set(seen ?? [])), "the page saw \(seen ?? [])")
     }
 
     @Test func theUserAgentEndsWithSafarisToken() async throws {
@@ -168,19 +173,39 @@ private let mousePage = """
     </script></body></html>
     """
 
+/// Waits, at most 5 s, until `window` is the key window.
+@MainActor
+private func becomeKey(_ window: NSWindow) async throws {
+    if window.isKeyWindow { return }
+    let finished = Finished(what: "the window to become key")
+    let observer = NotificationCenter.default.addObserver(
+        forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+    ) { _ in
+        MainActor.assumeIsolated { finished.done() }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    if window.isKeyWindow { finished.done() }
+    try await finished.wait()
+}
+
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
 @MainActor
 private func load(_ surface: ServiceSurface, _ start: () -> Void) async throws {
-    let finished = Finished()
+    let finished = Finished(what: "the page to load")
     surface.onFinish = { finished.done() }
     start()
     try await finished.wait()
 }
 
-/// A load that the test waits for, at most 5 s.
+/// Something the test waits for, at most 5 s.
 @MainActor
 private final class Finished {
+    private let what: String
     private var isDone = false
+
+    init(what: String) {
+        self.what = what
+    }
     private var waiter: CheckedContinuation<Void, any Error>?
 
     func done() {
@@ -197,7 +222,7 @@ private final class Finished {
                 try? await Task.sleep(for: .seconds(5))
                 if let waiter = self.waiter {
                     self.waiter = nil
-                    waiter.resume(throwing: SurfaceTimedOut())
+                    waiter.resume(throwing: SurfaceTimedOut(what: self.what))
                 }
             }
         }
@@ -205,5 +230,6 @@ private final class Finished {
 }
 
 private struct SurfaceTimedOut: Error, CustomStringConvertible {
-    var description: String { "waited 5 s for the page to load" }
+    let what: String
+    var description: String { "waited 5 s for \(what)" }
 }
