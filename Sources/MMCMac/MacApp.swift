@@ -98,7 +98,12 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         }
         self.server = server
         running = Task { await host.run() }
-        let window = HomeWindow(feed: feed) { message in host.received(message) }
+        let safari = ServiceSurface.safariApplicationName()
+        let window = HomeWindow(
+            feed: feed, onMessage: { message in host.received(message) },
+            makeSurface: { id in
+                ServiceSurface(id: id, store: ServiceSurface.store(for: id), applicationName: safari)
+            })
         self.window = window
         window.show()
         NSApp.activate()
@@ -106,8 +111,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         Log.app.info("listening on port \(ProtocolV1.port, privacy: .public)")
     }
 
-    /// What this app does its own way: keys go to the page they are for; native commands wait for Phase 0; settings
-    /// are kept; everything is logged without links.
+    /// What this app does its own way: keys go to the page they are for, or to the surface in front as native keys;
+    /// the surfaces come to the front; native commands wait for Phase 0; settings are kept; everything is logged
+    /// without links.
     private func platform() -> HomeHost.Platform {
         HomeHost.Platform(
             deliverKey: { [weak self] target, message in
@@ -121,10 +127,38 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 // What volume and power do on a Mac is Phase 0's question (§9.6, §9.7).
                 Log.host.info("native command \(command.rawValue, privacy: .public): not done yet")
             },
-            report: { event in
+            serviceKey: { [weak self] command, isRepeat in
+                // In order with what the surfaces are shown, which also goes through the main queue.
+                let app = self
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { app?.window?.press(command, isRepeat: isRepeat) }
+                }
+            },
+            back: { [weak self] in
+                guard let app = self else { return false }
+                return await app.backInFront()
+            },
+            report: { [weak self] event in
                 HomeSettings.save(event, to: .standard)
                 Log.host.info("\(event.description, privacy: .public)")
+                switch event {
+                case .front(let front):
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.window?.show(front) }
+                    }
+                case .open(let entry) where entry.opens != .website:
+                    // Jellyfin and handoff (Steam) come with their own phases.
+                    Log.host.info("\(entry.id, privacy: .public) does not open yet")
+                default:
+                    break
+                }
             })
+    }
+
+    /// Back in the surface in front: false if there is none, or it has nothing to go back to.
+    private func backInFront() -> Bool {
+        window?.front?.back() ?? false
     }
 
     /// `body`'s value, or `failure` if it throws.

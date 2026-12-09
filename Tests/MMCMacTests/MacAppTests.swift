@@ -217,7 +217,7 @@ private final class FakeSchemeTask: NSObject, WKURLSchemeTask {
     }
 }
 
-private struct TimedOut: Error, CustomStringConvertible {
+struct TimedOut: Error, CustomStringConvertible {
     let what: String
     var description: String { "waited 5 s for \(what)" }
 }
@@ -257,7 +257,7 @@ private final class MessageLog {
 
 /// `body`'s value, or `TimedOut` after 5 s. A body that never ends (WebKit not answering) is left behind, not awaited.
 @MainActor
-private func within5s<Value: Sendable>(
+func within5s<Value: Sendable>(
     _ what: String, _ body: @escaping @MainActor @Sendable () async throws -> Value
 ) async throws -> Value {
     try await withCheckedThrowingContinuation { (done: CheckedContinuation<Value, any Error>) in
@@ -277,7 +277,7 @@ private func within5s<Value: Sendable>(
 }
 
 /// Resumes a continuation once; later results are dropped.
-private final class Once<Value: Sendable>: Sendable {
+final class Once<Value: Sendable>: Sendable {
     private let continuation: Mutex<CheckedContinuation<Value, any Error>?>
 
     init(_ continuation: CheckedContinuation<Value, any Error>) {

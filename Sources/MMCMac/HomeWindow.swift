@@ -1,16 +1,30 @@
 import AppKit
 import MMCHome
 
-/// The app's one window: borderless over the main screen (the TV, §9.2), the home page below and the overlay above it.
+/// The app's one window: borderless over the main screen (the TV, §9.2). The home page is at the bottom and the
+/// overlay on top; the service surfaces are between them, and only the one in front is shown.
 @MainActor
 public final class HomeWindow {
     public let window: NSWindow
     public let home: PageView
     public let overlay: PageView
+    /// The surface in front, if one is.
+    public private(set) var front: ServiceSurface?
+    private var surfaces: [String: ServiceSurface] = [:]
+    private var alive = AliveSurfaces()
+    private let makeSurface: @MainActor (String) -> ServiceSurface
     private var screenObserver: (any NSObjectProtocol)?
 
-    /// - Parameter onMessage: each message either page sent and may send, in order.
-    public init(feed: HomeStateFeed, onMessage: @escaping (HomeBridge.PageMessage) -> Void) {
+    /// - Parameters:
+    ///   - onMessage: each message either page sent and may send, in order.
+    ///   - makeSurface: makes the surface for a service's id, or `Surfaces.web`.
+    public init(
+        feed: HomeStateFeed, onMessage: @escaping (HomeBridge.PageMessage) -> Void,
+        makeSurface: @escaping @MainActor (String) -> ServiceSurface = {
+            ServiceSurface(id: $0, store: .nonPersistent(), applicationName: nil)
+        }
+    ) {
+        self.makeSurface = makeSurface
         home = PageView(page: .home, feed: feed, onMessage: onMessage)
         overlay = PageView(page: .overlay, feed: feed, onMessage: onMessage)
         window = KeyableWindow(
@@ -48,6 +62,54 @@ public final class HomeWindow {
     /// The view that shows `page`.
     public func view(for page: KeyTarget) -> PageView {
         page == .home ? home : overlay
+    }
+
+    /// The surfaces alive, by id.
+    var aliveSurfaces: [String: ServiceSurface] { surfaces }
+
+    /// Brings the home screen or a surface to the front. A surface that is no longer in front pauses; the least
+    /// recently used one closes once more than `Surfaces.maxAlive` are alive.
+    public func show(_ front: Front) {
+        self.front?.pause()
+        switch front {
+        case .home:
+            self.front = nil
+            showOnly(home.webView)
+        case .surface(let id, let link, let resume):
+            let surface: ServiceSurface
+            if let kept = surfaces[id] {
+                surface = kept
+                if !resume { surface.load(link) }
+            } else {
+                surface = makeSurface(id)
+                surfaces[id] = surface
+                surface.webView.frame = overlay.webView.frame
+                surface.webView.autoresizingMask = [.width, .height]
+                let stage = overlay.webView.superview
+                stage?.addSubview(surface.webView, positioned: .below, relativeTo: overlay.webView)
+                surface.load(link)
+            }
+            for closed in alive.use(id) {
+                surfaces.removeValue(forKey: closed)?.close()
+            }
+            self.front = surface
+            showOnly(surface.webView)
+        }
+    }
+
+    /// Sends a command to the surface in front as its native key, if it has one.
+    public func press(_ command: RemoteCommand, isRepeat: Bool) {
+        guard let front, let key = NativeKey.forService(command) else { return }
+        front.press(key, isRepeat: isRepeat)
+    }
+
+    /// Shows `view` and hides the other web views below the overlay; `view` takes the keyboard.
+    private func showOnly(_ view: NSView) {
+        home.webView.isHidden = view !== home.webView
+        for surface in surfaces.values {
+            surface.webView.isHidden = view !== surface.webView
+        }
+        window.makeFirstResponder(view)
     }
 
     private func fitScreen() {

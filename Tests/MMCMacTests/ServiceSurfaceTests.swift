@@ -1,0 +1,156 @@
+import AppKit
+import Foundation
+import MMCHome
+import Synchronization
+import Testing
+import WebKit
+
+@testable import MMCMac
+
+/// The service surfaces in real web views (docs/superpowers/specs/2026-12-09-service-surfaces-design.md).
+@Suite(.serialized) @MainActor struct ServiceSurfaceTests {
+    @Test func aSurfaceGetsTheRemotesKeysAsKeyEvents() async throws {
+        NSApplication.shared.activate()
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = surface.webView
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        let base = URL(string: "https://surface.test/")
+        try await load(surface) { surface.webView.loadHTMLString(keyPage, baseURL: base) }
+        for command: RemoteCommand in [.up, .ok, .playPause] {
+            surface.press(try #require(NativeKey.forService(command)), isRepeat: false)
+        }
+        let keys = try await within5s("the keys") {
+            let seen = try await surface.webView.callAsyncJavaScript(
+                "return await window.keysSeen(3);", contentWorld: .page)
+            return seen as? [String]
+        }
+        #expect(keys == ["ArrowUp", "Enter", " "])
+    }
+
+    @Test func theUserAgentEndsWithSafarisToken() async throws {
+        let token = "Version/26.2 Safari/605.1.15"
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: token)
+        try await load(surface) { surface.load("about:blank") }
+        let agent = try await within5s("the user agent") {
+            let agent = try await surface.webView.evaluateJavaScript("navigator.userAgent", contentWorld: .page)
+            return agent as? String
+        }
+        #expect(agent?.hasSuffix(" " + token) == true)
+    }
+
+    @Test func eachServiceKeepsItsOwnStoreAndTheWebSurfaceNone() throws {
+        let suite = "mmc-mac-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // The stores are only made here, never used, so nothing is written to disk.
+        let youtube = ServiceSurface.store(for: "youtube", defaults: defaults)
+        let prime = ServiceSurface.store(for: "prime", defaults: defaults)
+        #expect(youtube.isPersistent && prime.isPersistent)
+        #expect(youtube.identifier != nil && youtube.identifier != prime.identifier)
+        #expect(ServiceSurface.store(for: "youtube", defaults: defaults).identifier == youtube.identifier)
+        #expect(!ServiceSurface.store(for: Surfaces.web, defaults: defaults).isPersistent)
+    }
+
+    @Test func aFreshSurfaceHasNothingToGoBackTo() {
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        #expect(!surface.back())
+    }
+
+    @Test func surfacesComeToTheFrontBetweenTheHomePageAndTheOverlay() throws {
+        let window = HomeWindow(feed: HomeStateFeed(.surfaceSample), onMessage: { _ in })
+        let stage = try #require(window.window.contentView)
+        window.show(.surface(id: "youtube", link: "about:blank", resume: true))
+        let youtube = try #require(window.front)
+        #expect(youtube.id == "youtube")
+        #expect(
+            stage.subviews.map(ObjectIdentifier.init)
+                == [window.home.webView, youtube.webView, window.overlay.webView].map(ObjectIdentifier.init))
+        #expect(window.home.webView.isHidden && !youtube.webView.isHidden)
+
+        // Home: the home screen in front again, the surface kept.
+        window.show(.home)
+        #expect(window.front == nil)
+        #expect(!window.home.webView.isHidden && youtube.webView.isHidden)
+        window.show(.surface(id: "youtube", link: "about:blank", resume: true))
+        #expect(window.front === youtube)
+
+        // A fourth surface closes the one used least recently.
+        for id in ["prime", "dazn", Surfaces.web] {
+            window.show(.surface(id: id, link: "about:blank", resume: true))
+        }
+        #expect(Set(window.aliveSurfaces.keys) == ["prime", "dazn", Surfaces.web])
+        #expect(youtube.webView.superview == nil)
+        #expect(stage.subviews.count == 5)
+        #expect(stage.subviews.last === window.overlay.webView)
+    }
+}
+
+// MARK: Support
+
+extension HomeState {
+    fileprivate static let surfaceSample = HomeState(
+        language: .en, clock: .twentyFourHour, paired: true, homeControl: .connected, nowPlaying: nil, apps: [],
+        address: nil)
+}
+
+/// A page that keeps the keys it gets; `keysSeen(n)` resolves once it has `n`.
+private let keyPage = """
+    <!DOCTYPE html>
+    <html><body><script>
+    const keys = [];
+    let waiting = null;
+    addEventListener('keydown', (event) => {
+      keys.push(event.key);
+      if (waiting && keys.length >= waiting.count) waiting.resolve(keys);
+    });
+    window.keysSeen = (count) => new Promise((resolve) => {
+      if (keys.length >= count) resolve(keys);
+      else waiting = { count, resolve };
+    });
+    </script></body></html>
+    """
+
+/// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
+@MainActor
+private func load(_ surface: ServiceSurface, _ start: () -> Void) async throws {
+    let finished = Finished()
+    surface.onFinish = { finished.done() }
+    start()
+    try await finished.wait()
+}
+
+/// A load that the test waits for, at most 5 s.
+@MainActor
+private final class Finished {
+    private var isDone = false
+    private var waiter: CheckedContinuation<Void, any Error>?
+
+    func done() {
+        isDone = true
+        waiter?.resume()
+        waiter = nil
+    }
+
+    func wait() async throws {
+        if isDone { return }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            waiter = continuation
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                if let waiter = self.waiter {
+                    self.waiter = nil
+                    waiter.resume(throwing: SurfaceTimedOut())
+                }
+            }
+        }
+    }
+}
+
+private struct SurfaceTimedOut: Error, CustomStringConvertible {
+    var description: String { "waited 5 s for the page to load" }
+}
