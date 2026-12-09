@@ -100,6 +100,9 @@ public struct HomeState: Sendable, Equatable {
     public var clock: HomeClock
     /// This Mac holds at least one pairing.
     public var paired: Bool
+    /// This Mac's pairings cannot be read: Home Control is turned away until the app restarts, which the home page
+    /// offers (docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md). Once true, it stays true.
+    public var storeFailed: Bool
     public var homeControl: HomeControlLink
     public var nowPlaying: HomeNowPlaying?
     /// The visible Apps tiles, in order.
@@ -133,11 +136,12 @@ public struct HomeState: Sendable, Equatable {
         language: HomeLanguage, clock: HomeClock, paired: Bool, homeControl: HomeControlLink,
         nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?, version: String = "",
         fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil,
-        prompt: HomePrompt? = nil, service: String? = nil, pointer: HomePointer? = nil
+        prompt: HomePrompt? = nil, service: String? = nil, pointer: HomePointer? = nil, storeFailed: Bool = false
     ) {
         self.language = language
         self.clock = clock
         self.paired = paired
+        self.storeFailed = storeFailed
         self.homeControl = homeControl
         self.nowPlaying = nowPlaying
         self.apps = apps
@@ -151,7 +155,8 @@ public struct HomeState: Sendable, Equatable {
         self.pointer = pointer
     }
 
-    /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both.
+    /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both. A store that
+    /// could not be read stays failed.
     public mutating func apply(_ event: ControlEvent) {
         switch event {
         case .paired:
@@ -164,7 +169,9 @@ public struct HomeState: Sendable, Equatable {
         case .unpaired:
             paired = false
             homeControl = .disconnected
-        case .promptShown, .pairingFailed, .storeFailed, .key, .openLink:
+        case .storeFailed:
+            storeFailed = true
+        case .promptShown, .pairingFailed, .key, .openLink:
             return
         }
     }

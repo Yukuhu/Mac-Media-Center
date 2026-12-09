@@ -27,14 +27,21 @@ final class Flag: Sendable {
 final class MemoryStore: PairingStore {
     private let keys = Mutex<Set<String>>([])
     private let failsToSave: Bool
+    /// Every call throws `ReadFailed`, as `FilePairingStore` does when its file cannot be read.
+    private let failsToRead: Bool
 
-    init(failsToSave: Bool = false) {
+    init(failsToSave: Bool = false, failsToRead: Bool = false) {
         self.failsToSave = failsToSave
+        self.failsToRead = failsToRead
     }
 
     struct SaveFailed: Error {}
+    struct ReadFailed: Error {}
 
-    func isPaired(_ clientKey: String) throws -> Bool { keys.withLock { $0.contains(clientKey) } }
+    func isPaired(_ clientKey: String) throws -> Bool {
+        if failsToRead { throw ReadFailed() }
+        return keys.withLock { $0.contains(clientKey) }
+    }
 
     func pairNew() throws -> String {
         if failsToSave { throw SaveFailed() }

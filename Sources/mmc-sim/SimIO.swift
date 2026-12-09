@@ -108,6 +108,11 @@ func promptAnswerLine(accept: Bool) -> String {
     jsonLine(["event": "promptAnswer", "answer": accept ? "accept" : "decline"])
 }
 
+/// The line for Restart chosen while the pairings cannot be read. mmc-sim keeps running: it cannot start itself again.
+func restartLine() -> String {
+    jsonLine(["event": "restart"])
+}
+
 /// The line for a key on the on-screen keyboard. A secret field's characters are printed as one `•` each, never as
 /// themselves.
 func keyboardLine(_ action: HomeBridge.KeyboardAction, secret: Bool) -> String {

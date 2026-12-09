@@ -100,6 +100,8 @@ public final class HomeHost: Sendable {
         case promptAnswer(accept: Bool)
         /// Unpair was confirmed, and the pairings could not be saved.
         case unpairFailed
+        /// Restart was chosen while the pairings cannot be read: the host restarts the app.
+        case restart
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
         /// A volume key's result, as the overlay's indicator shows it.
@@ -581,6 +583,11 @@ public final class HomeHost: Sendable {
             } catch {
                 platform.report(.unpairFailed)
             }
+        case .restart:
+            // The page offers a restart only while the pairings cannot be read; at any other time it would only stop
+            // the app.
+            guard feed.state.storeFailed else { return }
+            platform.report(.restart)
         case .keyboard(let action):
             // A key from a keyboard that is no longer open is too late: ignored.
             guard let keyboard = feed.state.keyboard else { return }
@@ -614,6 +621,7 @@ extension HomeHost.Event: CustomStringConvertible {
         case .keyboard(let action, _): "keyboard \(action.name)"
         case .promptAnswer(let accept): "prompt answered: \(accept ? "allow" : "don't allow")"
         case .unpairFailed: "unpair failed: the pairings could not be saved"
+        case .restart: "restart: the pairings cannot be read"
         case .command(let command): "native command \(command.rawValue)"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"

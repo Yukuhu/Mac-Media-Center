@@ -153,13 +153,13 @@ struct SimCommand: AsyncParsableCommand {
         let store = try FilePairingStore(directory: directory)
         let registry = try ServiceRegistry.bundled()
         // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
-        // home screen says it is not reachable rather than offering to pair again. Without a home screen, no page reads
-        // the feed, and the router's page keys go nowhere.
+        // home screen says the pairings cannot be read, and offers a restart, rather than offering to pair again.
+        // Without a home screen, no page reads the feed, and the router's page keys go nowhere.
         let feed = HomeStateFeed(
             uiPort == nil
                 ? .withoutHomeScreen
                 : initialHomeState(
-                    paired: (try? store.hasPairings()) ?? true, registry: registry, fingerprint: identity.fingerprint))
+                    paired: try? store.hasPairings(), registry: registry, fingerprint: identity.fingerprint))
         let tvPrompter = pairing == .tv ? TVPairingPrompter(feed: feed, timeout: .seconds(promptTimeout)) : nil
         let prompter: any PairingPrompter = tvPrompter ?? SimPrompter(mode: pairing, timeout: .seconds(promptTimeout))
         let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)
