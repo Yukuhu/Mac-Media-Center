@@ -68,8 +68,17 @@ func pointerLine(_ action: PointerAction) -> String {
     }
 }
 
-private func pointerLine(_ action: String, at pointer: HomePointer, extra: [String: Any] = [:]) -> String {
-    jsonLine(["event": "pointer", "action": action, "x": pointer.x, "y": pointer.y].merging(extra) { $1 })
+/// Written by hand, with the keys sorted as `jsonLine` sorts them: `JSONSerialization` writes 0.52 as
+/// 0.52000000000000002 on macOS, where Swift's own shortest form is the same on every system.
+private func pointerLine(_ action: String, at pointer: HomePointer, extra: [String: Int] = [:]) -> String {
+    var fields = ["action": #""\#(action)""#, "event": #""pointer""#, "x": number(pointer.x), "y": number(pointer.y)]
+    for (key, value) in extra { fields[key] = String(value) }
+    return "{" + fields.sorted { $0.key < $1.key }.map { #""\#($0.key)":\#($0.value)"# }.joined(separator: ",") + "}"
+}
+
+/// A share of the screen as JSON: `1` rather than `1.0`, and `0.52` rather than `0.52000000000000002`.
+private func number(_ share: Double) -> String {
+    share == share.rounded() ? String(Int(share)) : String(share)
 }
 
 /// A command the surface in front got.
