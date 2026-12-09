@@ -118,8 +118,8 @@ let package = Package(
 #if os(macOS)
     package.products.append(.executable(name: "MacMediaCenter", targets: ["MacMediaCenter"]))
     package.targets += [
-        .target(name: "MMCMac", dependencies: ["MMCHome", "MMCProtocol", "MMCServer"]),
+        .target(name: "MMCMac", dependencies: ["MMCHome", "MMCProtocol", "MMCServer", "MMCUpdate"]),
         .executableTarget(name: "MacMediaCenter", dependencies: ["MMCMac"]),
-        .testTarget(name: "MMCMacTests", dependencies: ["MMCMac", "MMCHome", "MMCProtocol"]),
+        .testTarget(name: "MMCMacTests", dependencies: ["MMCMac", "MMCHome", "MMCProtocol", "MMCUpdate"]),
     ]
 #endif

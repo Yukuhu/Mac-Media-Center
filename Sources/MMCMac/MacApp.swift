@@ -15,6 +15,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     private var running: Task<Void, Never>?
     /// Reads the surface in front once a second, for now playing.
     private var reading: Task<Void, Never>?
+    /// Nil in a build without update settings, such as every development build.
+    private var updater: Updater?
     private var window: HomeWindow?
     private let keys = LocalKeyMonitor()
     private let power = DisplayPower()
@@ -39,6 +41,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         keys.stop()
         reading?.cancel()
+        updater?.stop()
         controllers.stop()
         mediaKeys.stop()
         power.stop()
@@ -120,10 +123,17 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         keys.start { command in host.key(command) }
         controllers.start { command in host.key(command) }
         mediaKeys.start { command in host.key(command) }
-        power.start { asleep in
+        power.start { [weak self] asleep in
             Log.host.info("the display \(asleep ? "slept" : "woke", privacy: .public)")
             host.displayChanged(asleep: asleep)
+            Task { await self?.screenChanged(off: asleep) }
         }
+        // An update's new app starts while the display sleeps, as the old one left it.
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+            host.displayChanged(asleep: true)
+        }
+        updater = Updater { [weak self] in await self?.frontIsPlaying() ?? false }
+        updater?.start()
         // Now playing: the page's title and WebKit's playback state, once a second; the host tells Home Control only
         // what changed (docs/superpowers/specs/2026-12-09-now-playing-design.md).
         reading = Task { [weak self] in
@@ -150,9 +160,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     MainActor.assumeIsolated { app?.window?.view(for: target).deliver(message) }
                 }
             },
-            display: { [power] action in
+            display: { [power, weak self] action in
                 Log.host.info("display \(action.rawValue, privacy: .public)")
                 await power.perform(action)
+                await self?.screenChanged(off: action == .sleep)
             },
             isPlaying: { [weak self] in
                 let app = self
@@ -209,6 +220,11 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     break
                 }
             })
+    }
+
+    /// Tells the updater: an update installs while the screen is off.
+    private func screenChanged(off: Bool) async {
+        await updater?.screenChanged(off: off)
     }
 
     /// Whether media plays in the surface in front.
