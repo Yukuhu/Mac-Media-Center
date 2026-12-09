@@ -22,6 +22,9 @@ final class ManualSleeper: Sendable {
 
     var pending: [Duration] { watched.value }
 
+    /// How many sleeps were asked for, ended or not.
+    var started: Int { state.withLock { $0.nextID } }
+
     func sleep(for duration: Duration) async throws {
         let id = state.withLock { state in
             defer { state.nextID += 1 }

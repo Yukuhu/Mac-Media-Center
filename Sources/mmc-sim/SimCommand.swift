@@ -37,7 +37,10 @@ struct SimCommand: AsyncParsableCommand {
             "connected"|"disconnected","language":"en"|"de"} and {"command":"keyboard","label":…,"secret":true|false} \
             ({"command":"keyboard","open":false} closes it), each field optional. In every mode, Home Control's keys \
             and {"command":"key","key":"DPAD_DOWN","press":"short"} go through the input router: to the home \
-            screen's pages, or, for volume and power, printed as {"event":"command","command":…}.
+            screen's pages, or, for volume and power, printed as {"event":"command","command":…}. POWER and WAKEUP \
+            then print {"event":"display","action":"sleep"|"wake"}, and the volume keys \
+            {"event":"volume","level":…,"muted":…}. While the display sleeps, any other key wakes it and does \
+            nothing else.
             """,
         version: version)
 
@@ -88,6 +91,9 @@ struct SimCommand: AsyncParsableCommand {
 
     @Option(help: "The home screen's clock.")
     var clock: HomeClock = .twentyFourHour
+
+    @Flag(help: "Play an output whose volume the Mac cannot change, as on HDMI: the volume keys say the TV sets it.")
+    var fixedVolume = false
 
     @Option(
         name: .customLong("installed-app"),
@@ -146,7 +152,7 @@ struct SimCommand: AsyncParsableCommand {
         let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)
         let homeHost = Self.makeHost(
             hub: hub, feed: feed, registry: registry, prompter: tvPrompter, reported: ReportedState(hub: hub),
-            output: emit)
+            fixedVolume: fixedVolume, output: emit)
         let homeServer = uiPort.map { HomeUIServer(host: uiHost, port: $0, feed: feed, onMessage: homeHost.received) }
         let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
         let boundPort = try await server.start()
@@ -206,7 +212,7 @@ struct SimCommand: AsyncParsableCommand {
                     }
                     host.feed.update { $0.keyboard = keyboard }
                 case .key(let key):
-                    host.router.handle(key)
+                    host.key(key)
                 case .unpair:
                     do {
                         try await host.hub.unpairAll()

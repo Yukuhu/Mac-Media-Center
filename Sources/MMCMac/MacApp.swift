@@ -107,7 +107,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         self.window = window
         window.show()
         NSApp.activate()
-        keys.start { command in host.router.handle(command) }
+        keys.start { command in host.key(command) }
         Log.app.info("listening on port \(ProtocolV1.port, privacy: .public)")
     }
 
@@ -123,10 +123,12 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     MainActor.assumeIsolated { app?.window?.view(for: target).deliver(message) }
                 }
             },
-            perform: { command in
-                // What volume and power do on a Mac is Phase 0's question (§9.6, §9.7).
-                Log.host.info("native command \(command.rawValue, privacy: .public): not done yet")
+            display: { action in
+                Log.host.info("display \(action.rawValue, privacy: .public): not done yet")
             },
+            isPlaying: { false },
+            outputVolume: { nil },
+            setOutputVolume: { _ in },
             serviceKey: { [weak self] command, isRepeat in
                 // In order with what the surfaces are shown, which also goes through the main queue.
                 let app = self

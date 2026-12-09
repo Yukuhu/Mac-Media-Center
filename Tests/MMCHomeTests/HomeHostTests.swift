@@ -104,14 +104,17 @@ import Testing
             host.host.router.handle(KeyCommand(key: "HOME", press: .short))
             host.host.router.handle(KeyCommand(key: "VOLUME_UP", press: .short))
             host.host.router.handle(KeyCommand(key: "VOLUME_MUTE", press: .short))
-            try await host.wait(for: "both native commands") { $0.contains(.native(.mute)) }
+            let muted = OutputVolume(level: 0.5625, muted: true)
+            try await host.wait(for: "both native commands") { $0.contains(.event(.volume(.level(muted)))) }
+            let louder = OutputVolume(level: 0.5625, muted: false)
             #expect(
                 host.records == [
                     .key(.home, HomeBridge.keyMessage(to: .home, key: "ArrowDown", isRepeat: false)),
                     .key(.overlay, HomeBridge.keyMessage(to: .overlay, key: "ArrowLeft", isRepeat: false)),
                     .key(.overlay, HomeBridge.keyMessage(to: .overlay, key: "Home", isRepeat: false)),
                     .key(.home, HomeBridge.keyMessage(to: .home, key: "Home", isRepeat: false)),
-                    .native(.volumeUp), .native(.mute),
+                    .event(.command(.volumeUp)), .setVolume(louder), .event(.volume(.level(louder))),
+                    .event(.command(.mute)), .setVolume(muted), .event(.volume(.level(muted))),
                 ])
         }
     }
@@ -359,7 +362,8 @@ import Testing
             hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: nil,
             reported: ReportedState(hub: hub),
             platform: HomeHost.Platform(
-                deliverKey: { _, _ in }, perform: { _ in }, serviceKey: { _, _ in }, back: { false }, pointer: { _ in },
+                deliverKey: { _, _ in }, display: { _ in }, isPlaying: { false }, outputVolume: { nil },
+                setOutputVolume: { _ in }, serviceKey: { _, _ in }, back: { false }, pointer: { _ in },
                 report: { _ in }))
         let running = Task { await host.run() }
         running.cancel()

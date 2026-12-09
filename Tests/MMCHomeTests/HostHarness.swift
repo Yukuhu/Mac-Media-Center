@@ -52,12 +52,26 @@ final class MemoryStore: PairingStore {
 /// What the host did, in order, as its platform saw it.
 enum Record: Equatable, Sendable {
     case key(KeyTarget, String)
-    case native(RemoteCommand)
+    case display(DisplayAction)
+    case setVolume(OutputVolume)
     case serviceKey(RemoteCommand, isRepeat: Bool)
     case back
     case pointer(PointerAction)
     case event(HomeHost.Event)
+    /// A state reported to Home Control with the same power as the one before.
     case reported(currentApp: String?)
+    /// A state reported to Home Control with the power changed.
+    case power(on: Bool)
+}
+
+/// The output's volume as the harness's platform has it: nil if the Mac could not change it.
+final class VolumeBox: Sendable {
+    private let state = Mutex<OutputVolume?>(OutputVolume(level: 0.5, muted: false))
+
+    var value: OutputVolume? {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
 }
 
 /// A Home Control connection as the hub sees it; keeps what the hub sends on it.
@@ -97,6 +111,11 @@ final class HostHarness: Sendable {
     private let subscription: HomeStateFeed.Subscription
     /// What the surface in front answers to Back: true if it went back itself.
     let surfaceGoesBack = Flag()
+    /// Whether a video plays in the surface in front.
+    let playing = Flag()
+    let volume = VolumeBox()
+    /// Waits out the idle time.
+    let idleSleeper = ManualSleeper()
 
     init(store: MemoryStore, pairedKey: Bool) throws {
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -107,21 +126,31 @@ final class HostHarness: Sendable {
         self.log = log
         let feedLog = Watched<[String]>([])
         self.feedLog = feedLog
+        let wasOff = Flag()
         let reported = ReportedState(hub: hub) { state in
-            log.update { $0.append(.reported(currentApp: state.currentApp)) }
+            let changed = wasOff.value == state.powerOn
+            wasOff.value = !state.powerOn
+            log.update { $0.append(changed ? .power(on: state.powerOn) : .reported(currentApp: state.currentApp)) }
         }
         host = HomeHost(
             hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: prompter, reported: reported,
             platform: HomeHost.Platform(
                 deliverKey: { target, message in log.update { $0.append(.key(target, message)) } },
-                perform: { command in log.update { $0.append(.native(command)) } },
+                display: { action in log.update { $0.append(.display(action)) } },
+                isPlaying: { [playing] in playing.value },
+                outputVolume: { [volume] in volume.value },
+                setOutputVolume: { [volume] changed in
+                    volume.value = changed
+                    log.update { $0.append(.setVolume(changed)) }
+                },
                 serviceKey: { command, isRepeat in log.update { $0.append(.serviceKey(command, isRepeat: isRepeat)) } },
                 back: { [surfaceGoesBack] in
                     log.update { $0.append(.back) }
                     return surfaceGoesBack.value
                 },
                 pointer: { action in log.update { $0.append(.pointer(action)) } },
-                report: { event in log.update { $0.append(.event(event)) } }))
+                report: { event in log.update { $0.append(.event(event)) } }),
+            idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) })
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
     }
@@ -132,6 +161,11 @@ final class HostHarness: Sendable {
 
     var records: [Record] { log.value }
     var pageMessages: [String] { feedLog.value }
+
+    /// A short press from Home Control or the Mac's keyboard.
+    func press(_ key: String) {
+        host.key(KeyCommand(key: key, press: .short))
+    }
 
     func page(_ message: HomeBridge.PageMessage) {
         host.received(message)
