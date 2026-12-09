@@ -276,6 +276,25 @@ import Testing
         }
     }
 
+    @Test func aLongPressOfMenuOpensASecretKeyboardOverTheServiceAndANewSurfaceClosesIt() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front") { $0.count == 3 }
+            host.host.router.handle(KeyCommand(key: "MENU", press: .startLong))
+            try await host.waitForState("the keyboard") { $0["keyboard"] == ["label": nil, "secret": true] }
+            #expect(host.host.feed.state.keyboard == HomeKeyboard(label: nil, secret: true))
+            // Its keys are reported as before, for the platform to type into the service.
+            host.page(.keyboard(.insert("a")))
+            try await host.wait(for: "the key") { $0.contains(.event(.keyboard(.insert("a"), secret: true))) }
+            // Another surface, or the same one again, closes it.
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "the front again") { lines in
+                lines.filter { if case .event(.front) = $0 { true } else { false } }.count == 2
+            }
+            #expect(host.host.feed.state.keyboard == nil)
+        }
+    }
+
     @Test func homeTurnsThePointerOff() async throws {
         try await withHost { host in
             host.page(.open(appID: "youtube"))

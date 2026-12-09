@@ -9,6 +9,9 @@ public enum RemoteCommand: String, Sendable, CaseIterable {
     case volumeUp, volumeDown, mute, power, wake
     /// Pointer mode on or off over the surface in front (§9.4): a long press of OK, only while a surface is in front.
     case pointerToggle
+    /// Opens the on-screen keyboard over the surface in front (§9.4): a long press of MENU, only while a surface is in
+    /// front.
+    case keyboard
 
     /// The command for one of Home Control's `RemoteKey` names; nil for SETTINGS, GUIDE and any key it does not know.
     public init?(remoteKey: String) {
@@ -56,7 +59,7 @@ public enum RemoteCommand: String, Sendable, CaseIterable {
         case .stop: "MediaStop"
         case .rewind: "MediaRewind"
         case .fastForward: "MediaFastForward"
-        case .volumeUp, .volumeDown, .mute, .power, .wake, .pointerToggle: nil
+        case .volumeUp, .volumeDown, .mute, .power, .wake, .pointerToggle, .keyboard: nil
         }
     }
 
@@ -170,9 +173,10 @@ public final class InputRouter: Sendable {
         // Any other key ends a repeat, even one that does nothing.
         stop()
         guard var command = RemoteCommand(remoteKey: key.key) else { return }
-        // Over a surface, a long press of OK turns pointer mode on or off; anywhere else it is one OK.
-        if command == .ok, key.press == .startLong, Self.surfaceTakesKeys(in: currentState()) {
-            command = .pointerToggle
+        // Over a surface, a long press of OK turns pointer mode on or off, and one of MENU opens the keyboard; anywhere
+        // else each is one OK or one MENU.
+        if key.press == .startLong, command == .ok || command == .menu, Self.surfaceTakesKeys(in: currentState()) {
+            command = command == .ok ? .pointerToggle : .keyboard
         }
         send(command, isRepeat: false)
         guard key.press == .startLong, command.repeats else { return }

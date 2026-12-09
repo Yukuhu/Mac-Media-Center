@@ -16,9 +16,30 @@ import Testing
         #expect(NativeKey.forService(.rewind) == NativeKey.forService(.left))
         #expect(NativeKey.forService(.fastForward) == NativeKey.forService(.right))
         // Back has its own rule; the rest waits for helper scripts; Home and native commands never reach a service.
-        for command: RemoteCommand in [.back, .menu, .info, .next, .previous, .stop, .home, .volumeUp, .power] {
+        let commands: [RemoteCommand] = [.back, .menu, .info, .next, .previous, .stop, .home, .volumeUp, .power, .keyboard]
+        for command in commands {
             #expect(NativeKey.forService(command) == nil, "\(command)")
         }
+    }
+
+    @Test func theKeyboardTypesAsAKeyboardWould() {
+        #expect(
+            NativeKey.forTyping(.insert("aB@")) == [
+                NativeKey(keyCode: 0, characters: "a"),
+                NativeKey(keyCode: 11, characters: "B", shift: true, unmodified: "b"),
+                NativeKey(keyCode: 19, characters: "@", shift: true, unmodified: "2"),
+            ])
+        #expect(NativeKey.forTyping(.insert("7 .-")).map(\.keyCode) == [26, 49, 47, 27])
+        #expect(NativeKey.forTyping(.insert(".com")).map(\.characters) == [".", "c", "o", "m"])
+        // A character the US layout has no key for still types itself.
+        #expect(NativeKey.forTyping(.insert("äß€")).map(\.characters) == ["ä", "ß", "€"])
+        #expect(NativeKey.forTyping(.insert("ä")).allSatisfy { $0.keyCode == NativeKey.noKeyCode && !$0.shift })
+        #expect(NativeKey.forTyping(.delete) == [NativeKey(keyCode: 51, characters: "\u{7F}")])
+        #expect(NativeKey.forTyping(.enter) == [NativeKey(keyCode: 36, characters: "\r")])
+        #expect(NativeKey.forTyping(.close).isEmpty)
+        // What a page reads without modifiers is the character itself, unless Shift made it.
+        #expect(NativeKey(keyCode: 0, characters: "a").charactersIgnoringModifiers == "a")
+        #expect(NativeKey.forTyping(.insert("?")).first?.charactersIgnoringModifiers == "/")
     }
 
     @Test func backLeavesFullScreenThenGoesBackThenLeaves() {

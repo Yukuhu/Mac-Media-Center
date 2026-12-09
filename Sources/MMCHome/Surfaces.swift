@@ -19,13 +19,72 @@ public enum Surfaces {
 
 /// A key event a surface gets for a remote command: macOS's virtual key code and the characters the key types.
 public struct NativeKey: Sendable, Equatable {
+    /// For a character no key of the US layout types (`ä`, `ß`, `€`): the page reads its code as unidentified, and
+    /// the field still takes its text.
+    public static let noKeyCode: UInt16 = 0xFFFF
+
     public var keyCode: UInt16
     public var characters: String
+    /// Shift is down, as for an upper-case letter or a shifted symbol.
+    public var shift: Bool
+    /// What the key types without Shift, when Shift made `characters`.
+    public var unmodified: String?
 
-    public init(keyCode: UInt16, characters: String) {
+    public init(keyCode: UInt16, characters: String, shift: Bool = false, unmodified: String? = nil) {
         self.keyCode = keyCode
         self.characters = characters
+        self.shift = shift
+        self.unmodified = unmodified
     }
+
+    /// What the key types without modifiers.
+    public var charactersIgnoringModifiers: String { unmodified ?? characters }
+
+    /// The keys for a key of the on-screen keyboard, as a keyboard attached to the Mac would send them
+    /// (`docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md`): one key per character typed, Delete,
+    /// Return, or none for closing the keyboard.
+    public static func forTyping(_ action: HomeBridge.KeyboardAction) -> [NativeKey] {
+        switch action {
+        case .insert(let text): text.map { forCharacter(String($0)) }
+        case .delete: [NativeKey(keyCode: 51, characters: "\u{7F}")]
+        case .enter: [NativeKey(keyCode: 36, characters: "\r")]
+        case .close: []
+        }
+    }
+
+    private static func forCharacter(_ character: String) -> NativeKey {
+        if let code = usKeys[character] { return NativeKey(keyCode: code, characters: character) }
+        let lower = character.lowercased()
+        if lower != character, let code = usKeys[lower] {
+            return NativeKey(keyCode: code, characters: character, shift: true, unmodified: lower)
+        }
+        if let (base, code) = shiftedUSKeys[character] {
+            return NativeKey(keyCode: code, characters: character, shift: true, unmodified: base)
+        }
+        return NativeKey(keyCode: noKeyCode, characters: character)
+    }
+
+    /// The US layout's key codes for what each key types without Shift.
+    private static let usKeys: [String: UInt16] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
+        "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25,
+        "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38,
+        "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, " ": 49, "`": 50,
+    ]
+
+    /// The US layout's shifted symbols, with the key that types them.
+    private static let shiftedUSKeys: [String: (base: String, code: UInt16)] = {
+        let pairs: [(String, String)] = [
+            ("!", "1"), ("@", "2"), ("#", "3"), ("$", "4"), ("%", "5"), ("^", "6"), ("&", "7"), ("*", "8"),
+            ("(", "9"), (")", "0"), ("_", "-"), ("+", "="), ("{", "["), ("}", "]"), ("|", "\\"), (":", ";"),
+            ("\"", "'"), ("<", ","), (">", "."), ("?", "/"), ("~", "`"),
+        ]
+        var keys: [String: (base: String, code: UInt16)] = [:]
+        for (shifted, base) in pairs {
+            if let code = usKeys[base] { keys[shifted] = (base, code) }
+        }
+        return keys
+    }()
 
     /// The key a service gets for `command`, as a keyboard attached to the Mac would send it; nil for a command that
     /// sends none. Back has its own rule (`SurfaceBack`).
@@ -40,7 +99,7 @@ public struct NativeKey: Sendable, Equatable {
         case .ok: NativeKey(keyCode: 36, characters: "\r")
         case .playPause: NativeKey(keyCode: 49, characters: " ")
         // Menu, info, next, previous and stop wait for helper scripts (§11.2) to map them per service.
-        case .back, .menu, .info, .next, .previous, .stop, .home, .pointerToggle: nil
+        case .back, .menu, .info, .next, .previous, .stop, .home, .pointerToggle, .keyboard: nil
         case .volumeUp, .volumeDown, .mute, .power, .wake: nil
         }
     }
