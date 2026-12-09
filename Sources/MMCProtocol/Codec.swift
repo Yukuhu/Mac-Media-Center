@@ -97,7 +97,7 @@ public enum Codec {
 
     /// An integer from a JSON number (whole-valued doubles included); booleans are not numbers.
     private static func int(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, String(cString: number.objCType) != "c" else { return nil }
+        guard let number = value as? NSNumber, !JSONNumber.isBoolean(number) else { return nil }
         let double = number.doubleValue
         guard double.rounded() == double, abs(double) < 9e15 else { return nil }
         return Int(double)

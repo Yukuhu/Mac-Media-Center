@@ -116,6 +116,23 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         }
     }
 
+    @Test func aBooleanIsNeverANumber() {
+        #expect(Codec.decode(#"{"type":"ping","id":true}"#) == .ignored("ping without id"))
+        #expect(Codec.decode(#"{"type":"ping","id":false}"#) == .ignored("ping without id"))
+        #expect(Codec.decode(#"{"type":"ping","id":1}"#) == .ping(1))
+        // false would be protocol 0 if it read as a number; it reads as absent, so the protocol defaults to 1.
+        #expect(Codec.decode(#"{"type":"hello","protocol":false}"#) == .hello(Hello(protocolVersion: 1, features: [])))
+        #expect(Codec.decode(#"{"type":"hello","protocol":0}"#) == .hello(Hello(protocolVersion: 0, features: [])))
+    }
+
+    @Test func jsonBooleansAndNumbersAreToldApart() throws {
+        let values = try #require(
+            try JSONSerialization.jsonObject(with: Data(#"[true,false,1,0,1.5,-1]"#.utf8)) as? [NSNumber])
+        #expect(values.map(JSONNumber.isBoolean) == [true, true, false, false, false, false])
+        #expect(JSONNumber.isBoolean(NSNumber(value: true)))
+        #expect(!JSONNumber.isBoolean(NSNumber(value: 1)))
+    }
+
     @Test func helloDefaultsProtocolWhenMissing() {
         #expect(
             Codec.decode(#"{"type":"hello","protocol":"x"}"#)

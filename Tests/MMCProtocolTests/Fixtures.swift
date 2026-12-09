@@ -1,4 +1,5 @@
 import Foundation
+import MMCProtocol
 
 enum Fixtures {
     /// Reads `docs/protocol/v1/fixtures/<name>`, resolved from this file's location.
@@ -32,7 +33,7 @@ indirect enum JSONTree: Equatable {
         if value is NSNull { return .null }
         if let number = value as? NSNumber {
             // NSNumber bridges both booleans and numbers: check the boolean type first.
-            if JSONNumberKind.isBool(number) { return .bool(number.boolValue) }
+            if JSONNumber.isBoolean(number) { return .bool(number.boolValue) }
             return .number(number.doubleValue)
         }
         if let string = value as? String { return .string(string) }
@@ -41,13 +42,5 @@ indirect enum JSONTree: Equatable {
             return .object(try object.mapValues(tree(from:)))
         }
         throw ParseError()
-    }
-}
-
-private enum JSONNumberKind {
-    static func isBool(_ number: NSNumber) -> Bool {
-        // On Linux and macOS a JSON boolean is an NSNumber whose objCType is "c" (or "B").
-        let type = String(cString: number.objCType)
-        return type == "c" || type == "B"
     }
 }
