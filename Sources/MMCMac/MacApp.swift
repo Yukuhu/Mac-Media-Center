@@ -155,6 +155,12 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { app?.window?.show(front) }
                     }
+                case .keyboard(let action, _):
+                    // In the order typed: the main queue is serial.
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.window?.type(action) }
+                    }
                 case .open(let entry) where entry.opens != .website:
                     // Jellyfin and handoff (Steam) come with their own phases.
                     Log.host.info("\(entry.id, privacy: .public) does not open yet")

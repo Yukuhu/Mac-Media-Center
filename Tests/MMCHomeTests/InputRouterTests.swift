@@ -22,7 +22,7 @@ import Testing
         for key in ["SETTINGS", "GUIDE", "dpad_up", "", "OK", "VOLUME"] {
             #expect(RemoteCommand(remoteKey: key) == nil, "\(key)")
         }
-        #expect(Set(expected.values) == Set(RemoteCommand.allCases).subtracting([.pointerToggle]))
+        #expect(Set(expected.values) == Set(RemoteCommand.allCases).subtracting([.pointerToggle, .keyboard]))
     }
 
     @Test func pageCommandsHaveTheKeysThePagesRead() {
@@ -32,12 +32,13 @@ import Testing
             .next: "MediaTrackNext", .previous: "MediaTrackPrevious", .stop: "MediaStop", .rewind: "MediaRewind",
             .fastForward: "MediaFastForward",
         ]
-        for command in RemoteCommand.allCases where command != .pointerToggle {
+        for command in RemoteCommand.allCases where command != .pointerToggle && command != .keyboard {
             #expect(command.domKey == expected[command], "\(command)")
             #expect(command.isNative == (expected[command] == nil), "\(command)")
         }
         // The pointer is neither a page's key nor native: only a surface gets it.
         #expect(RemoteCommand.pointerToggle.domKey == nil && !RemoteCommand.pointerToggle.isNative)
+        #expect(RemoteCommand.keyboard.domKey == nil && !RemoteCommand.keyboard.isNative)
         #expect(Set(RemoteCommand.allCases.filter(\.isNative)) == [.volumeUp, .volumeDown, .mute, .power, .wake])
         #expect(Set(RemoteCommand.allCases.filter(\.repeats)) == [.up, .down, .left, .right, .volumeUp, .volumeDown])
     }
@@ -223,6 +224,24 @@ import Testing
                 .service(.ok, isRepeat: false), .page(.overlay, key: "Enter", isRepeat: false),
             ])
         #expect(router.sleeper.pending.isEmpty)
+    }
+
+    @Test func aLongPressOfMenuOpensTheKeyboardOnlyOverASurface() {
+        let router = RouterHarness()
+        // On the home screen it is one MENU, as before.
+        router.press("MENU", .startLong)
+        router.feed.update { $0.service = "youtube" }
+        router.press("MENU", .startLong)
+        router.press("MENU", .endLong)
+        router.press("MENU", .short)
+        // With the overlay open it is the overlay's MENU.
+        router.feed.update { $0.keyboard = HomeKeyboard(label: nil, secret: true) }
+        router.press("MENU", .startLong)
+        #expect(
+            router.deliveries == [
+                .page(.home, key: "ContextMenu", isRepeat: false), .service(.keyboard, isRepeat: false),
+                .service(.menu, isRepeat: false), .page(.overlay, key: "ContextMenu", isRepeat: false),
+            ])
     }
 
     @Test func theServiceInFrontIsNotSentToThePages() throws {

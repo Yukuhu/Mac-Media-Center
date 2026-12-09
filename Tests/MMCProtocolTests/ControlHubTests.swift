@@ -477,11 +477,13 @@ private func clientKey(in message: JSONTree) -> String? {
 
         #expect(known.sent.isEmpty)
         #expect(known.closeReasons == ["error"])
-        // The Mac hears of it, so that it can offer a restart; then a later pairing hello still prompts.
+        // The Mac hears of it, so that it can offer a restart; then a later pairing hello still prompts. The prompt
+        // answers at once and its pairing fails too, so a third event may already follow: only the first two count.
         let pairing = RecordingConnection(id: 2)
         await hub.opened(pairing.handle)
         await hub.received(try Fixtures.text("hello-pairing.json"), from: pairing.id)
-        #expect(try await events.waitFor(count: 2) == [.storeFailed(host: hcHost), .promptShown(host: hcHost)])
+        let first = try await events.waitFor(count: 2).prefix(2)
+        #expect(Array(first) == [.storeFailed(host: hcHost), .promptShown(host: hcHost)])
     }
 
     @Test func aStoreFailureAfterOkIsRejectedAsFailed() async throws {

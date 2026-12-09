@@ -205,10 +205,11 @@ public final class HomeHost: Sendable {
 
     private func show(service id: String, link: String, resume: Bool) async {
         showsSurface.withLock { $0 = true }
-        // Another surface, or a new page in this one: pointer mode starts off.
+        // Another surface, or a new page in this one: pointer mode starts off, and the keyboard is closed.
         feed.update {
             $0.service = id
             $0.pointer = nil
+            $0.keyboard = nil
         }
         await reported.report { $0.currentApp = id }
         platform.report(.front(.surface(id: id, link: link, resume: resume)))
@@ -234,6 +235,10 @@ public final class HomeHost: Sendable {
         switch command {
         case .leave:
             await showHome()
+        case .key(.keyboard, _):
+            // The MMC cannot see the field, so the keyboard echoes dots: no password is ever shown in full on the TV.
+            // Pointer mode, if on, waits behind it.
+            feed.update { $0.keyboard = HomeKeyboard(label: nil, secret: true) }
         case .key(let command, let isRepeat):
             // The router sent it while the surface was in front, and anything that leaves the surface comes after it.
             if let pointer = feed.state.pointer {

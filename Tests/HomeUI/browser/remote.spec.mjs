@@ -133,6 +133,26 @@ test('over a service, a long press of OK shows the pointer, the arrows move it a
   await expect(pointer).toBeHidden();
 });
 
+test('over a service, a long press of MENU opens the keyboard, which echoes dots', async ({ overlay, sim }) => {
+  // The MMC cannot see the service's field, so the keyboard treats it as a password
+  // (docs/superpowers/specs/2026-12-09-typing-into-a-service-design.md).
+  const homeControl = await pairAndConnect(sim);
+  homeControl.send({ type: 'openLink', uri: 'https://www.youtube.com/' });
+  await sim.event((event) => event.event === 'front' && event.surface === 'youtube', 'front line');
+  await expect(overlay.keyboard).toBeHidden();
+  homeControl.send({ type: 'key', key: 'MENU', press: 'startLong' });
+  homeControl.send({ type: 'key', key: 'MENU', press: 'endLong' });
+  await expect(overlay.keyboard).toBeVisible();
+  await overlay.expectFocus('char:q');
+  // OK on the focused key types it into the service: mmc-sim prints a dot, never the character.
+  homeControl.send({ type: 'key', key: 'DPAD_CENTER', press: 'short' });
+  await expect(overlay.echo).toHaveText('•');
+  await sim.event((event) => event.event === 'keyboard' && event.insert === '•', 'keyboard line');
+  expect(JSON.stringify(sim.events.filter((event) => event.event === 'keyboard'))).not.toContain('q');
+  homeControl.send({ type: 'key', key: 'BACK', press: 'short' });
+  await expect(overlay.keyboard).toBeHidden();
+});
+
 test('end to end: Home Control pairs, is welcomed, and its remote moves the focus on the TV', async ({ home, sim }) => {
   const homeControl = await pairAndConnect(sim);
   await home.expectLink('connected');
