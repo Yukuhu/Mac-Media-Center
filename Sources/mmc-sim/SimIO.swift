@@ -45,6 +45,11 @@ func settingLine(idleOff minutes: Int) -> String {
     jsonLine(["event": "setting", "idleOff": minutes])
 }
 
+/// The line for a command the router sends to native code: volume and power (design §9.6, §9.7).
+func commandLine(_ command: RemoteCommand) -> String {
+    jsonLine(["event": "command", "command": command.rawValue])
+}
+
 /// The line for the TV's answer to a pairing prompt.
 func promptAnswerLine(accept: Bool) -> String {
     jsonLine(["event": "promptAnswer", "answer": accept ? "accept" : "decline"])
@@ -97,6 +102,8 @@ enum SimInput: Equatable {
     case home(HomeChange)
     /// Opens the on-screen keyboard for a field, or closes it (nil).
     case keyboard(HomeKeyboard?)
+    /// A remote key, as if Home Control had sent it.
+    case key(KeyCommand)
     case unpair
     case quit
 }
@@ -125,6 +132,8 @@ func parseCommand(_ line: String) -> SimInput? {
     case "home": return command.home.map(SimInput.home)
     case "keyboard":
         return .keyboard(command.open == false ? nil : HomeKeyboard(label: command.label, secret: command.secret ?? false))
+    case "key":
+        return command.keyCommand.map(SimInput.key)
     case "unpair": return .unpair
     case "quit": return .quit
     default: return nil
@@ -133,7 +142,8 @@ func parseCommand(_ line: String) -> SimInput? {
 
 /// One line of standard input as JSON: `{"command":"state","currentApp":"youtube","power":"on","nowPlaying":{…}}`,
 /// `{"command":"home","paired":true,"homeControl":"disconnected","language":"de"}` or
-/// `{"command":"keyboard","label":"Email","secret":false}` (`"open":false` closes the keyboard).
+/// `{"command":"keyboard","label":"Email","secret":false}` (`"open":false` closes the keyboard) or
+/// `{"command":"key","key":"DPAD_DOWN","press":"short"}`.
 private struct InputLine: Decodable {
     struct Playing: Decodable {
         var title: String?
@@ -152,6 +162,15 @@ private struct InputLine: Decodable {
     var label: String?
     var secret: Bool?
     var open: Bool?
+    var key: String?
+    var press: String?
+
+    /// Nil without `key`, or with a `press` that is not `short`, `startLong` or `endLong`.
+    var keyCommand: KeyCommand? {
+        guard let key else { return nil }
+        guard let press else { return KeyCommand(key: key, press: .short) }
+        return Press(rawValue: press).map { KeyCommand(key: key, press: $0) }
+    }
 
     /// Nil if `homeControl` or `language` is given with an unknown value.
     var home: HomeChange? {
