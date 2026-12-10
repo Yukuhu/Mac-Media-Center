@@ -110,7 +110,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 fingerprint: identity.fingerprint, idleOff: settings.idleOff ?? HomeState.defaultIdleOff,
                 storeFailed: paired == nil,
                 // Until it has been finished once (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).
-                setup: settings.setupFinished ? nil : .start))
+                setup: settings.setupFinished ? nil : .start,
+                // Where each service with a choice plays, as kept, if the registry still offers it.
+                services: registry.choices(chosen: settings.engines)))
         let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(60))
         let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
         let host = HomeHost(
@@ -249,9 +251,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     private func show(_ front: Front) {
         window?.show(front)
         switch front {
-        case .handoff(_, let link, _):
+        case .handoff(_, let link, let app):
             handingOver = true
-            handoff.begin(link: link)
+            handoff.begin(link: link, app: app)
             controllers.handoff = true
             if !homeHotKey.register() {
                 Log.app.error("the Home key could not be registered: only Home Control and the controller come back")
