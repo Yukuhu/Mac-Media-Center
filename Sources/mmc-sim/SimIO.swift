@@ -17,7 +17,15 @@ func eventLine(_ event: ControlEvent) -> String {
     case .key(let command): jsonLine(["event": "key", "key": command.key, "press": command.press.rawValue])
     case .openLink(let uri): jsonLine(["event": "openLink", "uri": LinkRedaction.redacted(uri)])
     case .unpaired: jsonLine(["event": "unpaired"])
+    case .jellyfin(let server): jsonLine(["event": "jellyfin", "server": server.origin])
+    case .jellyfinQuickConnectResult(let result): quickConnectResultLine(result)
     }
+}
+
+private func quickConnectResultLine(_ result: QuickConnectResult) -> String {
+    var line: [String: Any] = ["event": "jellyfinQuickConnectResult", "id": result.id, "ok": result.ok]
+    line["reasonCode"] = result.failure?.rawValue
+    return jsonLine(line)
 }
 
 /// The first line `mmc-sim` prints, once the server listens.
@@ -161,7 +169,7 @@ func emit(_ line: String) {
 /// One JSON object on one line (JSON escapes every newline inside a string), keys sorted, slashes not escaped.
 /// Every value is a string, an integer or a boolean.
 private func jsonLine(_ object: [String: Any]) -> String {
-    // Every value is a string or an integer, so this cannot fail.
+    // Every value is a string, an integer or a bool, so this cannot fail.
     guard
         let data = try? JSONSerialization.data(
             withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])

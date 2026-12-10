@@ -83,7 +83,9 @@ public enum HomeToast: String, Sendable, Equatable {
         case .paired: self = .paired
         case .pairingFailed: self = .pairingFailed
         case .storeFailed: self = .storeFailed
-        case .promptShown, .connected, .disconnected, .key, .openLink, .unpaired: return nil
+        case .promptShown, .connected, .disconnected, .key, .openLink, .unpaired, .jellyfin,
+            .jellyfinQuickConnectResult:
+            return nil
         }
     }
 }
@@ -179,7 +181,7 @@ public struct HomeState: Sendable, Equatable {
             homeControl = .disconnected
         case .storeFailed:
             storeFailed = true
-        case .promptShown, .pairingFailed, .key, .openLink:
+        case .promptShown, .pairingFailed, .key, .openLink, .jellyfin, .jellyfinQuickConnectResult:
             return
         }
     }

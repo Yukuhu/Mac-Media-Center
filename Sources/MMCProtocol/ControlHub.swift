@@ -48,6 +48,10 @@ public enum ControlEvent: Sendable, Equatable {
     case key(KeyCommand)
     case openLink(String)
     case unpaired
+    /// Home Control named its Jellyfin server (`jellyfin.v1`).
+    case jellyfin(JellyfinServer)
+    /// Home Control answered a `jellyfinQuickConnect` (`jellyfin.v1`).
+    case jellyfinQuickConnectResult(QuickConnectResult)
 }
 
 /// Applies protocol v1's rules (`docs/protocol/v1/README.md`, "Sequences" and "Rules") to the connections the server
@@ -61,8 +65,9 @@ public actor ControlHub {
         case prompting(Task<Void, Never>)
         /// Got its client key; Home Control closes this connection itself.
         case paired
-        /// The control connection, with the client key it said hello with; at most one connection is in this phase.
-        case welcomed(RememberedKey)
+        /// The control connection, with the client key it said hello with and whether its hello listed `jellyfin.v1`;
+        /// at most one connection is in this phase.
+        case welcomed(RememberedKey, jellyfin: Bool)
         /// Turned away (rejected, replaced, unpaired, a pairing store failure, or no `hello` in time) and closed by
         /// the hub.
         case rejected
@@ -86,7 +91,12 @@ public actor ControlHub {
         }
 
         var welcomedKey: RememberedKey? {
-            if case .welcomed(let key) = phase { key } else { nil }
+            if case .welcomed(let key, _) = phase { key } else { nil }
+        }
+
+        /// Whether this is the control connection and both sides use `jellyfin.v1`.
+        var speaksJellyfin: Bool {
+            if case .welcomed(_, let jellyfin) = phase { jellyfin } else { false }
         }
 
         var isPrompting: Bool {
@@ -165,6 +175,12 @@ public actor ControlHub {
         case .openLink(let uri):
             guard connection.isWelcomed else { return }
             eventSink.yield(.openLink(uri))
+        case .jellyfin(let server):
+            guard connection.speaksJellyfin else { return }
+            eventSink.yield(.jellyfin(server))
+        case .jellyfinQuickConnectResult(let result):
+            guard connection.speaksJellyfin else { return }
+            eventSink.yield(.jellyfinQuickConnectResult(result))
         case .ignored:
             return
         }
@@ -191,6 +207,23 @@ public actor ControlHub {
         if let control = connections.values.first(where: \.isWelcomed) {
             send(.state(state), on: control)
         }
+    }
+
+    /// Asks Home Control to approve a Quick Connect `code` (`jellyfinQuickConnect`), on the control connection and only
+    /// if its `hello` listed `jellyfin.v1`. Returns whether it was sent; a code that is not 1 to 16 digits is not.
+    @discardableResult
+    public func requestQuickConnectApproval(id: Int, code: String) -> Bool {
+        guard JellyfinV1.isQuickConnectCode(code) else { return false }
+        return sendJellyfin(.jellyfinQuickConnect(id: id, code: code))
+    }
+
+    /// Tells Home Control the Jellyfin device and user the MMC signed in as (`jellyfinClient`), on the control
+    /// connection and only if its `hello` listed `jellyfin.v1`. Returns whether it was sent; ids that are not Jellyfin
+    /// ids are not.
+    @discardableResult
+    public func announceJellyfinClient(deviceId: String, userId: String) -> Bool {
+        guard JellyfinV1.isID(deviceId), JellyfinV1.isID(userId) else { return false }
+        return sendJellyfin(.jellyfinClient(deviceId: deviceId, userId: userId))
     }
 
     /// Forgets every client key and closes the control connection. Nothing changes if the store fails.
@@ -222,15 +255,18 @@ public actor ControlHub {
         let control = connections.values.first(where: \.isWelcomed)
         // The same key is the same Home Control, restarted: it takes over at once. Another one waits its turn.
         if let control, control.welcomedKey != key { return reject(connection, .inUse) }
-        welcome(connection, key: key, replacing: control)
+        let jellyfin = hello.features.contains(ProtocolV1.featureJellyfin)
+        welcome(connection, key: key, jellyfin: jellyfin, replacing: control)
     }
 
-    private func welcome(_ connection: Connection, key: RememberedKey, replacing previous: Connection?) {
+    private func welcome(
+        _ connection: Connection, key: RememberedKey, jellyfin: Bool, replacing previous: Connection?
+    ) {
         if let previous {
             turnAway(previous, reason: CloseReason.replaced)
         }
-        connections[connection.handle.id]?.phase = .welcomed(key)
-        let welcome = Welcome(mmcVersion: version, name: name, features: [ProtocolV1.featureControl])
+        connections[connection.handle.id]?.phase = .welcomed(key, jellyfin: jellyfin)
+        let welcome = Welcome(mmcVersion: version, name: name, features: ProtocolV1.features)
         send(.welcome(welcome), on: connection)
         send(.state(state), on: connection)
         eventSink.yield(.connected(host: connection.handle.remoteHost))
@@ -291,6 +327,12 @@ public actor ControlHub {
     private func turnAway(_ connection: Connection, reason: String) {
         connections[connection.handle.id]?.phase = .rejected
         connection.handle.close(reason)
+    }
+
+    private func sendJellyfin(_ message: Outbound) -> Bool {
+        guard let control = connections.values.first(where: \.isWelcomed), control.speaksJellyfin else { return false }
+        send(message, on: control)
+        return true
     }
 
     private func send(_ message: Outbound, on connection: Connection) {
