@@ -81,7 +81,19 @@ scripts/build-app.sh
 open ".build/app/Mac Media Center.app"
 ```
 
-It shows the home screen full screen on the main display, hides the Dock and the menu bar, and listens for Home
+**On its first start** it shows the setup on the TV, while a keyboard and mouse are still attached:
+- the language;
+- a test of every button the MMC needs on the remote you will keep;
+- the Mac's address and the firewall;
+- power and login, what the MMC can read of them, and where in System Settings to change them;
+- whether to open at login;
+- the display;
+- pairing with Home Control.
+
+With "open at login" on, finishing the setup hands the app over to a launchd agent inside it, which starts it at login
+and again after a crash, but not after Quit. Settings › Home Control › "Run setup again" starts the setup again.
+
+Then it shows the home screen full screen on the main display, hides the Dock and the menu bar, and listens for Home
 Control on port 47800 on every network interface. Add the Mac in Home Control by the address that Settings shows; the
 TV asks whether Home Control may pair, and OK allows. Home Control's remote, and the arrow keys, Return, Escape and
 Home on the Mac's keyboard, then drive the TV. ⌘Q quits.
@@ -124,7 +136,8 @@ do nothing, but POWER and the volume, and the screen does not turn itself off mi
 
 It does not yet open Jellyfin, inject helper scripts into services (so no in-page volume either), open the keyboard by
 itself on a text field, send the volume or power to the TV through Home Control, read a remote's own Home, Back or
-power keys, or offer first-run setup. The designs list what to check by hand on a Mac:
+power keys, or set up Jellyfin and the services' sign-ins during the setup. The designs list what to check by hand on
+a Mac:
 the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
 [service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac),
 [pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac),
@@ -196,6 +209,7 @@ swift run mmc-sim --data-dir data
 | `--clock 24h\|12h` | `24h` | The home screen's clock |
 | `--installed-app <bundle id>` | none | Pretend the app with this bundle identifier is installed, so that its tile shows (for example `com.valvesoftware.steam`); may be repeated |
 | `--fixed-volume` | off | Play an output whose volume the Mac cannot change, as on HDMI: the volume keys say that the TV sets it. Without it, the simulated output starts at half volume |
+| `--setup` | off | Start in the first-run setup, as the Mac app does until it has been finished once; needs `--ui-port` |
 
 Settings starts from these options, and the screen's idle time from 1 hour. What is chosen in Settings lasts until
 `mmc-sim` exits.
@@ -310,6 +324,19 @@ toast when the pairing worked or failed.
 restarts. The home screen says so from the start, and the overlay shows a toast whenever a Home Control is turned
 away. Settings then offers "Restart Mac Media Center" in place of Unpair; OK on it prints `{"event":"restart"}`, and
 mmc-sim keeps running. The Mac app quits and opens itself again.
+
+**The first-run setup:** with `--setup`, the home screen starts in the setup, as the Mac app does on its first start.
+Each step it shows prints `{"event":"setup","step":"network"}`, and Finish prints
+`{"event":"setupFinished","startAtLogin":true}`. mmc-sim cannot check a Mac's firewall, power settings or display, so
+the setup says they could not be checked. Its remote test takes only the local remote's keys: a game controller's and
+the media keys (the `controller` and `media` commands), or a keyboard-class remote's, which `localKey` stands in for,
+with the fields of `key`:
+
+```json
+{"command":"localKey","key":"DPAD_CENTER"}
+```
+
+Home Control's keys, the `key` command's and the page's own do not count.
 
 The pages and the service registry are copied into the build, so run `swift build` again after changing them. The
 home screen listens on loopback by default; it has no login, so keep it there unless you know who else is on the

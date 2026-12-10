@@ -14,10 +14,10 @@ export function homeControlItem(state) {
   return state.paired ? 'unpair' : 'pair-help';
 }
 
-/** The focusable rows: the Home Control button, the language choices, the idle choices. */
+/** The focusable rows: the Home Control button and "Run setup again", the language choices, the idle choices. */
 export function settingsRows(state) {
   return [
-    { id: 'homeControl', items: [homeControlItem(state)] },
+    { id: 'homeControl', items: [homeControlItem(state), 'run-setup'] },
     { id: 'language', items: LANGUAGES.map((language) => `language:${language}`) },
     { id: 'idleOff', items: IDLE_CHOICES.map((minutes) => `idle:${minutes}`) },
   ];
@@ -32,10 +32,12 @@ export function settingsRemembered(state) {
 
 /**
  * What OK on `item` does: `{kind: 'send', message}` for a choice and for Restart (at once: a restart loses nothing a
- * confirmation would protect), `{kind: 'confirmUnpair'}`, `{kind: 'pairHelp'}`, or null for anything else.
+ * confirmation would protect), `{kind: 'confirmUnpair'}`, `{kind: 'pairHelp'}`, `{kind: 'runSetup'}` (the setup takes
+ * the screen, and Settings closes), or null for anything else.
  */
 export function settingsAction(item) {
   if (item === 'restart') return { kind: 'send', message: { type: 'restart' } };
+  if (item === 'run-setup') return { kind: 'runSetup' };
   if (item === 'unpair') return { kind: 'confirmUnpair' };
   if (item === 'pair-help') return { kind: 'pairHelp' };
   if (typeof item !== 'string') return null;

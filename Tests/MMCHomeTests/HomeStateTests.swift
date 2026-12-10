@@ -70,7 +70,7 @@ import Testing
                     ["id": "settings", "icon": "gear", "opens": "settings"],
                 ],
                 "address": "127.0.0.1", "version": "0.1.0", "fingerprint": .string(String(repeating: "ab", count: 32)),
-                "idleOff": 60, "keyboard": nil, "prompt": nil, "pointer": nil,
+                "idleOff": 60, "keyboard": nil, "prompt": nil, "pointer": nil, "setup": nil,
             ])
     }
 

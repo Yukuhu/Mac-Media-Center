@@ -46,7 +46,8 @@ import Testing
 @Suite struct PagePermissionTests {
     @Test(arguments: [
         HomeBridge.PageMessage.ready, .open(appID: "youtube"), .screen(.settings), .setLanguage(.de),
-        .setIdleOff(minutes: 15), .unpair, .restart, .keyboard(.delete), .answerPrompt(id: 1, accept: true),
+        .setIdleOff(minutes: 15), .unpair, .restart, .setup(.next), .keyboard(.delete),
+        .answerPrompt(id: 1, accept: true),
     ])
     func eachPageMaySendOnlyItsOwnMessages(message: HomeBridge.PageMessage) {
         let fromOverlay: Bool
@@ -54,7 +55,8 @@ import Testing
         switch message {
         case .ready: (fromHome, fromOverlay) = (true, true)
         case .keyboard, .answerPrompt: (fromHome, fromOverlay) = (false, true)
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart: (fromHome, fromOverlay) = (true, false)
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup:
+            (fromHome, fromOverlay) = (true, false)
         }
         #expect(HomeBridge.accepts(message, from: .home) == fromHome)
         #expect(HomeBridge.accepts(message, from: .overlay) == fromOverlay)

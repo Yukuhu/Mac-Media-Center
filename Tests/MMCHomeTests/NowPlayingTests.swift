@@ -103,7 +103,7 @@ import Testing
             try await openYouTube(host)
             read(host, .playing, "Big Buck Bunny - YouTube")
             try await waitForNowPlaying(host, NowPlaying(title: "Big Buck Bunny", state: .playing))
-            host.host.key(KeyCommand(key: "HOME", press: .short))
+            host.host.key(KeyCommand(key: "HOME", press: .short), from: .keyboard)
             try await waitForNowPlaying(host, NowPlaying(title: "Big Buck Bunny", state: .paused))
             #expect(host.reports.value.last?.currentApp == "home")
             #expect(host.host.feed.state.nowPlaying == HomeNowPlaying(title: "Big Buck Bunny", state: .paused))
@@ -114,7 +114,7 @@ import Testing
             read(host, .none, "Search - YouTube")
             try await waitForNowPlaying(host, NowPlaying(title: "Search", state: .idle))
             #expect(host.host.feed.state.nowPlaying == nil)
-            host.host.key(KeyCommand(key: "HOME", press: .short))
+            host.host.key(KeyCommand(key: "HOME", press: .short), from: .keyboard)
             try await waitForNowPlaying(host, nil)
             #expect(host.reports.value.last?.currentApp == "home")
         }

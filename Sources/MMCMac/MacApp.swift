@@ -22,7 +22,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     /// Another app is in front by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md).
     private var handingOver = false
     private lazy var handoff = Handoff { [weak self] in self?.host?.handoffEnded() }
-    private lazy var homeHotKey = HomeHotKey { [weak self] in self?.goHome() }
+    private lazy var homeHotKey = HomeHotKey { [weak self] in self?.goHome(from: .keyboard) }
     private var window: HomeWindow?
     private let keys = LocalKeyMonitor()
     private let power = DisplayPower()
@@ -38,6 +38,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        // While launchd's agent is enabled, only its instance runs, which launchd restarts after a crash.
+        if StartAtLogin.handOverAtLaunch() { return NSApp.terminate(nil) }
         // While the app is active: no Dock, no menu bar, no switching to another app (§9.2).
         NSApp.presentationOptions = [.hideDock, .hideMenuBar, .disableProcessSwitching]
         NSCursor.setHiddenUntilMouseMoves(true)
@@ -106,16 +108,18 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 apps: registry.tiles(installedApps: Self.installedApps(of: registry)),
                 address: HomeState.address(choosingFrom: NetworkInterface.current()), version: Self.version,
                 fingerprint: identity.fingerprint, idleOff: settings.idleOff ?? HomeState.defaultIdleOff,
-                storeFailed: paired == nil))
+                storeFailed: paired == nil,
+                // Until it has been finished once (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).
+                setup: settings.setupFinished ? nil : .start))
         let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(60))
         let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
         let host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: ReportedState(hub: hub),
             platform: platform())
-        // Every IPv4 interface, on protocol v1's fixed port.
+        // Every IPv4 interface, on protocol v1's fixed port. An instance handing over to launchd's may still hold it.
         let server = ControlServer(identity: identity, hub: hub)
         do {
-            _ = try await server.start()
+            _ = try await server.start(retryingFor: .seconds(10))
         } catch {
             return fail(.port)
         }
@@ -132,10 +136,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         NSApp.activate()
         // The local remote (D16): the Mac's keys and a keyboard-class remote's, a game controller, the media keys.
         self.host = host
-        keys.start { command in host.key(command) }
-        controllers.start { command in host.key(command) }
-        controllers.onHomeHeld { [weak self] in self?.goHome() }
-        mediaKeys.start { command in host.key(command) }
+        keys.start { command in host.key(command, from: .keyboard) }
+        controllers.start { command in host.key(command, from: .controller) }
+        controllers.onHomeHeld { [weak self] in self?.goHome(from: .controller) }
+        mediaKeys.start { command in host.key(command, from: .mediaKeys) }
         power.start { [weak self] asleep in
             Log.host.info("the display \(asleep ? "slept" : "woke", privacy: .public)")
             host.displayChanged(asleep: asleep)
@@ -223,13 +227,21 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { app?.restart() }
                     }
+                case .setupFinished(let startAtLogin):
+                    // Kept as finished above, before the app may quit to hand over to launchd.
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            if StartAtLogin.apply(startAtLogin) { NSApp.terminate(nil) }
+                        }
+                    }
                 case .open(let entry) where entry.opens != .website:
                     // Jellyfin and handoff (Steam) come with their own phases.
                     Log.host.info("\(entry.id, privacy: .public) does not open yet")
                 default:
                     break
                 }
-            })
+            },
+            setupChecks: { await MacChecks.read() })
     }
 
     /// Shows what is in front: a surface or the home screen in the window, or another app by handoff, which opens it
@@ -260,9 +272,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// HOME, as the remote's Home key or the controller's held Home button sends it during a handoff.
-    private func goHome() {
-        host?.key(KeyCommand(key: "HOME", press: .short))
+    /// HOME, as the remote's Home key (`keyboard`) or the controller's held Home button sends it during a handoff.
+    private func goHome(from source: KeySource) {
+        host?.key(KeyCommand(key: "HOME", press: .short), from: source)
     }
 
     /// Tells the updater: an update installs while the screen is off.

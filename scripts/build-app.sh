@@ -37,6 +37,11 @@ cp "$bin/MacMediaCenter" "$app/Contents/MacOS/MacMediaCenter"
 cp -R "$bin/MacMediaCenter_MMCHome.bundle" "$app/Contents/Resources/"
 info="$app/Contents/Info.plist"
 cp scripts/app/Info.plist "$info"
+# The launchd agent the setup registers: it opens the app at login and again after a crash.
+agents="$app/Contents/Library/LaunchAgents"
+mkdir -p "$agents"
+cp scripts/app/io.github.mac-media-center.app.agent.plist "$agents/"
+plutil -lint "$agents/io.github.mac-media-center.app.agent.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$info"
 plutil -replace CFBundleVersion -string "$version" "$info"
 # The update settings: both or neither. A build without them does not update itself.

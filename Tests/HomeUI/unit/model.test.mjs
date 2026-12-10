@@ -73,6 +73,7 @@ test('the state message is read tolerantly', () => {
     keyboard: null,
     prompt: null,
     pointer: null,
+    setup: null,
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });
@@ -185,6 +186,43 @@ test('pairings that cannot be read say so whatever the link, and need no grace',
   assert.equal(linkView(model, T0 + 1), 'storeFailed');
   model = receive(model, state({ storeFailed: true, homeControl: 'connected' }), T0 + 2);
   assert.equal(linkView(model, T0 + 2), 'storeFailed');
+});
+
+test('the setup is read tolerantly: unknown buttons, sources and checks are dropped', () => {
+  assert.equal(state({ setup: { step: 'tour' } }).setup, null);
+  assert.equal(state({ setup: [] }).setup, null);
+  const setup = state({
+    setup: {
+      step: 'remote',
+      pressed: ['up', 'jump', 'home', 7],
+      homeFrom: ['controller', 'homeControl'],
+      checks: {
+        firewall: 'maybe',
+        autoLogin: true,
+        fileVault: 'no',
+        sleepPrevented: false,
+        display: { count: 1, width: 3840, height: 2160, refreshRate: 0, hdr: 'yes' },
+      },
+    },
+  }).setup;
+  assert.deepEqual(setup, {
+    step: 'remote',
+    pressed: ['up', 'home'],
+    homeFrom: ['controller'],
+    checks: {
+      firewall: null,
+      autoLogin: true,
+      fileVault: null,
+      sleepPrevented: false,
+      restartsAfterPowerFailure: null,
+      display: { count: 1, width: 3840, height: 2160, refreshRate: null, hdr: null },
+    },
+    startAtLogin: true,
+  });
+  assert.ok(Object.isFrozen(setup) && Object.isFrozen(setup.checks) && Object.isFrozen(setup.pressed));
+  const bare = state({ setup: { step: 'display', checks: { display: { count: 0, width: 1, height: 1 } } } }).setup;
+  assert.equal(bare.checks.display, null);
+  assert.equal(state({ setup: { step: 'done', startAtLogin: false } }).setup.startAtLogin, false);
 });
 
 test('an app item names its app', () => {

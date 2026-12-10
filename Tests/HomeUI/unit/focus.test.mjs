@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { js } from './ui.mjs';
 
-const { move, reconcile, startFocus } = await import(js('focus.js'));
+const { focusAt, move, reconcile, startFocus } = await import(js('focus.js'));
 
 const pairAndApps = [
   { id: 'pair', items: ['pair'] },
@@ -20,6 +20,17 @@ test('focus starts on the first item of the top row', () => {
   assert.equal(startFocus(pairAndApps).item, 'pair');
   assert.equal(startFocus(appsOnly).item, 'app:a');
   assert.equal(startFocus([]), null);
+});
+
+test('focus can be put on any item, and the other rows keep what they remember', () => {
+  const rows = [
+    { id: 'a', items: ['a1', 'a2'] },
+    { id: 'b', items: ['b1', 'b2', 'b3'] },
+  ];
+  const focus = focusAt(rows, 'b3', { a: 'a2' });
+  assert.deepEqual([focus.row, focus.item, focus.rowIndex, focus.itemIndex], ['b', 'b3', 1, 2]);
+  assert.equal(move(focus, rows, 'up').item, 'a2');
+  assert.equal(focusAt(rows, 'c1'), null);
 });
 
 test('left and right move within a row and stop at its ends', () => {

@@ -54,6 +54,9 @@ public final class HomeHost: Sendable {
         /// Tells the host what happened, in order, for printing or logging, and for `front`, `open` and `keyboard`,
         /// which it acts on. It must return soon.
         public var report: @Sendable (Event) -> Void
+        /// Reads what the first-run setup checks (docs/superpowers/specs/2026-12-10-first-run-setup-design.md); nil
+        /// wherever this host cannot check.
+        public var setupChecks: @Sendable () async -> SetupChecks
 
         public init(
             deliverKey: @escaping @Sendable (KeyTarget, String) -> Void,
@@ -64,7 +67,8 @@ public final class HomeHost: Sendable {
             serviceKey: @escaping @Sendable (RemoteCommand, _ isRepeat: Bool) -> Void,
             back: @escaping @Sendable () async -> Bool,
             pointer: @escaping @Sendable (PointerAction) -> Void,
-            report: @escaping @Sendable (Event) -> Void
+            report: @escaping @Sendable (Event) -> Void,
+            setupChecks: (@Sendable () async -> SetupChecks)? = nil
         ) {
             self.deliverKey = deliverKey
             self.display = display
@@ -75,6 +79,8 @@ public final class HomeHost: Sendable {
             self.back = back
             self.pointer = pointer
             self.report = report
+            // Not an async closure as the default argument: see `cancellableSleep(for:)`.
+            self.setupChecks = setupChecks ?? { .unknown }
         }
     }
 
@@ -102,6 +108,10 @@ public final class HomeHost: Sendable {
         case unpairFailed
         /// Restart was chosen while the pairings cannot be read: the host restarts the app.
         case restart
+        /// The first-run setup shows this step.
+        case setup(HomeSetup.Step)
+        /// The first-run setup ended: the host keeps it as done, and opens the MMC at login or stops doing so.
+        case setupFinished(startAtLogin: Bool)
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
         /// A volume key's result, as the overlay's indicator shows it.
@@ -213,14 +223,39 @@ public final class HomeHost: Sendable {
     /// Takes one key from Home Control or the Mac's own keyboard, and starts the idle time again. While the screen is
     /// off, a key that is not native turns it on and does nothing else, as a TV box in standby does: nothing happens
     /// on a page nobody sees. POWER, WAKEUP and the volume keys do what they always do.
-    public func key(_ key: KeyCommand) {
+    ///
+    /// While the first-run setup tests the remote, and no pairing prompt waits for an answer, the Mac's own keys only
+    /// light the buttons they press, and OK on a complete test goes on; Home Control's keys do nothing.
+    public func key(_ key: KeyCommand, from source: KeySource) {
         guard screenOn.withLock({ $0 }) else {
             if let command = RemoteCommand(remoteKey: key.key), command.isNative { return router.handle(key) }
             if key.press != .endLong { powerSink.yield(.wake) }
             return
         }
         restartIdle()
+        if testsRemote(key, from: source) { return }
         router.handle(key)
+    }
+
+    /// Takes `key` for the setup's remote test, if one is running; returns whether it did.
+    private func testsRemote(_ key: KeyCommand, from source: KeySource) -> Bool {
+        let state = feed.state
+        guard state.setup?.step == .remote, state.prompt == nil else { return false }
+        var step: HomeSetup.Step?
+        feed.update { state in
+            guard var setup = state.setup, setup.step == .remote else { return }
+            if setup.remote.take(key, from: source) == .done {
+                _ = setup.remoteTestDone()
+                step = setup.step
+            }
+            state.setup = setup
+        }
+        if let step {
+            platform.report(.setup(step))
+            // The step after the test checks: read them as "Check again" would, in order with the page's messages.
+            if step.checks { pageSink.yield(.setup(.check)) }
+        }
+        return true
     }
 
     /// A reading of the surface in front: its page's title and WebKit's playback state. Home Control and the home
@@ -269,7 +304,7 @@ public final class HomeHost: Sendable {
 
     private func handle(_ event: ControlEvent) async {
         switch event {
-        case .key(let key): self.key(key)
+        case .key(let key): self.key(key, from: .homeControl)
         case .disconnected: router.stop()
         // Whoever adds the Mac in Home Control has to see the prompt.
         case .promptShown: powerSink.yield(.wake)
@@ -588,6 +623,8 @@ public final class HomeHost: Sendable {
             // the app.
             guard feed.state.storeFailed else { return }
             platform.report(.restart)
+        case .setup(let action):
+            await setup(action)
         case .keyboard(let action):
             // A key from a keyboard that is no longer open is too late: ignored.
             guard let keyboard = feed.state.keyboard else { return }
@@ -600,6 +637,33 @@ public final class HomeHost: Sendable {
             guard let prompter else { return }
             platform.report(.promptAnswer(accept: accept))
             prompter.answer(id: id, accept: accept)
+        }
+    }
+}
+
+extension HomeHost {
+    /// Starts the setup from Settings, or moves it on, as the home page asks.
+    private func setup(_ action: HomeSetup.Action) async {
+        if action == .start {
+            guard feed.state.setup == nil else { return }
+            feed.update { $0.setup = .start }
+            return platform.report(.setup(HomeSetup.start.step))
+        }
+        guard var setup = feed.state.setup else { return }
+        switch setup.take(action) {
+        case .ignored:
+            return
+        case .finished:
+            feed.update { $0.setup = nil }
+            platform.report(.setupFinished(startAtLogin: setup.startAtLogin))
+        case .changed(let readChecks):
+            let moved = feed.state.setup?.step != setup.step
+            feed.update { $0.setup = setup }
+            if moved { platform.report(.setup(setup.step)) }
+            guard readChecks else { return }
+            let checks = await platform.setupChecks()
+            // Kept only while the setup still runs; the step may have changed meanwhile, but the checks are the same.
+            feed.update { state in state.setup?.checks = checks }
         }
     }
 }
@@ -622,6 +686,8 @@ extension HomeHost.Event: CustomStringConvertible {
         case .promptAnswer(let accept): "prompt answered: \(accept ? "allow" : "don't allow")"
         case .unpairFailed: "unpair failed: the pairings could not be saved"
         case .restart: "restart: the pairings cannot be read"
+        case .setup(let step): "setup: \(step.rawValue)"
+        case .setupFinished(let startAtLogin): "setup finished, \(startAtLogin ? "" : "not ")opening at login"
         case .command(let command): "native command \(command.rawValue)"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"

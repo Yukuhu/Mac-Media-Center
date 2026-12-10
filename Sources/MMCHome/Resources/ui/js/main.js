@@ -13,6 +13,17 @@ import {
   settingsRemembered,
   settingsRows,
 } from './settings.js';
+import {
+  displayVerdicts,
+  firewallVerdict,
+  remoteTest,
+  setupAction,
+  setupBack,
+  setupProgress,
+  setupRows,
+  setupStartFocus,
+  verdict,
+} from './setup.js';
 
 /** How long focus rests before the hero shows its item (design §10). */
 const HERO_DELAY_MS = 250;
@@ -40,6 +51,13 @@ let focus = null;
 let settings = null;
 let panel = null;
 let dialog = null;
+/**
+ * The first-run setup's focus, and the step it is for, while the host's state has a setup
+ * (docs/superpowers/specs/2026-12-10-first-run-setup-design.md). The setup lies above every other layer, and Home does
+ * not close it.
+ */
+let setupFocus = null;
+let setupStep = null;
 /** The item the hero shows; it follows the focus once the focus has rested. */
 let heroItem = null;
 let heroTimer = 0;
@@ -65,6 +83,7 @@ document.addEventListener('keydown', (event) => {
   if (claims(command)) event.preventDefault();
   if (model.state === null) return;
   const ok = command === 'ok' && !event.repeat;
+  if (model.state.setup) return setupKey(command, ok);
   if (command === 'home') return goHome();
   if (dialog) return dialogKey(command, ok);
   if (panel) {
@@ -102,6 +121,7 @@ function refresh() {
   }
   // Settings' items change with the state too (Unpair becomes How to pair); focus moves only if its item went.
   if (settings) settings = { focus: reconcile(settings.focus, settingsRows(model.state)) };
+  followSetup(model.state);
   draw();
   clearTimeout(linkTimer);
   const wait = msUntilLinkChange(model, Date.now());
@@ -172,6 +192,52 @@ function closeSettings() {
   draw();
 }
 
+/** Each step starts with its own focus; within a step, focus stays where it is. */
+function followSetup(state) {
+  const { setup } = state;
+  if (setup === null) {
+    setupFocus = null;
+    setupStep = null;
+  } else if (setup.step !== setupStep) {
+    setupStep = setup.step;
+    setupFocus = setupStartFocus(setup, state.language);
+  } else {
+    setupFocus = reconcile(setupFocus, setupRows(setup));
+  }
+}
+
+/**
+ * The setup's keys: the arrows move, OK asks for what the focused item does, and Back for the step before. Home does
+ * nothing. During the remote test the host keeps the remote's keys, and any that still arrive here are ignored.
+ */
+function setupKey(command, ok) {
+  const { setup } = model.state;
+  if (setup.step === 'remote') return;
+  switch (command) {
+    case 'up':
+    case 'down':
+    case 'left':
+    case 'right': {
+      const next = move(setupFocus, setupRows(setup), command);
+      if (next !== null) {
+        setupFocus = next;
+        draw();
+      }
+      return;
+    }
+    case 'back': {
+      const message = setupBack(setup);
+      if (message !== null) bridge.send(message);
+      return;
+    }
+    default: {
+      if (!ok || setupFocus === null) return;
+      const message = setupAction(setupFocus.item);
+      if (message !== null) bridge.send(message);
+    }
+  }
+}
+
 function settingsKey(command, ok) {
   switch (command) {
     case 'up':
@@ -194,6 +260,11 @@ function settingsKey(command, ok) {
   const action = settingsAction(settings.focus.item);
   if (action === null) return;
   if (action.kind === 'pairHelp') return openPanel('pairHelp');
+  if (action.kind === 'runSetup') {
+    // The setup takes the screen; behind it, the home screen.
+    bridge.send({ type: 'setup', action: 'start' });
+    return closeSettings();
+  }
   if (action.kind === 'confirmUnpair') {
     // Cancel first, so that a second OK by mistake changes nothing.
     dialog = { focused: 'cancel' };
@@ -262,6 +333,7 @@ function scene(now) {
     })),
     focused: focus?.item ?? null,
     settings: settings === null ? null : settingsScene(state, link, language),
+    setup: state.setup === null ? null : setupScene(state, language),
     panel: panel === null ? null : panelScene(language, state.address),
     dialog:
       dialog === null
@@ -293,6 +365,7 @@ function settingsScene(state, link, language) {
       status: t(language, `settings.status.${link}`),
       address: state.address === null ? null : t(language, 'settings.address', { address: state.address }),
       button: settingsButton(state, language),
+      runSetup: t(language, 'settings.runSetup'),
     },
     language: {
       heading: t(language, 'settings.language'),
@@ -315,6 +388,119 @@ function settingsScene(state, link, language) {
     },
     focused: settings.focus?.item ?? null,
   };
+}
+
+/** The setup's step as drawn: its title, text, checks, remote test, choices and buttons. */
+function setupScene(state, language) {
+  const { setup } = state;
+  const progress = setupProgress(setup);
+  const text = (key, values) => t(language, `setup.${key}`, values);
+  const button = (item, key) => ({ item, label: text(key) });
+  const scene = {
+    step: setup.step,
+    progress: text('progress', progress),
+    title: text(`${setup.step}.title`),
+    paragraphs: [],
+    checks: [],
+    remote: null,
+    choices: [],
+    buttons: [],
+    focused: setupFocus?.item ?? null,
+  };
+  const check = (id, verdictOf, key, values) => ({
+    id,
+    verdict: verdictOf,
+    label: text(`check.${id}`),
+    text: verdictOf === 'unknown' ? text('unknown') : text(key, values),
+  });
+  const nav = [button('back', 'back'), setup.step === 'done' ? button('finish', 'finish') : button('next', 'next')];
+  switch (setup.step) {
+    case 'welcome':
+      scene.paragraphs.push(text('welcome.body'));
+      scene.choices = LANGUAGES.map((code) => ({
+        item: `language:${code}`,
+        label: t(language, `language.${code}`),
+        selected: code === language,
+      }));
+      scene.buttons = [button('next', 'next')];
+      break;
+    case 'remote': {
+      const test = remoteTest(setup);
+      scene.paragraphs.push(text('remote.body'));
+      scene.remote = {
+        buttons: test.buttons.map((key) => ({ ...key, label: text(`button.${key.id}`) })),
+        optional: text('remote.optional'),
+        status: test.complete ? text('remote.done') : null,
+        notes: [
+          ...(test.homeKey ? [text('remote.homeKey')] : []),
+          ...(test.homeHeld ? [text('remote.homeHeld')] : []),
+        ],
+      };
+      break;
+    }
+    case 'network': {
+      const { firewall } = setup.checks;
+      scene.paragraphs.push(
+        state.address === null ? text('network.noAddress') : text('network.address', { address: state.address }),
+      );
+      if (state.address !== null) scene.paragraphs.push(text('network.reserve'));
+      scene.checks.push(check('firewall', firewallVerdict(firewall), `firewall.${firewall}`));
+      scene.buttons = [button('check', 'check'), ...nav];
+      break;
+    }
+    case 'power': {
+      const { autoLogin, fileVault, sleepPrevented, restartsAfterPowerFailure } = setup.checks;
+      scene.paragraphs.push(text('power.body'));
+      scene.checks.push(
+        check('autoLogin', verdict(autoLogin), autoLogin ? 'on' : 'autoLogin.off'),
+        check('fileVault', verdict(fileVault, false), fileVault ? 'fileVault.on' : 'off'),
+        check('sleepPrevented', verdict(sleepPrevented), sleepPrevented ? 'on' : 'sleepPrevented.off'),
+        check('restarts', verdict(restartsAfterPowerFailure), restartsAfterPowerFailure ? 'on' : 'restarts.off'),
+        { id: 'screenLock', verdict: 'unknown', label: text('check.screenLock'), text: text('screenLock.text') },
+      );
+      scene.buttons = [button('check', 'check'), ...nav];
+      break;
+    }
+    case 'startAtLogin':
+      scene.paragraphs.push(text('startAtLogin.body'), text('startAtLogin.note'));
+      scene.choices = [
+        { item: 'startAtLogin:on', label: text('on'), selected: setup.startAtLogin },
+        { item: 'startAtLogin:off', label: text('off'), selected: !setup.startAtLogin },
+      ];
+      scene.buttons = nav;
+      break;
+    case 'display': {
+      const { display } = setup.checks;
+      const verdicts = displayVerdicts(display);
+      const good = (id) => verdicts[id] === 'good';
+      const size = { width: display?.width, height: display?.height };
+      const rate = { rate: display?.refreshRate ? Math.round(display.refreshRate) : '' };
+      scene.checks.push(
+        check('displays', verdicts.count, good('count') ? 'displays.one' : 'displays.more', { count: display?.count }),
+        check('resolution', verdicts.resolution, good('resolution') ? 'resolution.good' : 'resolution.low', size),
+        check('refreshRate', verdicts.refreshRate, good('refreshRate') ? 'refreshRate.good' : 'refreshRate.low', rate),
+        check('hdr', verdicts.hdr, display?.hdr ? 'on' : 'hdr.off'),
+      );
+      scene.buttons = [button('check', 'check'), ...nav];
+      break;
+    }
+    case 'homeControl':
+      scene.paragraphs.push(
+        state.address === null
+          ? text('homeControl.bodyNoAddress')
+          : text('homeControl.body', { address: state.address }),
+        state.paired ? text('homeControl.paired') : text('homeControl.later'),
+      );
+      scene.buttons = nav;
+      break;
+    case 'done':
+      scene.paragraphs.push(text('done.body'), text('done.services'));
+      scene.buttons = nav;
+      break;
+    default:
+      break;
+  }
+  return scene;
 }
 
 function heroFor(item, language) {

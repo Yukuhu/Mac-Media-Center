@@ -113,6 +113,16 @@ func restartLine() -> String {
     jsonLine(["event": "restart"])
 }
 
+/// The line for the first-run setup's step now shown.
+func setupLine(_ step: HomeSetup.Step) -> String {
+    jsonLine(["event": "setup", "step": step.rawValue])
+}
+
+/// The line for the end of the first-run setup, with the start-at-login choice.
+func setupFinishedLine(startAtLogin: Bool) -> String {
+    jsonLine(["event": "setupFinished", "startAtLogin": startAtLogin])
+}
+
 /// The line for a key on the on-screen keyboard. A secret field's characters are printed as one `•` each, never as
 /// themselves.
 func keyboardLine(_ action: HomeBridge.KeyboardAction, secret: Bool) -> String {
@@ -162,6 +172,9 @@ enum SimInput: Equatable {
     case keyboard(HomeKeyboard?)
     /// A remote key, as if Home Control had sent it.
     case key(KeyCommand)
+    /// A key of a keyboard-class remote, or of the Mac's keyboard: the local remote's
+    /// (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).
+    case localKey(KeyCommand)
     /// A game controller's button or left stick, as the local remote's
     /// (docs/superpowers/specs/2026-12-09-local-remote-design.md).
     case controller(ControllerInput)
@@ -197,8 +210,8 @@ struct HomeChange: Equatable {
 }
 
 /// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"key",…}`,
-/// `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"surface",…}`, `{"command":"handoffEnded"}`,
-/// `{"command":"unpair"}` or `{"command":"quit"}`, by its `command` first. `handoffEnded`, `unpair` and `quit` take no
+/// `{"command":"localKey",…}`, `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"surface",…}`,
+/// `{"command":"handoffEnded"}`, `{"command":"unpair"}` or `{"command":"quit"}`, by its `command` first. `handoffEnded`, `unpair` and `quit` take no
 /// fields and ignore any they are sent, so a script can always stop mmc-sim. The others are read strictly: nil for a
 /// field of the wrong type or an unknown value, so a mistake in a test script is reported, not guessed at. Nil for
 /// anything else.
@@ -219,6 +232,8 @@ func parseCommand(_ line: String) -> SimInput? {
         return .keyboard(command.open == false ? nil : HomeKeyboard(label: command.label, secret: command.secret ?? false))
     case "key":
         return command.keyCommand.map(SimInput.key)
+    case "localKey":
+        return command.keyCommand.map(SimInput.localKey)
     case "controller":
         return command.controller.map(SimInput.controller)
     case "media":
