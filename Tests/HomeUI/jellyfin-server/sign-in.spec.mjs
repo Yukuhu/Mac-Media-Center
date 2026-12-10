@@ -57,6 +57,17 @@ test('Home Control approves the code on the TV, and the MMC signs in to Jellyfin
   const device = (await homeControl.devices()).find((each) => each.id === done.deviceId);
   expect(device?.appName).toBe(MMC_CLIENT);
   expect(sameId(device?.userId, homeControl.userId)).toBe(true);
+
+  // Signed in, the MMC keeps Jellyfin alive for Home Control to play to, and its playback brings it to the front
+  // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+  const kept = await sim.event((event) => event.event === 'keepAlive', 'keepAlive line');
+  expect(kept).toEqual({ event: 'keepAlive', surface: 'jellyfin', server: SERVER_URL });
+  sim.key('HOME');
+  await sim.event((event) => event.event === 'front' && event.surface === 'home', 'home line');
+  sim.send({ command: 'surfacePlaying', surface: 'jellyfin' });
+  await expect
+    .poll(() => sim.events.filter((event) => event.event === 'front' && event.surface === 'jellyfin').length)
+    .toBe(2);
   control.drop();
 });
 

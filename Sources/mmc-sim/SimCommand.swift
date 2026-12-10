@@ -46,7 +46,9 @@ struct SimCommand: AsyncParsableCommand {
             {"command":"surface","title":…,"playback":"playing"|"paused"|"none"} says what the surface in front shows, \
             as the Mac app reads it: Home Control and the home screen are told what plays. OK on an app's tile \
             (Steam's, with --installed-app com.valvesoftware.steam) prints {"event":"front","handoff":"steam"}, and \
-            {"command":"handoffEnded"} stands in for that app quitting.
+            {"command":"handoffEnded"} stands in for that app quitting. Signed in to Jellyfin, it prints \
+            {"event":"keepAlive","surface":"jellyfin","server":…} where the Mac app keeps jellyfin-web loaded, and \
+            {"command":"surfacePlaying","surface":"jellyfin"} stands in for Home Control's playback starting in it.
             """,
         version: version)
 
@@ -247,6 +249,8 @@ struct SimCommand: AsyncParsableCommand {
                     host.key(command.key, from: .mediaKeys)
                 case .handoffEnded:
                     host.handoffEnded()
+                case .surfacePlaying(let surface):
+                    host.surfaceStartedPlaying(surface)
                 case .surface(let title, let playback):
                     guard let surface = host.feed.state.service else {
                         output(errorLine("there is no surface in front"))
