@@ -49,10 +49,13 @@ test('an idle choice goes through mmc-sim', async ({ home, sim, page }) => {
   await home.press('ArrowLeft', 'ArrowLeft', 'Enter');
   await sim.event((event) => event.event === 'setting' && event.idleOff === 15, 'setting line for 15 minutes');
   await expect(page.locator('[data-item="idle:15"]')).toHaveClass(/is-selected/);
-  await expect(page.locator('#settings .is-selected')).toHaveCount(2);
-  // No wrap-around at either end of a row, and nothing below the last row.
-  await home.press('ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowDown');
+  // The language, the idle time and where Netflix plays.
+  await expect(page.locator('#settings .is-selected')).toHaveCount(3);
+  // No wrap-around at either end of a row; below the idle choices, Netflix's, and nothing below them.
+  await home.press('ArrowLeft', 'ArrowLeft', 'ArrowLeft');
   await home.expectSettingsFocus('idle:0');
+  await home.press('ArrowDown', 'ArrowDown');
+  await home.expectSettingsFocus('engine:netflix:embedded');
 });
 
 test('unpairing asks first, with Cancel focused, and then unpairs through the hub', async ({ home, sim }) => {

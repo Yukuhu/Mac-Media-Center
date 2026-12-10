@@ -378,11 +378,24 @@ body:not([data-ready]) .stage > * {
   line-height: 1.1;
 }
 
+/* Two columns at TV sizes, so that Settings fits on one screen: the main settings, and Services and About beside them. */
 .settings-sections {
   display: flex;
+  align-items: flex-start;
+  gap: 3rem;
+  margin-top: 2rem;
+}
+
+.settings-column {
+  display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 1.75rem;
-  margin-top: 2rem;
+  min-width: 0;
+}
+
+.settings-side {
+  flex: 0 0 36rem;
 }
 
 .settings-heading {

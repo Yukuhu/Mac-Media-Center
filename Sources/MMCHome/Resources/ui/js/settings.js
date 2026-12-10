@@ -4,6 +4,7 @@
  * only when the host's new state arrives.
  */
 import { LANGUAGES } from './i18n.js';
+import { ENGINES } from './model.js';
 
 /** The idle times Settings offers, in minutes; 0 is never. The host's HomeState.idleOffChoices. */
 export const IDLE_CHOICES = Object.freeze([0, 15, 30, 60, 120]);
@@ -14,12 +15,23 @@ export function homeControlItem(state) {
   return state.paired ? 'unpair' : 'pair-help';
 }
 
-/** The focusable rows: the Home Control button and "Run setup again", the language choices, the idle choices. */
+/** A service's engine as a Settings item. */
+export const engineItem = (id, engine) => `engine:${id}:${engine}`;
+
+/**
+ * The focusable rows: the Home Control button and "Run setup again", the language choices, the idle choices, and a
+ * row of engines for each service with a choice
+ * (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md).
+ */
 export function settingsRows(state) {
   return [
     { id: 'homeControl', items: [homeControlItem(state), 'run-setup'] },
     { id: 'language', items: LANGUAGES.map((language) => `language:${language}`) },
     { id: 'idleOff', items: IDLE_CHOICES.map((minutes) => `idle:${minutes}`) },
+    ...(state.services ?? []).map((service) => ({
+      id: `service:${service.id}`,
+      items: service.engines.map((engine) => engineItem(service.id, engine)),
+    })),
   ];
 }
 
@@ -27,6 +39,9 @@ export function settingsRows(state) {
 export function settingsRemembered(state) {
   const remembered = { language: `language:${state.language}` };
   if (IDLE_CHOICES.includes(state.idleOff)) remembered.idleOff = `idle:${state.idleOff}`;
+  for (const service of state.services ?? []) {
+    remembered[`service:${service.id}`] = engineItem(service.id, service.engine);
+  }
   return remembered;
 }
 
@@ -41,6 +56,11 @@ export function settingsAction(item) {
   if (item === 'unpair') return { kind: 'confirmUnpair' };
   if (item === 'pair-help') return { kind: 'pairHelp' };
   if (typeof item !== 'string') return null;
+  if (item.startsWith('engine:')) {
+    const [, id, engine, ...rest] = item.split(':');
+    if (rest.length || !id || !ENGINES.includes(engine)) return null;
+    return { kind: 'send', message: { type: 'setEngine', id, engine } };
+  }
   const [kind, value] = item.split(':');
   if (kind === 'language' && LANGUAGES.includes(value)) {
     return { kind: 'send', message: { type: 'setLanguage', language: value } };
