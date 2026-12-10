@@ -1,4 +1,4 @@
-# Home Control ⇄ Mac Media Center protocol, version 1 (`control.v1`, `jellyfin.v1`)
+# Home Control ⇄ Mac Media Center protocol, version 1 (`control.v1`, `jellyfin.v1`, `feed.v1`, `requests.v1`)
 
 **Status:** Draft. It may change freely until the first public MMC release, when it is frozen (design §21). After
 that, each side supports the other's current and previous protocol version (N and N-1).
@@ -10,9 +10,10 @@ the two differ. The client keys and other values in the fixtures are made-up exa
 written `short`, `startLong`, `endLong`; `ping` and `pong` carry an `id`. Rate-limiting repeated pairing prompts
 (design §9.3) is left to the Mac app (plan 1b); v1 only allows one open prompt at a time.
 
-This version covers Phase 1 (pairing, remote keys, opening links, state) and the optional feature `jellyfin.v1` (see
-Jellyfin; design: `docs/superpowers/specs/2026-12-10-jellyfin-design.md`). The feed and play requests of design §13 are
-later features; a peer that does not know them ignores them (see Tolerance).
+This version covers Phase 1 (pairing, remote keys, opening links, state) and the optional features `jellyfin.v1` (see
+Jellyfin; design: `docs/superpowers/specs/2026-12-10-jellyfin-design.md`), `feed.v1` and `requests.v1` (see Feed and
+requests; design: `docs/superpowers/specs/2026-12-10-home-feed-design.md`). Design §13's `preview` and `refresh` are
+later additions to `requests.v1`; a peer that does not know a message ignores it (see Tolerance).
 
 ## Transport
 
@@ -45,6 +46,9 @@ Every message has a string field `type`.
 | `ping` | `id` (integer) | Liveness | `ping.json` |
 | `jellyfin` | `serverUrl`, `serverId`, `userId` | `jellyfin.v1`: HC's Jellyfin server (see Jellyfin) | `jellyfin.json` |
 | `jellyfinQuickConnectResult` | `id`, `ok`, `reasonCode` and `reason` when not ok | `jellyfin.v1`: HC's answer to `jellyfinQuickConnect` | `jellyfin-quick-connect-result-ok.json`, `jellyfin-quick-connect-result-unsupported.json` |
+| `feed.snapshot` | `version`, `rails` | `feed.v1`: every row HC shows (see Feed and requests) | `feed-snapshot.json` |
+| `feed.rail` | `version`, `rail` | `feed.v1`: one row of that snapshot, changed | `feed-rail.json` |
+| `playResult` | `id`, `ok`, `reasonCode` and `reason` when not ok, optional `route` and `service` | `requests.v1`: HC's answer to `play` | `play-result-ok.json`, `play-result-failed.json` |
 
 `key` names are HC's 22 `RemoteKey` values: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT`, `DPAD_CENTER`, `BACK`,
 `HOME`, `MENU`, `POWER`, `WAKEUP`, `VOLUME_UP`, `VOLUME_DOWN`, `VOLUME_MUTE`, `PLAY_PAUSE`, `MEDIA_NEXT`,
@@ -64,6 +68,7 @@ the MMC does not know, or that does nothing in the current surface, is ignored s
 | `pong` | `id` (the ping's id) | Answer to `ping` | `pong.json` |
 | `jellyfinQuickConnect` | `id` (integer), `code` | `jellyfin.v1`: the MMC asks HC to approve a Quick Connect code | `jellyfin-quick-connect.json` |
 | `jellyfinClient` | `deviceId`, `userId` | `jellyfin.v1`: the Jellyfin device and user the MMC signed in as | `jellyfin-client.json` |
+| `play` | `id` (integer), `source`, `item`, `from` (`resume` or `start`) | `requests.v1`: the MMC asks HC to play a tile HC pushed | `play.json` |
 
 `reasonCode` values:
 
@@ -103,6 +108,34 @@ such a connection. Anything else is ignored, as an unknown message is.
 - **Secrets.** A Quick Connect code is a short-lived secret: neither side logs it. The MMC logs a server URL without
   its path.
 
+## Feed and requests (`feed.v1`, `requests.v1`)
+
+Each feature is used when both `hello.features` and `welcome.features` list it; the MMC's `welcome` always lists both.
+The MMC takes `feed.snapshot` and `feed.rail` only from the welcomed connection whose `hello` listed `feed.v1`, and
+`playResult` only from one whose `hello` listed `requests.v1`; it sends `play` only on such a connection. Anything else
+is ignored, as an unknown message is.
+
+| Record | Fields |
+|---|---|
+| FeedRail | `key` (1–64 of `A-Z a-z 0-9 . _ -`), `title` (1–100 characters), `status` (`loading`, `ready`, `failed`), `error` (at most 200 characters, with `failed`), `items` (a list of FeedTiles; at most 50 are kept) |
+| FeedTile | `source` (1–32 of `a-z 0-9 . -`) and `item` (1–256 characters, opaque), which `play` names; `kind` (`movie`, `episode`, `series`, `video`, `live`, `channel`, `app`; anything else reads as `other`); `title` (1–200 characters); `subtitle` (at most 200); `artwork` and `backdrop` (absolute `http` or `https` URLs with a host, without user info, at most 2,048 characters: device-facing, never HC-proxied); `progress` (0 to 1); `startsAt` and `endsAt` (RFC 3339); `service` (a display name, at most 64 characters); `playableHere` (`yes`, `no`, `maybe`; anything else or nothing reads as `maybe`); `hintKey` (`startPage`: OK opens the service's start page) |
+
+- **`feed.snapshot`** replaces every row, in HC's order. HC sends one after `welcome`, and whenever it rebuilds them.
+  At most 20 rows are kept. `version` is an integer ≥ 0.
+- **`feed.rail`** replaces the row with the same `key` in the snapshot of the same `version`. A row the snapshot does
+  not have, or another version, is ignored: HC sends a new snapshot instead.
+- **What breaks a rule.** A row with a bad `key`, `title`, `status` or `items` is dropped; a tile with a bad `source`,
+  `item` or `title` is dropped from its row; an optional field that breaks a rule is left out. None of these drops the
+  message. A `feed.snapshot` without `version` or `rails`, or a `feed.rail` without `version` or a valid `rail`, is
+  ignored.
+- **`play`** asks HC to play a tile of its current feed on this Mac, `from` its resume point or the start. The MMC sends
+  one at a time. HC answers with `playResult` carrying the same `id`, within 15 s, after which the MMC gives up.
+- **`playResult`**: `ok` is a JSON boolean; a result without it, or without an integer `id`, is ignored. `reasonCode`:
+  `notPlayableHere`, `notFound` (HC no longer has the item), `unreachable` (the service or the device's app could not be
+  reached), `failed`; an unknown or missing code reads as `failed`. `reason` is English; the MMC shows it, at most 200
+  characters, for a code it does not know. `route` (such as `jellyfin-session`) and `service` say how it played.
+- **Logs.** The MMC logs a feed by its counts, and a `playResult` by its id and code, never titles, items or `reason`.
+
 ## Sequences
 
 **Connecting when paired**
@@ -112,6 +145,10 @@ HC  → hello {clientKey}
 MMC → welcome            (or: rejected {unpaired | inUse}, then close)
 MMC → state              (the current state, at once)
 …   key / openLink / ping ⇄ pong / state on change
+HC  → jellyfin           (jellyfin.v1; again on every change)
+HC  → feed.snapshot      (feed.v1; then feed.rail and new snapshots on change)
+MMC → play               (requests.v1; one at a time)
+HC  → playResult         (within 15 s)
 ```
 
 **Pairing** (a separate, short connection; HC closes it after `paired` or `rejected`)

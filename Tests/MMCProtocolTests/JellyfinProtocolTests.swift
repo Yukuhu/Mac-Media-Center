@@ -52,7 +52,7 @@ private func welcomedHub(features: [String]) async throws -> (ControlHub, EventL
         try expectEncodes(
             .welcome(Welcome(mmcVersion: "0.1.0", name: "Mac Media Center", features: ProtocolV1.features)),
             as: "welcome.json")
-        #expect(ProtocolV1.features == ["control.v1", "jellyfin.v1"])
+        #expect(ProtocolV1.features == ["control.v1", "jellyfin.v1", "feed.v1", "requests.v1"])
     }
 
     @Test(arguments: [
@@ -157,7 +157,7 @@ private func welcomedHub(features: [String]) async throws -> (ControlHub, EventL
 @Suite struct JellyfinHubTests {
     @Test func theWelcomeListsJellyfin() async throws {
         let (_, _, a) = try await welcomedHub(features: ["control.v1"])
-        #expect(a.decodedSent().first?["features"] == .array([.string("control.v1"), .string("jellyfin.v1")]))
+        #expect(a.decodedSent().first?["features"] == .array(ProtocolV1.features.map(JSONTree.string)))
     }
 
     @Test func aJellyfinFromAConnectionThatListedItBecomesAnEvent() async throws {

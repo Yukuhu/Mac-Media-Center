@@ -288,6 +288,14 @@ final class EventLog: Sendable {
         try await events.wait(for: "\(count) events") { $0.count >= count }
         return events.value
     }
+
+    /// Every event so far.
+    var value: [ControlEvent] { events.value }
+
+    /// Waits until the events so far satisfy `done`.
+    func waitFor(_ done: @escaping @Sendable ([ControlEvent]) -> Bool) async throws {
+        try await events.wait(for: "the events", until: done)
+    }
 }
 
 let hcHost = "192.168.1.20"

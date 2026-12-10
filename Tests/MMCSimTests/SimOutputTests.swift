@@ -47,6 +47,23 @@ import Testing
                 == #"{"event":"jellyfinQuickConnectResult","id":3,"ok":false,"reasonCode":"expired"}"#)
     }
 
+    @Test func theFeedPrintsItsCountsAndPlayResultsTheirCode() {
+        // docs/superpowers/specs/2026-12-10-home-feed-design.md
+        let rail = FeedRail(
+            key: "jellyfin.resume", title: "Continue watching", status: .ready,
+            items: [FeedTile(source: "jellyfin", item: "x", title: "A Title", playableHere: .yes)])
+        #expect(
+            eventLine(.feed(FeedSnapshot(version: 7, rails: [rail])))
+                == #"{"event":"feed","rails":1,"tiles":1,"version":7}"#)
+        #expect(
+            eventLine(.feedRail(version: 7, rail))
+                == #"{"event":"feedRail","key":"jellyfin.resume","tiles":1,"version":7}"#)
+        #expect(eventLine(.playResult(PlayResult(id: 4))) == #"{"event":"playResult","id":4,"ok":true}"#)
+        #expect(
+            eventLine(.playResult(PlayResult(id: 4, failure: .notFound, reason: "Gone")))
+                == #"{"event":"playResult","id":4,"ok":false,"reasonCode":"notFound"}"#)
+    }
+
     @Test func keepingJellyfinAlivePrintsTheServerWithoutItsPath() {
         // docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md
         #expect(

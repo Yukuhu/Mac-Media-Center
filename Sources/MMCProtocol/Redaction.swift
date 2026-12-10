@@ -31,6 +31,18 @@ private struct Rendered {
 
 private let redacted = "<redacted>"
 
+extension Rendered {
+    /// A feed by its counts: its titles and items are Home Control's household's, and long.
+    static func feed(_ snapshot: FeedSnapshot) -> Rendered {
+        Rendered(
+            "feed", ("version", snapshot.version), ("rails", snapshot.rails.count), ("tiles", snapshot.tileCount))
+    }
+
+    static func feedRail(version: Int, _ rail: FeedRail) -> Rendered {
+        Rendered("feedRail", ("version", version), ("key", rail.key), ("tiles", rail.items.count))
+    }
+}
+
 extension Inbound: CustomStringConvertible, CustomReflectable {
     private var rendered: Rendered {
         switch self {
@@ -40,6 +52,9 @@ extension Inbound: CustomStringConvertible, CustomReflectable {
         case .ping(let id): Rendered("ping", (nil, id))
         case .jellyfin(let server): Rendered("jellyfin", (nil, server))
         case .jellyfinQuickConnectResult(let result): Rendered("jellyfinQuickConnectResult", (nil, result))
+        case .feedSnapshot(let snapshot): Rendered.feed(snapshot)
+        case .feedRail(let version, let rail): Rendered.feedRail(version: version, rail)
+        case .playResult(let result): Rendered("playResult", (nil, result))
         case .ignored(let why): Rendered("ignored", (nil, why))
         }
     }
@@ -60,6 +75,8 @@ extension Outbound: CustomStringConvertible, CustomReflectable {
         case .jellyfinQuickConnect(let id, _): Rendered("jellyfinQuickConnect", ("id", id), ("code", redacted))
         case .jellyfinClient(let deviceId, let userId):
             Rendered("jellyfinClient", ("deviceId", deviceId), ("userId", userId))
+        case .play(let request):
+            Rendered("play", ("id", request.id), ("source", request.source), ("from", request.from.rawValue))
         }
     }
 
@@ -81,6 +98,9 @@ extension ControlEvent: CustomStringConvertible, CustomReflectable {
         case .unpaired: Rendered("unpaired")
         case .jellyfin(let server): Rendered("jellyfin", (nil, server))
         case .jellyfinQuickConnectResult(let result): Rendered("jellyfinQuickConnectResult", (nil, result))
+        case .feed(let snapshot): Rendered.feed(snapshot)
+        case .feedRail(let version, let rail): Rendered.feedRail(version: version, rail)
+        case .playResult(let result): Rendered("playResult", (nil, result))
         }
     }
 

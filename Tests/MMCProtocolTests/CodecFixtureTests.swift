@@ -45,7 +45,7 @@ private func expectEncodes(_ message: Outbound, as fixture: String) throws {
         try expectEncodes(.rejected(.failed), as: "rejected-failed.json")
         try expectEncodes(
             .welcome(
-                Welcome(mmcVersion: "0.1.0", name: "Mac Media Center", features: ["control.v1", "jellyfin.v1"])),
+                Welcome(mmcVersion: "0.1.0", name: "Mac Media Center", features: ProtocolV1.features)),
             as: "welcome.json")
         try expectEncodes(
             .state(

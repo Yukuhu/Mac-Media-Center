@@ -58,6 +58,29 @@ public enum Codec {
             // An unknown or missing reason code reads as `failed`. `reason` is English for logs; the MMC keeps none.
             let failure = (object["reasonCode"] as? String).flatMap(QuickConnectFailure.init(rawValue:)) ?? .failed
             return .jellyfinQuickConnectResult(QuickConnectResult(id: id, failure: failure))
+        case "feed.snapshot":
+            guard let version = int(object["version"]), version >= 0, let rails = object["rails"] as? [Any] else {
+                return .ignored("feed.snapshot without version or rails")
+            }
+            // A row that breaks a rule is dropped, never the snapshot; those past the limit are cut.
+            let kept = Array(rails.compactMap(FeedRail.init(json:)).prefix(FeedV1.maxRails))
+            return .feedSnapshot(FeedSnapshot(version: version, rails: kept))
+        case "feed.rail":
+            guard let version = int(object["version"]), version >= 0, let json = object["rail"],
+                let rail = FeedRail(json: json)
+            else { return .ignored("feed.rail without version or a valid rail") }
+            return .feedRail(version: version, rail)
+        case "playResult":
+            guard let id = int(object["id"]) else { return .ignored("playResult without id") }
+            guard let ok = object["ok"] as? NSNumber, JSONNumber.isBoolean(ok) else {
+                return .ignored("playResult without ok")
+            }
+            let route = FeedV1.text(object["route"], max: FeedV1.maxRoute)
+            let service = FeedV1.text(object["service"], max: FeedV1.maxService)
+            guard !ok.boolValue else { return .playResult(PlayResult(id: id, route: route, service: service)) }
+            let failure = (object["reasonCode"] as? String).flatMap(PlayFailure.init(rawValue:)) ?? .failed
+            let reason = (object["reason"] as? String).map { prefix($0, scalars: FeedV1.maxReason) }
+            return .playResult(PlayResult(id: id, failure: failure, reason: reason, route: route, service: service))
         default:
             return .ignored("unknown type \(type)")
         }
@@ -100,6 +123,11 @@ public enum Codec {
             object = ["type": "jellyfinQuickConnect", "id": id, "code": code]
         case .jellyfinClient(let deviceId, let userId):
             object = ["type": "jellyfinClient", "deviceId": deviceId, "userId": userId]
+        case .play(let request):
+            object = [
+                "type": "play", "id": request.id, "source": request.source, "item": request.item,
+                "from": request.from.rawValue,
+            ]
         }
         // Everything above is a string, a finite number, a bool or NSNull, so this cannot fail.
         guard

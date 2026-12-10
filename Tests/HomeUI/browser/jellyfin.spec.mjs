@@ -42,7 +42,8 @@ test('without a server, the Jellyfin tile says where to set Jellyfin up', async 
 
 test('once Home Control names its server, the tile opens Jellyfin', async ({ home, sim }) => {
   const control = await pairAndConnect(sim, JELLYFIN);
-  expect((await control.next('welcome')).features).toEqual(JELLYFIN);
+  // The MMC lists every feature it has; both sides use those both list.
+  expect((await control.next('welcome')).features).toEqual(['control.v1', 'jellyfin.v1', 'feed.v1', 'requests.v1']);
   control.send(SERVER);
   const named = await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
   // Without its path; the page never hears the address at all.
