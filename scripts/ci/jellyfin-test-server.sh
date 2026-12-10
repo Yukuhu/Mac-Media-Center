@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Starts the official Jellyfin server on loopback, with an empty library and one user, for the tests that sign in
-# against a real server (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md). The build is pinned by its
-# checksum. It prints the environment those tests read, one NAME=value line each, for $GITHUB_ENV:
-#   JELLYFIN_TEST_URL, JELLYFIN_TEST_USER, JELLYFIN_TEST_PASSWORD (made for this run), JELLYFIN_TEST_PID
+# Starts the official Jellyfin server on loopback, with one user and a library of one short clip, for the tests that
+# sign in and play against a real server (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md,
+# docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). The build is pinned by its checksum. It prints the
+# environment those tests read, one NAME=value line each, for $GITHUB_ENV:
+#   JELLYFIN_TEST_URL, JELLYFIN_TEST_USER, JELLYFIN_TEST_PASSWORD (made for this run), JELLYFIN_TEST_ITEM (the clip),
+#   JELLYFIN_TEST_PID
 #
 # Usage: scripts/ci/jellyfin-test-server.sh <folder>
 #   folder  where the server and its data go; made if missing
@@ -94,9 +96,37 @@ startup POST Configuration '{"UICulture":"en-US","MetadataCountryCode":"US","Pre
 startup GET User
 startup POST User "{\"Name\":\"$user\",\"Password\":\"$password\"}"
 startup POST Complete
-echo "Jellyfin $version answers at $server, with the user $user" >&2
+
+# The clip: 20 seconds of VP9 and Opus, which jellyfin-web plays directly, in a Movies library.
+movies="$folder/media/movies"
+mkdir -p "$movies/Test Clip (2024)"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=25 \
+    -f lavfi -i sine=frequency=440:sample_rate=48000 -t 20 -c:v libvpx-vp9 -b:v 200k -deadline realtime \
+    -cpu-used 8 -c:a libopus -b:a 48k "$movies/Test Clip (2024)/Test Clip (2024).webm"
+token="$(curl --fail --silent --show-error --max-time 10 -X POST "$server/Users/AuthenticateByName" \
+    -H "Authorization: $auth" -H 'Content-Type: application/json' \
+    --data "{\"Username\":\"$user\",\"Pw\":\"$password\"}" | grep -o '"AccessToken":"[0-9a-f]*"' | cut -d'"' -f4)"
+signed_in="$auth, Token=\"$token\""
+curl --fail --silent --show-error --max-time 10 -X POST -G "$server/Library/VirtualFolders" \
+    -H "Authorization: $signed_in" --data-urlencode name=Movies --data-urlencode collectionType=movies \
+    --data-urlencode refreshLibrary=true --data-urlencode "paths=$movies" >/dev/null
+item=
+for _ in $(seq 1 120); do
+    item="$(curl --fail --silent --max-time 5 -G "$server/Items" -H "Authorization: $signed_in" \
+        --data-urlencode Recursive=true --data-urlencode IncludeItemTypes=Movie |
+        grep -o '"Id":"[0-9a-f]*"' | head -n 1 | cut -d'"' -f4)" || item=
+    [[ -n $item ]] && break
+    sleep 0.5
+done
+if [[ -z $item ]]; then
+    echo "Jellyfin did not find the clip:" >&2
+    tail -n 40 "$folder/server.log" >&2
+    exit 1
+fi
+echo "Jellyfin $version answers at $server, with the user $user and one clip" >&2
 
 echo "JELLYFIN_TEST_URL=$server"
 echo "JELLYFIN_TEST_USER=$user"
 echo "JELLYFIN_TEST_PASSWORD=$password"
+echo "JELLYFIN_TEST_ITEM=$item"
 echo "JELLYFIN_TEST_PID=$pid"

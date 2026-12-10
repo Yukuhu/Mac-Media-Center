@@ -1,17 +1,24 @@
 // The real Jellyfin server these tests run against (scripts/ci/jellyfin-test-server.sh), named in JELLYFIN_TEST_URL,
-// JELLYFIN_TEST_USER and JELLYFIN_TEST_PASSWORD, and what Home Control and other Jellyfin apps do on it: sign in as
-// the user, approve a Quick Connect code, list the devices signed in.
+// JELLYFIN_TEST_USER, JELLYFIN_TEST_PASSWORD and JELLYFIN_TEST_ITEM, and what Home Control and other Jellyfin apps do
+// on it: sign in as the user, approve a Quick Connect code, list the devices signed in, play to a session.
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const URL_ = process.env.JELLYFIN_TEST_URL;
 const USER = process.env.JELLYFIN_TEST_USER;
 const PASSWORD = process.env.JELLYFIN_TEST_PASSWORD;
-if (!URL_ || !USER || !PASSWORD) {
-  throw new Error('These tests need a Jellyfin test server: JELLYFIN_TEST_URL, JELLYFIN_TEST_USER, JELLYFIN_TEST_PASSWORD');
+const ITEM = process.env.JELLYFIN_TEST_ITEM;
+if (!URL_ || !USER || !PASSWORD || !ITEM) {
+  throw new Error(
+    'These tests need a Jellyfin test server: JELLYFIN_TEST_URL, JELLYFIN_TEST_USER, JELLYFIN_TEST_PASSWORD, ' +
+      'JELLYFIN_TEST_ITEM',
+  );
 }
 
 /** The server's base URL, as Home Control names it. */
 export const SERVER_URL = URL_;
+/** The id of the server's one clip: 20 seconds of VP9 and Opus. */
+export const TEST_ITEM = ITEM;
 
 /**
  * The request header Jellyfin reads a client from, as `JellyfinDevice.authorization()` writes it: each value
@@ -102,6 +109,32 @@ export class JellyfinApp {
       }));
   }
 
+  /**
+   * Plays `itemId` on the session `sessionId` from `startSeconds`, as Home Control's `PlayNow` does through the
+   * server (design §12.2, route `jellyfin-session`).
+   */
+  play(sessionId, itemId, { startSeconds = 0 } = {}) {
+    const ticks = Math.round(startSeconds * 10_000_000);
+    return send(
+      'POST',
+      `Sessions/${sessionId}/Playing?playCommand=PlayNow&itemIds=${itemId}&startPositionTicks=${ticks}`,
+      { header: this.header },
+    );
+  }
+
+  /** Pauses what the session `sessionId` plays, as Home Control's remote does. */
+  pause(sessionId) {
+    return send('POST', `Sessions/${sessionId}/Playing/Pause`, { header: this.header });
+  }
+
+  /** What the session `sessionId` plays, as the server sees it: `{item, paused}`, or null. */
+  async playing(sessionId) {
+    const answer = await send('GET', 'Sessions', { header: this.header });
+    const session = answer.find((each) => each.Id === sessionId);
+    if (!session?.NowPlayingItem) return null;
+    return { item: session.NowPlayingItem.Id, paused: session.PlayState?.IsPaused === true };
+  }
+
   /** Every session of the device `deviceId`, controllable or not: `{id, client}` each. */
   async sessions(deviceId) {
     const answer = await send('GET', 'Sessions', { header: this.header });
@@ -132,6 +165,34 @@ export async function quickConnect({ device, deviceId, approver }) {
   await approver.approve(start.Code);
   const answer = await send('POST', 'Users/AuthenticateWithQuickConnect', { body: { Secret: start.Secret }, header });
   return { serverId: answer.ServerId, userId: answer.User.Id, accessToken: answer.AccessToken };
+}
+
+/** The Jellyfin surface's script `name` (Sources/MMCHome/Resources/jellyfin). */
+export const surfaceScript = (name) =>
+  readFileSync(new URL(`../../../Sources/MMCHome/Resources/jellyfin/${name}`, import.meta.url), 'utf8');
+
+/**
+ * Opens jellyfin-web in `page` signed in as the MMC signs it in: setup.js with `deviceId` before every load, Quick
+ * Connect approved by `approver`, then sign-in.js with the entry JellyfinWeb.credentialsEntry builds, and a reload.
+ */
+export async function openSignedIn(page, { deviceId, approver }) {
+  await page.addInitScript({ content: surfaceScript('setup.js').replace('/* MMC_DEVICE_ID */ null', `"${deviceId}"`) });
+  await page.goto(`${SERVER_URL}/web/`);
+  const credentials = await quickConnect({ device: 'MMC tests', deviceId, approver });
+  const entry = {
+    Id: credentials.serverId,
+    ManualAddress: SERVER_URL.replace(/\/+$/, ''),
+    manualAddressOnly: true,
+    LastConnectionMode: 2,
+    AccessToken: credentials.accessToken,
+    UserId: credentials.userId,
+  };
+  const written = await page.evaluate(([source, value]) => (0, eval)(`(${source})`)(value), [
+    surfaceScript('sign-in.js'),
+    entry,
+  ]);
+  if (written !== true) throw new Error('jellyfin-web took no sign-in');
+  await page.goto(`${SERVER_URL}/web/`);
 }
 
 /** Whether two Jellyfin ids are one, as `JellyfinV1.sameID` compares them: in either case, with or without dashes. */

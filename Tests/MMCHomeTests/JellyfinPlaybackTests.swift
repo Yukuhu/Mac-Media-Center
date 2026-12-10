@@ -4,8 +4,8 @@ import Testing
 
 @testable import MMCHome
 
-// Home Control plays to the Mac (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md): signed in, the Jellyfin
-// surface is kept alive, and playback starting in it while it is hidden brings it to the front.
+// Home Control plays to the Mac (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md): signed in, the
+// Jellyfin surface is kept alive, and playback starting in it while it is hidden brings it to the front.
 
 private let serverId = "4c2a9e1f7b3d4a6e8c0f2b4d6a8e0c2f"
 private let userId = "b7e3f1a9c5d24e6f8a0b2c4d6e8f0a1b"
@@ -143,7 +143,9 @@ private func connectHomeControl(_ host: HostHarness) async throws -> Connection 
                 fronts(records).contains { if case .handoff(id: "steam", _, _) = $0 { true } else { false } }
             }
             host.host.surfaceStartedPlaying("jellyfin")
-            try await host.wait(for: "Jellyfin in front again") { fronts($0).last == .surface(id: "jellyfin", link: start, resume: true) }
+            try await host.wait(for: "Jellyfin in front again") {
+                fronts($0).last == .surface(id: "jellyfin", link: start, resume: true)
+            }
             #expect(host.host.feed.state.handoff == nil)
         }
     }

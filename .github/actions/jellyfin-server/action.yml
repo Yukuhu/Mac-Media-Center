@@ -1,8 +1,8 @@
 name: Jellyfin test server
 description: >-
-  Starts the official Jellyfin server on loopback, with one user made for this run (scripts/ci/jellyfin-test-server.sh),
-  and sets JELLYFIN_TEST_URL, JELLYFIN_TEST_USER and JELLYFIN_TEST_PASSWORD for the job's later steps. The server runs
-  until the job ends.
+  Starts the official Jellyfin server on loopback, with one user made for this run and a library of one short clip
+  (scripts/ci/jellyfin-test-server.sh), and sets JELLYFIN_TEST_URL, JELLYFIN_TEST_USER, JELLYFIN_TEST_PASSWORD and
+  JELLYFIN_TEST_ITEM for the job's later steps. The server runs until the job ends.
 
 runs:
   using: composite
@@ -32,4 +32,4 @@ runs:
         scripts/ci/jellyfin-test-server.sh "$RUNNER_TEMP/jellyfin" >"$RUNNER_TEMP/jellyfin.env"
         password="$(sed -n 's/^JELLYFIN_TEST_PASSWORD=//p' "$RUNNER_TEMP/jellyfin.env")"
         echo "::add-mask::$password"
-        grep -E '^JELLYFIN_TEST_(URL|USER|PASSWORD)=' "$RUNNER_TEMP/jellyfin.env" >>"$GITHUB_ENV"
+        grep -E '^JELLYFIN_TEST_(URL|USER|PASSWORD|ITEM)=' "$RUNNER_TEMP/jellyfin.env" >>"$GITHUB_ENV"
