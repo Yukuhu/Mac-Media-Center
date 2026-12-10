@@ -19,7 +19,7 @@ import { claims, commandFor, hostKey } from './keys.js';
 import { createKeyboard, moveFocus, pressKey, typeKey } from './keyboard.js';
 import { createKeyboardView, renderKeyboard } from './keyboard-view.js';
 import { readState } from './model.js';
-import { TOAST_MS, TOASTS, msToNextSecond, openPrompt, promptKey, secondsLeft } from './prompt.js';
+import { TOAST_MS, msToNextSecond, openPrompt, promptKey, readToast, secondsLeft, toastText } from './prompt.js';
 import { signInKey, signInScene } from './signin.js';
 import { VOLUME_MS, VOLUME_STEPS, litSteps, readVolume, volumeKind } from './volume.js';
 
@@ -58,7 +58,7 @@ let closing = false;
 /** The open pairing prompt (prompt.js), and the timer that redraws its countdown. */
 let prompt = null;
 let countdownTimer = 0;
-/** The toast showing, and the timer that hides it. */
+/** The toast showing (`readToast` in prompt.js), and the timer that hides it. */
 let toast = null;
 let toastTimer = 0;
 /** The volume showing (volume.js), and the timer that hides it. */
@@ -66,7 +66,7 @@ let volume = null;
 let volumeTimer = 0;
 
 const bridge = connectBridge((message) => {
-  if (message?.type === 'toast') return showToast(message.toast);
+  if (message?.type === 'toast') return showToast(readToast(message));
   if (message?.type === 'volume') return showVolume(readVolume(message));
   // A key from the host's input router (Home Control's remote) goes through the same code as a keyboard's.
   const key = hostKey(message, 'overlay');
@@ -206,9 +206,9 @@ function closeKeyboard() {
   bridge.send({ type: 'keyboard', action: 'close' });
 }
 
-function showToast(name) {
-  if (!TOASTS.includes(name)) return;
-  toast = name;
+function showToast(read) {
+  if (read === null) return;
+  toast = read;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toast = null;
@@ -237,8 +237,9 @@ function draw() {
   renderSignIn(state.jellyfinSignIn, language);
   toastView.hidden = toast === null;
   if (toast !== null) {
-    toastView.dataset.toast = toast;
-    toastView.textContent = t(language, `toast.${toast}`);
+    toastView.dataset.toast = toast.name;
+    const { key, values } = toastText(toast);
+    toastView.textContent = t(language, key, values);
   }
   drawVolume(language);
   drawPointer(state.pointer);

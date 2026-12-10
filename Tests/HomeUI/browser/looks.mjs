@@ -1,5 +1,19 @@
 // The looks of the home screen that the layout checks and the screenshots cover, at the screens they cover.
+import { feedImages, withRows } from './feed-data.mjs';
 import { expect, GRACE_MS } from './fixtures.mjs';
+
+/** One image server for the looks with Home Control's rows, never closed. */
+let images = null;
+const lookImages = () => (images ??= feedImages({ unref: true }));
+
+/** Shows Home Control's rows, with their pictures loaded, and the hero for the focus after `keys`. */
+async function showRows(home, sim, ...keys) {
+  await withRows(home, sim, await lookImages());
+  await home.press('Home', ...keys);
+  await home.run(1_000);
+  const pictures = home.page.locator('[data-row="feed:jellyfin.resume"] .feed-image');
+  for (const picture of await pictures.all()) await expect(picture).toBeVisible();
+}
 
 export const SCREENS = [
   { name: '1080p', width: 1920, height: 1080 },
@@ -23,6 +37,17 @@ export const LOOKS = {
     await home.change({ command: 'home', paired: true });
     await home.run(GRACE_MS);
     await expect(home.notice).toBeVisible();
+  },
+  'Home Control’s rows': async (home, sim) => {
+    await showRows(home, sim);
+    await expect(home.page.locator('#hero-backdrop')).toBeVisible();
+  },
+  'Home Control’s rows, a live tile this TV cannot play': async (home, sim) => {
+    await showRows(home, sim, 'ArrowDown', 'ArrowRight');
+  },
+  'Home Control’s rows, scrolled to the Apps row': async (home, sim) => {
+    await showRows(home, sim, 'ArrowDown', 'ArrowDown');
+    await expect(home.focused).toHaveAttribute('data-item', /^app:/);
   },
   'pairing help': async (home) => {
     await home.press('Enter');
@@ -58,10 +83,21 @@ export function measure() {
   const safe = { left: width * 0.05, top: height * 0.05, right: width * 0.95, bottom: height * 0.95 };
   const boxes = [];
   const texts = [];
+  // What shows of an element: its box inside every ancestor that clips its overflow, as the rows slide inside theirs.
+  const shown = (element) => {
+    let { left, top, right, bottom } = element.getBoundingClientRect();
+    for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+      if (getComputedStyle(parent).overflow === 'visible') continue;
+      const clip = parent.getBoundingClientRect();
+      [left, top] = [Math.max(left, clip.left), Math.max(top, clip.top)];
+      [right, bottom] = [Math.min(right, clip.right), Math.min(bottom, clip.bottom)];
+    }
+    return right > left && bottom > top ? { left, top, right, bottom } : null;
+  };
   for (const element of document.querySelectorAll('.safe *')) {
     const style = getComputedStyle(element);
-    const box = element.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0 || style.visibility === 'hidden' || element.closest('[hidden]')) continue;
+    const box = shown(element);
+    if (box === null || style.visibility === 'hidden' || element.closest('[hidden]')) continue;
     const name = `${element.tagName.toLowerCase()}#${element.id}.${[...element.classList].join('.')}`;
     boxes.push({ name, left: box.left, top: box.top, right: box.right, bottom: box.bottom });
     const ownText = [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
@@ -70,10 +106,14 @@ export function measure() {
   const rings = [...document.querySelectorAll('.is-focused')]
     .filter((element) => !element.closest('[hidden]'))
     .map((element) => {
-      const style = getComputedStyle(element);
-      const box = element.getBoundingClientRect();
+      // The ring is the item's outline, or a part's (a feed tile's goes round its picture).
+      const ringed =
+        [element, ...element.querySelectorAll('*')].find((node) => getComputedStyle(node).outlineStyle !== 'none') ??
+        element;
+      const style = getComputedStyle(ringed);
+      const box = ringed.getBoundingClientRect();
       // The ring is scaled with its item.
-      const scale = box.width / element.offsetWidth;
+      const scale = box.width / ringed.offsetWidth;
       const reach = (parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)) * scale;
       return {
         name: element.dataset.item,

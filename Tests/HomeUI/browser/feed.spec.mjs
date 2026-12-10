@@ -1,0 +1,218 @@
+// Home Control's rows on the home screen (docs/superpowers/specs/2026-12-10-home-feed-design.md): rows above the Apps
+// row, the hero for a tile, OK asking Home Control to play it, the answers, and the artwork through the MMC.
+import { GRACE_MS, expect, test } from './fixtures.mjs';
+import { feedImages, snapshot, withRows } from './feed-data.mjs';
+
+/** The `count`-th `play` Home Control has heard, waiting at most 5 s for it. */
+async function play(control, count) {
+  const plays = () => control.messages.filter((message) => message.type === 'play');
+  await control.until(() => plays().length >= count, `play message ${count}`);
+  return plays()[count - 1];
+}
+
+/** The items of the rows shown, top first, without the hidden pair row. */
+const shownRows = (page) =>
+  page.locator('#rows [data-row]:not([hidden])').evaluateAll((rows) => rows.map((row) => row.dataset.row));
+
+/** The data-item of each tile in the row `row`. */
+const itemsOf = (page, row) =>
+  page.locator(`[data-row="${row}"] [data-item]`).evaluateAll((tiles) => tiles.map((tile) => tile.dataset.item));
+
+let server;
+test.beforeEach(async () => {
+  server = await feedImages();
+});
+test.afterEach(async () => {
+  await server.close();
+});
+
+test('Home Control’s rows show above the Apps row, and the hero follows the focus', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  expect(await shownRows(page)).toEqual([
+    'feed:jellyfin.resume',
+    'feed:live.today',
+    'feed:youtube.new',
+    'feed:news',
+    'apps',
+  ]);
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .row-title')).toHaveText('Continue watching');
+  // A row still loading shows placeholders; one that failed says so; neither can take the focus.
+  await expect(page.locator('[data-row="feed:youtube.new"] .is-placeholder')).toHaveCount(3);
+  await expect(page.locator('[data-row="feed:news"] .row-note')).toHaveText('Couldn’t load this row');
+  expect(await itemsOf(page, 'feed:youtube.new')).toEqual([]);
+
+  const [first, second] = await itemsOf(page, 'feed:jellyfin.resume');
+  const [live, cinema] = await itemsOf(page, 'feed:live.today');
+  await home.press('Home');
+  await home.expectFocus(first);
+  await home.run(1_000);
+  await expect(home.heroTitle).toHaveText('The Long Way Home');
+  await expect(page.locator('#hero-sub')).toHaveText('S2 E4 · Harbour Lights · 62% watched');
+  await expect(home.heroLine).toHaveText('Resume in Jellyfin');
+  await expect(page.locator(`[data-item="${first}"] .feed-progress-bar`)).toHaveAttribute('style', 'width: 62%;');
+
+  await home.press('ArrowRight');
+  await home.run(1_000);
+  await home.expectFocus(second);
+  await expect(home.heroTitle).toHaveText('Harbour Lights');
+  await expect(page.locator('#hero-sub')).toBeHidden();
+  await expect(home.heroLine).toHaveText('Play in Jellyfin');
+
+  // Down: the next row, at its first tile; it is live by the page's clock.
+  await home.press('ArrowDown');
+  await home.run(1_000);
+  await home.expectFocus(live);
+  await expect(page.locator(`[data-item="${live}"] .feed-live`)).toHaveText('Live');
+  await expect(page.locator(`[data-item="${first}"] .feed-live`)).toBeHidden();
+  await expect(home.heroLine).toHaveText('Opens the Sport start page');
+
+  await home.press('ArrowRight');
+  await home.run(1_000);
+  await home.expectFocus(cinema);
+  await expect(page.locator(`[data-item="${cinema}"]`)).toHaveClass(/is-unplayable/);
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+
+  // Up again: the row remembers its tile. Down past the rows that cannot take the focus, to the Apps row.
+  await home.press('ArrowUp');
+  await home.expectFocus(second);
+  await home.press('ArrowDown', 'ArrowDown');
+  await expect(home.focused).toHaveAttribute('data-item', /^app:/);
+  control.drop();
+});
+
+test.describe('artwork', () => {
+  // The live tile's picture is a web page, which the MMC refuses: the page's request for it fails, and says so.
+  test.use({ expectedProblems: [/404/] });
+
+  test('the artwork comes through the MMC, and only pictures do', async ({ home, sim, page }) => {
+    const control = await withRows(home, sim, server, { liveArt: '/page.html' });
+    const [first, second] = await itemsOf(page, 'feed:jellyfin.resume');
+    const [live] = await itemsOf(page, 'feed:live.today');
+    const picture = (item) => page.locator(`[data-item="${item}"] .feed-image`);
+    for (const item of [first, second]) {
+      await expect(picture(item)).toBeVisible();
+      await expect(picture(item)).toHaveAttribute('src', /^art\/[a-z0-9]+$/);
+      await expect.poll(() => picture(item).evaluate((image) => image.naturalWidth)).toBe(320);
+    }
+    // The page asks its own origin; the MMC asked the image server.
+    expect(server.requests).toEqual(expect.arrayContaining(['/poster.png', '/second.png']));
+    expect(await page.content()).not.toContain(`127.0.0.1:${server.port}`);
+    // The hero shows the backdrop behind the focused tile.
+    await home.press('Home');
+    await home.run(1_000);
+    const backdrop = page.locator('#hero-backdrop');
+    await expect(backdrop).toBeVisible();
+    await expect.poll(() => backdrop.evaluate((image) => image.naturalWidth)).toBe(640);
+
+    // A page that is not a picture is not served: the tile keeps its colour.
+    const token = await picture(live).getAttribute('src');
+    expect(token).toMatch(/^art\//);
+    const answer = await page.request.get(new URL(token, page.url()).href);
+    expect(answer.status()).toBe(404);
+    await expect(picture(live)).toBeHidden();
+    // Nor is a token the feed does not hold.
+    expect((await page.request.get(new URL('art/a999zz', page.url()).href)).status()).toBe(404);
+    control.drop();
+  });
+});
+
+test('OK asks Home Control to play the tile; its answer clears the spinner', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  const [first] = await itemsOf(page, 'feed:jellyfin.resume');
+  await home.press('Home');
+  await home.expectFocus(first);
+  await home.press('Enter');
+
+  const asked = await play(control, 1);
+  expect(asked).toMatchObject({ source: 'jellyfin', item: 'episode-1' });
+  const line = await sim.event((event) => event.event === 'play', 'play line');
+  expect(line).toMatchObject({ id: asked.id, source: 'jellyfin', item: 'episode-1' });
+  const tile = page.locator(`[data-item="${first}"]`);
+  await expect(tile).toHaveClass(/is-pending/);
+  await expect(tile.locator('.feed-spinner')).toBeVisible();
+
+  control.send({ type: 'playResult', id: asked.id, ok: true, route: 'jellyfin-session', service: 'Jellyfin' });
+  await sim.event((event) => event.event === 'playResult' && event.ok === true, 'playResult line');
+  await expect(tile).not.toHaveClass(/is-pending/);
+  await expect(tile.locator('.feed-spinner')).toBeHidden();
+  control.drop();
+});
+
+test('a play Home Control could not do shows why; a tile this TV cannot play says so', async ({
+  home,
+  sim,
+  page,
+  context,
+}) => {
+  const overlayPage = await context.newPage();
+  await overlayPage.goto(sim.overlayUrl);
+  const toast = overlayPage.locator('#toast');
+  const control = await withRows(home, sim, server);
+  const [first] = await itemsOf(page, 'feed:jellyfin.resume');
+  const [, cinema] = await itemsOf(page, 'feed:live.today');
+
+  await home.press('Home');
+  await home.expectFocus(first);
+  await home.press('Enter');
+  const asked = await play(control, 1);
+  control.send({ type: 'playResult', id: asked.id, ok: false, reasonCode: 'notFound', reason: 'Item gone' });
+  await expect(toast).toHaveText('Home Control doesn’t have that anymore');
+  await expect(toast).toHaveAttribute('data-toast', 'playFailed');
+  await expect(page.locator(`[data-item="${first}"]`)).not.toHaveClass(/is-pending/);
+
+  // A code the page does not know shows Home Control's own words.
+  await home.press('Enter');
+  const again = await play(control, 2);
+  control.send({ type: 'playResult', id: again.id, ok: false, reasonCode: 'tvAsleep', reason: 'The TV app is asleep' });
+  await expect(toast).toHaveText('Home Control couldn’t play that: The TV app is asleep');
+
+  // The unplayable tile: a toast, and nothing asked of Home Control.
+  await home.press('ArrowDown', 'ArrowRight');
+  await home.expectFocus(cinema);
+  await home.press('Enter');
+  await expect(toast).toHaveText('Can’t play that on this TV');
+  await expect(toast).toHaveAttribute('data-toast', 'cantPlayHere');
+  expect(control.messages.filter((message) => message.type === 'play')).toHaveLength(2);
+  control.drop();
+});
+
+test('a changed row keeps the focus on its tile', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  const [, second] = await itemsOf(page, 'feed:jellyfin.resume');
+  await home.press('Home', 'ArrowRight');
+  await home.expectFocus(second);
+
+  // The loading row arrives, and a tile goes in front of the focused one.
+  const now = await page.evaluate(() => Date.now());
+  const current = snapshot(server, now);
+  control.send({
+    type: 'feed.rail',
+    version: 1,
+    rail: { ...current.rails[2], status: 'ready', items: [{ source: 'youtube', item: 'v1', title: 'New video' }] },
+  });
+  await expect(page.locator('[data-row="feed:youtube.new"] .feed-tile:not(.is-placeholder)')).toHaveCount(1);
+  await expect(page.locator('[data-row="feed:youtube.new"] .is-placeholder')).toHaveCount(0);
+  const resume = current.rails[0];
+  const extra = { source: 'jellyfin', item: 'new-3', title: 'Just added', service: 'Jellyfin' };
+  control.send({ ...current, version: 2, rails: [{ ...resume, items: [extra, ...resume.items] }, current.rails[1]] });
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(3);
+  await home.expectFocus(second);
+  expect(await shownRows(page)).toEqual(['feed:jellyfin.resume', 'feed:live.today', 'apps']);
+  control.drop();
+});
+
+test('once Home Control is unreachable, only the Apps row stays', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  await home.press('Home');
+  await home.pauseClock();
+  const before = await home.received();
+  control.drop();
+  await expect.poll(() => home.received()).toBeGreaterThan(before);
+  // Within the grace the rows stay.
+  await home.run(GRACE_MS - 1_000);
+  expect(await shownRows(page)).toContain('feed:jellyfin.resume');
+  await home.run(1_000);
+  await expect(home.notice).toBeVisible();
+  expect(await shownRows(page)).toEqual(['apps']);
+  await expect(home.focused).toHaveAttribute('data-item', /^app:/);
+});

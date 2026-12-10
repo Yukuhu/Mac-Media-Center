@@ -1,6 +1,6 @@
 /**
  * Draws a scene (built by main.js) into the page. Every text goes in with `textContent`, never as markup: titles come
- * from web pages and, later, from Home Control (design §15).
+ * from web pages and from Home Control (design §15). Artwork comes only from the page's own origin (`art/<token>`).
  */
 
 const GLYPHS = { playing: '▶︎', paused: '❚❚', buffering: '▶︎', none: '▶︎' };
@@ -19,7 +19,10 @@ export function createView(document) {
     statusText: $('status-text'),
     clock: $('clock'),
     heroTitle: $('hero-title'),
+    heroSub: $('hero-sub'),
+    heroBackdrop: $('hero-backdrop'),
     heroOk: $('hero-ok'),
+    hero: $('hero'),
     heroLine: $('hero-line'),
     rows: $('rows'),
     panel: $('panel'),
@@ -27,6 +30,7 @@ export function createView(document) {
     panelBody: $('panel-body'),
     panelBack: $('panel-back'),
     tiles: new Map(),
+    rails: new Map(),
   };
   const make = (tag, className, parent) => {
     const node = document.createElement(tag);
@@ -63,7 +67,19 @@ export function createView(document) {
   view.appsView = make('div', 'row-view', view.appsRow);
   view.appsTrack = make('div', 'row-track', view.appsView);
 
-  view.rows.append(view.pairRow, view.notice, view.appsRow);
+  // Home Control's rows, between the notice and the Apps row.
+  view.feedRows = make('div', 'feed-rows');
+
+  // The rows slide up and down in a track, as a row's tiles slide sideways, so that the focused row stays in view.
+  view.rowsTrack = make('div', 'rows-track', view.rows);
+  view.rowsTrack.append(view.pairRow, view.notice, view.feedRows, view.appsRow);
+  // A picture shows once it has loaded; a missing one leaves the glow, never a broken image.
+  view.heroBackdrop.addEventListener('load', () => {
+    view.heroBackdrop.hidden = false;
+  });
+  view.heroBackdrop.addEventListener('error', () => {
+    view.heroBackdrop.hidden = true;
+  });
   createSettings(view);
   view.dialog = $('dialog');
   view.dialogTitle = $('dialog-title');
@@ -141,8 +157,12 @@ export function render(view, scene) {
   view.clock.textContent = scene.clock;
 
   view.heroTitle.textContent = scene.hero.title;
+  view.heroSub.textContent = scene.hero.sub ?? '';
+  view.heroSub.hidden = !scene.hero.sub;
   view.heroOk.textContent = scene.hero.ok;
   view.heroLine.textContent = scene.hero.line;
+  view.hero.dataset.playable = scene.hero.playable ?? '';
+  renderBackdrop(view, scene.hero.backdrop ?? null);
 
   view.pairRow.hidden = scene.pair === null;
   if (scene.pair) {
@@ -158,6 +178,7 @@ export function render(view, scene) {
     view.noticeBody.textContent = scene.notice.body;
   }
 
+  renderRails(view, scene.rails);
   view.appsTitle.textContent = scene.appsTitle;
   renderTiles(view, scene.apps);
 
@@ -372,8 +393,122 @@ function renderTiles(view, apps) {
   }
 }
 
-/** Slides a row sideways so that its focused item stays inside the row (and so inside the safe area). */
+/** The hero's picture: the focused tile's backdrop or artwork, or none. */
+function renderBackdrop(view, src) {
+  const image = view.heroBackdrop;
+  if (src === null) {
+    image.hidden = true;
+    image.removeAttribute('src');
+    return;
+  }
+  if (image.getAttribute('src') !== src) {
+    image.hidden = true;
+    image.setAttribute('src', src);
+  }
+}
+
+/**
+ * Draws Home Control's rows in its order: each with its title, then its tiles, three placeholders while it loads, or
+ * a note when it failed. A row and a tile keep their nodes while they stay, so that images and offsets stay put.
+ */
+function renderRails(view, rails) {
+  const { make } = view;
+  const wanted = new Set(rails.map((rail) => rail.key));
+  for (const [key, drawn] of view.rails) {
+    if (!wanted.has(key)) {
+      drawn.node.remove();
+      view.rails.delete(key);
+    }
+  }
+  for (const rail of rails) {
+    let drawn = view.rails.get(rail.key);
+    if (!drawn) {
+      const node = make('section', 'row row-feed');
+      node.dataset.row = `feed:${rail.key}`;
+      const title = make('h2', 'row-title', node);
+      const rowView = make('div', 'row-view', node);
+      const track = make('div', 'row-track', rowView);
+      const note = make('p', 'row-note', node);
+      drawn = { node, title, rowView, track, note, tiles: new Map() };
+      view.rails.set(rail.key, drawn);
+    }
+    drawn.node.dataset.status = rail.status;
+    drawn.title.textContent = rail.title;
+    drawn.note.hidden = rail.note === null;
+    drawn.note.textContent = rail.note ?? '';
+    drawn.rowView.hidden = rail.tiles.length === 0 && rail.placeholders === 0;
+    renderFeedTiles(view, drawn, rail);
+    view.feedRows.append(drawn.node);
+  }
+}
+
+function renderFeedTiles(view, drawn, rail) {
+  const { make } = view;
+  const wanted = new Set(rail.tiles.map((tile) => tile.item));
+  for (const [item, tile] of drawn.tiles) {
+    if (!wanted.has(item)) {
+      tile.node.remove();
+      drawn.tiles.delete(item);
+    }
+  }
+  const placeholders = rail.placeholders - drawn.track.querySelectorAll('.is-placeholder').length;
+  for (let count = 0; count < placeholders; count += 1) {
+    const node = make('div', 'feed-tile is-placeholder', drawn.track);
+    make('div', 'feed-art', node);
+    make('span', 'feed-title', node);
+  }
+  if (rail.placeholders === 0) for (const node of drawn.track.querySelectorAll('.is-placeholder')) node.remove();
+  for (const tile of rail.tiles) {
+    let built = drawn.tiles.get(tile.item);
+    if (!built) {
+      const node = make('div', 'feed-tile');
+      node.dataset.item = tile.item;
+      const art = make('div', `feed-art tint-${tile.tint}`, node);
+      const image = make('img', 'feed-image', art);
+      image.alt = '';
+      image.hidden = true;
+      image.addEventListener('error', () => {
+        image.hidden = true;
+      });
+      image.addEventListener('load', () => {
+        image.hidden = false;
+      });
+      const live = make('span', 'feed-live', art);
+      const progress = make('span', 'feed-progress', art);
+      const bar = make('span', 'feed-progress-bar', progress);
+      const spinner = make('span', 'feed-spinner', art);
+      spinner.setAttribute('aria-hidden', 'true');
+      const name = make('span', 'feed-title', node);
+      built = { node, art, image, live, progress, bar, spinner, name };
+      drawn.tiles.set(tile.item, built);
+    }
+    // The focus ring is set after the tiles, for every item at once.
+    built.node.className = 'feed-tile';
+    built.node.classList.toggle('is-unplayable', tile.unplayable);
+    built.node.classList.toggle('is-pending', tile.pending);
+    built.node.dataset.kind = tile.kind;
+    if (tile.art === null) {
+      built.image.hidden = true;
+      built.image.removeAttribute('src');
+    } else if (built.image.getAttribute('src') !== tile.art) {
+      built.image.setAttribute('src', tile.art);
+    }
+    built.live.hidden = tile.live === null;
+    built.live.textContent = tile.live ?? '';
+    built.progress.hidden = tile.progress === null;
+    built.bar.style.width = tile.progress === null ? '' : `${Math.round(tile.progress * 100)}%`;
+    built.spinner.hidden = !tile.pending;
+    built.name.textContent = tile.title;
+    drawn.track.append(built.node);
+  }
+}
+
+/**
+ * Slides the rows up or down so that the focused item's row stays in view under the hero, and that row sideways so
+ * that the item stays inside it (and so inside the safe area).
+ */
 function keepFocusedInView(view, item) {
+  keepRowInView(view, item);
   for (const track of view.rows.querySelectorAll('.row-track')) {
     const node = [...track.children].find((child) => child.dataset.item === item);
     if (!node) continue;
@@ -389,4 +524,27 @@ function keepFocusedInView(view, item) {
     track.dataset.offset = String(offset);
     track.style.transform = offset ? `translateX(${-offset}px)` : '';
   }
+}
+
+/**
+ * When the rows do not all fit, the focused item's row goes to the top of their view, unless everything from an earlier
+ * row on fits: the view always starts at a row's top, so that no row shows cut off under the hero.
+ */
+function keepRowInView(view, item) {
+  const track = view.rowsTrack;
+  const node =
+    item === null ? null : [...track.querySelectorAll('[data-item]')].find((each) => each.dataset.item === item);
+  const row = node?.closest('.row');
+  const end = track.offsetHeight;
+  const visible = view.rows.clientHeight;
+  let offset = 0;
+  if (row && end > visible) {
+    const blocks = [...track.children]
+      .flatMap((child) => (child === view.feedRows ? [...child.children] : [child]))
+      .filter((block) => !block.hidden);
+    const rest = blocks.find((block) => end - block.offsetTop <= visible);
+    offset = Math.min(row.offsetTop, rest ? rest.offsetTop : row.offsetTop);
+  }
+  track.dataset.offset = String(offset);
+  track.style.transform = offset ? `translateY(${-offset}px)` : '';
 }
