@@ -1,6 +1,7 @@
 // Updates (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md).
 
-/// A version of the app: `major.minor.patch`, as `MacApp.version` and a release's tag (`v0.2.0`) write it.
+/// A version of the app: `major.minor.patch`, as the bundle's `CFBundleShortVersionString` and a release's tag
+/// (`v0.2.0`) write it.
 public struct AppVersion: Comparable, Hashable, Sendable, CustomStringConvertible {
     public let major: Int
     public let minor: Int

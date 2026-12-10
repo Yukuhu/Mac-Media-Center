@@ -2,10 +2,12 @@
 # Builds the Mac app's bundle, `.build/app/Mac Media Center.app`
 # (docs/superpowers/specs/2026-12-09-mac-app-shell-design.md). A development build is signed ad hoc: macOS asks again
 # for every permission after each rebuild. A release build is signed with the project's identity and carries the
-# update settings (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md); scripts/release.sh makes those.
+# update settings (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md); CI makes those
+# (docs/dev/ci-and-releases.md).
 #
 # Usage: scripts/build-app.sh
 # Environment, all optional:
+#   MMC_VERSION            the version, major.minor.patch (CI's, from the release); else the latest v* tag's, else 0.0.0
 #   MMC_SIGNING_IDENTITY   the identity to sign with: its name or SHA-1 (scripts/make-signing-identity.sh)
 #   MMC_SIGNING_KEYCHAIN   the keychain that holds it, if not one macOS searches
 #   MMC_UPDATE_REPOSITORY  owner/name of the GitHub repository whose releases the app updates from
@@ -23,9 +25,15 @@ cd "$root"
 
 swift build --configuration release --product MacMediaCenter
 bin="$(swift build --configuration release --show-bin-path)"
-version="$(sed -n 's/.*static let version = "\(.*\)"/\1/p' Sources/MMCMac/MacApp.swift)"
+version="${MMC_VERSION:-}"
 if [[ -z $version ]]; then
-    echo "no version in Sources/MMCMac/MacApp.swift" >&2
+    tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+    version="${tag#v}"
+fi
+version="${version:-0.0.0}"
+# What the updater reads (AppVersion): three whole numbers.
+if [[ ! $version =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]]; then
+    echo "the version \"$version\" is not major.minor.patch" >&2
     exit 1
 fi
 
@@ -55,27 +63,6 @@ if [[ -n ${MMC_UPDATE_REPOSITORY:-} || -n ${MMC_UPDATE_PUBLIC_KEY:-} ]]; then
 fi
 plutil -lint "$info"
 
-if [[ -n ${MMC_SIGNING_IDENTITY:-} ]]; then
-    identity="$MMC_SIGNING_IDENTITY"
-    keychain=()
-    if [[ -n ${MMC_SIGNING_KEYCHAIN:-} ]]; then keychain=("$MMC_SIGNING_KEYCHAIN"); fi
-    # codesign finds an identity by name only if macOS trusts its certificate for code signing, which it does not
-    # trust a self-signed one for; by its certificate's SHA-1 it finds any.
-    if [[ ! $identity =~ ^[0-9A-Fa-f]{40}$ ]]; then
-        identity="$(security find-certificate -c "$identity" -Z ${keychain[@]+"${keychain[@]}"} 2>/dev/null |
-            sed -n 's/^SHA-1 hash: //p' | head -1)"
-        if [[ -z $identity ]]; then
-            echo "no certificate named \"$MMC_SIGNING_IDENTITY\": scripts/make-signing-identity.sh makes it" >&2
-            exit 1
-        fi
-    fi
-    keychain_option=()
-    if [[ -n ${MMC_SIGNING_KEYCHAIN:-} ]]; then keychain_option=(--keychain "$MMC_SIGNING_KEYCHAIN"); fi
-    codesign --force --sign "$identity" ${keychain_option[@]+"${keychain_option[@]}"} --timestamp=none "$app"
-else
-    codesign --force --sign - --timestamp=none "$app"
-fi
-codesign --verify --strict --verbose=2 "$app"
-# What macOS ties permissions to: the certificate's hash for a release, the code's hash for an ad hoc build.
-codesign --display --requirements - "$app" 2>/dev/null | sed -n 's/^designated => /designated requirement: /p'
+# Signed with the identity if one is named, else ad hoc.
+scripts/sign-app.sh "$app"
 echo "built $app ($version)"
