@@ -249,7 +249,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     private func show(_ front: Front) {
         window?.show(front)
         switch front {
-        case .handoff(_, let link):
+        case .handoff(_, let link, _):
             handingOver = true
             handoff.begin(link: link)
             controllers.handoff = true

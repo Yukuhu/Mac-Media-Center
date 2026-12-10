@@ -27,6 +27,8 @@ public struct HomeSettings: Sendable, Equatable {
     public static let languageKey = "language"
     public static let idleOffKey = "idleOffMinutes"
     public static let setupFinishedKey = "setupFinished"
+    /// Each service's engine is kept under this prefix and its id.
+    public static let enginePrefix = "engine."
 
     /// The language chosen in Settings, if one was.
     public var language: HomeLanguage?
@@ -35,11 +37,16 @@ public struct HomeSettings: Sendable, Equatable {
     /// The first-run setup was finished once (docs/superpowers/specs/2026-12-10-first-run-setup-design.md); until it
     /// is, the app starts in it.
     public var setupFinished: Bool
+    /// The engine chosen in Settings for each service, by id; the registry decides which still count.
+    public var engines: [String: ServiceEngine]
 
-    public init(language: HomeLanguage?, idleOff: Int?, setupFinished: Bool = false) {
+    public init(
+        language: HomeLanguage?, idleOff: Int?, setupFinished: Bool = false, engines: [String: ServiceEngine] = [:]
+    ) {
         self.language = language
         self.idleOff = idleOff
         self.setupFinished = setupFinished
+        self.engines = engines
     }
 
     /// The choices kept in `defaults`.
@@ -48,6 +55,14 @@ public struct HomeSettings: Sendable, Equatable {
         let minutes = defaults.object(forKey: Self.idleOffKey) as? Int
         idleOff = minutes.flatMap { HomeState.idleOffChoices.contains($0) ? $0 : nil }
         setupFinished = defaults.object(forKey: Self.setupFinishedKey) as? Bool ?? false
+        var engines: [String: ServiceEngine] = [:]
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(Self.enginePrefix) {
+            let id = String(key.dropFirst(Self.enginePrefix.count))
+            if ServiceRegistry.isID(id), let engine = (value as? String).flatMap(ServiceEngine.init(rawValue:)) {
+                engines[id] = engine
+            }
+        }
+        self.engines = engines
     }
 
     /// Keeps a choice the host reported (`language` or `idleOff`), or that the setup was finished; any other event is
@@ -57,6 +72,7 @@ public struct HomeSettings: Sendable, Equatable {
         case .language(let language): defaults.set(language.rawValue, forKey: languageKey)
         case .idleOff(let minutes): defaults.set(minutes, forKey: idleOffKey)
         case .setupFinished: defaults.set(true, forKey: setupFinishedKey)
+        case .engine(let id, let engine): defaults.set(engine.rawValue, forKey: enginePrefix + id)
         default: break
         }
     }

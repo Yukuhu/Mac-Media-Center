@@ -12,7 +12,7 @@ import Testing
         host.host.feed.update { $0.apps.append(AppTile(id: "steam", name: "Steam", icon: "gamepad", opens: .app)) }
         try await host.idleSleeper.waitForPending(1)
         host.page(.open(appID: "steam"))
-        let handoff = Record.event(.front(.handoff(id: "steam", link: steamLink)))
+        let handoff = Record.event(.front(.handoff(id: "steam", link: steamLink, app: nil)))
         try await host.wait(for: "the handoff") { $0.contains(handoff) }
     }
 
@@ -56,7 +56,8 @@ import Testing
             host.host.handoffEnded()
             try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
             try await host.idleSleeper.waitForPending(1)
-            #expect(fronts(host) == [.event(.front(.handoff(id: "steam", link: steamLink))), .event(.front(.home))])
+            #expect(
+                fronts(host) == [.event(.front(.handoff(id: "steam", link: steamLink, app: nil))), .event(.front(.home))])
             // Nothing was handed over now: nothing happens.
             host.host.handoffEnded()
             host.press("DPAD_DOWN")

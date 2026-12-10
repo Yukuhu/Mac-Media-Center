@@ -140,9 +140,16 @@ final class HostHarness: Sendable {
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
 
-    init(store: MemoryStore, pairedKey: Bool) throws {
+    /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices.
+    init(store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil) throws {
+        let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
-        let feed = HomeStateFeed(.sample(paired: pairedKey))
+        var start = HomeState.sample(paired: pairedKey)
+        if custom != nil {
+            start.apps = registry.tiles(installedApps: [])
+            start.services = registry.choices(chosen: [:])
+        }
+        let feed = HomeStateFeed(start)
         let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(5))
         let hub = ControlHub(name: "Test Mac", version: "0.1.0", store: store, prompter: prompter)
         let log = Watched<[Record]>([])
@@ -158,7 +165,7 @@ final class HostHarness: Sendable {
             log.update { $0.append(changed ? .power(on: state.powerOn) : .reported(currentApp: state.currentApp)) }
         }
         host = HomeHost(
-            hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: prompter, reported: reported,
+            hub: hub, feed: feed, registry: registry, prompter: prompter, reported: reported,
             platform: HomeHost.Platform(
                 deliverKey: { target, message in log.update { $0.append(.key(target, message)) } },
                 display: { action in log.update { $0.append(.display(action)) } },
@@ -224,9 +231,10 @@ final class HostHarness: Sendable {
 }
 
 func withHost(
-    store: MemoryStore = MemoryStore(), pairedKey: Bool = false, _ body: (HostHarness) async throws -> Void
+    store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
+    _ body: (HostHarness) async throws -> Void
 ) async throws {
-    let harness = try HostHarness(store: store, pairedKey: pairedKey)
+    let harness = try HostHarness(store: store, pairedKey: pairedKey, registry: registry)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)

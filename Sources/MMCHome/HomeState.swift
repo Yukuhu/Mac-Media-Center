@@ -129,6 +129,9 @@ public struct HomeState: Sendable, Equatable {
     public var pointer: HomePointer?
     /// The first-run setup, while it runs (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).
     public var setup: HomeSetup?
+    /// The services Settings offers a choice of engine for, with the one chosen
+    /// (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md).
+    public var services: [ServiceChoice]
 
     /// The idle times Settings offers, in minutes.
     public static let idleOffChoices = [0, 15, 30, 60, 120]
@@ -139,13 +142,14 @@ public struct HomeState: Sendable, Equatable {
         nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?, version: String = "",
         fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil,
         prompt: HomePrompt? = nil, service: String? = nil, pointer: HomePointer? = nil, storeFailed: Bool = false,
-        setup: HomeSetup? = nil
+        setup: HomeSetup? = nil, services: [ServiceChoice] = []
     ) {
         self.language = language
         self.clock = clock
         self.paired = paired
         self.storeFailed = storeFailed
         self.setup = setup
+        self.services = services
         self.homeControl = homeControl
         self.nowPlaying = nowPlaying
         self.apps = apps

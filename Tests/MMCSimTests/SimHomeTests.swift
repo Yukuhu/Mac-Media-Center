@@ -213,6 +213,15 @@ import Testing
         #expect(promptAnswerLine(accept: true) == #"{"answer":"accept","event":"promptAnswer"}"#)
         #expect(promptAnswerLine(accept: false) == #"{"answer":"decline","event":"promptAnswer"}"#)
         #expect(restartLine() == #"{"event":"restart"}"#)
+        #expect(
+            hostEventLine(.front(.handoff(id: "netflix", link: "https://www.netflix.com/", app: "com.apple.Safari")))
+                == #"{"app":"com.apple.Safari","event":"front","handoff":"netflix"}"#)
+        #expect(
+            hostEventLine(.front(.handoff(id: "steam", link: "steam://open/bigpicture", app: nil)))
+                == #"{"event":"front","handoff":"steam"}"#)
+        #expect(
+            hostEventLine(.engine(id: "netflix", engine: .safari))
+                == #"{"engine":"safari","event":"setting","service":"netflix"}"#)
         #expect(hostEventLine(.restart) == restartLine())
         #expect(hostEventLine(.setup(.remote)) == #"{"event":"setup","step":"remote"}"#)
         #expect(
