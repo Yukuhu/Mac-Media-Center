@@ -17,6 +17,10 @@ indirect enum JSONTree: Equatable, Sendable {
         try tree(from: JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]))
     }
 
+    subscript(index: Int) -> JSONTree? {
+        if case .array(let items) = self, items.indices.contains(index) { items[index] } else { nil }
+    }
+
     subscript(key: String) -> JSONTree? {
         if case .object(let fields) = self { fields[key] } else { nil }
     }

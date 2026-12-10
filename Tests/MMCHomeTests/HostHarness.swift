@@ -167,7 +167,8 @@ final class HostHarness: Sendable {
     /// the Jellyfin server the host starts with, as kept.
     init(
         store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil,
-        jellyfinSignIn: JellyfinSignInSetup? = nil
+        jellyfinSignIn: JellyfinSignInSetup? = nil, artwork: (any ArtworkFetcher)? = nil,
+        playTimeout: Duration = .seconds(15)
     ) throws {
         let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -216,7 +217,8 @@ final class HostHarness: Sendable {
                 jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } }),
             jellyfin: jellyfin, jellyfinSignedIn: jellyfinSignIn?.signedIn, jellyfinDevice: jellyfinSignIn?.device,
             jellyfinAPI: jellyfinSignIn?.api, jellyfinTiming: jellyfinSignIn?.timing ?? .standard,
-            idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) })
+            idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) },
+            artworkFetcher: artwork, playTimeout: playTimeout)
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
     }
@@ -241,6 +243,12 @@ final class HostHarness: Sendable {
         try await log.wait(for: what, until: done)
     }
 
+    /// Waits until every message the pages were sent satisfies `done`. `done` runs under the log's lock: it must use
+    /// its argument, never `pageMessages`.
+    func waitForPageMessages(_ what: String, until done: @escaping @Sendable ([String]) -> Bool) async throws {
+        try await feedLog.wait(for: what, until: done)
+    }
+
     /// Waits until the last state the pages were sent satisfies `done`.
     func waitForState(_ what: String, until done: @escaping @Sendable (JSONTree) -> Bool) async throws {
         try await feedLog.wait(for: what) { messages in
@@ -263,10 +271,12 @@ final class HostHarness: Sendable {
 func withHost(
     store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
     jellyfin: JellyfinServer? = nil, jellyfinSignIn: JellyfinSignInSetup? = nil,
+    artwork: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15),
     _ body: (HostHarness) async throws -> Void
 ) async throws {
     let harness = try HostHarness(
-        store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin, jellyfinSignIn: jellyfinSignIn)
+        store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin, jellyfinSignIn: jellyfinSignIn,
+        artwork: artwork, playTimeout: playTimeout)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)

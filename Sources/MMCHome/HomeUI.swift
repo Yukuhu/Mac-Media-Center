@@ -53,6 +53,24 @@ public enum HomeUI {
         ]
     }
 
+    /// The artwork token a request path names, `/art/<token>`, or nil
+    /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    public static func artworkToken(inPath path: String) -> String? {
+        guard path.hasPrefix("/art/") else { return nil }
+        let token = String(path.dropFirst("/art/".count))
+        return HomeFeedStore.isToken(token) ? token : nil
+    }
+
+    /// The headers both hosts send with an image of the feed's artwork. A token never names another image, and holds
+    /// its run's mark, so the page may keep it.
+    public static func artworkHeaders(contentType: String) -> [(name: String, value: String)] {
+        [
+            ("Content-Type", contentType), ("Cache-Control", "private, max-age=86400"),
+            ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+            ("Content-Security-Policy", "default-src 'none'; sandbox"),
+        ]
+    }
+
     /// The answer to a request for `url`: the file under `mmc-home://app/` that `file(at:)` gives, with
     /// `fileHeaders`; 404 for anything else, a query, a fragment, user info or a port included.
     public static func response(for url: URL, in root: URL = root) -> Response {

@@ -63,6 +63,7 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .jellyfinSignedIn(let record, let deviceId): jellyfinSignedInLine(record, deviceId: deviceId)
     case .jellyfinSignedOut: jellyfinSignedOutLine()
     case .keepAlive(let id, let link, _): keepAliveLine(surface: id, link: link)
+    case .play(let request): playLine(request)
     }
 }
 

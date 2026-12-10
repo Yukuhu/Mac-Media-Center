@@ -76,6 +76,12 @@ public struct HomePrompt: Sendable, Equatable {
 /// A short message the overlay shows for a moment, sent once and never kept in the state.
 public enum HomeToast: String, Sendable, Equatable {
     case paired, pairingFailed, storeFailed
+    /// OK on a tile Home Control says this Mac cannot play (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    case cantPlayHere
+    /// Home Control did not answer a `play` in time.
+    case playNoAnswer
+    /// OK on a tile while Home Control cannot be asked to play.
+    case playUnavailable
 
     /// The toast for a hub event, if it has one.
     public init?(for event: ControlEvent) {
@@ -140,6 +146,10 @@ public struct HomeState: Sendable, Equatable {
     /// The Jellyfin sign-in's card, while one runs (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the
     /// overlay shows it above the Jellyfin surface, and takes the remote's keys.
     public var jellyfinSignIn: JellyfinSignInCard?
+    /// Home Control's rows, as the page gets them (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    public var rails: [HomeRail] = []
+    /// The page's id of the tile whose `play` waits for Home Control's answer, which shows a spinner.
+    public var pendingPlay: String?
 
     /// The idle times Settings offers, in minutes.
     public static let idleOffChoices = [0, 15, 30, 60, 120]

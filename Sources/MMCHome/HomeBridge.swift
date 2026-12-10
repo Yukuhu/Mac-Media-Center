@@ -1,4 +1,5 @@
 import Foundation
+import MMCProtocol
 
 /// The messages between the home screen's pages (the home page and the overlay) and their host (the Mac app, or
 /// `mmc-sim`). The host sends the whole `HomeState` as one `state` message whenever it changes; the pages send the
@@ -10,6 +11,13 @@ public enum HomeBridge {
     public static let maxPageMessageBytes = 4096
     /// The most characters one keyboard `insert` may carry (".com" is four).
     public static let maxInsertLength = 16
+
+    /// Whether `id` could be a tile id the host gives the page (`HomeFeedStore`): `t` and up to 16 digits.
+    public static func isTileID(_ id: String) -> Bool {
+        let scalars = id.unicodeScalars
+        return scalars.first == "t" && (2...17).contains(scalars.count)
+            && scalars.dropFirst().allSatisfy { ("0"..."9").contains($0) }
+    }
 
     /// What the page asks of its host.
     public enum PageMessage: Sendable, Equatable {
@@ -37,6 +45,9 @@ public enum HomeBridge {
         case answerPrompt(id: Int, accept: Bool)
         /// The Jellyfin sign-in's card: Back closes it, OK on a failed one tries again (overlay page).
         case jellyfinSignIn(JellyfinSignInAction)
+        /// OK on a tile of Home Control's rows: the page's id for it
+        /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+        case play(tile: String)
     }
 
     /// What the Jellyfin sign-in's card asks.
@@ -77,6 +88,14 @@ public enum HomeBridge {
         line(["type": "toast", "toast": toast.rawValue])
     }
 
+    /// The one-shot toast for a `play` Home Control could not do: the page says it in its own words for `failure`, and
+    /// with Home Control's `reason` for a code it does not know.
+    public static func playFailedMessage(_ failure: PlayFailure, reason: String?) -> String {
+        var fields = ["type": "toast", "toast": "playFailed", "code": failure.rawValue]
+        fields["reason"] = reason
+        return line(fields)
+    }
+
     private static func line(_ fields: [String: String]) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -107,7 +126,7 @@ public enum HomeBridge {
         switch message {
         case .ready: true
         case .keyboard, .answerPrompt, .jellyfinSignIn: page == .overlay
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine: page == .home
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine, .play: page == .home
         }
     }
 
@@ -160,6 +179,9 @@ public enum HomeBridge {
             return .setEngine(id: id, engine: engine)
         case "keyboard":
             return keyboardAction(raw).map(PageMessage.keyboard)
+        case "play":
+            guard let id = raw.id, HomeBridge.isTileID(id) else { return nil }
+            return .play(tile: id)
         case "jellyfinSignIn":
             return raw.action.flatMap(JellyfinSignInAction.init(rawValue:)).map(PageMessage.jellyfinSignIn)
         case "prompt":
@@ -246,7 +268,51 @@ private struct StateMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
-            fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin, jellyfinSignIn
+            fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin, jellyfinSignIn, rails,
+            pendingPlay
+    }
+
+    /// A row of Home Control's feed. Times go as milliseconds since 1970, as the page's clock counts.
+    private struct Rail: Encodable {
+        let rail: HomeRail
+
+        private enum CodingKeys: String, CodingKey { case key, title, status, tiles }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(rail.key, forKey: .key)
+            try container.encode(rail.title, forKey: .title)
+            try container.encode(rail.status.rawValue, forKey: .status)
+            try container.encode(rail.tiles.map(FeedTileMessage.init), forKey: .tiles)
+        }
+    }
+
+    private struct FeedTileMessage: Encodable {
+        let tile: HomeTile
+
+        private enum CodingKeys: String, CodingKey {
+            case id, kind, title, subtitle, art, backdrop, progress, startsAt, endsAt, service, playable, hint
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(tile.id, forKey: .id)
+            try container.encode(tile.kind.rawValue, forKey: .kind)
+            try container.encode(tile.title, forKey: .title)
+            try container.encodeIfPresent(tile.subtitle, forKey: .subtitle)
+            try container.encodeIfPresent(tile.art, forKey: .art)
+            try container.encodeIfPresent(tile.backdrop, forKey: .backdrop)
+            try container.encodeIfPresent(tile.progress, forKey: .progress)
+            try container.encodeIfPresent(tile.startsAt.map(Self.milliseconds), forKey: .startsAt)
+            try container.encodeIfPresent(tile.endsAt.map(Self.milliseconds), forKey: .endsAt)
+            try container.encodeIfPresent(tile.service, forKey: .service)
+            try container.encode(tile.playable.rawValue, forKey: .playable)
+            try container.encodeIfPresent(tile.hint?.rawValue, forKey: .hint)
+        }
+
+        private static func milliseconds(_ date: Date) -> Int64 {
+            Int64((date.timeIntervalSince1970 * 1000).rounded())
+        }
     }
 
     /// The sign-in's card. The code shows on the TV, which is where it is approved from when Home Control cannot.
@@ -446,6 +512,8 @@ private struct StateMessage: Encodable {
         try container.encode(state.services.map(Service.init), forKey: .services)
         try container.encode(Jellyfin(configured: state.jellyfinConfigured), forKey: .jellyfin)
         try encodeOrNull(state.jellyfinSignIn.map(SignIn.init), forKey: .jellyfinSignIn, in: &container)
+        try container.encode(state.rails.map(Rail.init), forKey: .rails)
+        try encodeOrNull(state.pendingPlay, forKey: .pendingPlay, in: &container)
     }
 }
 
