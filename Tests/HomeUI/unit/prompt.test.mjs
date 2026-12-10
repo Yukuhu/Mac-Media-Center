@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { js } from './ui.mjs';
 
-const { TOAST_MS, TOASTS, msToNextSecond, openPrompt, promptKey, secondsLeft } = await import(js('prompt.js'));
+const { TOAST_MS, TOASTS, msToNextSecond, openPrompt, promptKey, readToast, secondsLeft, toastText } = await import(
+  js('prompt.js')
+);
+const { t } = await import(js('i18n.js'));
 const { readState } = await import(js('model.js'));
 
 const T0 = 1_000_000;
@@ -75,5 +78,43 @@ test('the countdown runs from when the page first saw the prompt', () => {
 
 test('toasts last a few seconds, and only known ones show', () => {
   assert.ok(TOAST_MS >= 3_000 && TOAST_MS <= 6_000);
-  assert.deepEqual(TOASTS, ['paired', 'pairingFailed', 'storeFailed']);
+  assert.deepEqual(TOASTS, [
+    'paired',
+    'pairingFailed',
+    'storeFailed',
+    'cantPlayHere',
+    'playNoAnswer',
+    'playUnavailable',
+    'playFailed',
+  ]);
+  assert.equal(readToast({ type: 'toast', toast: 'surprise' }), null);
+  assert.equal(readToast(null), null);
+  assert.deepEqual(readToast({ type: 'toast', toast: 'paired', code: 'x' }), {
+    name: 'paired',
+    code: null,
+    reason: null,
+  });
+});
+
+test('a play that failed says why in the page’s words, or in Home Control’s for a code the page does not know', () => {
+  const text = (message, language = 'en') => {
+    const { key, values } = toastText(readToast({ type: 'toast', toast: 'playFailed', ...message }));
+    return t(language, key, values);
+  };
+  assert.equal(text({ code: 'notFound', reason: 'Item 7 is gone' }), 'Home Control doesn’t have that anymore');
+  assert.equal(text({ code: 'notPlayableHere' }), 'Home Control can’t play that on this TV');
+  assert.equal(text({ code: 'unreachable' }, 'de'), 'Home Control hat den Dienst nicht erreicht');
+  // `failed` is also what the host makes of a code it does not know; Home Control's reason then says more.
+  assert.equal(text({ code: 'failed' }), 'Home Control couldn’t play that');
+  assert.equal(
+    text({ code: 'failed', reason: '  The TV app is closed ' }),
+    'Home Control couldn’t play that: The TV app is closed',
+  );
+  assert.equal(text({ code: 'teleport', reason: '' }), 'Home Control couldn’t play that');
+  assert.equal(readToast({ toast: 'playFailed', code: 'failed', reason: 'x'.repeat(500) }).reason.length, 200);
+  for (const name of ['cantPlayHere', 'playNoAnswer', 'playUnavailable']) {
+    const { key } = toastText(readToast({ toast: name }));
+    assert.notEqual(t('en', key), key, name);
+    assert.notEqual(t('de', key), t('en', key), name);
+  }
 });

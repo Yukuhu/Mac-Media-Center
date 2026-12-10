@@ -18,15 +18,17 @@ public final class HomeWindow {
 
     /// - Parameters:
     ///   - onMessage: each message either page sent and may send, in order.
+    ///   - artwork: fetches the feed's artwork the home page shows (`HomeHost.artwork`).
     ///   - makeSurface: makes the surface for a service's id, or `Surfaces.web`.
     public init(
         feed: HomeStateFeed, onMessage: @escaping (HomeBridge.PageMessage) -> Void,
+        artwork: HomeSchemeHandler.Artwork? = nil,
         makeSurface: @escaping @MainActor (String) -> ServiceSurface = {
             ServiceSurface(id: $0, store: .nonPersistent(), applicationName: nil)
         }
     ) {
         self.makeSurface = makeSurface
-        home = PageView(page: .home, feed: feed, onMessage: onMessage)
+        home = PageView(page: .home, feed: feed, onMessage: onMessage, artwork: artwork)
         overlay = PageView(page: .overlay, feed: feed, onMessage: onMessage)
         window = KeyableWindow(
             contentRect: Self.screenFrame, styleMask: [.borderless], backing: .buffered, defer: false)

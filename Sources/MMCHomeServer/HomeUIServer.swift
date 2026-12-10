@@ -47,6 +47,8 @@ public final class HomeUIServer: Sendable {
     private let root: URL
     private let limits: Limits
     private let onMessage: @Sendable (HomeBridge.PageMessage) -> Void
+    /// The feed's artwork by token, which the page loads as `art/<token>`; nil serves none.
+    let artwork: (@Sendable (String) async -> ArtworkImage?)?
     /// Called with the number of open event streams whenever it changes; for tests.
     private let onStreamsChanged: (@Sendable (Int) -> Void)?
     private let state = Mutex(State())
@@ -54,20 +56,24 @@ public final class HomeUIServer: Sendable {
     /// - Parameters:
     ///   - root: the UI's folder; the bundled UI unless a test gives another.
     ///   - onMessage: called for each message the page sends, on an event loop: hand it on, do not block.
+    ///   - artwork: the feed's artwork by token (`HomeHost.artwork`), served as `art/<token>`.
     public convenience init(
         host: String = "127.0.0.1", port: Int, root: URL = HomeUI.root, feed: HomeStateFeed,
-        limits: Limits = .standard, onMessage: @escaping @Sendable (HomeBridge.PageMessage) -> Void
+        limits: Limits = .standard, artwork: (@Sendable (String) async -> ArtworkImage?)? = nil,
+        onMessage: @escaping @Sendable (HomeBridge.PageMessage) -> Void
     ) {
         self.init(
-            host: host, port: port, root: root, feed: feed, limits: limits, onMessage: onMessage,
+            host: host, port: port, root: root, feed: feed, limits: limits, artwork: artwork, onMessage: onMessage,
             onStreamsChanged: nil)
     }
 
     init(
         host: String, port: Int, root: URL = HomeUI.root, feed: HomeStateFeed, limits: Limits,
+        artwork: (@Sendable (String) async -> ArtworkImage?)? = nil,
         onMessage: @escaping @Sendable (HomeBridge.PageMessage) -> Void,
         onStreamsChanged: (@Sendable (Int) -> Void)?
     ) {
+        self.artwork = artwork
         self.host = host
         self.port = port
         self.root = root
@@ -277,6 +283,8 @@ private final class HomeHTTPHandler: ChannelInboundHandler, RemovableChannelHand
             default: .file(path)
             }
         switch route {
+        case .file(let path) where HomeUI.artworkToken(inPath: path) != nil:
+            answerArtwork(HomeUI.artworkToken(inPath: path) ?? "", head: head, context: context)
         case .file(let path):
             guard head.method == .GET || head.method == .HEAD else {
                 return respond(.methodNotAllowed, "Method not allowed", head: head, context: context, allow: "GET, HEAD")
@@ -319,6 +327,33 @@ private final class HomeHTTPHandler: ChannelInboundHandler, RemovableChannelHand
             }
             server.received(message)
             send(.noContent, headers: Self.commonHeaders(contentType: nil), body: nil, length: 0, head: head, context: context)
+        }
+    }
+
+    /// The feed's image of `token`, fetched off the event loop and sent on it; 404 when there is none.
+    private func answerArtwork(_ token: String, head: HTTPRequestHead, context: ChannelHandlerContext) {
+        guard head.method == .GET || head.method == .HEAD else {
+            return respond(.methodNotAllowed, "Method not allowed", head: head, context: context, allow: "GET, HEAD")
+        }
+        guard let artwork = server.artwork else { return respond(.notFound, "Not found", head: head, context: context) }
+        let bound = NIOLoopBound(self, eventLoop: context.eventLoop)
+        let loopContext = NIOLoopBound(context, eventLoop: context.eventLoop)
+        let eventLoop = context.eventLoop
+        Task {
+            let image = await artwork(token)
+            eventLoop.execute {
+                let handler = bound.value
+                let context = loopContext.value
+                guard context.channel.isActive else { return }
+                guard let image else { return handler.respond(.notFound, "Not found", head: head, context: context) }
+                var headers = HTTPHeaders()
+                for header in HomeUI.artworkHeaders(contentType: image.contentType) {
+                    headers.add(name: header.name, value: header.value)
+                }
+                handler.send(
+                    .ok, headers: headers, body: head.method == .HEAD ? nil : image.data, length: image.data.count,
+                    head: head, context: context)
+            }
         }
     }
 

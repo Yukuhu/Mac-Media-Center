@@ -28,15 +28,20 @@ public final class PageView: NSObject {
     /// Whether the page has said `ready` since it last loaded.
     private var isReady = false
 
-    /// - Parameter onMessage: each message the page sent and may send, in order.
-    public init(page: KeyTarget, feed: HomeStateFeed, onMessage: @escaping (HomeBridge.PageMessage) -> Void) {
+    /// - Parameters:
+    ///   - onMessage: each message the page sent and may send, in order.
+    ///   - artwork: fetches the feed's artwork for `art/<token>`; without it, there is none.
+    public init(
+        page: KeyTarget, feed: HomeStateFeed, onMessage: @escaping (HomeBridge.PageMessage) -> Void,
+        artwork: HomeSchemeHandler.Artwork? = nil
+    ) {
         self.page = page
         self.feed = feed
         self.onMessage = onMessage
         let controller = WKUserContentController()
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller
-        configuration.setURLSchemeHandler(HomeSchemeHandler(), forURLScheme: HomeUI.scheme)
+        configuration.setURLSchemeHandler(HomeSchemeHandler(artwork: artwork), forURLScheme: HomeUI.scheme)
         // The pages keep nothing between runs: no cookies, no storage.
         configuration.websiteDataStore = .nonPersistent()
         webView = PageWebView(frame: .zero, configuration: configuration)

@@ -19,7 +19,29 @@ func eventLine(_ event: ControlEvent) -> String {
     case .unpaired: jsonLine(["event": "unpaired"])
     case .jellyfin(let server): jsonLine(["event": "jellyfin", "server": server.origin])
     case .jellyfinQuickConnectResult(let result): quickConnectResultLine(result)
+    case .feed(let snapshot):
+        jsonLine([
+            "event": "feed", "version": snapshot.version, "rails": snapshot.rails.count, "tiles": snapshot.tileCount,
+        ])
+    case .feedRail(let version, let rail):
+        jsonLine(["event": "feedRail", "version": version, "key": rail.key, "tiles": rail.items.count])
+    case .playResult(let result): playResultLine(result)
     }
+}
+
+/// A `play` the home page's OK sent to Home Control (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+func playLine(_ request: PlayRequest) -> String {
+    jsonLine([
+        "event": "play", "id": request.id, "source": request.source, "item": request.item,
+        "from": request.from.rawValue,
+    ])
+}
+
+/// Home Control's answer to `play`, without its text (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+private func playResultLine(_ result: PlayResult) -> String {
+    var line: [String: Any] = ["event": "playResult", "id": result.id, "ok": result.ok]
+    line["reasonCode"] = result.failure?.rawValue
+    return jsonLine(line)
 }
 
 private func quickConnectResultLine(_ result: QuickConnectResult) -> String {

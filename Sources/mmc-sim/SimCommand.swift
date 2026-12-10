@@ -48,7 +48,10 @@ struct SimCommand: AsyncParsableCommand {
             (Steam's, with --installed-app com.valvesoftware.steam) prints {"event":"front","handoff":"steam"}, and \
             {"command":"handoffEnded"} stands in for that app quitting. Signed in to Jellyfin, it prints \
             {"event":"keepAlive","surface":"jellyfin","server":…} where the Mac app keeps jellyfin-web loaded, and \
-            {"command":"surfacePlaying","surface":"jellyfin"} stands in for Home Control's playback starting in it.
+            {"command":"surfacePlaying","surface":"jellyfin"} stands in for Home Control's playback starting in it. \
+            Home Control's rows (feed.v1) print {"event":"feed","version":…,"rails":…,"tiles":…} and show on the home \
+            screen, their artwork served as art/<token>; OK on a tile prints {"event":"play","id":…,"source":…,\
+            "item":…,"from":"resume"}, and Home Control's answer {"event":"playResult","id":…,"ok":…}.
             """,
         version: version)
 
@@ -177,7 +180,12 @@ struct SimCommand: AsyncParsableCommand {
             // A device of its own until it exits: each run signs in afresh.
             jellyfinDevice: JellyfinDevice(id: JellyfinDevice.newID(), name: name, appVersion: Self.version),
             output: emit)
-        let homeServer = uiPort.map { HomeUIServer(host: uiHost, port: $0, feed: feed, onMessage: homeHost.received) }
+        let artwork = homeHost.artwork
+        let homeServer = uiPort.map {
+            HomeUIServer(
+                host: uiHost, port: $0, feed: feed, artwork: { await artwork.image(for: $0) },
+                onMessage: homeHost.received)
+        }
         let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
         let boundPort = try await server.start()
         emit(listeningLine(port: boundPort, fingerprint: identity.fingerprint))

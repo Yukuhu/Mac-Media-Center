@@ -52,6 +52,12 @@ public enum ControlEvent: Sendable, Equatable {
     case jellyfin(JellyfinServer)
     /// Home Control answered a `jellyfinQuickConnect` (`jellyfin.v1`).
     case jellyfinQuickConnectResult(QuickConnectResult)
+    /// Every row Home Control shows (`feed.v1`).
+    case feed(FeedSnapshot)
+    /// One row of the snapshot of `version`, changed (`feed.v1`).
+    case feedRail(version: Int, FeedRail)
+    /// Home Control answered a `play` (`requests.v1`).
+    case playResult(PlayResult)
 }
 
 /// Applies protocol v1's rules (`docs/protocol/v1/README.md`, "Sequences" and "Rules") to the connections the server
@@ -65,9 +71,9 @@ public actor ControlHub {
         case prompting(Task<Void, Never>)
         /// Got its client key; Home Control closes this connection itself.
         case paired
-        /// The control connection, with the client key it said hello with and whether its hello listed `jellyfin.v1`;
-        /// at most one connection is in this phase.
-        case welcomed(RememberedKey, jellyfin: Bool)
+        /// The control connection, with the client key it said hello with and the optional features both sides use
+        /// (those its hello listed that the MMC has too); at most one connection is in this phase.
+        case welcomed(RememberedKey, features: Set<String>)
         /// Turned away (rejected, replaced, unpaired, a pairing store failure, or no `hello` in time) and closed by
         /// the hub.
         case rejected
@@ -94,10 +100,13 @@ public actor ControlHub {
             if case .welcomed(let key, _) = phase { key } else { nil }
         }
 
-        /// Whether this is the control connection and both sides use `jellyfin.v1`.
-        var speaksJellyfin: Bool {
-            if case .welcomed(_, let jellyfin) = phase { jellyfin } else { false }
+        /// Whether this is the control connection and both sides use `feature`.
+        func speaks(_ feature: String) -> Bool {
+            if case .welcomed(_, let features) = phase { features.contains(feature) } else { false }
         }
+
+        /// Whether this is the control connection and both sides use `jellyfin.v1`.
+        var speaksJellyfin: Bool { speaks(ProtocolV1.featureJellyfin) }
 
         var isPrompting: Bool {
             if case .prompting = phase { true } else { false }
@@ -181,6 +190,15 @@ public actor ControlHub {
         case .jellyfinQuickConnectResult(let result):
             guard connection.speaksJellyfin else { return }
             eventSink.yield(.jellyfinQuickConnectResult(result))
+        case .feedSnapshot(let snapshot):
+            guard connection.speaks(ProtocolV1.featureFeed) else { return }
+            eventSink.yield(.feed(snapshot))
+        case .feedRail(let version, let rail):
+            guard connection.speaks(ProtocolV1.featureFeed) else { return }
+            eventSink.yield(.feedRail(version: version, rail))
+        case .playResult(let result):
+            guard connection.speaks(ProtocolV1.featureRequests) else { return }
+            eventSink.yield(.playResult(result))
         case .ignored:
             return
         }
@@ -222,6 +240,24 @@ public actor ControlHub {
         return sendJellyfin(.jellyfinQuickConnect(id: id, code: code))
     }
 
+    /// Asks Home Control to play a tile it pushed (`play`), on the control connection and only if its `hello` listed
+    /// `requests.v1`. Returns whether it was sent. The caller keeps the id, sends one at a time and waits for the answer
+    /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    @discardableResult
+    public func requestPlay(_ request: PlayRequest) -> Bool {
+        guard FeedV1.isSource(request.source), (1...FeedV1.maxItem).contains(request.item.unicodeScalars.count),
+            let control = connections.values.first(where: \.isWelcomed),
+            control.speaks(ProtocolV1.featureRequests)
+        else { return false }
+        send(.play(request), on: control)
+        return true
+    }
+
+    /// Whether the control connection's `hello` listed `requests.v1`: Home Control takes `play`.
+    public var controlTakesRequests: Bool {
+        connections.values.contains { $0.speaks(ProtocolV1.featureRequests) }
+    }
+
     /// Tells Home Control the Jellyfin device and user the MMC signed in as (`jellyfinClient`), on the control
     /// connection and only if its `hello` listed `jellyfin.v1`. Returns whether it was sent; ids that are not Jellyfin
     /// ids are not.
@@ -260,17 +296,17 @@ public actor ControlHub {
         let control = connections.values.first(where: \.isWelcomed)
         // The same key is the same Home Control, restarted: it takes over at once. Another one waits its turn.
         if let control, control.welcomedKey != key { return reject(connection, .inUse) }
-        let jellyfin = hello.features.contains(ProtocolV1.featureJellyfin)
-        welcome(connection, key: key, jellyfin: jellyfin, replacing: control)
+        let shared = Set(hello.features).intersection(ProtocolV1.features)
+        welcome(connection, key: key, features: shared, replacing: control)
     }
 
     private func welcome(
-        _ connection: Connection, key: RememberedKey, jellyfin: Bool, replacing previous: Connection?
+        _ connection: Connection, key: RememberedKey, features: Set<String>, replacing previous: Connection?
     ) {
         if let previous {
             turnAway(previous, reason: CloseReason.replaced)
         }
-        connections[connection.handle.id]?.phase = .welcomed(key, jellyfin: jellyfin)
+        connections[connection.handle.id]?.phase = .welcomed(key, features: features)
         let welcome = Welcome(mmcVersion: version, name: name, features: ProtocolV1.features)
         send(.welcome(welcome), on: connection)
         send(.state(state), on: connection)

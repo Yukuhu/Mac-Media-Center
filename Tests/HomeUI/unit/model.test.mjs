@@ -77,6 +77,8 @@ test('the state message is read tolerantly', () => {
     services: [],
     jellyfin: { configured: false },
     jellyfinSignIn: null,
+    rails: [],
+    pendingPlay: null,
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });

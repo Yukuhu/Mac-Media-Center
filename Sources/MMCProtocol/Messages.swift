@@ -3,8 +3,12 @@ public enum ProtocolV1 {
     public static let featureControl = "control.v1"
     /// Jellyfin's messages (`jellyfin`, `jellyfinQuickConnect`, `jellyfinQuickConnectResult`, `jellyfinClient`).
     public static let featureJellyfin = "jellyfin.v1"
+    /// Home Control's rows (`feed.snapshot`, `feed.rail`).
+    public static let featureFeed = "feed.v1"
+    /// The MMC's requests to Home Control (`play`, `playResult`).
+    public static let featureRequests = "requests.v1"
     /// What the MMC's `welcome` lists.
-    public static let features = [featureControl, featureJellyfin]
+    public static let features = [featureControl, featureJellyfin, featureFeed, featureRequests]
     public static let port = 47800
     public static let path = "/hc"
     public static let maxMessageBytes = 1 << 20
@@ -71,6 +75,12 @@ public enum Inbound: Sendable, Equatable {
     case jellyfin(JellyfinServer)
     /// Home Control's answer to `jellyfinQuickConnect` (`jellyfin.v1`).
     case jellyfinQuickConnectResult(QuickConnectResult)
+    /// Every row Home Control shows (`feed.v1`).
+    case feedSnapshot(FeedSnapshot)
+    /// One row of the snapshot of `version`, changed (`feed.v1`).
+    case feedRail(version: Int, FeedRail)
+    /// Home Control's answer to `play` (`requests.v1`).
+    case playResult(PlayResult)
     /// A message that is unreadable or of an unknown type; the payload says why (never the content).
     case ignored(String)
 }
@@ -147,4 +157,6 @@ public enum Outbound: Sendable, Equatable {
     case jellyfinQuickConnect(id: Int, code: String)
     /// The Jellyfin device the MMC signed in as, and its user (`jellyfin.v1`).
     case jellyfinClient(deviceId: String, userId: String)
+    /// Asks Home Control to play a tile it pushed (`requests.v1`).
+    case play(PlayRequest)
 }

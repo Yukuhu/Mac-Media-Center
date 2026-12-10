@@ -8,7 +8,42 @@
 export const TOAST_MS = 4_000;
 
 /** The toasts the overlay knows; others are ignored. */
-export const TOASTS = Object.freeze(['paired', 'pairingFailed', 'storeFailed']);
+export const TOASTS = Object.freeze([
+  'paired',
+  'pairingFailed',
+  'storeFailed',
+  'cantPlayHere',
+  'playNoAnswer',
+  'playUnavailable',
+  'playFailed',
+]);
+
+/** Why Home Control could not play a tile (docs/superpowers/specs/2026-12-10-home-feed-design.md). */
+const PLAY_FAILURES = Object.freeze(['notPlayableHere', 'notFound', 'unreachable', 'failed']);
+
+/**
+ * A `toast` message as the overlay shows it: `{name, code, reason}`, or null for a toast it does not know. Only
+ * `playFailed` has a code (an unknown one reads as `failed`), and Home Control's English reason when it gave one.
+ */
+export function readToast(message) {
+  if (!TOASTS.includes(message?.toast)) return null;
+  if (message.toast !== 'playFailed') return Object.freeze({ name: message.toast, code: null, reason: null });
+  const code = PLAY_FAILURES.includes(message.code) ? message.code : 'failed';
+  const reason = typeof message.reason === 'string' && message.reason.trim() !== '' ? message.reason.trim() : null;
+  return Object.freeze({ name: 'playFailed', code, reason: reason?.slice(0, 200) ?? null });
+}
+
+/**
+ * The string a toast shows, as `{key, values}`. A play that failed says why in the page's words; for a code the page
+ * has no words for, Home Control's reason.
+ */
+export function toastText(toast) {
+  if (toast.name !== 'playFailed') return { key: `toast.${toast.name}`, values: {} };
+  if (toast.code === 'failed' && toast.reason !== null) {
+    return { key: 'toast.playFailed.reason', values: { reason: toast.reason } };
+  }
+  return { key: `toast.playFailed.${toast.code}`, values: {} };
+}
 
 /** The prompt `asked` (from `readState`) as the page first sees it at `now`. */
 export function openPrompt(asked, now) {

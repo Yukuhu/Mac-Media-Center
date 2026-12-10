@@ -50,6 +50,7 @@ import Testing
         .keyboard(.delete),
         .answerPrompt(id: 1, accept: true),
         .jellyfinSignIn(.cancel),
+        .play(tile: "t1"),
     ])
     func eachPageMaySendOnlyItsOwnMessages(message: HomeBridge.PageMessage) {
         let fromOverlay: Bool
@@ -57,7 +58,7 @@ import Testing
         switch message {
         case .ready: (fromHome, fromOverlay) = (true, true)
         case .keyboard, .answerPrompt, .jellyfinSignIn: (fromHome, fromOverlay) = (false, true)
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine:
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine, .play:
             (fromHome, fromOverlay) = (true, false)
         }
         #expect(HomeBridge.accepts(message, from: .home) == fromHome)

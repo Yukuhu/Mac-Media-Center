@@ -131,6 +131,9 @@ public final class HomeHost: Sendable {
         /// (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). `load`: load `link` in it, made if it is
         /// not alive; otherwise it shows that page already.
         case keepAlive(id: String, link: String, load: Bool)
+        /// OK on a tile of Home Control's rows asked Home Control to play it
+        /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+        case play(PlayRequest)
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
         /// A volume key's result, as the overlay's indicator shows it.
@@ -144,6 +147,9 @@ public final class HomeHost: Sendable {
     public let prompter: TVPairingPrompter?
     public let reported: ReportedState
     public let router: InputRouter
+    /// The artwork of Home Control's rows, which both hosts serve to the page as `art/<token>`
+    /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    public let artwork: HomeArtwork
     private let platform: Platform
     private let pageMessages: AsyncStream<HomeBridge.PageMessage>
     private let pageSink: AsyncStream<HomeBridge.PageMessage>.Continuation
@@ -185,6 +191,18 @@ public final class HomeHost: Sendable {
         case playbackStarted(surface: String)
     }
 
+    /// Home Control's rows, with the page's ids and artwork tokens.
+    private let feedStore = HomeFeedStore()
+    /// The `play` that waits for Home Control's answer, if one does: one at a time (decision F6).
+    private let plays = Mutex(Plays())
+    private let playTimeout: Duration
+
+    private struct Plays {
+        var next = 0
+        var pending: (request: Int, tile: String)?
+        var timeout: Task<Void, Never>?
+    }
+
     /// The Jellyfin surface's page, as far as the host knows it.
     private struct JellyfinPage {
         /// The start page it last loaded: another one is loaded afresh, not resumed.
@@ -224,7 +242,8 @@ public final class HomeHost: Sendable {
         reported: ReportedState, platform: Platform, jellyfin: JellyfinServer? = nil,
         jellyfinSignedIn: JellyfinSignedIn? = nil, jellyfinDevice: JellyfinDevice? = nil,
         jellyfinAPI: (any JellyfinAPI)? = nil, jellyfinTiming: JellyfinSignInTiming = .standard,
-        timing: InputRouter.Timing = .standard, idleSleep: (@Sendable (Duration) async throws -> Void)? = nil
+        timing: InputRouter.Timing = .standard, idleSleep: (@Sendable (Duration) async throws -> Void)? = nil,
+        artworkFetcher: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15)
     ) {
         self.hub = hub
         self.feed = feed
@@ -236,6 +255,10 @@ public final class HomeHost: Sendable {
         let signedIn = JellyfinSignInRecord(jellyfinSignedIn)
         self.jellyfinSignedIn = signedIn
         self.jellyfinDevice = jellyfinDevice
+        self.playTimeout = playTimeout
+        let store = feedStore
+        artwork = HomeArtwork(
+            urls: { store.artworkURL(token: $0) }, fetcher: artworkFetcher ?? URLSessionArtworkFetcher())
         // The surface's commands too: Back may leave it, which the keys after it must see.
         let (surfaceCommands, surface) = AsyncStream<SurfaceCommand>.makeStream()
         (self.surfaceCommands, surfaceSink) = (surfaceCommands, surface)
@@ -394,6 +417,18 @@ public final class HomeHost: Sendable {
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
+        case .feed(let snapshot):
+            let rails = feedStore.take(snapshot)
+            feed.update { $0.rails = rails }
+        case .feedRail(let version, let rail):
+            if let rails = feedStore.take(rail, version: version) {
+                feed.update { $0.rails = rails }
+            }
+        case .unpaired:
+            feedStore.clear()
+            endPlay()
+            feed.update { $0.rails = [] }
+        case .playResult(let result): answered(result)
         default: break
         }
         feed.update { $0.apply(event) }
@@ -856,7 +891,68 @@ public final class HomeHost: Sendable {
             guard let prompter else { return }
             platform.report(.promptAnswer(accept: accept))
             prompter.answer(id: id, accept: accept)
+        case .play(let tile):
+            await play(tile: tile)
         }
+    }
+
+    // MARK: Playing a tile (docs/superpowers/specs/2026-12-10-home-feed-design.md)
+
+    /// Asks Home Control to play the feed's tile with the page's id `id`: one at a time, with a spinner until the
+    /// answer, or a toast when it cannot be asked or does not answer in time. A tile it cannot play here only says so.
+    private func play(tile id: String) async {
+        guard let tile = feedStore.tile(id: id) else { return }
+        guard tile.playableHere != .no else { return feed.announce(HomeBridge.toastMessage(.cantPlayHere)) }
+        let request = plays.withLock { plays -> PlayRequest? in
+            guard plays.pending == nil else { return nil }
+            plays.next += 1
+            plays.pending = (plays.next, id)
+            return PlayRequest(id: plays.next, source: tile.source, item: tile.item, from: .resume)
+        }
+        guard let request else { return }
+        guard await hub.requestPlay(request) else {
+            endPlay()
+            return feed.announce(HomeBridge.toastMessage(.playUnavailable))
+        }
+        feed.update { $0.pendingPlay = id }
+        platform.report(.play(request))
+        let timeout = playTimeout
+        let waiting = Task { [weak self] in
+            do {
+                try await cancellableSleep(for: timeout)
+            } catch {
+                return
+            }
+            guard let self, self.endPlay(ifStill: request.id) else { return }
+            self.feed.announce(HomeBridge.toastMessage(.playNoAnswer))
+        }
+        plays.withLock { plays in
+            if plays.pending?.request == request.id { plays.timeout = waiting } else { waiting.cancel() }
+        }
+    }
+
+    /// Home Control's answer to the `play` that waits: the spinner goes, and a failure shows its toast. An answer to
+    /// another `play`, or one that came too late, is ignored.
+    private func answered(_ result: PlayResult) {
+        guard endPlay(ifStill: result.id) else { return }
+        if let failure = result.failure {
+            feed.announce(HomeBridge.playFailedMessage(failure, reason: result.reason))
+        }
+    }
+
+    /// Ends the `play` that waits, if it is `request` (any one when nil); returns whether one ended.
+    @discardableResult
+    private func endPlay(ifStill request: Int? = nil) -> Bool {
+        let ended = plays.withLock { plays -> Task<Void, Never>?? in
+            guard let pending = plays.pending, request == nil || pending.request == request else { return nil }
+            plays.pending = nil
+            defer { plays.timeout = nil }
+            return .some(plays.timeout)
+        }
+        guard let ended else { return false }
+        ended?.cancel()
+        feed.update { $0.pendingPlay = nil }
+        return true
     }
 }
 
@@ -913,6 +1009,7 @@ extension HomeHost.Event: CustomStringConvertible {
             "jellyfin signed in as user \(record.userId) on server \(record.serverId), device \(deviceId)"
         case .jellyfinSignedOut: "jellyfin page holds no sign-in"
         case .keepAlive(let id, _, let load): "keep \(id) alive\(load ? ", loading its start page" : "")"
+        case .play(let request): "play \(request.id) from \(request.source)"
         case .command(let command): "native command \(command.rawValue)"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"

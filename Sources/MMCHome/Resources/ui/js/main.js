@@ -3,7 +3,19 @@ import { clockText, msToNextMinute } from './clock.js';
 import { move, reconcile, startFocus } from './focus.js';
 import { LANGUAGES, t } from './i18n.js';
 import { claims, commandFor, hostKey } from './keys.js';
-import { appFor, createModel, linkView, msUntilLinkChange, readState, receive, rowsFor } from './model.js';
+import {
+  appFor,
+  createModel,
+  linkView,
+  msUntilLinkChange,
+  msUntilLiveChange,
+  readState,
+  receive,
+  rowsFor,
+  showsFeed,
+  tileFor,
+} from './model.js';
+import { railsScene, tileHero } from './feed.js';
 import { createView, render } from './render.js';
 import {
   IDLE_CHOICES,
@@ -28,6 +40,8 @@ import {
 
 /** How long focus rests before the hero shows its item (design §10). */
 const HERO_DELAY_MS = 250;
+/** The longest wait for a Live badge to change before the page looks again. */
+const LIVE_WAIT_MAX_MS = 3_600_000;
 
 const STATUS = {
   loading: { dot: 'is-off', key: 'status.connecting' },
@@ -64,6 +78,7 @@ let heroItem = null;
 let heroTimer = 0;
 let linkTimer = 0;
 let clockTimer = 0;
+let liveTimer = 0;
 
 const bridge = connectBridge((message) => {
   // A key from the host's input router (Home Control's remote) goes through the same code as a keyboard's.
@@ -149,6 +164,9 @@ function restHero() {
 function activate() {
   if (focus === null) return;
   if (focus.item === 'pair') return openPanel('pairHelp');
+  // A tile of Home Control's goes back to the host by its id; the host asks Home Control to play it, or says why not.
+  const feed = tileFor(model, focus.item);
+  if (feed !== null) return bridge.send({ type: 'play', id: feed.tile.id });
   const app = appFor(model, focus.item);
   if (app === null) return;
   if (app.opens === 'settings') return openSettings();
@@ -299,7 +317,12 @@ function tick() {
 
 function draw() {
   if (model.state === null) return;
-  render(view, scene(Date.now()));
+  const now = Date.now();
+  render(view, scene(now));
+  // A Live badge comes and goes by the page's clock.
+  clearTimeout(liveTimer);
+  const wait = msUntilLiveChange(model, now);
+  if (wait !== null) liveTimer = setTimeout(draw, Math.min(wait + 1, LIVE_WAIT_MAX_MS));
 }
 
 /** Everything the page shows now, as text and flags. */
@@ -327,6 +350,7 @@ function scene(now) {
       Object.hasOwn(NOTICES, link)
         ? { title: t(language, `${NOTICES[link]}.title`), body: t(language, `${NOTICES[link]}.body`) }
         : null,
+    rails: showsFeed(model, now) ? railsScene(state, language, now) : [],
     appsTitle: t(language, 'row.apps'),
     apps: state.apps.map((app, index) => ({
       item: `app:${app.id}`,
@@ -519,6 +543,8 @@ function setupScene(state, language) {
 }
 
 function heroFor(item, language) {
+  const feed = tileFor(model, item);
+  if (feed !== null) return tileHero(feed.tile, language);
   if (item === 'pair') {
     return { title: t(language, 'pair.title'), ok: t(language, 'hero.ok'), line: t(language, 'pair.hint') };
   }

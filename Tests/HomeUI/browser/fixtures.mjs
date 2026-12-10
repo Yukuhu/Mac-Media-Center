@@ -258,6 +258,8 @@ export const test = base.extend({
    * root included.
    */
   unreadablePairings: [false, { option: true }],
+  /** Console messages a test expects, such as a picture the MMC refuses to serve; any other problem fails it. */
+  expectedProblems: [[], { option: true }],
 
   sim: async ({ simArgs, unreadablePairings }, use) => {
     const data = await mkdtemp(path.join(tmpdir(), 'mmc-home-'));
@@ -280,7 +282,7 @@ export const test = base.extend({
     }
   },
 
-  home: async ({ page, sim, startTime }, use) => {
+  home: async ({ page, sim, startTime, expectedProblems }, use) => {
     const problems = watchProblems(page);
     // Counts the states the page receives, for `change`. A test hook only: the page itself is not changed.
     await page.addInitScript(() => {
@@ -300,7 +302,7 @@ export const test = base.extend({
     await expect(page.locator('body[data-ready]')).toBeAttached();
     await use(new Home(page, sim));
     // Before mmc-sim quits, which ends the event stream.
-    expect(problems).toEqual([]);
+    expect(problems.filter((problem) => !expectedProblems.some((expected) => expected.test(problem)))).toEqual([]);
   },
 
   overlay: async ({ page, sim }, use) => {

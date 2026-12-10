@@ -152,7 +152,9 @@ private func registryProblems(_ entry: String) -> [String] {
             let surface = Record.event(.front(.surface(id: "flix", link: "https://www.flix.example/", resume: true)))
             try await host.wait(for: "the surface") { $0.contains(surface) }
 
+            // Home leaves the surface on its own task: the second opening waits for it.
             host.press("HOME")
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
             host.page(.setEngine(id: "flix", engine: .safari))
             host.page(.open(appID: "flix"))
             let handoff = Record.event(

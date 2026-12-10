@@ -6,13 +6,13 @@ Mac Media Center (MMC) will turn a Mac mini on a TV into a full-screen, remote-c
 Steam Big Picture or Google TV, for Jellyfin, YouTube, Prime Video, DAZN and other streaming services. It is controlled
 mainly through the phone remote of [Home Control](https://github.com/Yukuhu/home-control), an open-source web app that
 controls TVs, streaming boxes and speakers on the home network: Home Control pairs with the Mac over an encrypted,
-authenticated WebSocket connection, sends it remote keys and links, shows what it is playing and, later, supplies the
+authenticated WebSocket connection, sends it remote keys and links, shows what it is playing and supplies the
 rows of its home screen. A local remote on the Mac, a Bluetooth media remote or a game controller, is also required:
 it is used for pairing and keeps the Mac's Apps row usable when Home Control is unreachable. Mac Media Center is meant
 for Home Control households that do not have an NVIDIA Shield.
 
 > **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator, the TV's first screens (the home
-> screen without content rows, Settings, the on-screen keyboard and the pairing prompt) and a first shell of the Mac
+> screen with Home Control's rows, Settings, the on-screen keyboard and the pairing prompt) and a first shell of the Mac
 > app exist. The Mac app shows the home screen, pairs with Home Control and opens YouTube, Prime Video and DAZN in
 > their own web views; whether they play there is still to be tested on a real Mac. CI builds and tests the package on
 > macOS as well as on Linux, tests the home screen in WebKit and Chromium, and releases what reaches `main`. Protocol
@@ -290,6 +290,14 @@ and mmc-sim prints `{"event":"keepAlive","surface":"jellyfin","server":"http://j
 jellyfin-web loaded for Home Control to play to. `{"command":"surfacePlaying","surface":"jellyfin"}` stands in for that
 playback starting: Jellyfin comes to the front, and `{"event":"display","action":"wake"}` comes first if the screen
 was off.
+
+A Home Control whose `hello` lists `feed.v1` sends the rows of the home screen
+([design](docs/superpowers/specs/2026-12-10-home-feed-design.md)): mmc-sim prints
+`{"event":"feed","version":7,"rails":3,"tiles":2}` for a snapshot and `{"event":"feedRail","version":7,"key":…,"tiles":…}`
+for one row, and the home page shows them above the Apps row, with their artwork, which mmc-sim fetches and serves as
+`art/<token>`. With `requests.v1` too, OK on a tile prints `{"event":"play","id":1,"source":"jellyfin","item":…,"from":"resume"}`
+and asks Home Control to play it; its answer prints `{"event":"playResult","id":1,"ok":true}`, with the `reasonCode` when
+not ok, and the overlay page says why.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on

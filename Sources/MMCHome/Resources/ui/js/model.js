@@ -18,6 +18,16 @@ export const ENGINES = Object.freeze(['embedded', 'safari']);
 /** The firewall as the setup's checks read it (FirewallCheck in Swift). */
 const FIREWALL = Object.freeze(['off', 'allowed', 'blocked', 'on']);
 
+// Home Control's rows (docs/superpowers/specs/2026-12-10-home-feed-design.md), as the host hands them on.
+const RAIL_KEY = /^[A-Za-z0-9._-]{1,64}$/;
+const TILE_ID = /^t[0-9]{1,16}$/;
+const ART = /^art\/[a-z0-9]{1,32}$/;
+const RAIL_STATUSES = new Set(['loading', 'ready', 'failed']);
+const TILE_KINDS = new Set(['movie', 'episode', 'series', 'video', 'live', 'channel', 'app', 'other']);
+const PLAYABLE = new Set(['yes', 'no', 'maybe']);
+const MAX_RAILS = 20;
+const MAX_TILES = 50;
+
 /**
  * The host's `state` message, read tolerantly: unknown fields are ignored and unknown values fall back. Null for any
  * other message.
@@ -63,7 +73,94 @@ export function readState(message) {
     // Whether Home Control named a Jellyfin server; the page never learns its address.
     jellyfin: Object.freeze({ configured: isObject(message.jellyfin) && message.jellyfin.configured === true }),
     jellyfinSignIn: readSignIn(message.jellyfinSignIn),
+    rails: readRails(message.rails),
+    pendingPlay:
+      typeof message.pendingPlay === 'string' && TILE_ID.test(message.pendingPlay) ? message.pendingPlay : null,
   });
+}
+
+/** A text of 1 to `max` characters, or null. */
+function text(value, max) {
+  return typeof value === 'string' && value !== '' && value.length <= max ? value : null;
+}
+
+/** A finite number, or null. */
+function number(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** Home Control's rows; a row or tile the host would never send is left out. */
+function readRails(rails) {
+  if (!Array.isArray(rails)) return Object.freeze([]);
+  const read = [];
+  const keys = new Set();
+  for (const rail of rails.slice(0, MAX_RAILS)) {
+    if (!isObject(rail) || !RAIL_KEY.test(rail.key) || keys.has(rail.key)) continue;
+    const title = text(rail.title, 100);
+    if (title === null || !RAIL_STATUSES.has(rail.status)) continue;
+    keys.add(rail.key);
+    const ids = new Set();
+    const tiles = [];
+    for (const tile of Array.isArray(rail.tiles) ? rail.tiles.slice(0, MAX_TILES) : []) {
+      const read = readTile(tile);
+      if (read === null || ids.has(read.id)) continue;
+      ids.add(read.id);
+      tiles.push(read);
+    }
+    read.push(Object.freeze({ key: rail.key, title, status: rail.status, tiles: Object.freeze(tiles) }));
+  }
+  return Object.freeze(read);
+}
+
+function readTile(tile) {
+  if (!isObject(tile) || !TILE_ID.test(tile.id)) return null;
+  const title = text(tile.title, 200);
+  if (title === null) return null;
+  const progress = number(tile.progress);
+  return Object.freeze({
+    id: tile.id,
+    kind: TILE_KINDS.has(tile.kind) ? tile.kind : 'other',
+    title,
+    subtitle: text(tile.subtitle, 200),
+    art: typeof tile.art === 'string' && ART.test(tile.art) ? tile.art : null,
+    backdrop: typeof tile.backdrop === 'string' && ART.test(tile.backdrop) ? tile.backdrop : null,
+    progress: progress !== null && progress >= 0 && progress <= 1 ? progress : null,
+    startsAt: number(tile.startsAt),
+    endsAt: number(tile.endsAt),
+    service: text(tile.service, 64),
+    playable: PLAYABLE.has(tile.playable) ? tile.playable : 'maybe',
+    hint: tile.hint === 'startPage' ? 'startPage' : null,
+  });
+}
+
+/** Whether `tile` is live at `now`: it started, and has not ended. */
+export function isLive(tile, now) {
+  return tile.startsAt !== null && tile.endsAt !== null && tile.startsAt <= now && now < tile.endsAt;
+}
+
+/** Milliseconds until a tile's Live badge comes or goes, or null if none will. */
+export function msUntilLiveChange(model, now) {
+  if (model.state === null) return null;
+  let next = null;
+  for (const rail of model.state.rails) {
+    for (const tile of rail.tiles) {
+      if (tile.startsAt === null || tile.endsAt === null) continue;
+      for (const at of [tile.startsAt, tile.endsAt]) {
+        if (at > now && (next === null || at < next)) next = at;
+      }
+    }
+  }
+  return next === null ? null : next - now;
+}
+
+/** Whether the home screen shows Home Control's rows at `now`: not once Home Control is confirmed gone. */
+export function showsFeed(model, now) {
+  return ['connected', 'connecting'].includes(linkView(model, now));
+}
+
+/** The item a feed tile is in its row: unique within the row, as the same tile may be in two. */
+export function tileItem(rail, tile) {
+  return `tile:${rail.key}:${tile.id}`;
 }
 
 /** The Jellyfin sign-in's steps (JellyfinSignInCard.Step in Swift), and why one needs a person or failed. */
@@ -227,14 +324,34 @@ export function msUntilLinkChange(model, now) {
   return left > 0 ? left : null;
 }
 
-/** The focusable rows: the pairing card's row before pairing, then the Apps row. App items are `app:<id>`. */
-export function rowsFor(model) {
+/**
+ * The focusable rows at `now`: the pairing card's row before pairing, Home Control's rows that have tiles (a row still
+ * loading or that failed keeps the tiles it has), then the Apps row. App items are `app:<id>`, a feed tile's
+ * `tile:<row key>:<tile id>`.
+ */
+export function rowsFor(model, now = Date.now()) {
   const { state } = model;
   if (state === null) return [];
   const rows = [];
   if (!state.paired) rows.push({ id: 'pair', items: ['pair'] });
+  if (showsFeed(model, now)) {
+    for (const rail of state.rails) {
+      if (rail.tiles.length === 0) continue;
+      rows.push({ id: `feed:${rail.key}`, items: rail.tiles.map((tile) => tileItem(rail, tile)) });
+    }
+  }
   if (state.apps.length) rows.push({ id: 'apps', items: state.apps.map((app) => `app:${app.id}`) });
   return rows;
+}
+
+/** The feed tile a `tile:` item stands for, with its row, or null. */
+export function tileFor(model, item) {
+  if (model.state === null || typeof item !== 'string' || !item.startsWith('tile:')) return null;
+  for (const rail of model.state.rails) {
+    const tile = rail.tiles.find((each) => tileItem(rail, each) === item);
+    if (tile) return { rail, tile };
+  }
+  return null;
 }
 
 /** The app an `app:<id>` item stands for, or null. */

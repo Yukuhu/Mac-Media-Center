@@ -26,6 +26,22 @@ import Testing
         }
     }
 
+    /// docs/superpowers/specs/2026-12-10-home-feed-design.md: the feed's artwork comes from the page's own origin.
+    @Test func theFeedsArtworkIsServedByTokenAndNothingElse() async throws {
+        try await withServer { _, port in
+            let image = try await fetch("/art/a1x", port: port)
+            #expect(image.status == 200)
+            #expect(image.body == Array(servedArtwork.data))
+            #expect(image.headers["content-type"] == "image/png")
+            #expect(image.headers["x-content-type-options"] == "nosniff")
+            #expect(image.headers["content-security-policy"] == "default-src 'none'; sandbox")
+            for missing in ["/art/a2x", "/art/", "/art/A1X", "/art/a1x/", "/art/..%2Fx"] {
+                #expect(try await fetch(missing, port: port).status == 404, "\(missing)")
+            }
+            #expect(try await fetch("POST", "/art/a1x", port: port).status == 405)
+        }
+    }
+
     @Test func oneConnectionServesSeveralRequests() async throws {
         try await withServer { _, port in
             let connection = try await RawConnection.connect(port: port)
@@ -210,10 +226,14 @@ struct TestServer {
         let feed = feed
         server = HomeUIServer(
             host: "127.0.0.1", port: 0, feed: feed, limits: limits,
+            artwork: { token in token == "a1x" ? servedArtwork : nil },
             onMessage: { message in messages.update { $0.append(message) } },
             onStreamsChanged: { _ in subscribers.update { $0 = feed.subscriberCount } })
     }
 }
+
+/// The one image the test server's artwork has, as `a1x`.
+let servedArtwork = ArtworkImage(data: Data([0x89, 0x50, 0x4E, 0x47, 1, 2]), contentType: "image/png")
 
 /// Runs `body` with a started server, and stops it afterwards.
 func withServer(

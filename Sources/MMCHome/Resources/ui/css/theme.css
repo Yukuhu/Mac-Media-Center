@@ -20,6 +20,11 @@
   --hc-live: #ffb8ac;
   --hc-on-live: #3a1410;
 
+  --hc-progress-track: #0b1210b3;
+  --hc-placeholder: #1f2b27;
+  --hc-dim: #101917b8;
+  --hc-dim-focused: #10191773;
+
   --hc-tile-a-from: #3e5140;
   --hc-tile-a-to: #1b2b28;
   --hc-tile-a-border: #435344;

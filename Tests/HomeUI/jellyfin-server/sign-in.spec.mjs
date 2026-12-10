@@ -156,17 +156,24 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   expect(await call('signed-in.js', homeControl.serverId, homeControl.userId)).toBe(true);
   expect(await page.evaluate(() => window.localStorage.getItem('_deviceId2'))).toBe(deviceId);
 
-  // Still signed in after another load, as after the Mac app starts again.
+  // One session for the device, jellyfin-web's, which Home Control's user can control: Home Control plays to it
+  // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). jellyfin-web reports its capabilities once it has
+  // checked its sign-in with the server, a moment after it shows Home.
+  const controllable = [expect.objectContaining({ client: 'Jellyfin Web', supportsRemoteControl: true })];
+  await expect.poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 }).toEqual(controllable);
+
+  // Still signed in after another load, as after the Mac app starts again. The load waited for that check above:
+  // jellyfin-web drops its token when the check fails, and a load that cuts it short fails it. A reload keeps the
+  // address's #/home, so the address alone does not show that jellyfin-web kept its sign-in; its check does.
+  const checked = page.waitForResponse((response) => new URL(response.url()).pathname === '/System/Info', {
+    timeout: 15_000,
+  });
   await page.reload();
+  expect((await checked).status()).toBe(200);
   await expect(page).toHaveURL(/#\/home/, { timeout: 15_000 });
+  expect(await call('signed-in.js', homeControl.serverId, homeControl.userId)).toBe(true);
   const device = (await homeControl.devices()).find((each) => each.id === deviceId);
   expect(sameId(device?.userId, homeControl.userId)).toBe(true);
-
-  // One session for the device, jellyfin-web's, which Home Control's user can control: Home Control plays to it
-  // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). jellyfin-web reports its capabilities a moment
-  // after it starts.
-  await expect
-    .poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 })
-    .toEqual([expect.objectContaining({ client: 'Jellyfin Web', supportsRemoteControl: true })]);
+  await expect.poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 }).toEqual(controllable);
   expect(await homeControl.sessions(deviceId)).toHaveLength(1);
 });
