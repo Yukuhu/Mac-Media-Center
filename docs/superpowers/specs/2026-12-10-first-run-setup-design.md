@@ -20,7 +20,8 @@ keyboard and mouse are still attached.
 
 ## Goals
 
-- On its first start the app shows the setup on the TV, not the home screen. Settings can start it again.
+- On its first start the app shows the setup on the TV, not the home screen. Settings can start it again: "Run setup
+  again" sits next to the Home Control button, so that Settings still fits on one screen at 1080p.
 - Every step can be done with the remote or the keyboard. A step that checks something says what it found and what to
   change, and where in System Settings.
 - The setup cannot finish until every button the MMC needs has been pressed on a local remote (D16).
@@ -137,12 +138,12 @@ Only an instance that launchd started is watched. So:
   start the agent (`launchctl kickstart gui/<uid>/<label>`) and quits before it shows anything. That covers opening the
   app from Finder, an update's relaunch, and the restart for unreadable pairings. launchd's instance is recognised by
   `XPC_SERVICE_NAME`, which launchd sets to the job's label.
-- **The port.** An instance that finds port 47800 (protocol v1's) taken tries again for up to 10 s before it reports the port as taken.
-  The instance handing over may still hold it.
+- **The port.** An instance that finds port 47800 (protocol v1's) taken tries again for up to 10 s before it reports
+  the port as taken. The instance handing over may still hold it.
 - **At Finish:** with start at login chosen, the app registers the agent and hands over: launchd's instance starts
-  with the setup finished. If the registration needs approval, the step says where (System Settings › General › Login
-  Items & Extensions), and the app goes on unwatched. Without start at login, the app unregisters the agent if it was
-  registered.
+  with the setup finished. If the registration needs approval, the app opens System Settings › General › Login Items
+  (the keyboard and mouse are still attached), and goes on unwatched until the next login. Without start at login, the
+  app unregisters the agent if it was registered.
 - `scripts/build-app.sh` puts the agent's plist into the bundle, and `plutil -lint` checks it.
 
 ## mmc-sim
@@ -150,7 +151,8 @@ Only an instance that launchd started is watched. So:
 - `--setup` starts in the setup.
 - The checks are unknown, except the address, which the host knows.
 - `{"command":"controller",…}` and `{"command":"media",…}` light buttons as on the Mac. A new
-  `{"command":"localKey","key":"ArrowUp"}` stands in for a keyboard-class remote's key; its names are the page's.
+  `{"command":"localKey","key":"DPAD_UP"}` stands in for a keyboard-class remote's key, with the fields of `key`.
+  `key` stays Home Control's, and does not count.
 - It prints:
   - `{"event":"setup","step":"remote"}` at each step;
   - `{"event":"setupFinished","startAtLogin":true}` at the end.
