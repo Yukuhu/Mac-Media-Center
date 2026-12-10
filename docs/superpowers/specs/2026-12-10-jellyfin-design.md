@@ -1,6 +1,7 @@
 # Jellyfin, part 1: the protocol, the server from Home Control, and jellyfin-web on the TV
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built in the same draft pull request, for the owner to review. "As built" below records where the build
+departs from the first draft, and why.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), §12.1, §13, §14.5 and
 §14.9, and on [the service surfaces](2026-12-09-service-surfaces-design.md). Points only the owner can settle are listed
 at the end, under "Open questions for the owner"; everything else marked **[designer's call]** may still be changed.
@@ -14,7 +15,7 @@ without a Jellyfin server:
   - the `jellyfin.v1` messages, for both sides to build against;
   - the MMC keeping the server Home Control names;
   - the Jellyfin tile opening the server's own jellyfin-web, laid out for a TV;
-  - a clear screen while Home Control has named no server.
+  - a clear panel while Home Control has named no server.
 - **Part 2 (next):**
   - signing in without typing: Quick Connect run inside the Jellyfin page, the code on the TV, Home Control approving
     it;
@@ -43,7 +44,7 @@ tile shows the "not set up" screen. That is the honest state of a Mac whose Home
 - the protocol (spec, fixtures, codec, hub);
 - the host's Jellyfin server and the tile's opening;
 - the "not set up" panel;
-- the Mac's Jellyfin surface with its NativeShell shim;
+- the Mac's Jellyfin surface with its TV layout script;
 - mmc-sim.
 
 **Out (part 2):**
@@ -98,32 +99,34 @@ can be approved from any signed-in Jellyfin app.
   pages (`jellyfin: {configured: true}`; the URL stays native, as links do) and reports it. The Mac app keeps it in its
   user defaults and starts with it. mmc-sim keeps it until it exits.
 - **Opening [designer's call].** The Jellyfin tile (`mmc:jellyfin`) and `openLink` to `mmc:jellyfin` open the Jellyfin
-  surface at `<serverUrl>/web/`. Home Control's §12.2 launch recipe sends that link. The surface's id is `jellyfin`,
-  so Home Control hears `currentApp = jellyfin`. Without a server, the home page opens a panel instead: "Jellyfin isn't
-  set up. In Home Control, turn on Jellyfin and add this Mac; it then tells the Mac its server."
-- **Links from Home Control** to the server's own host also open in the Jellyfin surface: the server claims its host
-  while it is known.
+  surface at `<serverUrl>/web/` (trailing slashes of the base URL dropped). Home Control's §12.2 launch recipe sends
+  that link. The surface's id is the registry's Jellyfin tile's, `jellyfin`, so Home Control hears
+  `currentApp = jellyfin`; a registry without a Jellyfin tile opens no Jellyfin. The surface resumes as it was left
+  while the server stays the same, as a website's tile does; a server Home Control names afresh is loaded afresh.
+  Without a server, the tile's hero line says Jellyfin is not set up, and OK opens a panel instead: "Jellyfin isn't set
+  up. In Home Control, turn on Jellyfin and add this Mac. Home Control then tells this Mac its Jellyfin server." The
+  home page sends no `open` then; `mmc:jellyfin` from Home Control opens nothing.
+- **Links from Home Control** on the server open in the Jellyfin surface: the same scheme, host and port (the scheme's
+  own port when none is written), `http` included, while the server is known. A website of the registry that claims
+  the host comes first, so a mistyped server cannot take over a service's links.
 - **The Mac's surface:**
-  - a service surface, with its own persistent website data store, so jellyfin-web keeps its sign-in;
+  - a service surface, with its own persistent website data store, so jellyfin-web keeps its sign-in, its device id
+    and its settings;
   - the same keys, pointer mode and on-screen keyboard as any service;
-  - a NativeShell shim installed before jellyfin-web's own scripts (§12.1):
-    - `AppHost.getDefaultLayout()` is `tv`, and the saved `layout` setting is set to `tv` at every load;
-    - `deviceName()` is Home Control's name for this Mac (from `hello`), or the Mac's own name;
-    - `deviceId()` is a random id kept per install;
-    - `appName()` is Mac Media Center, and `appVersion()` the app's;
-    - `supports()` answers no to what the MMC does not do (exit, external player, file download);
-    - `getDeviceProfile` keeps jellyfin-web's own profile for WebKit, honest by construction;
-    - every method is guarded, so a shim that jellyfin-web does not expect falls back to its defaults.
+  - a user script that runs before jellyfin-web's own, at every load (`Resources/jellyfin/tv-layout.js`): it defines
+    `window.getDefaultLayout()` as `tv` and writes the saved `layout` setting as `tv` (see "As built").
 - **Plain `http`.** A Jellyfin server on the LAN usually serves `http`. App Transport Security allows local networking
-  (`NSAllowsLocalNetworking`), which covers private addresses and `.local` names. An `https` server elsewhere needs
-  nothing.
+  (`NSAllowsLocalNetworking`), which covers IP addresses, `.local` names and unqualified names. A plain-`http` server
+  under a full domain name stays refused: Home Control should name it by address or `.local` name. An `https` server
+  needs nothing. macOS asks once whether the app may use the local network; `NSLocalNetworkUsageDescription` says why.
 
 ## mmc-sim
 
 - A `jellyfin` from Home Control prints `{"event":"jellyfin","server":"http://jf.local:8096"}`, the server without a
   path.
-- OK on the Jellyfin tile prints `{"event":"front","surface":"jellyfin"}`; without a server, the home page shows the
-  panel.
+- OK on the Jellyfin tile prints `{"event":"open","app":"jellyfin","uri":"mmc:jellyfin"}` and
+  `{"event":"front","surface":"jellyfin"}`; so does `openLink` to `mmc:jellyfin` or to a link on the server, without the
+  `open` line. Without a server, the home page shows the panel, and nothing is printed.
 
 ## Tests
 
@@ -134,23 +137,27 @@ can be approved from any signed-in Jellyfin app.
     client messages only there;
   - redaction keeps the code out of logs.
 - **MMCHomeTests:**
-  - the server reaching the state and the bridge;
-  - the tile and `mmc:jellyfin` opening `<serverUrl>/web/`, or nothing without a server;
-  - the server claiming its host;
-  - settings keeping the server.
-- **Node:** the model's `jellyfin`, and the panel.
+  - the server reaching the state and the bridge, never its address;
+  - the tile and `mmc:jellyfin` opening `<serverUrl>/web/`, resumed on the same server and loaded afresh on another,
+    or nothing without a server or without a Jellyfin tile;
+  - links on the server opening there, by scheme, host and port;
+  - settings keeping the server, and reading back only a valid one;
+  - the TV layout script in the bundle.
+- **Node:** the model's `jellyfin`; the TV layout script, run as WebKit runs it and read as jellyfin-web's layout manager
+  reads it.
 - **Browser (WebKit and Chromium), with mmc-sim and a Home Control client:**
   - the panel before a server;
-  - the tile opening the surface after `jellyfin`;
-  - an `http` server URL;
-  - the fixtures' Home Control sending `jellyfin` without `jellyfin.v1` being ignored.
-- **MMCMacTests (macOS):** the shim against a stand-in page that calls jellyfin-web's `NativeShell` entry points as
-  jellyfin-web does, and the device id surviving a restart.
+  - the tile opening the surface after `jellyfin`, and Home Control hearing `currentApp = jellyfin`;
+  - `mmc:jellyfin` and a link on an `http` server opening it;
+  - a Home Control whose `hello` does not list `jellyfin.v1` not being heard.
+- **MMCMacTests (macOS):** the Jellyfin surface's script against a stand-in page that reads the layout as jellyfin-web's
+  layout manager does, at the first load and again after the page saved another layout; another surface gets nothing.
+- **CI:** the app bundle holds the script, and its Info.plist allows local networking and says why.
 
 ## Checked by hand on a Mac (needs Home Control's side)
 
 1. With Jellyfin on in Home Control, the Mac learns the server; the tile opens jellyfin-web in its TV layout.
-2. jellyfin-web lists the device under Home Control's name for the Mac.
+2. jellyfin-web lists the device under the name it gives a Safari on macOS, and keeps it across restarts.
 3. Signing in with the on-screen keyboard works, and survives a restart.
 4. With Jellyfin off in Home Control, the tile still opens the server it last named.
 
@@ -162,8 +169,21 @@ can be approved from any signed-in Jellyfin app.
 | J2 | `jellyfinQuickConnect` carries an `id`, as every request does (§13 rules) |
 | J3 | Home Control's Jellyfin link is `mmc:jellyfin`; the MMC adds `/web/` to the server URL itself |
 | J4 | The server is kept on the Mac, so the tile works while Home Control is away |
-| J5 | The shim's methods are guarded; anything jellyfin-web does not expect falls back to its defaults |
+| J5 | No NativeShell: a two-line script sets the TV layout, and jellyfin-web keeps its own device profile and features |
 | J6 | ATS allows local networking only, for plain-`http` servers on the LAN |
+
+## As built
+
+- **No NativeShell shim.** jellyfin-web 12.4, read for this, treats any `window.NativeShell` as a native app. It
+  then asks it every `supports()` question, takes `getDeviceProfile()` from it whole (and synchronously), calls
+  `init()` and `getPlugins()` unguarded, and leaves `navigator.mediaSession` alone. A shim would have to copy
+  jellyfin-web's own feature list and codec rules for WebKit, which change between versions, and a gap breaks the page.
+  jellyfin-web's layout manager has a lighter hook: it reads a global `getDefaultLayout()` when it starts, and a saved
+  `layout` setting before it. The script sets both, and nothing else.
+- **Device name and id.** jellyfin-web keeps its own: a random id in the surface's storage, and a name from the browser.
+  Home Control's name for the Mac would need a NativeShell, so it waits for a reason to have one.
+- **mmc-sim** prints no link for the Jellyfin surface, as for any surface: the start page's address is checked by the
+  host's tests.
 
 ## Open questions for the owner
 
