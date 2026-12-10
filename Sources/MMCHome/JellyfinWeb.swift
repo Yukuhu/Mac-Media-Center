@@ -7,6 +7,16 @@ public enum JellyfinWeb {
     /// The link Home Control sends to open Jellyfin, as the tile's own.
     public static let link = "mmc:jellyfin"
 
+    /// The user script the Jellyfin surface runs before jellyfin-web's own, at every load: it lays jellyfin-web out for
+    /// a TV (`Resources/jellyfin/tv-layout.js`).
+    public static func tvLayoutScript() throws -> String {
+        let bundle = HomeResources.bundle
+        guard let url = bundle.url(forResource: "tv-layout", withExtension: "js", subdirectory: "jellyfin") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
     /// jellyfin-web on `server`: its base URL without trailing slashes, then `/web/`.
     public static func start(on server: JellyfinServer) -> String {
         var base = Substring(server.serverUrl)

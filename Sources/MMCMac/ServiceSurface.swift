@@ -17,11 +17,17 @@ public final class ServiceSurface: NSObject {
     /// - Parameters:
     ///   - store: the service's data store: persistent for a service, not for the web surface (`store(for:)`).
     ///   - applicationName: what follows WebKit's own user agent (`SafariIdentity`); nil leaves it as it is.
-    public init(id: String, store: WKWebsiteDataStore, applicationName: String?) {
+    ///   - userScripts: run in the main frame before the page's own scripts, at every load (Jellyfin's TV layout,
+    ///     `JellyfinWeb.tvLayoutScript()`).
+    public init(id: String, store: WKWebsiteDataStore, applicationName: String?, userScripts: [String] = []) {
         self.id = id
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         configuration.applicationNameForUserAgent = applicationName
+        for source in userScripts {
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         // Players go full screen inside the window, as in Safari.
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.mediaTypesRequiringUserActionForPlayback = []

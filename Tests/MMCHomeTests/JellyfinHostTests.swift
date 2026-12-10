@@ -72,6 +72,14 @@ private func fronts(_ records: [Record]) -> [Front] {
         #expect(JellyfinWeb.isOn(link, server: try server(url)) == isOn)
     }
 
+    @Test func theSurfacesScriptLaysJellyfinWebOutForATV() throws {
+        let script = try JellyfinWeb.tvLayoutScript()
+        #expect(script.contains("window.getDefaultLayout = () => 'tv';"))
+        #expect(script.contains("localStorage.setItem('layout', 'tv')"))
+        // No NativeShell: its presence would hand jellyfin-web's device profile and features to the script.
+        #expect(!script.contains("NativeShell ="))
+    }
+
     @Test func thePagesHearOnlyWhetherThereIsAServer() throws {
         var state = HomeState.sample()
         #expect(try JSONTree.parse(HomeBridge.message(for: state))["jellyfin"] == ["configured": false])

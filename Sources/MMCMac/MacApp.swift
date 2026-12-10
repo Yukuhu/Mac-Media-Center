@@ -117,7 +117,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
         let host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: ReportedState(hub: hub),
-            platform: platform())
+            platform: platform(), jellyfin: settings.jellyfin)
         // Every IPv4 interface, on protocol v1's fixed port. An instance handing over to launchd's may still hold it.
         let server = ControlServer(identity: identity, hub: hub)
         do {
@@ -128,10 +128,20 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         self.server = server
         running = Task { await host.run() }
         let safari = ServiceSurface.safariApplicationName()
+        // Jellyfin's surface lays jellyfin-web out for a TV (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
+        let jellyfinScripts: [String]
+        do {
+            jellyfinScripts = [try JellyfinWeb.tvLayoutScript()]
+        } catch {
+            Log.app.error("Jellyfin's TV layout script is missing from the app: jellyfin-web keeps its own layout")
+            jellyfinScripts = []
+        }
         let window = HomeWindow(
             feed: feed, onMessage: { message in host.received(message) },
             makeSurface: { id in
-                ServiceSurface(id: id, store: ServiceSurface.store(for: id), applicationName: safari)
+                let scripts = registry.entry(id: id)?.opens == .jellyfin ? jellyfinScripts : []
+                return ServiceSurface(
+                    id: id, store: ServiceSurface.store(for: id), applicationName: safari, userScripts: scripts)
             })
         self.window = window
         window.show()
@@ -236,9 +246,6 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                             if StartAtLogin.apply(startAtLogin) { NSApp.terminate(nil) }
                         }
                     }
-                case .open(let entry) where entry.opens != .website:
-                    // Jellyfin and handoff (Steam) come with their own phases.
-                    Log.host.info("\(entry.id, privacy: .public) does not open yet")
                 default:
                     break
                 }

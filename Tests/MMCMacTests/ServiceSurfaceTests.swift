@@ -82,6 +82,27 @@ import WebKit
         #expect(media == SurfaceMedia(surface: "youtube", title: "Big Buck Bunny - YouTube", playback: .none))
     }
 
+    /// docs/superpowers/specs/2026-12-10-jellyfin-design.md: the Jellyfin surface lays jellyfin-web out for a TV before
+    /// the page's own scripts run, at every load; another surface leaves a page as it is.
+    @Test func theJellyfinSurfaceLaysJellyfinWebOutForATV() async throws {
+        let jellyfin = ServiceSurface(
+            id: "jellyfin", store: .nonPersistent(), applicationName: nil,
+            userScripts: [try JellyfinWeb.tvLayoutScript()])
+        let other = ServiceSurface(id: "youtube", store: .nonPersistent(), applicationName: nil)
+        let base = URL(string: "http://jf.test:8096/web/")
+        for surface in [jellyfin, other] {
+            try await load(surface) { surface.webView.loadHTMLString(layoutPage, baseURL: base) }
+        }
+        #expect(jellyfin.webView.title == "default tv, saved tv")
+        #expect(other.webView.title == "default none, saved none")
+        // Again at the next load: a layout picked in jellyfin-web lasts until then only.
+        // The script ends with a value: WebKit's async evaluation stops the process on `undefined`.
+        _ = try await jellyfin.webView.evaluateJavaScript(
+            "localStorage.setItem('layout', 'desktop'); 'saved'", contentWorld: .page)
+        try await load(jellyfin) { jellyfin.webView.loadHTMLString(layoutPage, baseURL: base) }
+        #expect(jellyfin.webView.title == "default tv, saved tv")
+    }
+
     @Test func theUserAgentEndsWithSafarisToken() async throws {
         let token = "Version/26.2 Safari/605.1.15"
         let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: token)
@@ -152,6 +173,18 @@ extension HomeState {
 private let titledPage = """
     <!DOCTYPE html>
     <html><head><title>Big Buck Bunny - YouTube</title></head><body></body></html>
+    """
+
+/// What jellyfin-web's layout manager reads when it starts, as the page's title: the page's default layout, and the
+/// saved one.
+private let layoutPage = """
+    <!DOCTYPE html>
+    <html><head><title>unread</title><script>
+    let saved = 'none';
+    try { saved = localStorage.getItem('layout') ?? 'none'; } catch { saved = 'unavailable'; }
+    const layout = typeof getDefaultLayout === 'function' ? getDefaultLayout() : 'none';
+    document.title = `default ${layout}, saved ${saved}`;
+    </script></head><body></body></html>
     """
 
 /// A page that keeps the keys it gets, as `Shift+` and the key when Shift is down; `keysSeen(n)` resolves once it has
