@@ -1,0 +1,17 @@
+{
+  "name": "mac-media-center-pr-summary",
+  "private": true,
+  "description": "Writes CI's summary comment on a pull request. CI tooling only.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test summary.test.mjs",
+    "summary": "node summary.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "fast-xml-parser": "5.12.1"
+  }
+}

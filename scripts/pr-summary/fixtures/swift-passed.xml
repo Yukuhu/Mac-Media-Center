@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<testsuites>
+  <testsuite name="TestResults" errors="0" tests="0" failures="0" skipped="0" time="0.000273258">
+
+  </testsuite>
+  <testsuite name="TestResults" errors="0" tests="0" failures="0" skipped="0" time="0.000174164">
+
+  </testsuite>
+  <testsuite name="TestResults" errors="0" tests="3" failures="0" skipped="0" time="0.011838121">
+    <testcase classname="MMCHomeTests.JellyfinWebTests" name="theSurfacesScriptLaysJellyfinWebOutForATV()" time="0.010791289"/>
+    <testcase classname="MMCHomeTests.JellyfinWebTests" name="thePagesHearOnlyWhetherThereIsAServer()" time="0.01076531"/>
+    <testcase classname="MMCHomeTests.JellyfinWebTests" name="jellyfinWebIsUnderTheServersBaseURL(url:start:)" time="0.010840523"/>
+  </testsuite>
+</testsuites>

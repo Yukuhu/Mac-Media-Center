@@ -1,0 +1,34 @@
+<testsuites id="" name="" tests="3" failures="1" skipped="1" errors="0" time="2.465506">
+<testsuite name="jellyfin.spec.mjs" timestamp="2026-12-10T13:01:09.980Z" hostname="webkit" tests="3" failures="1" skipped="1" time="1.698" errors="0">
+<testcase name="without a server, the Jellyfin tile says where to set Jellyfin up" classname="jellyfin.spec.mjs" time="0.989">
+</testcase>
+<testcase name="once Home Control names its server, the tile opens Jellyfin" classname="jellyfin.spec.mjs" time="0.709">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../test-results/jellyfin-the-tile-opens-webkit/error-context.md]]
+]]>
+</system-out>
+<failure message="expect(locator).toHaveText(expected) failed" type="expect.toHaveText">
+<![CDATA[  [webkit] › jellyfin.spec.mjs:43:1 › once Home Control names its server, the tile opens Jellyfin
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  locator('#hero-line')
+    Expected: "Opens Jellyfin"
+    Received: "Jellyfin isn’t set up yet. Press OK to see how."
+    Timeout:  5000ms
+
+        at /work/Tests/HomeUI/browser/jellyfin.spec.mjs:52:35
+]]>
+</failure>
+</testcase>
+<testcase name="mmc:jellyfin from Home Control opens Jellyfin" classname="jellyfin.spec.mjs">
+<properties>
+<property name="skip" value="">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+</testsuites>

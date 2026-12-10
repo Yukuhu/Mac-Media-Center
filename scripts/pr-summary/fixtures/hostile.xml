@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="TestResults" tests="1" failures="1">
+    <testcase name="a`b``c() @someone" classname="MMCHomeTests.&lt;img src=x&gt;HostileTests" time="0.1">
+      <failure message="```&#10;&lt;/details&gt; @someone **bold** &lt;script&gt;alert(1)&lt;/script&gt;">first
+````
+&lt;/details&gt; @someone [link](https://example.com)
+</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
