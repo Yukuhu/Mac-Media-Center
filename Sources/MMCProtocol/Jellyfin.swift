@@ -75,7 +75,7 @@ public enum QuickConnectFailure: String, Sendable, Equatable, CaseIterable {
     case unreachable
     /// Jellyfin no longer knows the code.
     case expired
-    /// Jellyfin refused Home Control's credential for approving, as it does an API key.
+    /// Jellyfin refused Home Control's credential for approving, for example a revoked token.
     case approvalUnsupported
     /// Anything else, and any code this version does not know.
     case failed

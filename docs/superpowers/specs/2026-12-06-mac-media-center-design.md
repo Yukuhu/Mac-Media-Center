@@ -642,8 +642,12 @@ nobody has measured ECS per service (T1-F26); Phase 0 item 8 records it.
     user to type a server URL.
   - **Sign-in without typing:** the MMC starts Quick Connect, shows the 6-digit code, and sends it to HC
     (`jellyfinQuickConnect {code}`). HC approves it with its stored Jellyfin credential (`POST /QuickConnect/Authorize`):
-    in password mode its own user access token; in API-key mode the API key with `userId=<HC user>`. **Approval with
-    an API key is unverified** (T4 open question) and is a Phase 2 test; if Jellyfin refuses it, HC answers
+    in password mode its own user access token; in API-key mode the API key with `userId=<HC user>`. HC always sends
+    `userId`. **Checked on Jellyfin 12.4** (2026-12-10, against the project's test server,
+    `scripts/ci/jellyfin-test-server.sh`; this answers the T4 open question): a user's access token approves the
+    code with or without `userId`; an administrator API key approves it when the request names the user
+    (`userId=<user id>`) and answers 400 without it. An unknown code answers 404, a code approved before 500, and a
+    rejected credential 401. If Jellyfin refuses HC's credential (for example a revoked token), HC answers
     `jellyfinQuickConnectResult {ok: false, reasonCode: approvalUnsupported}`. The code is always shown large, so any
     signed-in Jellyfin client can approve it if HC cannot.
   - **Every Jellyfin call of the sign-in runs inside the Jellyfin WKWebView** (Quick Connect Initiate, Connect
@@ -968,7 +972,7 @@ in every setup (§9.7), POWER is display sleep only and Wake-on-LAN is not offer
 | macOS 27.3+ tightens more | handoff control gets worse | core path uses only the MMC's own views |
 | Display sleep doesn't send CEC standby | TV stays on when "off" | Phase 0 item 6; TV power through its HC adapter (§14.6) |
 | No remote's Home key works as a global hotkey | Home from Safari/Steam only via phone or controller | Phase 0 item 4; setup names qualifying remotes (§11.4) |
-| HC's API-key Jellyfin setups can't approve Quick Connect | one-time approval from another Jellyfin client | Phase 2 test; code shown large (§12.1) |
+| HC's Jellyfin credential can't approve Quick Connect (API-key setups checked on Jellyfin 12.4: they approve when HC names the user) | one-time approval from another Jellyfin client | HC always sends `userId`; code shown large (§12.1) |
 | Self-signed identity doesn't keep TCC/Keychain grants | re-approvals after every update | Phase 0; minimise grants (no Bonjour, WKWebView networking); owner joins the Developer Program (D15) |
 | castlabs ECS terms or EVS signing change | Chromium helper breaks | only a fallback; affected services show as unavailable on this Mac, with the reason, until it is fixed. Safari is not a fallback (D14) |
 | Users skip the required local remote | dead ends when HC is down | setup refuses to finish without it (§17) |
