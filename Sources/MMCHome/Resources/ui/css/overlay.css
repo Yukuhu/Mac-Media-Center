@@ -149,6 +149,71 @@ body {
   background: var(--hc-focus);
 }
 
+/* The Jellyfin sign-in's card: above the Jellyfin surface and the keyboard, below the pairing prompt */
+
+.signin {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background: color-mix(in srgb, var(--hc-bg) 88%, transparent);
+}
+
+.signin-safe {
+  align-items: center;
+  justify-content: center;
+}
+
+.signin-box {
+  display: flex;
+  flex-direction: column;
+  width: 72rem;
+  padding: 3.5rem 4rem;
+  background: var(--hc-hero-mid);
+  border: 0.0625rem solid var(--hc-chip-border);
+  border-radius: 1.5rem;
+  box-shadow: 0 2rem 6rem var(--hc-shadow);
+}
+
+.signin-title {
+  font-size: 3.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.signin-line {
+  margin-top: 1.25rem;
+  font-size: 2rem;
+  color: var(--hc-text);
+}
+
+.signin-code {
+  display: flex;
+  align-items: baseline;
+  gap: 1.5rem;
+  margin-top: 2rem;
+}
+
+.signin-code[hidden] {
+  display: none;
+}
+
+.signin-code-label {
+  font-size: 1.75rem;
+  color: var(--hc-muted);
+}
+
+.signin-code-digits {
+  font-size: 5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3em;
+}
+
+.signin-box .button {
+  align-self: flex-start;
+  margin-top: 2.5rem;
+}
+
 /* The pairing prompt: above everything, the keyboard included */
 
 .prompt {

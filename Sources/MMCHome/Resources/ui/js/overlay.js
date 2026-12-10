@@ -8,7 +8,9 @@
  * - the volume indicator (docs/superpowers/specs/2026-12-09-power-display-volume-design.md), one-shot `volume`
  *   messages, for 2 seconds after the last, taking no keys;
  * - the pointer of pointer mode (docs/superpowers/specs/2026-12-09-pointer-mode-design.md), while the state has
- *   `pointer`, below the prompt: the host moves it, and it takes no keys.
+ *   `pointer`, below the prompt: the host moves it, and it takes no keys;
+ * - the Jellyfin sign-in's card (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md), while the state has
+ *   `jellyfinSignIn`, below the prompt and above the keyboard: OK and Back go back to the host.
  * Both the prompt and the keyboard close when the host says so.
  */
 import { connectBridge } from './bridge.js';
@@ -18,6 +20,7 @@ import { createKeyboard, moveFocus, pressKey, typeKey } from './keyboard.js';
 import { createKeyboardView, renderKeyboard } from './keyboard-view.js';
 import { readState } from './model.js';
 import { TOAST_MS, TOASTS, msToNextSecond, openPrompt, promptKey, secondsLeft } from './prompt.js';
+import { signInKey, signInScene } from './signin.js';
 import { VOLUME_MS, VOLUME_STEPS, litSteps, readVolume, volumeKind } from './volume.js';
 
 const $ = (id) => document.getElementById(id);
@@ -35,6 +38,15 @@ const toastView = $('toast');
 const volumeView = { root: $('volume'), label: $('volume-label'), bar: $('volume-bar') };
 for (let step = 0; step < VOLUME_STEPS; step += 1) volumeView.bar.append(document.createElement('span'));
 const pointerView = $('pointer');
+const signInView = {
+  root: $('signin'),
+  title: $('signin-title'),
+  lines: $('signin-lines'),
+  code: $('signin-code'),
+  codeLabel: $('signin-code-label'),
+  codeDigits: $('signin-code-digits'),
+  button: $('signin-button'),
+};
 
 /** The host's last state, read as the home page reads it. */
 let state = null;
@@ -104,12 +116,21 @@ function tickCountdown() {
 }
 
 document.addEventListener('keydown', (event) => {
-  if (prompt === null && keyboard === null) return;
+  const signIn = state?.jellyfinSignIn ?? null;
+  if (prompt === null && signIn === null && keyboard === null) return;
   const command = commandFor(event);
   if (command !== null && claims(command)) event.preventDefault();
   if (prompt !== null) return promptKeyDown(command, event);
+  if (signIn !== null) return signInKeyDown(signIn, command, event);
   keyboardKeyDown(command, event);
 });
+
+function signInKeyDown(signIn, command, event) {
+  // A held OK presses once.
+  if (command === 'ok' && event.repeat) return;
+  const message = signInKey(signIn, command);
+  if (message !== null) bridge.send(message);
+}
 
 function promptKeyDown(command, event) {
   // A held OK answers once: the prompt is answered at the first press.
@@ -213,6 +234,7 @@ function draw() {
   document.documentElement.lang = language;
   renderKeyboard(view, keyboard, { label: field?.label ?? null, language });
   renderPrompt(language);
+  renderSignIn(state.jellyfinSignIn, language);
   toastView.hidden = toast === null;
   if (toast !== null) {
     toastView.dataset.toast = toast;
@@ -241,6 +263,22 @@ function drawPointer(pointer) {
   if (pointer === null) return;
   pointerView.style.setProperty('--pointer-x', String(pointer.x));
   pointerView.style.setProperty('--pointer-y', String(pointer.y));
+}
+
+/** The sign-in's card: its title, what to do, the code to approve while it can be, and OK's button. */
+function renderSignIn(card, language) {
+  signInView.root.hidden = card === null;
+  if (card === null) return;
+  const scene = signInScene(card, language);
+  signInView.root.dataset.step = card.step;
+  signInView.title.textContent = scene.title;
+  signInView.lines.replaceChildren(
+    ...scene.lines.map((line) => Object.assign(document.createElement('p'), { className: 'signin-line', textContent: line })),
+  );
+  signInView.code.hidden = scene.code === null;
+  signInView.codeLabel.textContent = scene.codeLabel;
+  signInView.codeDigits.textContent = scene.code ?? '';
+  signInView.button.textContent = scene.button;
 }
 
 function renderPrompt(language) {
