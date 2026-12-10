@@ -1,6 +1,6 @@
 # Mac Media Center
 
-[![ci](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml)
+[![CI](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml/badge.svg)](https://github.com/Yukuhu/Mac-Media-Center/actions/workflows/ci.yml)
 
 Mac Media Center (MMC) will turn a Mac mini on a TV into a full-screen, remote-controlled media center in the style of
 Steam Big Picture or Google TV, for Jellyfin, YouTube, Prime Video, DAZN and other streaming services. It is controlled
@@ -15,8 +15,8 @@ for Home Control households that do not have an NVIDIA Shield.
 > screen without content rows, Settings, the on-screen keyboard and the pairing prompt) and a first shell of the Mac
 > app exist. The Mac app shows the home screen, pairs with Home Control and opens YouTube, Prime Video and DAZN in
 > their own web views; whether they play there is still to be tested on a real Mac. CI builds and tests the package on
-> macOS as well as on Linux, and tests the home screen in WebKit. Protocol v1 may still change until the first
-> release. Do not rely on it for anything that matters.
+> macOS as well as on Linux, tests the home screen in WebKit and Chromium, and releases what reaches `main`. Protocol
+> v1 may still change. Do not rely on it for anything that matters.
 
 ## What is in this repository
 
@@ -53,7 +53,9 @@ On macOS the package also builds and tests the Mac app (`MMCMac`), its web views
 
 The home screen's own tests need Node 20 or later, for the test tools only: the page itself needs no Node, bundler or
 third-party code. The browser tests start `mmc-sim` from `.build/debug`, so build it first. CI runs them on Linux in
-WebKit, the engine the Mac app shows the page in; `HOME_UI_CHROMIUM=1` adds Chromium.
+WebKit, the engine the Mac app shows the page in, and in Chromium, one job each; `HOME_UI_CHROMIUM=1` adds Chromium to
+WebKit here, and `HOME_UI_BROWSERS=chromium` names the engines outright. What CI runs, and how it releases, is in
+[docs/dev/ci-and-releases.md](docs/dev/ci-and-releases.md).
 
 ```sh
 swift build --product mmc-sim
@@ -180,22 +182,11 @@ A release build updates itself
 release, downloads a newer one, checks the archive's Ed25519 signature, the app inside it, and its code signature, and
 installs it the next time the TV is off and nothing plays. Development builds carry no update settings and never update.
 
-Releases are made on the owner's Mac. Once, the signing identity and the update key:
-
-```sh
-scripts/make-signing-identity.sh
-swift run mmc-release keygen
-```
-
-The first goes to the login keychain, trusted for code signing (macOS asks for your password once), the second to
-`~/.config/mac-media-center/update-key`; keep a backup of both, offline. Neither ever goes into the repository. Then, for each release, after raising `MacApp.version` on main:
-
-```sh
-scripts/release.sh
-```
-
-It builds the app signed with the identity, archives it, signs the archive, checks both signatures, and, once you
-confirm, publishes them as the GitHub release `v<version>` with `gh`.
+CI releases ([design](docs/superpowers/specs/2026-12-10-ci-and-releases-design.md)): a push to `main` whose commits
+include a `feat` or a `fix` is tagged `v<version>` and published as a GitHub release, once every test has passed. The
+version follows from the commit messages, which follow [Conventional Commits](https://www.conventionalcommits.org/). The
+app is signed with the project's identity and its archive with the update key, which CI keeps as secrets: see
+[docs/dev/ci-and-releases.md](docs/dev/ci-and-releases.md#release-secrets) for making them once and adding them.
 
 ## Run the simulator
 

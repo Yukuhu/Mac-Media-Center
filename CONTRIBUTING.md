@@ -6,14 +6,18 @@ say where it is going.
 
 ## Commits
 
-Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`, `build:`,
-`refactor:`, `chore:`. One logical change per commit.
+Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `perf:`, `docs:`, `test:`, `build:`,
+`ci:`, `refactor:`, `chore:`, `revert:`, with an optional `(scope)` and a `!` for a breaking change. One logical change
+per commit. CI checks every commit of a pull request, and releases are made from them: a `feat` or a `fix` on `main`
+publishes a release ([CI and releases](docs/dev/ci-and-releases.md)).
 
 ## Before a pull request
 
 Run `swift test` and make sure it passes. A change to the home screen (`Sources/MMCHome`, `Sources/MMCHomeServer` or
 `mmc-sim`'s home screen options) should also pass its unit and browser tests, `npm test` in `Tests/HomeUI`; the
-[README](README.md#build-and-test) says how to set them up.
+[README](README.md#build-and-test) says how to set them up. A change to `scripts/` or the workflow should pass
+`node --test scripts/tests/*.test.mjs` and `shellcheck scripts/*.sh scripts/ci/*.sh`, and the summary's tests in
+`scripts/pr-summary`.
 
 ## Protocol fixtures
 
