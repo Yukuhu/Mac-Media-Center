@@ -77,7 +77,8 @@ import Testing
         #expect(state.fingerprint == "AB12")
         #expect(state.idleOff == 60)
         #expect(state.keyboard == nil)
-        #expect(state.apps.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "settings"])
+        #expect(state.apps.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "settings"])
+        #expect(state.services.map(\.id) == ["netflix"])
 
         let steam = try SimCommand.parse([
             "--data-dir", "data", "--host", "0.0.0.0", "--installed-app", "com.valvesoftware.steam",
@@ -86,7 +87,7 @@ import Testing
         #expect(withSteam.paired)
         // A wildcard names no one address, so the card asks for the Mac's address instead.
         #expect(withSteam.address == nil)
-        #expect(withSteam.apps.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "steam", "settings"])
+        #expect(withSteam.apps.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "steam", "settings"])
         #expect(!state.storeFailed && !withSteam.storeFailed)
 
         // Pairings that cannot be read hold pairings, and the home screen says they cannot be read.

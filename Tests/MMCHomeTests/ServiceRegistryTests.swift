@@ -6,7 +6,7 @@ import Testing
 @Suite struct ServiceRegistryTests {
     @Test func theShippedRegistryHasTheDesignsTilesInOrderWithSettingsLast() throws {
         let registry = try ServiceRegistry.bundled()
-        #expect(registry.entries.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "steam", "settings"])
+        #expect(registry.entries.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "steam", "settings"])
         #expect(registry.entries.last?.opens == .settings)
         // Brand names are shown as they are; the MMC's own Settings screen is named by the page, per language.
         #expect(registry.entry(id: "prime")?.name == "Prime Video")
@@ -16,9 +16,9 @@ import Testing
     @Test func steamShowsOnlyWhenItIsInstalled() throws {
         let registry = try ServiceRegistry.bundled()
         let without = registry.tiles(installedApps: [])
-        #expect(without.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "settings"])
+        #expect(without.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "settings"])
         let with = registry.tiles(installedApps: ["com.valvesoftware.steam"])
-        #expect(with.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "steam", "settings"])
+        #expect(with.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "steam", "settings"])
         #expect(with.first { $0.id == "steam" } == AppTile(id: "steam", name: "Steam", icon: "gamepad", opens: .app))
     }
 
@@ -27,9 +27,29 @@ import Testing
         let opens = Dictionary(uniqueKeysWithValues: tiles.map { ($0.id, $0.opens) })
         #expect(
             opens == [
-                "jellyfin": .jellyfin, "youtube": .website, "prime": .website, "dazn": .website, "steam": .app,
-                "settings": .settings,
+                "jellyfin": .jellyfin, "youtube": .website, "prime": .website, "dazn": .website, "netflix": .website,
+                "steam": .app, "settings": .settings,
             ])
+    }
+
+    /// Netflix may play in the MMC or in Safari, starting in the MMC, and its page's title is never read (§11.3,
+    /// docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md).
+    @Test func netflixOffersTheMMCAndSafariAndKeepsItsTitleUnread() throws {
+        let registry = try ServiceRegistry.bundled()
+        let netflix = try #require(registry.entry(id: "netflix"))
+        #expect(netflix.link == "https://www.netflix.com/")
+        #expect(netflix.engines == [.embedded, .safari])
+        #expect(!netflix.readsTitle)
+        #expect(registry.service(for: "https://www.netflix.com/title/80057281")?.id == "netflix")
+        #expect(
+            registry.choices(chosen: [:]) == [
+                ServiceChoice(id: "netflix", name: "Netflix", engines: [.embedded, .safari], engine: .embedded)
+            ])
+        // Every other service plays in the MMC alone, and its title is read.
+        for entry in registry.entries where entry.id != "netflix" && entry.opens == .website {
+            #expect(entry.engines == [.embedded], "\(entry.id)")
+            #expect(entry.readsTitle, "\(entry.id)")
+        }
     }
 
     @Test func everyShippedLinkIsAStartPageWithoutQueryFragmentOrUserInfo() throws {

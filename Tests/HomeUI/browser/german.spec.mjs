@@ -54,7 +54,7 @@ test.describe('in German', () => {
     await expect(home.heroLine).toHaveText('Öffnet die Website von YouTube');
     await expectNoEnglish(page);
 
-    await home.press('ArrowRight', 'ArrowRight', 'ArrowRight', 'Enter');
+    await home.press('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Enter');
     await expect(home.settingsTitle).toHaveText('Einstellungen');
     await expect(home.settings).toContainText(de['settings.status.unreachable']);
     await expect(home.settings).toContainText('Bildschirm bei Inaktivität ausschalten');

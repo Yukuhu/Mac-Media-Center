@@ -1,7 +1,7 @@
 // The states of §10: first start before pairing, paired and connected, and Home Control unreachable after the grace.
 import { expect, GRACE_MS, test } from './fixtures.mjs';
 
-const NAMES = ['Jellyfin', 'YouTube', 'Prime Video', 'DAZN', 'Settings'];
+const NAMES = ['Jellyfin', 'YouTube', 'Prime Video', 'DAZN', 'Netflix', 'Settings'];
 
 test('first start before pairing: the Apps row and the pair card', async ({ home }) => {
   await home.expectLink('unpaired');
@@ -23,7 +23,7 @@ test('paired and connected: the Apps row alone', async ({ home, sim }) => {
   await expect(home.page.locator('#status-dot')).toHaveClass(/is-on/);
   await expect(home.pairCard).toBeHidden();
   await expect(home.notice).toBeHidden();
-  await expect(home.tiles).toHaveCount(5);
+  await expect(home.tiles).toHaveCount(6);
   await home.expectFocus('app:jellyfin');
 });
 
@@ -45,7 +45,7 @@ test('paired but Home Control never comes: connecting for the grace, then unreac
   await expect(home.notice).toContainText('Home Control isn’t reachable');
   await expect(home.notice).toContainText('The apps still work.');
   await expect(home.pairCard).toBeHidden();
-  await expect(home.tiles).toHaveCount(5);
+  await expect(home.tiles).toHaveCount(6);
   // The notice takes no focus, and the apps still open.
   await home.press('ArrowUp');
   await home.expectFocus('app:jellyfin');
@@ -129,8 +129,8 @@ test.describe('with Steam installed', () => {
   test.use({ simArgs: ['--installed-app', 'com.valvesoftware.steam'] });
 
   test('the Steam tile comes before Settings and opens the Steam app', async ({ home, sim }) => {
-    await expect(home.tiles.locator('.tile-name')).toHaveText([...NAMES.slice(0, 4), 'Steam', 'Settings']);
-    await home.press('ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight');
+    await expect(home.tiles.locator('.tile-name')).toHaveText([...NAMES.slice(0, 5), 'Steam', 'Settings']);
+    await home.press('ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight');
     await home.expectFocus('app:steam');
     await expect(home.heroLine).toHaveText('Opens Steam. Use the Mac’s own remote there.');
     await home.press('Enter');
