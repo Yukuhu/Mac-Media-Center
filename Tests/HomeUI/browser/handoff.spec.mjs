@@ -9,9 +9,12 @@ test.describe('with Steam installed', () => {
     await home.expectFocus('pair');
     sim.key('DPAD_DOWN');
     await home.expectFocus('app:jellyfin');
-    for (let i = 0; i < 10 && (await home.focused.getAttribute('data-item')) !== 'app:steam'; i += 1) {
+    // Each key reaches the page through mmc-sim: the next one goes once the focus has moved, or it can pass Steam.
+    for (let i = 0; i < 10; i += 1) {
+      const before = await home.focused.getAttribute('data-item');
+      if (before === 'app:steam') break;
       sim.key('DPAD_RIGHT');
-      await expect(home.focused).not.toHaveAttribute('data-item', 'app:jellyfin');
+      await expect(home.focused).not.toHaveAttribute('data-item', before);
     }
     await home.expectFocus('app:steam');
     sim.key('DPAD_CENTER');
