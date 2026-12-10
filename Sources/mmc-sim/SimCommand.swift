@@ -101,6 +101,9 @@ struct SimCommand: AsyncParsableCommand {
     @Flag(help: "Play an output whose volume the Mac cannot change, as on HDMI: the volume keys say the TV sets it.")
     var fixedVolume = false
 
+    @Flag(help: "Start in the first-run setup, as the Mac app does until it has been finished once.")
+    var setup = false
+
     @Option(
         name: .customLong("installed-app"),
         help: "Pretend the app with this bundle identifier is installed, so that its tile shows. May be repeated.")
@@ -113,6 +116,9 @@ struct SimCommand: AsyncParsableCommand {
         }
         if pairing == .tv && uiPort == nil {
             throw ValidationError("--pairing tv needs --ui-port: the TV answers on the home screen's overlay.")
+        }
+        if setup && uiPort == nil {
+            throw ValidationError("--setup needs --ui-port: the setup shows on the home screen.")
         }
         guard (1...3600).contains(promptTimeout) else {
             throw ValidationError("--prompt-timeout must be between 1 and 3600 seconds.")

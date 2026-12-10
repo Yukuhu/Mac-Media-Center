@@ -7,15 +7,15 @@ extension HomeLanguage: ExpressibleByArgument {}
 extension HomeClock: ExpressibleByArgument {}
 
 extension SimCommand {
-    /// What the home screen shows at start: the options, `paired` (nil when the pairings cannot be read, which shows as
-    /// paired, and as a store that failed), the registry's apps that are installed here, and this simulator's version
-    /// and certificate fingerprint.
+    /// What the home screen shows at start: the options (the setup with `--setup`), `paired` (nil when the pairings
+    /// cannot be read, which shows as paired, and as a store that failed), the registry's apps that are installed here,
+    /// and this simulator's version and certificate fingerprint.
     func initialHomeState(paired: Bool?, registry: ServiceRegistry, fingerprint: String?) -> HomeState {
         HomeState(
             language: language, clock: clock, paired: paired ?? true, homeControl: .disconnected, nowPlaying: nil,
             apps: registry.tiles(installedApps: Set(installedApps)),
             address: HomeState.address(forListeningHost: host), version: Self.version, fingerprint: fingerprint,
-            storeFailed: paired == nil)
+            storeFailed: paired == nil, setup: setup ? .start : nil)
     }
 }
 

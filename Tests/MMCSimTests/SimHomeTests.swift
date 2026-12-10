@@ -46,6 +46,16 @@ import Testing
         #expect(try SimCommand.parse(["--data-dir", "data"]).pairing == .accept)
     }
 
+    @Test func theSetupShowsOnlyWithAHomeScreen() throws {
+        let error = #expect(throws: (any Error).self) { try SimCommand.parse(["--data-dir", "data", "--setup"]) }
+        #expect(error.map { SimCommand.message(for: $0) } == "--setup needs --ui-port: the setup shows on the home screen.")
+        let registry = try ServiceRegistry.bundled()
+        let command = try SimCommand.parse(["--data-dir", "data", "--setup", "--ui-port", "0"])
+        #expect(command.initialHomeState(paired: false, registry: registry, fingerprint: nil).setup == .start)
+        let without = try SimCommand.parse(["--data-dir", "data", "--ui-port", "0"])
+        #expect(without.initialHomeState(paired: false, registry: registry, fingerprint: nil).setup == nil)
+    }
+
     @Test(arguments: [["--language", "fr"], ["--clock", "24"]])
     func anUnknownLanguageOrClockIsRefused(options: [String]) {
         #expect(throws: (any Error).self) { try SimCommand.parse(["--data-dir", "data"] + options) }
