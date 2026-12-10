@@ -46,6 +46,11 @@ func settingLine(idleOff minutes: Int) -> String {
     jsonLine(["event": "setting", "idleOff": minutes])
 }
 
+/// The line for where a service plays, chosen in Settings.
+func settingLine(engine: ServiceEngine, for service: String) -> String {
+    jsonLine(["event": "setting", "service": service, "engine": engine.rawValue])
+}
+
 /// The line for a command the router sends to native code: volume and power (design §9.6, §9.7).
 func commandLine(_ command: RemoteCommand) -> String {
     jsonLine(["event": "command", "command": command.rawValue])
@@ -82,8 +87,10 @@ private func number(_ share: Double) -> String {
 }
 
 /// Another app came to the front by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md).
-func handoffLine(app: String) -> String {
-    jsonLine(["event": "front", "handoff": app])
+func handoffLine(app: String, with opener: String? = nil) -> String {
+    var line: [String: Any] = ["event": "front", "handoff": app]
+    if let opener { line["app"] = opener }
+    return jsonLine(line)
 }
 
 /// What the display did: `sleep` turns the screen off, `wake` on (design §9.7).

@@ -29,6 +29,8 @@ public enum HomeBridge {
         case restart
         /// An action of the first-run setup, or Settings' "Run setup again" (home page).
         case setup(HomeSetup.Action)
+        /// Where a service plays, chosen in Settings (home page).
+        case setEngine(id: String, engine: ServiceEngine)
         /// A key on the on-screen keyboard (overlay page).
         case keyboard(KeyboardAction)
         /// The answer to the pairing prompt `id`: Allow or Don't allow (overlay page).
@@ -98,7 +100,7 @@ public enum HomeBridge {
         switch message {
         case .ready: true
         case .keyboard, .answerPrompt: page == .overlay
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup: page == .home
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine: page == .home
         }
     }
 
@@ -144,6 +146,11 @@ public enum HomeBridge {
             return .restart
         case "setup":
             return setupAction(raw).map(PageMessage.setup)
+        case "setEngine":
+            guard let id = raw.id, ServiceRegistry.isID(id),
+                let engine = raw.engine.flatMap(ServiceEngine.init(rawValue:))
+            else { return nil }
+            return .setEngine(id: id, engine: engine)
         case "keyboard":
             return keyboardAction(raw).map(PageMessage.keyboard)
         case "prompt":
@@ -197,8 +204,11 @@ private struct RawPageMessage: Decodable {
     var number: Int?
     var answer: String?
     var on: Bool?
+    var engine: String?
 
-    private enum CodingKeys: String, CodingKey { case type, id, screen, language, minutes, action, text, answer, on }
+    private enum CodingKeys: String, CodingKey {
+        case type, id, screen, language, minutes, action, text, answer, on, engine
+    }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -214,6 +224,7 @@ private struct RawPageMessage: Decodable {
         number = try? container.decodeIfPresent(Int.self, forKey: .id)
         answer = try? container.decodeIfPresent(String.self, forKey: .answer)
         on = try? container.decodeIfPresent(Bool.self, forKey: .on)
+        engine = try? container.decodeIfPresent(String.self, forKey: .engine)
     }
 }
 
@@ -226,7 +237,22 @@ private struct StateMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
-            fingerprint, idleOff, keyboard, prompt, pointer, setup
+            fingerprint, idleOff, keyboard, prompt, pointer, setup, services
+    }
+
+    /// A service's choice in Settings: never a link.
+    private struct Service: Encodable {
+        let choice: ServiceChoice
+
+        private enum CodingKeys: String, CodingKey { case id, name, engines, engine }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(choice.id, forKey: .id)
+            try container.encode(choice.name, forKey: .name)
+            try container.encode(choice.engines.map(\.rawValue), forKey: .engines)
+            try container.encode(choice.engine.rawValue, forKey: .engine)
+        }
     }
 
     private struct Setup: Encodable {
@@ -389,6 +415,7 @@ private struct StateMessage: Encodable {
             try container.encodeNil(forKey: .pointer)
         }
         try encodeOrNull(state.setup.map(Setup.init), forKey: .setup, in: &container)
+        try container.encode(state.services.map(Service.init), forKey: .services)
     }
 }
 

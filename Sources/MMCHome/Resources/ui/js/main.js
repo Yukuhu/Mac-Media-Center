@@ -7,6 +7,7 @@ import { appFor, createModel, linkView, msUntilLinkChange, readState, receive, r
 import { createView, render } from './render.js';
 import {
   IDLE_CHOICES,
+  engineItem,
   fingerprintText,
   homeControlItem,
   settingsAction,
@@ -371,6 +372,18 @@ function settingsScene(state, link, language) {
       heading: t(language, 'settings.language'),
       choices: LANGUAGES.map((code) => choice(`language:${code}`, t(language, `language.${code}`), code === language)),
     },
+    services: {
+      heading: t(language, 'settings.services'),
+      rows: state.services.map((service) => ({
+        label: t(language, 'settings.engine.label', { name: service.name }),
+        choices: service.engines.map((engine) =>
+          choice(engineItem(service.id, engine), t(language, `settings.engine.${engine}`), engine === service.engine),
+        ),
+        note: service.engines.includes('safari')
+          ? t(language, 'settings.engine.safariNote', { name: service.name })
+          : null,
+      })),
+    },
     display: {
       heading: t(language, 'settings.display'),
       label: t(language, 'settings.idleOff'),
@@ -510,7 +523,10 @@ function heroFor(item, language) {
   const app = appFor(model, item);
   if (app === null) return { title: '', ok: '', line: '' };
   const name = nameOf(app, language);
-  return { title: name, ok: t(language, 'hero.ok'), line: t(language, `opens.${app.opens}`, { name }) };
+  // A service handed over to Safari says so, as Steam's tile does.
+  const inSafari = model.state.services.some((service) => service.id === app.id && service.engine === 'safari');
+  const line = inSafari ? t(language, 'opens.safari', { name }) : t(language, `opens.${app.opens}`, { name });
+  return { title: name, ok: t(language, 'hero.ok'), line };
 }
 
 function nameOf(app, language) {

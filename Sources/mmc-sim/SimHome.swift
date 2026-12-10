@@ -15,7 +15,7 @@ extension SimCommand {
             language: language, clock: clock, paired: paired ?? true, homeControl: .disconnected, nowPlaying: nil,
             apps: registry.tiles(installedApps: Set(installedApps)),
             address: HomeState.address(forListeningHost: host), version: Self.version, fingerprint: fingerprint,
-            storeFailed: paired == nil, setup: setup ? .start : nil)
+            storeFailed: paired == nil, setup: setup ? .start : nil, services: registry.choices(chosen: [:]))
     }
 }
 
@@ -44,7 +44,7 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .hub(let event): eventLine(event)
     case .front(.home): frontLine(surface: "home")
     case .front(.surface(let id, _, _)): frontLine(surface: id)
-    case .front(.handoff(let id, _)): handoffLine(app: id)
+    case .front(.handoff(let id, _, let app)): handoffLine(app: id, with: app)
     case .open(let entry): openLine(app: entry.id, link: entry.link)
     case .openRefused: errorLine("the home screen asked to open an app it does not show")
     case .screen(let screen): screenLine(screen)
@@ -56,6 +56,7 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .restart: restartLine()
     case .setup(let step): setupLine(step)
     case .setupFinished(let startAtLogin): setupFinishedLine(startAtLogin: startAtLogin)
+    case .engine(let id, let engine): settingLine(engine: engine, for: id)
     case .command(let command): commandLine(command)
     case .volume(let indicator): volumeLine(indicator)
     }

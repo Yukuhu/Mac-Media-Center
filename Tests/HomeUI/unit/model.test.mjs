@@ -74,6 +74,7 @@ test('the state message is read tolerantly', () => {
     prompt: null,
     pointer: null,
     setup: null,
+    services: [],
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });
@@ -223,6 +224,24 @@ test('the setup is read tolerantly: unknown buttons, sources and checks are drop
   const bare = state({ setup: { step: 'display', checks: { display: { count: 0, width: 1, height: 1 } } } }).setup;
   assert.equal(bare.checks.display, null);
   assert.equal(state({ setup: { step: 'done', startAtLogin: false } }).setup.startAtLogin, false);
+});
+
+test('the services with a choice are read tolerantly', () => {
+  const services = state({
+    services: [
+      { id: 'netflix', name: 'Netflix', engines: ['embedded', 'safari'], engine: 'safari' },
+      { id: 'netflix', name: 'Again', engines: ['embedded', 'safari'], engine: 'embedded' },
+      { id: 'one', name: 'One', engines: ['embedded'], engine: 'embedded' },
+      { id: 'odd', name: 'Odd', engines: ['embedded', 'chromium'], engine: 'chromium' },
+      { id: 'chosen', name: 'Chosen', engines: ['embedded', 'safari'], engine: 'chromium' },
+      { id: 'Bad ID', name: 'Bad', engines: ['embedded', 'safari'], engine: 'safari' },
+      { id: 'nameless', engines: ['embedded', 'safari'], engine: 'safari' },
+      null,
+    ],
+  }).services;
+  assert.deepEqual(services, [{ id: 'netflix', name: 'Netflix', engines: ['embedded', 'safari'], engine: 'safari' }]);
+  assert.ok(Object.isFrozen(services) && Object.isFrozen(services[0]) && Object.isFrozen(services[0].engines));
+  assert.deepEqual(state({ services: 'netflix' }).services, []);
 });
 
 test('an app item names its app', () => {

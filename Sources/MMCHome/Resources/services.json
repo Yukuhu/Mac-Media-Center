@@ -18,6 +18,15 @@
     },
     { "id": "dazn", "name": "DAZN", "icon": "ball", "link": "https://www.dazn.com/", "hosts": ["dazn.com"] },
     {
+      "id": "netflix",
+      "name": "Netflix",
+      "icon": "tv",
+      "link": "https://www.netflix.com/",
+      "hosts": ["netflix.com"],
+      "engines": ["embedded", "safari"],
+      "readsTitle": false
+    },
+    {
       "id": "steam",
       "name": "Steam",
       "icon": "gamepad",

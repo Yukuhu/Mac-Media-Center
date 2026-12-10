@@ -13,6 +13,8 @@ const FINGERPRINT = /^[0-9a-fA-F]{64}$/;
 const MAX_LABEL = 64;
 /** The local sources a key can come from (KeySource in Swift, without Home Control). */
 const KEY_SOURCES = Object.freeze(['keyboard', 'controller', 'mediaKeys']);
+/** Where a service may play (ServiceEngine in Swift). */
+export const ENGINES = Object.freeze(['embedded', 'safari']);
 /** The firewall as the setup's checks read it (FirewallCheck in Swift). */
 const FIREWALL = Object.freeze(['off', 'allowed', 'blocked', 'on']);
 
@@ -57,7 +59,32 @@ export function readState(message) {
     prompt: readPrompt(message.prompt),
     pointer: readPointer(message.pointer),
     setup: readSetup(message.setup),
+    services: readServices(message.services),
   });
+}
+
+/**
+ * The services Settings offers a choice for: each with a name, at least two engines it knows, and one of them chosen.
+ * Anything else is dropped, and a service listed twice counts once.
+ */
+function readServices(services) {
+  const read = [];
+  for (const service of Array.isArray(services) ? services : []) {
+    if (service === null || typeof service !== 'object' || !ID.test(service.id)) continue;
+    if (typeof service.name !== 'string' || service.name === '' || read.some(({ id }) => id === service.id)) continue;
+    const offered = Array.isArray(service.engines) ? service.engines : [];
+    const engines = ENGINES.filter((engine) => offered.includes(engine));
+    if (engines.length < 2 || !engines.includes(service.engine)) continue;
+    read.push(
+      Object.freeze({
+        id: service.id,
+        name: service.name.slice(0, MAX_LABEL),
+        engines: Object.freeze(engines),
+        engine: service.engine,
+      }),
+    );
+  }
+  return Object.freeze(read);
 }
 
 /** The first-run setup while it runs, or null; anything it does not know is dropped. */

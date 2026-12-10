@@ -112,6 +112,8 @@ public final class HomeHost: Sendable {
         case setup(HomeSetup.Step)
         /// The first-run setup ended: the host keeps it as done, and opens the MMC at login or stops doing so.
         case setupFinished(startAtLogin: Bool)
+        /// Where a service plays, chosen in Settings, now in the state: the host keeps it.
+        case engine(id: String, engine: ServiceEngine)
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
         /// A volume key's result, as the overlay's indicator shows it.
@@ -320,11 +322,11 @@ public final class HomeHost: Sendable {
         }
     }
 
-    /// A link from Home Control opens in the service that claims it, or in the web surface; a link that is not
+    /// A link from Home Control opens where the service that claims it plays, or in the web surface; a link that is not
     /// `https` (another app's) is not opened.
     private func open(link: String) async {
         if let service = registry.service(for: link) {
-            return await show(service: service.id, link: link, resume: false)
+            return await open(service, link: link, resume: false)
         }
         guard URLComponents(string: link)?.scheme?.lowercased() == "https" else { return }
         await show(service: Surfaces.web, link: link, resume: false)
@@ -373,9 +375,21 @@ public final class HomeHost: Sendable {
         platform.report(.front(.home))
     }
 
+    /// Opens a website where the choice kept for it says
+    /// (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md): in its surface, or handed over to the
+    /// engine's app, such as Safari.
+    private func open(_ entry: ServiceRegistry.Entry, link: String, resume: Bool) async {
+        let engine = entry.engine(chosen: feed.state.services.first { $0.id == entry.id }?.engine)
+        if let app = engine.app {
+            return await handOff(to: entry, link: link, app: app)
+        }
+        await show(service: entry.id, link: link, resume: resume)
+    }
+
     /// Hands the screen to another app (docs/superpowers/specs/2026-12-09-steam-handoff-design.md): Home Control hears
-    /// its id as `currentApp`, and the platform opens its link. The idle time stops: playing sends the MMC no keys.
-    private func handOff(to entry: ServiceRegistry.Entry) async {
+    /// the tile's id as `currentApp`, and the platform opens `link`, with `app` if given. The idle time stops: playing
+    /// sends the MMC no keys.
+    private func handOff(to entry: ServiceRegistry.Entry, link: String, app: String?) async {
         showsSurface.withLock { $0 = true }
         feed.update {
             $0.service = nil
@@ -389,7 +403,7 @@ public final class HomeHost: Sendable {
             $0.currentApp = entry.id
             if cleared { $0.nowPlaying = nil }
         }
-        platform.report(.front(.handoff(id: entry.id, link: entry.link)))
+        platform.report(.front(.handoff(id: entry.id, link: link, app: app)))
     }
 
     /// Starts the idle time again where it counts: with the screen on and nothing handed over. Elsewhere it stops.
@@ -552,7 +566,12 @@ public final class HomeHost: Sendable {
     /// Tells Home Control and the home screen what the surface in front plays, if that changed.
     private func read(_ media: SurfaceMedia) async {
         guard showsSurface.withLock({ $0 }), feed.state.service == media.surface else { return }
-        let nowPlaying = NowPlaying(reading: media, serviceName: registry.entry(id: media.surface)?.name)
+        let entry = registry.entry(id: media.surface)
+        // A service whose terms forbid reading its page (§11.3) is heard by its playback state alone.
+        let reading =
+            entry?.readsTitle == false
+            ? SurfaceMedia(surface: media.surface, title: nil, playback: media.playback) : media
+        let nowPlaying = NowPlaying(reading: reading, serviceName: entry?.name)
         guard storeNowPlaying(nowPlaying, for: media.surface) else { return }
         // Another surface may have come to the front since: then this reading is not Home Control's to hear.
         await reported.report { state in
@@ -593,8 +612,8 @@ public final class HomeHost: Sendable {
             platform.report(.open(entry))
             switch entry.opens {
             // A website comes to the front; one still alive is resumed as it was left.
-            case .website: await show(service: entry.id, link: entry.link, resume: true)
-            case .app: await handOff(to: entry)
+            case .website: await open(entry, link: entry.link, resume: true)
+            case .app: await handOff(to: entry, link: entry.link, app: nil)
             case .jellyfin, .settings: break
             }
         case .screen(let screen):
@@ -625,6 +644,17 @@ public final class HomeHost: Sendable {
             platform.report(.restart)
         case .setup(let action):
             await setup(action)
+        case .setEngine(let id, let engine):
+            // Only an engine the service offers: a choice Settings shows.
+            guard feed.state.services.contains(where: { $0.id == id && $0.engines.contains(engine) }) else { return }
+            feed.update { state in
+                state.services = state.services.map { choice in
+                    var choice = choice
+                    if choice.id == id { choice.engine = engine }
+                    return choice
+                }
+            }
+            platform.report(.engine(id: id, engine: engine))
         case .keyboard(let action):
             // A key from a keyboard that is no longer open is too late: ignored.
             guard let keyboard = feed.state.keyboard else { return }
@@ -676,7 +706,7 @@ extension HomeHost.Event: CustomStringConvertible {
         case .hub(let event): event.description
         case .front(.home): "front home"
         case .front(.surface(let id, _, _)): "front \(id)"
-        case .front(.handoff(let id, _)): "front \(id), by handoff"
+        case .front(.handoff(let id, _, let app)): "front \(id), by handoff\(app.map { " to \($0)" } ?? "")"
         case .open(let entry): "open \(entry.id)"
         case .openRefused(let id): "open \(id) refused: not on the Apps row"
         case .screen(let screen): "screen \(screen.rawValue)"
@@ -688,6 +718,7 @@ extension HomeHost.Event: CustomStringConvertible {
         case .restart: "restart: the pairings cannot be read"
         case .setup(let step): "setup: \(step.rawValue)"
         case .setupFinished(let startAtLogin): "setup finished, \(startAtLogin ? "" : "not ")opening at login"
+        case .engine(let id, let engine): "engine \(id): \(engine.rawValue)"
         case .command(let command): "native command \(command.rawValue)"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"

@@ -84,8 +84,10 @@ function createSettings(view) {
   view.settings = view.document.getElementById('settings');
   view.settingsTitle = view.document.getElementById('settings-title');
   const sections = view.document.getElementById('settings-sections');
-  const section = (name) => {
-    const node = make('section', `settings-section settings-${name}`, sections);
+  // Two columns at TV sizes, so that Settings fits on one screen: the main settings, and Services and About.
+  const columns = [make('div', 'settings-column', sections), make('div', 'settings-column settings-side', sections)];
+  const section = (name, column = 0) => {
+    const node = make('section', `settings-section settings-${name}`, columns[column]);
     return { node, heading: make('h2', 'settings-heading', node) };
   };
   const line = (className, parent) => make('p', className, parent);
@@ -109,7 +111,9 @@ function createSettings(view) {
     note: line('settings-note', display.node),
     controls: make('div', 'settings-controls', display.node),
   };
-  const about = section('about');
+  const services = section('services', 1);
+  view.servicesSection = { node: services.node, heading: services.heading, rows: make('div', null, services.node) };
+  const about = section('about', 1);
   view.about = {
     heading: about.heading,
     version: line('settings-line', about.node),
@@ -215,6 +219,8 @@ function renderSettings(view, settings, focusable) {
   view.display.note.textContent = settings.display.note;
   renderChoices(view, view.display.controls, settings.display.choices);
 
+  renderServices(view, settings.services);
+
   view.about.heading.textContent = settings.about.heading;
   view.about.version.textContent = settings.about.version;
   view.about.protocol.textContent = settings.about.protocol;
@@ -225,6 +231,28 @@ function renderSettings(view, settings, focusable) {
   for (const node of view.settings.querySelectorAll('[data-item]')) {
     node.classList.toggle('is-focused', focusable && node.dataset.item === settings.focused);
   }
+}
+
+/** Draws each service's choice of where it plays: a line, its choices, and a note; hidden when there are none. */
+function renderServices(view, services) {
+  const { make, servicesSection } = view;
+  servicesSection.node.hidden = services.rows.length === 0;
+  servicesSection.heading.textContent = services.heading;
+  const blocks = services.rows.map((row) => {
+    const block = make('div', 'settings-service');
+    make('p', 'settings-line', block).textContent = row.label;
+    const controls = make('div', 'settings-controls', block);
+    for (const choice of row.choices) {
+      const node = make('div', 'button choice', controls);
+      node.dataset.item = choice.item;
+      node.textContent = choice.label;
+      node.classList.toggle('is-selected', choice.selected);
+      node.setAttribute('aria-checked', String(choice.selected));
+    }
+    if (row.note) make('p', 'settings-note', block).textContent = row.note;
+    return block;
+  });
+  servicesSection.rows.replaceChildren(...blocks);
 }
 
 /** Draws a row of choices, each marked when it is the host's current value. */

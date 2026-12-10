@@ -18,6 +18,21 @@ import Testing
         #expect(!hotKey.isRegistered)
     }
 
+    /// Netflix in Safari (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md): Safari is found by
+    /// its bundle identifier, whatever the default browser. CI opens no app.
+    @Test func safariIsFoundByItsBundleIdentifier() throws {
+        let safari = try #require(ServiceEngine.safari.app)
+        #expect(Handoff.appURL(for: safari) != nil)
+    }
+
+    @Test func anAppThatIsNotInstalledEndsTheHandoffAtOnce() {
+        let seen = Seen()
+        let handoff = Handoff { seen.held() }
+        handoff.begin(link: "https://www.netflix.com/", app: "io.github.mac-media-center.no-such-app")
+        #expect(seen.heldCount == 1)
+        #expect(handoff.app == nil)
+    }
+
     @Test func duringAHandoffOnlyAHeldHomeButtonCounts() async throws {
         let controllers = GameControllers()
         let seen = Seen()

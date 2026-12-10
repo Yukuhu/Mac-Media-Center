@@ -206,7 +206,7 @@ Only an instance that launchd started is watched. So:
 | S6 | The setup's end reports the start-at-login choice; the platform registers or unregisters the agent |
 | S7 | An existing installation shows the setup once after this update, because it has never finished it |
 
-## Open questions for the owner
+## Settled by the owner
 
-1. Should an existing installation skip the setup (S7), for example when it is already paired?
-2. Is "restart it if it stops" welcome, or should a crash leave the app closed until the next login?
+1. An existing installation shows the setup once, even when it is already paired (S7 stays).
+2. The watchdog stays: with start at login on, the app comes back after a crash.

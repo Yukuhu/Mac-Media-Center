@@ -2,7 +2,7 @@
 // a key that does nothing is ignored silently.
 import { expect, test } from './fixtures.mjs';
 
-const APPS = ['app:jellyfin', 'app:youtube', 'app:prime', 'app:dazn', 'app:settings'];
+const APPS = ['app:jellyfin', 'app:youtube', 'app:prime', 'app:dazn', 'app:netflix', 'app:settings'];
 
 test('arrows move across the pair card and the Apps row, without wrapping', async ({ home }) => {
   await home.expectFocus('pair');
@@ -84,7 +84,7 @@ test('holding OK opens an app once', async ({ home, sim, page }) => {
 
 test('OK on Settings opens the Settings screen; Back closes it, and focus returns', async ({ home, sim }) => {
   await home.press('ArrowDown', 'ArrowLeft');
-  for (let i = 0; i < 4; i += 1) await home.press('ArrowRight');
+  for (let i = 0; i < 5; i += 1) await home.press('ArrowRight');
   await home.press('Enter');
   await expect(home.settings).toBeVisible();
   await expect(home.settingsTitle).toHaveText('Settings');
@@ -128,7 +128,7 @@ test('Home goes to the first item of the top row, and closes a panel', async ({ 
   await home.press('ArrowRight', 'ArrowRight', 'Home');
   await home.expectFocus('app:jellyfin');
 
-  for (let i = 0; i < 4; i += 1) await home.press('ArrowRight');
+  for (let i = 0; i < 5; i += 1) await home.press('ArrowRight');
   await home.press('Enter');
   await expect(home.settings).toBeVisible();
   await home.press('Home');

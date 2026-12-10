@@ -29,6 +29,36 @@ public struct AppTile: Sendable, Equatable {
     }
 }
 
+/// Where a website plays (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md): in the MMC's own
+/// web view, or handed over to Safari.
+public enum ServiceEngine: String, Sendable, Equatable, CaseIterable {
+    case embedded, safari
+
+    /// The app that opens the service's links, by bundle identifier; nil for the MMC itself.
+    public var app: String? {
+        switch self {
+        case .embedded: nil
+        case .safari: "com.apple.Safari"
+        }
+    }
+}
+
+/// A service with more than one engine, as Settings shows its choice: the engines in the order offered, and the one
+/// chosen.
+public struct ServiceChoice: Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var engines: [ServiceEngine]
+    public var engine: ServiceEngine
+
+    public init(id: String, name: String, engines: [ServiceEngine], engine: ServiceEngine) {
+        self.id = id
+        self.name = name
+        self.engines = engines
+        self.engine = engine
+    }
+}
+
 /// The service registry (design §9.8) as far as the home screen needs it: one entry per Apps tile, in the row's
 /// order. Read from `services.json`; see `docs/superpowers/specs/2026-12-09-home-screen-design.md`.
 public struct ServiceRegistry: Sendable, Equatable {
@@ -45,10 +75,15 @@ public struct ServiceRegistry: Sendable, Equatable {
         /// The hosts a website claims, with their subdomains: a link to one opens in its surface. The file's `hosts`, or
         /// else the host of its own link; none for any other tile.
         public var hosts: [String]
+        /// Where a website may play, in the order offered, the first the default: the file's `engines`, or else the
+        /// MMC alone. None for any other tile.
+        public var engines: [ServiceEngine]
+        /// Whether now playing may read the page's title: not for a service whose terms forbid reading it (§11.3).
+        public var readsTitle: Bool
 
         public init(
             id: String, name: String?, icon: String, link: String, requiresApp: String?, opens: AppTile.Opening,
-            hosts: [String] = []
+            hosts: [String] = [], engines: [ServiceEngine]? = nil, readsTitle: Bool = true
         ) {
             self.id = id
             self.name = name
@@ -57,6 +92,13 @@ public struct ServiceRegistry: Sendable, Equatable {
             self.requiresApp = requiresApp
             self.opens = opens
             self.hosts = hosts
+            self.engines = engines ?? (opens == .website ? [.embedded] : [])
+            self.readsTitle = readsTitle
+        }
+
+        /// The engine to play in, given the choice kept for it: that one if it is still offered, else the first.
+        public func engine(chosen: ServiceEngine?) -> ServiceEngine {
+            chosen.flatMap { engines.contains($0) ? $0 : nil } ?? engines.first ?? .embedded
         }
     }
 
@@ -124,6 +166,10 @@ public struct ServiceRegistry: Sendable, Equatable {
                 own.append("\(place) \(problem.text)")
             }
             let hosts = Self.hosts(of: raw, opens: opens, place: place, problems: &own)
+            let engines = Self.engines(of: raw, opens: opens, place: place, problems: &own)
+            if raw.readsTitle != nil, opens != nil, opens != .website {
+                own.append("\(place) only a website has readsTitle.")
+            }
             if own.isEmpty {
                 for host in hosts where claimed.contains(where: { Self.overlap(host, $0) }) {
                     own.append("\(place) the host \(host) is already claimed.")
@@ -135,7 +181,7 @@ public struct ServiceRegistry: Sendable, Equatable {
                 entries.append(
                     Entry(
                         id: raw.id, name: raw.name, icon: raw.icon, link: raw.link, requiresApp: raw.requiresApp,
-                        opens: opens, hosts: hosts))
+                        opens: opens, hosts: hosts, engines: engines, readsTitle: raw.readsTitle ?? true))
             }
         }
         guard problems.isEmpty else { throw Invalid(problems: problems) }
@@ -153,6 +199,16 @@ public struct ServiceRegistry: Sendable, Equatable {
         else { return nil }
         return entries.first { entry in
             entry.opens == .website && entry.hosts.contains { Self.host(host, isClaimedBy: $0) }
+        }
+    }
+
+    /// The services Settings offers a choice for, those with more than one engine, with the engine each plays in given
+    /// the choices kept (`chosen`, by service id).
+    public func choices(chosen: [String: ServiceEngine]) -> [ServiceChoice] {
+        entries.compactMap { entry in
+            guard entry.engines.count > 1, let name = entry.name else { return nil }
+            return ServiceChoice(
+                id: entry.id, name: name, engines: entry.engines, engine: entry.engine(chosen: chosen[entry.id]))
         }
     }
 
@@ -221,6 +277,23 @@ public struct ServiceRegistry: Sendable, Equatable {
         return hosts
     }
 
+    /// The engines an entry offers: its `engines`, checked, or else none (the entry's default) for a website.
+    private static func engines(
+        of raw: RawEntry, opens: AppTile.Opening?, place: String, problems: inout [String]
+    ) -> [ServiceEngine]? {
+        guard let names = raw.engines else { return nil }
+        guard opens == .website else {
+            if opens != nil { problems.append("\(place) only a website has engines.") }
+            return nil
+        }
+        let engines = names.compactMap(ServiceEngine.init(rawValue:))
+        guard !names.isEmpty, engines.count == names.count, Set(engines).count == engines.count else {
+            problems.append("\(place) engines must list embedded or safari, each at most once.")
+            return nil
+        }
+        return engines
+    }
+
     /// `host` is `claim` or one of its subdomains.
     static func host(_ host: String, isClaimedBy claim: String) -> Bool {
         host == claim || host.hasSuffix("." + claim)
@@ -283,7 +356,9 @@ private struct RawEntry: Decodable {
         init?(intValue: Int) { nil }
     }
 
-    private static let known: Set<String> = ["id", "name", "icon", "link", "requiresApp", "hosts"]
+    private static let known: Set<String> = [
+        "id", "name", "icon", "link", "requiresApp", "hosts", "engines", "readsTitle",
+    ]
 
     var id: String
     var name: String?
@@ -291,6 +366,8 @@ private struct RawEntry: Decodable {
     var link: String
     var requiresApp: String?
     var hosts: [String]?
+    var engines: [String]?
+    var readsTitle: Bool?
     var unknownKeys: [String]
 
     init(from decoder: any Decoder) throws {
@@ -301,6 +378,8 @@ private struct RawEntry: Decodable {
         link = try container.decode(String.self, forKey: AnyKey(stringValue: "link"))
         requiresApp = try container.decodeIfPresent(String.self, forKey: AnyKey(stringValue: "requiresApp"))
         hosts = try container.decodeIfPresent([String].self, forKey: AnyKey(stringValue: "hosts"))
+        engines = try container.decodeIfPresent([String].self, forKey: AnyKey(stringValue: "engines"))
+        readsTitle = try container.decodeIfPresent(Bool.self, forKey: AnyKey(stringValue: "readsTitle"))
         unknownKeys = container.allKeys.map(\.stringValue).filter { !Self.known.contains($0) }
     }
 }

@@ -28,7 +28,7 @@ test('the remote moves the focus on the home page and opens a tile', async ({ ho
 
 test('the remote opens Settings, chooses a language and goes back', async ({ home, sim }) => {
   sim.key('DPAD_DOWN');
-  for (let i = 0; i < 4; i += 1) sim.key('DPAD_RIGHT');
+  for (let i = 0; i < 5; i += 1) sim.key('DPAD_RIGHT');
   await home.expectFocus('app:settings');
   sim.key('DPAD_CENTER');
   await expect(home.settings).toBeVisible();

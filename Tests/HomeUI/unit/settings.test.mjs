@@ -2,8 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { js } from './ui.mjs';
 
-const { IDLE_CHOICES, fingerprintText, homeControlItem, settingsAction, settingsRemembered, settingsRows } =
-  await import(js('settings.js'));
+const {
+  IDLE_CHOICES,
+  engineItem,
+  fingerprintText,
+  homeControlItem,
+  settingsAction,
+  settingsRemembered,
+  settingsRows,
+} = await import(js('settings.js'));
 const { move, startFocus } = await import(js('focus.js'));
 
 const state = (fields = {}) => ({ language: 'en', paired: true, idleOff: 60, ...fields });
@@ -21,6 +28,24 @@ test('paired, the first row unpairs; not paired, it explains pairing', () => {
   ]);
   assert.deepEqual(settingsRows(state({ paired: false }))[0], { id: 'homeControl', items: ['pair-help', 'run-setup'] });
   assert.deepEqual(settingsAction('run-setup'), { kind: 'runSetup' });
+});
+
+test('each service with a choice has a row of engines, entered at the chosen one', () => {
+  const netflix = { id: 'netflix', name: 'Netflix', engines: ['embedded', 'safari'], engine: 'safari' };
+  const rows = settingsRows(state({ services: [netflix] }));
+  assert.deepEqual(rows.at(-1), { id: 'service:netflix', items: ['engine:netflix:embedded', 'engine:netflix:safari'] });
+  assert.equal(engineItem('netflix', 'safari'), 'engine:netflix:safari');
+  assert.equal(settingsRemembered(state({ services: [netflix] }))['service:netflix'], 'engine:netflix:safari');
+  const focus = move(startFocus(rows, settingsRemembered(state({ services: [netflix] }))), rows, 'down');
+  const last = move(move(focus, rows, 'down'), rows, 'down');
+  assert.equal(last.item, 'engine:netflix:safari');
+  assert.deepEqual(settingsAction('engine:netflix:safari'), {
+    kind: 'send',
+    message: { type: 'setEngine', id: 'netflix', engine: 'safari' },
+  });
+  assert.equal(settingsAction('engine:netflix:chromium'), null);
+  assert.equal(settingsAction('engine:netflix'), null);
+  assert.equal(settingsAction('engine:netflix:safari:x'), null);
 });
 
 test('while the pairings cannot be read, the first row restarts, paired or not', () => {
