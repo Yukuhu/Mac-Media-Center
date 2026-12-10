@@ -85,7 +85,8 @@ public enum KeyTarget: String, Sendable, Equatable {
     case home, overlay
 }
 
-/// Turns remote keys into commands and delivers them: to the overlay while it has a prompt or the keyboard open, else
+/// Turns remote keys into commands and delivers them: to the overlay while it has a prompt, the keyboard or the
+/// Jellyfin sign-in open, else
 /// to the home page; Home to both; volume and power to native code. A held key that repeats is delivered again after
 /// `Timing.initialDelay`, then every `Timing.interval`, until its `endLong`, any other key, `stop()`, or
 /// `Timing.maxHold`.
@@ -155,7 +156,7 @@ public final class InputRouter: Sendable {
     /// nothing open in the overlay, every page command but Home goes to the surface instead (`Delivery.service`).
     public static func targets(for command: RemoteCommand, in state: HomeState) -> [KeyTarget] {
         guard !command.isNative else { return [] }
-        let overlayHasInput = state.prompt != nil || state.keyboard != nil
+        let overlayHasInput = state.prompt != nil || state.keyboard != nil || state.jellyfinSignIn != nil
         // Home always ends on the home screen: the overlay closes what it has, then the home page goes home.
         if command == .home { return overlayHasInput ? [.overlay, .home] : [.home] }
         return [overlayHasInput ? .overlay : .home]
@@ -187,7 +188,7 @@ public final class InputRouter: Sendable {
 
     /// Whether page commands go to the surface in front: one is in front, and the overlay has nothing open.
     static func surfaceTakesKeys(in state: HomeState) -> Bool {
-        state.service != nil && state.prompt == nil && state.keyboard == nil
+        state.service != nil && state.prompt == nil && state.keyboard == nil && state.jellyfinSignIn == nil
     }
 
     /// Ends any repeat, as when Home Control disconnects.

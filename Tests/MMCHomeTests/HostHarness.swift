@@ -9,8 +9,21 @@ import Testing
 
 let helloPairing = #"{"type":"hello","protocol":1,"hc":{"version":"0.42.0"},"features":["control.v1"]}"#
 
+/// A paired Home Control's hello that lists `jellyfin.v1`.
+func helloPairedJellyfin(_ key: String) -> String {
+    #"{"type":"hello","protocol":1,"features":["control.v1","jellyfin.v1"],"clientKey":"\#(key)"}"#
+}
+
 func helloPaired(_ key: String) -> String {
     #"{"type":"hello","protocol":1,"hc":{"version":"0.42.0"},"features":["control.v1"],"clientKey":"\#(key)"}"#
+}
+
+/// What a host signs in to Jellyfin with, in a test.
+struct JellyfinSignInSetup {
+    var device: JellyfinDevice
+    var api: any JellyfinAPI
+    var timing: JellyfinSignInTiming
+    var signedIn: JellyfinSignedIn?
 }
 
 /// A Boolean the test sets and a platform closure reads.
@@ -71,6 +84,8 @@ enum Record: Equatable, Sendable {
     case power(on: Bool)
     /// The setup's checks were read.
     case checksRead
+    /// jellyfin-web was handed these credentials.
+    case jellyfinPage(JellyfinCredentials)
 }
 
 /// What the harness's platform answers to the setup's checks.
@@ -95,25 +110,33 @@ final class VolumeBox: Sendable {
 
 /// A Home Control connection as the hub sees it; keeps what the hub sends on it.
 final class Connection: Sendable {
-    private final class Sent: Sendable {
-        let messages = Mutex<[String]>([])
-    }
-
     let id: ConnectionID
     let handle: ConnectionHandle
-    private let sent = Sent()
+    private let sent = Watched<[String]>([])
 
     init(id: ConnectionID, host: String) {
         self.id = id
         let sent = sent
         handle = ConnectionHandle(
-            id: id, remoteHost: host, send: { message in sent.messages.withLock { $0.append(message) } },
-            close: { _ in })
+            id: id, remoteHost: host, send: { message in sent.update { $0.append(message) } }, close: { _ in })
+    }
+
+    /// Every message the hub sent, parsed.
+    var messages: [JSONTree] {
+        sent.value.compactMap { try? JSONTree.parse($0) }
+    }
+
+    /// Waits for the hub's first message of `type` and returns it.
+    func next(_ type: String) async throws -> JSONTree {
+        try await sent.wait(for: "a \(type) message") { messages in
+            messages.contains { (try? JSONTree.parse($0))?["type"] == .string(type) }
+        }
+        return try #require(messages.first { $0["type"] == .string(type) })
     }
 
     /// The client key of the `paired` message the hub sent, if it sent one.
     var clientKey: String? {
-        sent.messages.withLock { $0 }.lazy.compactMap { try? JSONTree.parse($0) }
+        sent.value.lazy.compactMap { try? JSONTree.parse($0) }
             .first { $0["type"] == "paired" }?["clientKey"]
             .flatMap { if case .string(let key) = $0 { key } else { nil } }
     }
@@ -143,7 +166,8 @@ final class HostHarness: Sendable {
     /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices. `jellyfin` is
     /// the Jellyfin server the host starts with, as kept.
     init(
-        store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil
+        store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil,
+        jellyfinSignIn: JellyfinSignInSetup? = nil
     ) throws {
         let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -188,8 +212,10 @@ final class HostHarness: Sendable {
                 setupChecks: { [checks] in
                     log.update { $0.append(.checksRead) }
                     return checks.value
-                }),
-            jellyfin: jellyfin,
+                },
+                jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } }),
+            jellyfin: jellyfin, jellyfinSignedIn: jellyfinSignIn?.signedIn, jellyfinDevice: jellyfinSignIn?.device,
+            jellyfinAPI: jellyfinSignIn?.api, jellyfinTiming: jellyfinSignIn?.timing ?? .standard,
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) })
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
@@ -236,9 +262,11 @@ final class HostHarness: Sendable {
 
 func withHost(
     store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
-    jellyfin: JellyfinServer? = nil, _ body: (HostHarness) async throws -> Void
+    jellyfin: JellyfinServer? = nil, jellyfinSignIn: JellyfinSignInSetup? = nil,
+    _ body: (HostHarness) async throws -> Void
 ) async throws {
-    let harness = try HostHarness(store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin)
+    let harness = try HostHarness(
+        store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin, jellyfinSignIn: jellyfinSignIn)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)

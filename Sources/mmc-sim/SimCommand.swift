@@ -171,7 +171,10 @@ struct SimCommand: AsyncParsableCommand {
         let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)
         let homeHost = Self.makeHost(
             hub: hub, feed: feed, registry: registry, prompter: tvPrompter, reported: ReportedState(hub: hub),
-            fixedVolume: fixedVolume, output: emit)
+            fixedVolume: fixedVolume,
+            // A device of its own until it exits: each run signs in afresh.
+            jellyfinDevice: JellyfinDevice(id: JellyfinDevice.newID(), name: name, appVersion: Self.version),
+            output: emit)
         let homeServer = uiPort.map { HomeUIServer(host: uiHost, port: $0, feed: feed, onMessage: homeHost.received) }
         let server = ControlServer(host: host, port: port, identity: identity, hub: hub, limits: limits)
         let boundPort = try await server.start()

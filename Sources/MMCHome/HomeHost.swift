@@ -57,6 +57,10 @@ public final class HomeHost: Sendable {
         /// Reads what the first-run setup checks (docs/superpowers/specs/2026-12-10-first-run-setup-design.md); nil
         /// wherever this host cannot check.
         public var setupChecks: @Sendable () async -> SetupChecks
+        /// Signs jellyfin-web in with credentials a Jellyfin sign-in got
+        /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the Mac writes them into the page and loads
+        /// it again. The token in them is never logged or printed.
+        public var jellyfinSignIn: @Sendable (JellyfinServer, JellyfinCredentials) async -> Void
 
         public init(
             deliverKey: @escaping @Sendable (KeyTarget, String) -> Void,
@@ -68,7 +72,8 @@ public final class HomeHost: Sendable {
             back: @escaping @Sendable () async -> Bool,
             pointer: @escaping @Sendable (PointerAction) -> Void,
             report: @escaping @Sendable (Event) -> Void,
-            setupChecks: (@Sendable () async -> SetupChecks)? = nil
+            setupChecks: (@Sendable () async -> SetupChecks)? = nil,
+            jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil
         ) {
             self.deliverKey = deliverKey
             self.display = display
@@ -81,6 +86,7 @@ public final class HomeHost: Sendable {
             self.report = report
             // Not an async closure as the default argument: see `cancellableSleep(for:)`.
             self.setupChecks = setupChecks ?? { .unknown }
+            self.jellyfinSignIn = jellyfinSignIn ?? { _, _ in }
         }
     }
 
@@ -114,6 +120,12 @@ public final class HomeHost: Sendable {
         case setupFinished(startAtLogin: Bool)
         /// Where a service plays, chosen in Settings, now in the state: the host keeps it.
         case engine(id: String, engine: ServiceEngine)
+        /// The Jellyfin sign-in's card changed; nil when it closed.
+        case jellyfinSignIn(JellyfinSignInCard?)
+        /// Jellyfin signed in as Home Control's user, with this device: the host keeps it, never the token.
+        case jellyfinSignedIn(JellyfinSignedIn, deviceId: String)
+        /// The Jellyfin page no longer holds the sign-in: the host forgets it.
+        case jellyfinSignedOut
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
         /// A volume key's result, as the overlay's indicator shows it.
@@ -150,6 +162,11 @@ public final class HomeHost: Sendable {
     private let jellyfin: Mutex<JellyfinServer?>
     /// The jellyfin-web start page the Jellyfin surface last loaded: another one is loaded afresh, not resumed.
     private let jellyfinStart = Mutex<String?>(nil)
+    /// The server and user the MMC is signed in to Jellyfin as, if it is.
+    private let jellyfinSignedIn: JellyfinSignInRecord
+    /// Signs in through Home Control; nil without a device to sign in as.
+    private let signIn: JellyfinSignInRunner?
+    private let jellyfinDevice: JellyfinDevice?
 
     /// What changes the screen or the volume, done in order by one task, because it changes what Home Control is told.
     private enum PowerInput {
@@ -181,10 +198,15 @@ public final class HomeHost: Sendable {
 
     /// - Parameters:
     ///   - jellyfin: the Jellyfin server Home Control named last, as kept; the home state is told whether there is one.
+    ///   - jellyfinSignedIn: the Jellyfin sign-in, as kept.
+    ///   - jellyfinDevice: the device the MMC signs in to Jellyfin as; without one, it never signs in.
+    ///   - jellyfinAPI: Jellyfin's API; tests stand in for it.
     ///   - idleSleep: waits out the idle time chosen in Settings; tests pass their own.
     public init(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
         reported: ReportedState, platform: Platform, jellyfin: JellyfinServer? = nil,
+        jellyfinSignedIn: JellyfinSignedIn? = nil, jellyfinDevice: JellyfinDevice? = nil,
+        jellyfinAPI: (any JellyfinAPI)? = nil, jellyfinTiming: JellyfinSignInTiming = .standard,
         timing: InputRouter.Timing = .standard, idleSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.hub = hub
@@ -194,6 +216,27 @@ public final class HomeHost: Sendable {
         self.reported = reported
         self.platform = platform
         self.jellyfin = Mutex(jellyfin)
+        let signedIn = JellyfinSignInRecord(jellyfinSignedIn)
+        self.jellyfinSignedIn = signedIn
+        self.jellyfinDevice = jellyfinDevice
+        signIn = jellyfinDevice.map { device in
+            JellyfinSignInRunner(
+                api: jellyfinAPI ?? URLSessionJellyfinAPI(), device: device, timing: jellyfinTiming,
+                sleep: { try await cancellableSleep(for: $0) },
+                hooks: JellyfinSignInRunner.Hooks(
+                    card: { card in
+                        feed.update { $0.jellyfinSignIn = card }
+                        platform.report(.jellyfinSignIn(card))
+                    },
+                    requestApproval: { id, code in await hub.requestQuickConnectApproval(id: id, code: code) },
+                    signedIn: { server, credentials in
+                        await platform.jellyfinSignIn(server, credentials)
+                        let record = JellyfinSignedIn(serverId: credentials.serverId, userId: credentials.userId)
+                        signedIn.value = record
+                        platform.report(.jellyfinSignedIn(record, deviceId: device.id))
+                        await hub.announceJellyfinClient(deviceId: device.id, userId: credentials.userId)
+                    }))
+        }
         if feed.state.jellyfinConfigured != (jellyfin != nil) {
             feed.update { $0.jellyfinConfigured = jellyfin != nil }
         }
@@ -323,6 +366,7 @@ public final class HomeHost: Sendable {
         case .promptShown: powerSink.yield(.wake)
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
+        case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
         default: break
         }
         feed.update { $0.apply(event) }
@@ -330,6 +374,9 @@ public final class HomeHost: Sendable {
             feed.announce(HomeBridge.toastMessage(toast))
         }
         platform.report(.hub(event))
+        if case .jellyfin(let server) = event {
+            await heard(server)
+        }
         if case .openLink(let link) = event {
             await open(link: link)
         }
@@ -348,10 +395,43 @@ public final class HomeHost: Sendable {
         if let server = jellyfin.withLock({ $0 }), JellyfinWeb.isOn(link, server: server),
             let entry = registry.entries.first(where: { $0.opens == .jellyfin })
         {
-            return await show(service: entry.id, link: link, resume: false)
+            await show(service: entry.id, link: link, resume: false)
+            return await signInIfNeeded(to: server)
         }
         guard URLComponents(string: link)?.scheme?.lowercased() == "https" else { return }
         await show(service: Surfaces.web, link: link, resume: false)
+    }
+
+    /// Signs in to `server` through Home Control, unless the MMC is signed in as its user already, a sign-in runs, or
+    /// Home Control cannot approve codes (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md).
+    private func signInIfNeeded(to server: JellyfinServer) async {
+        guard let signIn, jellyfinSignedIn.value?.matches(server) != true, await !signIn.isRunning,
+            await hub.controlSpeaksJellyfin
+        else { return }
+        await signIn.start(server)
+    }
+
+    /// Home Control named its server, as it does after every welcome: signed in as its user, the MMC tells it its
+    /// Jellyfin device; otherwise, with the Jellyfin surface in front, it signs in.
+    private func heard(_ server: JellyfinServer) async {
+        if let device = jellyfinDevice, let record = jellyfinSignedIn.value, record.matches(server) {
+            await hub.announceJellyfinClient(deviceId: device.id, userId: record.userId)
+            return
+        }
+        guard let surface = registry.entries.first(where: { $0.opens == .jellyfin })?.id, feed.state.service == surface
+        else { return }
+        await signInIfNeeded(to: server)
+    }
+
+    /// The platform's word that the Jellyfin page no longer holds the sign-in, as someone signing out in jellyfin-web
+    /// leaves it: the sign-in is forgotten, and, with the Jellyfin surface in front, made again.
+    public func jellyfinPageSignedOut() async {
+        guard jellyfinSignedIn.forget() else { return }
+        platform.report(.jellyfinSignedOut)
+        guard let server = jellyfin.withLock({ $0 }),
+            let surface = registry.entries.first(where: { $0.opens == .jellyfin })?.id, feed.state.service == surface
+        else { return }
+        await signInIfNeeded(to: server)
     }
 
     /// Opens the Jellyfin surface at the server's jellyfin-web, or as it was left if it last loaded the same server's.
@@ -366,9 +446,11 @@ public final class HomeHost: Sendable {
             return last == start
         }
         await show(service: entry.id, link: start, resume: sameServer)
+        await signInIfNeeded(to: server)
     }
 
     private func show(service id: String, link: String, resume: Bool) async {
+        if registry.entry(id: id)?.opens != .jellyfin { await signIn?.stop() }
         showsSurface.withLock { $0 = true }
         // Another surface, or a new page in this one: pointer mode starts off, and the keyboard is closed. A link that
         // comes during a handoff takes the screen back.
@@ -390,6 +472,8 @@ public final class HomeHost: Sendable {
 
     /// The home screen comes to the front again; the surface stays alive. Nothing happens if it is in front already.
     private func showHome() async {
+        // A sign-in is for the Jellyfin surface: it ends when the surface leaves the front.
+        await signIn?.stop()
         let showedSurface = showsSurface.withLock { shows in
             defer { shows = false }
             return shows
@@ -426,6 +510,7 @@ public final class HomeHost: Sendable {
     /// the tile's id as `currentApp`, and the platform opens `link`, with `app` if given. The idle time stops: playing
     /// sends the MMC no keys.
     private func handOff(to entry: ServiceRegistry.Entry, link: String, app: String?) async {
+        await signIn?.stop()
         showsSurface.withLock { $0 = true }
         feed.update {
             $0.service = nil
@@ -699,6 +784,12 @@ public final class HomeHost: Sendable {
             if action == .close {
                 feed.update { $0.keyboard = nil }
             }
+        case .jellyfinSignIn(.cancel):
+            await signIn?.stop()
+        case .jellyfinSignIn(.retry):
+            // Only a failed sign-in tries again; one that runs goes on.
+            guard feed.state.jellyfinSignIn?.step == .failed, let server = jellyfin.withLock({ $0 }) else { return }
+            await signIn?.start(server)
         case .answerPrompt(let id, let accept):
             // Without the TV's prompter no prompt shows on the TV, so there is nothing to answer.
             guard let prompter else { return }
@@ -756,6 +847,10 @@ extension HomeHost.Event: CustomStringConvertible {
         case .setup(let step): "setup: \(step.rawValue)"
         case .setupFinished(let startAtLogin): "setup finished, \(startAtLogin ? "" : "not ")opening at login"
         case .engine(let id, let engine): "engine \(id): \(engine.rawValue)"
+        case .jellyfinSignIn(let card): card.map { "jellyfin sign-in: \($0.description)" } ?? "jellyfin sign-in closed"
+        case .jellyfinSignedIn(let record, let deviceId):
+            "jellyfin signed in as user \(record.userId) on server \(record.serverId), device \(deviceId)"
+        case .jellyfinSignedOut: "jellyfin page holds no sign-in"
         case .command(let command): "native command \(command.rawValue)"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"

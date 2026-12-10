@@ -49,13 +49,14 @@ import Testing
         .setIdleOff(minutes: 15), .unpair, .restart, .setup(.next), .setEngine(id: "netflix", engine: .safari),
         .keyboard(.delete),
         .answerPrompt(id: 1, accept: true),
+        .jellyfinSignIn(.cancel),
     ])
     func eachPageMaySendOnlyItsOwnMessages(message: HomeBridge.PageMessage) {
         let fromOverlay: Bool
         let fromHome: Bool
         switch message {
         case .ready: (fromHome, fromOverlay) = (true, true)
-        case .keyboard, .answerPrompt: (fromHome, fromOverlay) = (false, true)
+        case .keyboard, .answerPrompt, .jellyfinSignIn: (fromHome, fromOverlay) = (false, true)
         case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine:
             (fromHome, fromOverlay) = (true, false)
         }

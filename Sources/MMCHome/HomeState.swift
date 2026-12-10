@@ -137,6 +137,9 @@ public struct HomeState: Sendable, Equatable {
     /// Home Control has named a Jellyfin server, so the Jellyfin tile opens it
     /// (docs/superpowers/specs/2026-12-10-jellyfin-design.md). The server itself stays native, as links do.
     public var jellyfinConfigured: Bool
+    /// The Jellyfin sign-in's card, while one runs (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the
+    /// overlay shows it above the Jellyfin surface, and takes the remote's keys.
+    public var jellyfinSignIn: JellyfinSignInCard?
 
     /// The idle times Settings offers, in minutes.
     public static let idleOffChoices = [0, 15, 30, 60, 120]
