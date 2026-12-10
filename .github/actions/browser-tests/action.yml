@@ -17,10 +17,14 @@ runs:
         name: mmc-sim
         path: ${{ runner.temp }}/mmc-sim
 
-    # Artifacts do not keep file modes.
-    - name: Make mmc-sim executable
+    # Artifacts do not keep file modes. mmc-sim then starts once, so that its first start in a test, which must print
+    # its listening line within 5 s, does not also load it and Swift's libraries from a cold disk while the browser
+    # starts.
+    - name: Make mmc-sim executable, and start it once
       shell: bash
-      run: chmod +x "$RUNNER_TEMP/mmc-sim/mmc-sim"
+      run: |
+        chmod +x "$RUNNER_TEMP/mmc-sim/mmc-sim"
+        time "$RUNNER_TEMP/mmc-sim/mmc-sim" --help >/dev/null
 
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
