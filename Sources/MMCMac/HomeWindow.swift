@@ -68,6 +68,11 @@ public final class HomeWindow {
     /// The surfaces alive, by id.
     var aliveSurfaces: [String: ServiceSurface] { surfaces }
 
+    /// The surface for `id`, if it is alive.
+    public func surface(id: String) -> ServiceSurface? {
+        surfaces[id]
+    }
+
     /// Brings the home screen or a surface to the front. A surface that is no longer in front pauses; the least
     /// recently used one closes once more than `Surfaces.maxAlive` are alive.
     public func show(_ front: Front) {

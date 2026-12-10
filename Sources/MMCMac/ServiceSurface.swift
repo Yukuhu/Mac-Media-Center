@@ -13,6 +13,8 @@ public final class ServiceSurface: NSObject {
     public let webView: WKWebView
     /// Told when a page has finished loading; for tests.
     var onFinish: (() -> Void)?
+    /// Told when a page has finished loading: the Jellyfin surface checks that jellyfin-web still holds its sign-in.
+    public var onLoad: (() -> Void)?
     /// The origin of the plain-`http` link `load(_:)` last loaded, nil if it was none: the main frame may stay on it
     /// (`SurfaceNavigation`). Only the Jellyfin server's links are plain `http`.
     private(set) var plainHTTPOrigin: String?
@@ -20,8 +22,8 @@ public final class ServiceSurface: NSObject {
     /// - Parameters:
     ///   - store: the service's data store: persistent for a service, not for the web surface (`store(for:)`).
     ///   - applicationName: what follows WebKit's own user agent (`SafariIdentity`); nil leaves it as it is.
-    ///   - userScripts: run in the main frame before the page's own scripts, at every load (Jellyfin's TV layout,
-    ///     `JellyfinWeb.tvLayoutScript()`).
+    ///   - userScripts: run in the main frame before the page's own scripts, at every load (Jellyfin's setup,
+    ///     `JellyfinWeb.setupScript(deviceId:)`).
     public init(id: String, store: WKWebsiteDataStore, applicationName: String?, userScripts: [String] = []) {
         self.id = id
         let configuration = WKWebViewConfiguration()
@@ -83,6 +85,14 @@ public final class ServiceSurface: NSObject {
             else { continue }
             window.sendEvent(event)
         }
+    }
+
+    /// Calls `function`, a function expression's source such as `JellyfinWeb.signInScript()`, in the page with
+    /// `arguments`, named in `call` in the order it takes them, and returns what it returns. The arguments go as
+    /// arguments, never as source text, and the page's own scripts see the call as theirs.
+    public func callFunction(_ function: String, arguments: [String: Any], call: String) async throws -> Any? {
+        try await webView.callAsyncJavaScript(
+            "return (\(function))(\(call));", arguments: arguments, contentWorld: .page)
     }
 
     /// Whether media plays in the page, as WebKit knows it: playing video never counts as idle.
@@ -236,6 +246,7 @@ extension ServiceSurface: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onFinish?()
+        onLoad?()
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -72,12 +72,30 @@ private func fronts(_ records: [Record]) -> [Front] {
         #expect(JellyfinWeb.isOn(link, server: try server(url)) == isOn)
     }
 
-    @Test func theSurfacesScriptLaysJellyfinWebOutForATV() throws {
-        let script = try JellyfinWeb.tvLayoutScript()
-        #expect(script.contains("window.getDefaultLayout = () => 'tv';"))
-        #expect(script.contains("localStorage.setItem('layout', 'tv')"))
+    @Test func theSurfacesScriptLaysJellyfinWebOutForATVAndGivesItTheDevice() throws {
+        let plain = try JellyfinWeb.setupScript(deviceId: nil)
+        #expect(plain.contains("window.getDefaultLayout = () => 'tv';"))
+        #expect(plain.contains("localStorage.setItem('layout', 'tv')"))
+        #expect(plain.contains("const deviceId = /* MMC_DEVICE_ID */ null;"))
         // No NativeShell: its presence would hand jellyfin-web's device profile and features to the script.
-        #expect(!script.contains("NativeShell ="))
+        #expect(!plain.contains("NativeShell ="))
+        let device = try JellyfinWeb.setupScript(deviceId: "0a1b2c3d4e5f60718293a4b5c6d7e8f9")
+        #expect(device.contains(#"const deviceId = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";"#))
+        // Anything but a Jellyfin id is left out, so that nothing but hex digits is ever written into the script.
+        #expect(try JellyfinWeb.setupScript(deviceId: #"x"; alert(1); ""#) == plain)
+    }
+
+    @Test func jellyfinWebKeepsTheSignInAsItKeepsATypedOne() throws {
+        let credentials = JellyfinCredentials(serverId: serverId, userId: userId, accessToken: "token")
+        let entry = JellyfinWeb.credentialsEntry(server: try server("http://jf.local:8096/"), credentials: credentials)
+        #expect(entry["Id"] as? String == serverId)
+        #expect(entry["ManualAddress"] as? String == "http://jf.local:8096")
+        #expect(entry["manualAddressOnly"] as? Bool == true)
+        #expect(entry["LastConnectionMode"] as? Int == 2)
+        #expect(entry["AccessToken"] as? String == "token")
+        #expect(entry["UserId"] as? String == userId)
+        #expect(try JellyfinWeb.signInScript().hasPrefix("// Signs jellyfin-web in"))
+        #expect(try JellyfinWeb.signedInScript().contains("(serverId, userId) =>"))
     }
 
     @Test func thePagesHearOnlyWhetherThereIsAServer() throws {

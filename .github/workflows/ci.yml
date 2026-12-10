@@ -425,11 +425,13 @@ jobs:
           scripts/build-app.sh
           test "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$MMC_VERSION"
 
-      # Jellyfin (docs/superpowers/specs/2026-12-10-jellyfin-design.md): its TV layout script is in the app, and a
+      # Jellyfin (docs/superpowers/specs/2026-12-10-jellyfin-design.md): its page scripts are in the app, and a
       # plain-http server on the home network may load.
       - name: Check the app's Jellyfin pieces
         run: |
-          find "$APP/Contents/Resources" -path '*/jellyfin/tv-layout.js' | grep -q .
+          for script in setup sign-in signed-in; do
+            find "$APP/Contents/Resources" -path "*/jellyfin/$script.js" | grep -q .
+          done
           test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$APP/Contents/Info.plist")" = true
           plutil -extract NSLocalNetworkUsageDescription raw "$APP/Contents/Info.plist"
 
