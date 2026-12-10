@@ -334,10 +334,14 @@ jobs:
 
   macos:
     name: Build and test on macOS
-    needs: changes
+    # The package with the Mac app and its tests, then the app itself. One job, so one macOS runner: GitHub's macOS
+    # runners can be scarce, and a second job for the app waited for one in vain.
+    needs: [changes, version]
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      APP: .build/app/Mac Media Center.app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -407,6 +411,7 @@ jobs:
         if: failure()
         run: swift test --skip-build --no-parallel 2>&1 | tail -40
 
+      # Before the release build adds to the folder.
       - name: Save the build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -414,21 +419,9 @@ jobs:
           path: .build
           key: ${{ steps.cache.outputs.key }}
 
-  app:
-    name: Build the app
-    # A release build of the app at this run's version, beside the macOS tests rather than after them. Every run
-    # rehearses a release's signing with a throwaway identity and update key; a release uploads the app to be signed.
-    needs: version
-    runs-on: macos-26
-    timeout-minutes: 30
-    env:
-      APP: .build/app/Mac Media Center.app
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - id: cache
+      # The app: a release build at this run's version. Every run rehearses a release's signing with a throwaway
+      # identity and update key; a release uploads the app to be signed.
+      - id: release-cache
         uses: ./.github/actions/swift-build-cache
         with:
           configuration: release
@@ -514,12 +507,17 @@ jobs:
           # The runner is discarded after the job, its trust settings with it.
           security delete-keychain "$keychain"
 
-      - name: Save the build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.hit != 'true'
+      # The debug build has its own cache.
+      - name: Leave the debug build out of the release build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.release-cache.outputs.hit != 'true'
+        run: rm -rf .build/debug "$(swift build --show-bin-path)"
+
+      - name: Save the release build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.release-cache.outputs.hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .build
-          key: ${{ steps.cache.outputs.key }}
+          key: ${{ steps.release-cache.outputs.key }}
 
   scripts:
     name: Test the CI scripts
@@ -612,7 +610,7 @@ jobs:
     name: Summarise the run on the pull request
     # One comment per pull request, replaced on every run. Runs when earlier jobs failed, which is when it matters, but
     # not when the run was cancelled. Fork pull requests get a read-only token, so they are left out.
-    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, jellyfin, macos, app, scripts, dependencies, codeql]
+    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, jellyfin, macos, scripts, dependencies, codeql]
     if: >-
       !cancelled()
       && github.event_name == 'pull_request'
@@ -733,7 +731,7 @@ jobs:
     # job is enforced by adding it here rather than to the repository's settings. The release's jobs are not checks.
     # The summary is: the one step of it that may fail tests the script that writes it.
     if: always()
-    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, jellyfin, macos, app, scripts, dependencies, codeql, pr-summary]
+    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, jellyfin, macos, scripts, dependencies, codeql, pr-summary]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -750,7 +748,7 @@ jobs:
           # Left out on purpose only when the pull request changes nothing but documentation.
           if needs['changes']['outputs'].get('code') != 'false':
               for name in ('version', 'linux', 'mmc-sim', 'home-unit', 'e2e-webkit', 'e2e-chromium', 'jellyfin', 'macos',
-                           'app', 'scripts'):
+                           'scripts'):
                   if needs[name]['result'] != 'success' and name not in failed:
                       failed.append(f'{name} did not run')
           if failed:
@@ -760,10 +758,10 @@ jobs:
 
   sign:
     name: Sign the release
-    # On a release only, once every test passed: signs the app "Build the app" built, with the project's identity, and
-    # its archive with the update key. The only job that sees the secrets, in the release environment, which can be
-    # kept to main (docs/dev/ci-and-releases.md).
-    needs: [version, app, linux, macos, home-unit, e2e-webkit, e2e-chromium, jellyfin, scripts]
+    # On a release only, once every test passed: signs the app "Build and test on macOS" built, with the project's
+    # identity, and its archive with the update key. The only job that sees the secrets, in the release environment,
+    # which can be kept to main (docs/dev/ci-and-releases.md).
+    needs: [version, linux, macos, home-unit, e2e-webkit, e2e-chromium, jellyfin, scripts]
     if: needs.version.outputs.release == 'true'
     runs-on: macos-26
     environment: release

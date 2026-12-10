@@ -17,8 +17,7 @@ What runs on every pull request and every push to `main`, and how a release is m
 | Home screen unit tests | `node --test` on the home page's modules. |
 | Browser tests (WebKit), Browser tests (Chromium) | The Playwright tests in one engine each, against this run's `mmc-sim`. |
 | Jellyfin sign-in | The sign-in through Home Control against the official Jellyfin server on loopback (`scripts/ci/jellyfin-test-server.sh`), with this run's `mmc-sim`; jellyfin-web signed in by the surface's scripts, as one session Home Control can control, in WebKit and Chromium; and Home Control playing a clip to it, in Chromium. |
-| Build and test on macOS | The package with the Mac app, and its tests; on a crash, the crash report and a run one test at a time. |
-| Build the app | The app bundle at this run's version, the Jellyfin checks, and a rehearsal of a release with a throwaway identity and update key, through the same scripts. |
+| Build and test on macOS | The package with the Mac app, and its tests; on a crash, the crash report and a run one test at a time. Then, on the same runner, the app bundle at this run's version, the Jellyfin checks, and a rehearsal of a release with a throwaway identity and update key, through the same scripts. One job, because GitHub's macOS runners can be scarce: a second macOS job for the app sometimes waited for one in vain. |
 | Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks and of the summary script. |
 | Dependency review | On a pull request, fails on a vulnerable Swift package or npm package that it adds or changes. |
 | Scan the code (actions), (javascript-typescript) | CodeQL on the workflow and the JavaScript; what it finds shows under the Security tab, and on the pull request for its lines. |
@@ -56,7 +55,7 @@ A push to `main` with releasable commits, once every test, the app build and the
 
 1. **Sign the release** (macOS, environment `release`) checks the secrets, imports the identity into a temporary
    keychain (`scripts/ci/import-signing-identity.sh`), checks the update key against `MMC_UPDATE_PUBLIC_KEY`, signs
-   the app that "Build the app" built (`scripts/sign-app.sh`), and archives and signs it
+   the app that "Build and test on macOS" built (`scripts/sign-app.sh`), and archives and signs it
    (`scripts/package-release.sh`). The keychain and the key file are deleted whatever happens.
 2. **Release** tags the commit `v<version>`, publishes `Mac-Media-Center-<version>.zip` and `.zip.sig` with the notes,
    and attests the archive. Anyone can check where it was built:
