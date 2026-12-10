@@ -1,0 +1,42 @@
+name: Swift build cache
+description: >-
+  Restores SwiftPM's build folder for this runner, toolchain, configuration and Package.resolved. The checkout gives the
+  project's own sources new times, so they build again; the dependencies, whose sources come with the cache, do not.
+  The job saves the cache itself, with actions/cache/save and this action's key, and only on main.
+
+inputs:
+  configuration:
+    description: The build configuration, debug or release.
+    required: true
+
+outputs:
+  key:
+    description: The cache's key, for actions/cache/save.
+    value: ${{ steps.key.outputs.key }}
+  hit:
+    description: "'true' when the cache of exactly this key was restored."
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Name the cache after the toolchain and the lockfile
+      id: key
+      shell: bash
+      env:
+        CONFIGURATION: ${{ inputs.configuration }}
+        LOCK: ${{ hashFiles('Package.resolved') }}
+      run: |
+        toolchain=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)
+        prefix="swiftpm-$RUNNER_OS-$RUNNER_ARCH-$toolchain-$CONFIGURATION-"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "key=$prefix$LOCK" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the build folder
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: .build
+        key: ${{ steps.key.outputs.key }}
+        # Another lockfile's folder still holds most dependencies, built.
+        restore-keys: ${{ steps.key.outputs.prefix }}

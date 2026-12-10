@@ -1,0 +1,34 @@
+version: 2
+updates:
+  # Every dependency is pinned (Package.resolved, the npm lockfiles, actions by commit), so without these pull requests
+  # it rots silently.
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    # The workflow, and this repository's own actions that it uses.
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      # CodeQL's analyze step rejects the configuration of an init of another version.
+      codeql:
+        patterns:
+          - "github/codeql-action*"
+      # The cache's restore and save steps come from one action.
+      cache:
+        patterns:
+          - "actions/cache*"
+
+  # Test tooling only: the browser tests' Playwright and the pull request summary's parser.
+  - package-ecosystem: npm
+    directories:
+      - /Tests/HomeUI
+      - /scripts/pr-summary
+    schedule:
+      interval: weekly

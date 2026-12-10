@@ -1,4 +1,6 @@
-name: ci
+# What runs on every pull request and every push to main, and how a release is made: see docs/dev/ci-and-releases.md
+# and the design, docs/superpowers/specs/2026-12-10-ci-and-releases-design.md.
+name: CI
 
 on:
   push:
@@ -8,14 +10,175 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    # Explicitly bash: GitHub then runs it with -eo pipefail, so a failure inside a pipe fails the step.
+    shell: bash
+
 concurrency:
-  # A newer push to a pull request replaces its run. A run on main has a group of its own: GitHub cancels a pending run
-  # when a newer one joins its group, even without cancel-in-progress, and every push to main keeps its result.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push to a pull request replaces its run. On main a run is never cancelled once it has started; one that
+  # waits is replaced by the next, whose release includes its commits, so two releases never run at once.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Find out what changed
+    # A pull request that changes only documentation has nothing to build or test, so the jobs below are left out for
+    # it, and CI passed passes on their absence. A push to main always runs them all.
+    runs-on: ubuntu-24.04
+    # Every job has a limit a few times its usual length: a build that hangs fails in minutes, not in six hours.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To list the files the pull request changes.
+      pull-requests: read
+    outputs:
+      # 'false' only for a pull request whose every file scripts/code-changed.sh knows as documentation.
+      code: ${{ steps.changed.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look at the files the pull request changes
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          code=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # A file that was moved counts under both of its names.
+            if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+                --jq '.[] | .filename, (.previous_filename // empty)'); then
+              code=$(scripts/code-changed.sh <<< "$files")
+            else
+              echo "::warning::The changed files could not be listed, so every job runs."
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          if [[ "$code" == false ]]; then
+            echo "Only documentation changed: nothing is built or tested." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  commits:
+    name: Check commit messages
+    # The version and the release notes are made from commit messages, so every commit of a pull request follows
+    # Conventional Commits, a documentation-only one included. A push to main was checked in its pull request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history, so that both ends of the pull request are there.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check every commit of the pull request
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: git log --no-merges --format=%s "$BASE..$HEAD" | scripts/check-commits.sh
+
+  version:
+    name: Work out the version
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      # 'true' on a push to main with commits to release. Pull requests never release.
+      release: ${{ steps.plan.outputs.release }}
+      # Whether the commits since the last release would release something, on a pull request too.
+      releasable: ${{ steps.plan.outputs.releasable }}
+      # The version this run builds: the next one if releasable, else the last release's, else 0.0.0.
+      version: ${{ steps.plan.outputs.version }}
+      # The last release's tag, empty before the first.
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The version is worked out from the whole history and every tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Conventional Commits decide whether there is anything to release: feat -> minor, fix and perf -> patch, a
+      # breaking change -> minor while below 1.0. Commits of other types release nothing. With no tag yet, the first
+      # release is 0.1.0. On a pull request this says what merging would release.
+      - name: Work out the next version
+        id: next
+        uses: TriPSs/conventional-changelog-action@469f0e5e35831fbd1962706f29f65daf0a5723f2 # v6.5.0
+        with:
+          github-token: ${{ github.token }}
+          preset: conventionalcommits
+          # Compute only: the release job tags, once the app is signed. With these the action reads the last
+          # version from the tags.
+          skip-commit: true
+          skip-tag: true
+          git-push: false
+          # The checkout is the commit that is tested; pulling could move past it.
+          skip-git-pull: true
+          skip-on-empty: true
+          output-file: false
+
+      - name: Check the pre-1.0 rule held and decide whether to release
+        id: plan
+        env:
+          SKIPPED: ${{ steps.next.outputs.skipped }}
+          NEXT: ${{ steps.next.outputs.version }}
+          ON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          # The action wrote its token into the remote's address; nothing after this needs it.
+          git remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+          current="${previous#v}"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          if [[ "$SKIPPED" != false ]]; then
+            echo "No releasable commits since ${previous:-the start}: nothing will be released." >> "$GITHUB_STEP_SUMMARY"
+            { echo "release=false"; echo "releasable=false"; echo "version=${current:-0.0.0}"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$NEXT" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]]; then
+            echo "::error::The next version, \"$NEXT\", is not major.minor.patch."
+            exit 1
+          fi
+          # Below 1.0 a breaking change raises the minor version: it must not promote the project to 1.0.0.
+          if [[ "${current:-0.0.0}" == 0.* && "$NEXT" != 0.* ]]; then
+            echo "::error::Refusing to promote ${previous:-the first release} to $NEXT: this project stays below 1.0."
+            echo "::error::A breaking change raises the minor version. Change this check deliberately for 1.0."
+            exit 1
+          fi
+          echo "${previous:-nothing} -> v$NEXT"
+          { echo "releasable=true"; echo "version=$NEXT"; } >> "$GITHUB_OUTPUT"
+          if [[ "$ON_MAIN" != true ]]; then
+            echo "Merging this would release v$NEXT (now ${previous:-no release})." >> "$GITHUB_STEP_SUMMARY"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Releasing v$NEXT (was ${previous:-no release})." >> "$GITHUB_STEP_SUMMARY"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+      - name: Write the release notes
+        if: steps.plan.outputs.release == 'true'
+        env:
+          # Passed as an environment variable, never written into the script: commit messages are untrusted input.
+          CHANGELOG: ${{ steps.next.outputs.clean_changelog }}
+        run: printf '%s\n' "$CHANGELOG" > "$RUNNER_TEMP/notes.md"
+
+      - name: Upload the release notes
+        if: steps.plan.outputs.release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+
   linux:
+    name: Build and test on Linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -23,23 +186,163 @@ jobs:
         with:
           # The job token stays out of .git/config while third-party packages are fetched and built.
           persist-credentials: false
-      - run: swift --version
+
+      - id: cache
+        uses: ./.github/actions/swift-build-cache
+        with:
+          configuration: debug
+
       - run: swift build --build-tests
-      - run: swift test
+
+      - name: Run the tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit"
+          swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/linux.xml"
+
+      # Uploaded even when tests fail, which is when the pull request's summary needs them most.
+      - name: Upload the test results for the pull request summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: junit-linux
+          path: ${{ runner.temp }}/junit/
+          if-no-files-found: ignore
+
+      # Only main saves the cache: pull requests restore it, and never crowd it out.
+      - name: Save the build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .build
+          key: ${{ steps.cache.outputs.key }}
+
+  mmc-sim:
+    name: Build mmc-sim
+    # One mmc-sim for both browser jobs, which then start while the Swift tests still run.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Linux job's cache: it saves it, this job only reads it.
+      - uses: ./.github/actions/swift-build-cache
+        with:
+          configuration: debug
+
+      - run: swift build --product mmc-sim
+
+      # mmc-sim finds its resources beside it. Their folder's name depends on the toolchain.
+      - name: Upload mmc-sim with its resources
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mmc-sim
+          path: |
+            .build/debug/mmc-sim
+            .build/debug/MacMediaCenter_MMCHome.*
+          if-no-files-found: error
+          retention-days: 3
+
+  home-unit:
+    name: Home screen unit tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: Tests/HomeUI
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # The page's modules need nothing installed.
+      - name: Run the unit tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit"
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/junit/home-unit.xml" unit/*.test.mjs
+
+      - name: Upload the test results for the pull request summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: junit-home-unit
+          path: ${{ runner.temp }}/junit/
+          if-no-files-found: ignore
+
+  # The TV home screen in real browser engines, against this run's mmc-sim: one job for each engine, side by side.
+  # WebKit is the engine the Mac app shows the home screen in.
+  e2e-webkit:
+    name: Browser tests (WebKit)
+    needs: mmc-sim
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/browser-tests
+        with:
+          browser: webkit
+
+  e2e-chromium:
+    name: Browser tests (Chromium)
+    needs: mmc-sim
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/browser-tests
+        with:
+          browser: chromium
 
   macos:
+    name: Build and test on macOS
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The job token stays out of .git/config while third-party packages are fetched and built.
           persist-credentials: false
+
       - run: xcodebuild -version
-      - run: swift --version
+
+      - id: cache
+        uses: ./.github/actions/swift-build-cache
+        with:
+          configuration: debug
+
       # Here the package also builds and tests the Mac app (MMCMac), which Linux does not declare.
       - run: swift build --build-tests
-      - run: swift test
+
+      - name: Run the tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit"
+          swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/macos.xml"
+
+      - name: Upload the test results for the pull request summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: junit-macos
+          path: ${{ runner.temp }}/junit/
+          if-no-files-found: ignore
+
       # When the test process crashes, the parallel run cannot say where: macOS's crash report names the crashing
       # thread's code, and a run one test at a time names the test.
       - name: Print the crashed test process's stack
@@ -52,6 +355,7 @@ jobs:
             reports=(~/Library/Logs/DiagnosticReports/{swiftpm-testing-helper,MacMediaCenterPackageTests}*.ips
               /Library/Logs/DiagnosticReports/{swiftpm-testing-helper,MacMediaCenterPackageTests}*.ips)
             if [ ${#reports[@]} -gt 0 ]; then
+              # shellcheck disable=SC2012 # the newest report; their names have no line breaks
               report=$(ls -t "${reports[@]}" | head -1)
               break
             fi
@@ -75,67 +379,479 @@ jobs:
                   image = images[index].get("name", "?") if index is not None and index < len(images) else "?"
                   print(image, frame.get("symbol", hex(frame.get("imageOffset", 0))), frame.get("symbolLocation", ""))
           PY
+
       - name: Run the tests one at a time, to name the one that crashed
         if: failure()
         run: swift test --skip-build --no-parallel 2>&1 | tail -40
-      # The development app bundle: built in release mode, its Info.plist linted and its ad-hoc signature verified.
-      - run: scripts/build-app.sh
+
+      - name: Save the build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .build
+          key: ${{ steps.cache.outputs.key }}
+
+  app:
+    name: Build the app
+    # A release build of the app at this run's version, beside the macOS tests rather than after them. Every run
+    # rehearses a release's signing with a throwaway identity and update key; a release uploads the app to be signed.
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      APP: .build/app/Mac Media Center.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: cache
+        uses: ./.github/actions/swift-build-cache
+        with:
+          configuration: release
+
+      # mmc-release, for the rehearsal and for the release: it signs the archive with the update key.
+      - run: swift build --configuration release --product mmc-release
+
+      # The update settings go into every build that has the public key; a build without them never updates itself.
+      - name: Build the app
+        env:
+          MMC_VERSION: ${{ needs.version.outputs.version }}
+          PUBLIC_KEY: ${{ vars.MMC_UPDATE_PUBLIC_KEY }}
+        run: |
+          if [[ -n "$PUBLIC_KEY" ]]; then
+            export MMC_UPDATE_REPOSITORY="$GITHUB_REPOSITORY" MMC_UPDATE_PUBLIC_KEY="$PUBLIC_KEY"
+          fi
+          scripts/build-app.sh
+          test "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$MMC_VERSION"
+
       # Jellyfin (docs/superpowers/specs/2026-12-10-jellyfin-design.md): its TV layout script is in the app, and a
       # plain-http server on the home network may load.
       - name: Check the app's Jellyfin pieces
         run: |
-          app=".build/app/Mac Media Center.app"
-          find "$app/Contents/Resources" -path '*/jellyfin/tv-layout.js' | grep -q .
-          test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$app/Contents/Info.plist")" = true
-          plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist"
-      # A release's path (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md), with a throwaway identity
-      # in a temporary keychain and a throwaway update key: the app is signed with that certificate and carries the
-      # update settings, and a second identity of the same name is refused.
-      - name: Build the app as a release is built, with a throwaway identity
+          find "$APP/Contents/Resources" -path '*/jellyfin/tv-layout.js' | grep -q .
+          test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$APP/Contents/Info.plist")" = true
+          plutil -extract NSLocalNetworkUsageDescription raw "$APP/Contents/Info.plist"
+
+      # The app as built, before the rehearsal signs a copy: "Sign the release" signs this one.
+      - name: Keep the app for signing
+        if: needs.version.outputs.release == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/unsigned/app.zip"
+          cp "$(swift build --configuration release --show-bin-path)/mmc-release" "$RUNNER_TEMP/unsigned/"
+
+      - name: Upload the app for signing
+        if: needs.version.outputs.release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-app
+          path: ${{ runner.temp }}/unsigned/
+          if-no-files-found: error
+          retention-days: 3
+
+      # A release's path (docs/superpowers/specs/2026-12-10-ci-and-releases-design.md), with a throwaway identity and
+      # a throwaway update key: the identity is made as a .p12 and imported as the release imports its own, the app
+      # is built with the key and signed with the identity, packaged and checked. A second identity of the same name
+      # is refused.
+      - name: Rehearse a release with a throwaway identity
         timeout-minutes: 10
         run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password="$(openssl rand -hex 16)"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          # Trusting it for the user would ask for a password: CI trusts it as administrator instead.
-          MMC_IDENTITY_NAME="MMC CI Signing" MMC_KEYCHAIN_PASSWORD="$password" MMC_SKIP_TRUST=1 \
-            scripts/make-signing-identity.sh "$keychain"
-          security find-certificate -c "MMC CI Signing" -p "$keychain" >"$RUNNER_TEMP/ci-signing.pem"
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/ci-signing.pem"
-          security find-identity -v -p codesigning "$keychain"
-          public_key="$("$(swift build --show-bin-path)/mmc-release" keygen --key-file "$RUNNER_TEMP/update-key")"
-          MMC_SIGNING_IDENTITY="MMC CI Signing" MMC_SIGNING_KEYCHAIN="$keychain" \
+          work="$RUNNER_TEMP/rehearsal"
+          mkdir -p "$work"
+          tool="$(swift build --configuration release --show-bin-path)/mmc-release"
+          made="$work/made.keychain-db"
+          made_password="$(openssl rand -hex 16)"
+          security create-keychain -p "$made_password" "$made"
+          security unlock-keychain -p "$made_password" "$made"
+          p12_password="$(openssl rand -hex 16)"
+          MMC_IDENTITY_NAME="MMC CI Signing" MMC_KEYCHAIN_PASSWORD="$made_password" MMC_SKIP_TRUST=1 \
+            MMC_P12_OUT="$work/identity.p12" MMC_P12_PASSWORD="$p12_password" \
+            scripts/make-signing-identity.sh "$made"
+          if MMC_IDENTITY_NAME="MMC CI Signing" scripts/make-signing-identity.sh "$made"; then exit 1; fi
+          security delete-keychain "$made"
+
+          keychain="$work/signing.keychain-db"
+          sha1="$(MMC_P12_PASSWORD="$p12_password" MMC_KEYCHAIN_PASSWORD="$(openssl rand -hex 16)" \
+            scripts/ci/import-signing-identity.sh "$keychain" "$work/identity.p12" | tail -1)"
+          public_key="$("$tool" keygen --key-file "$work/update-key")"
+          MMC_VERSION=0.0.1 MMC_SIGNING_IDENTITY="$sha1" MMC_SIGNING_KEYCHAIN="$keychain" \
             MMC_UPDATE_REPOSITORY=example/Mac-Media-Center MMC_UPDATE_PUBLIC_KEY="$public_key" scripts/build-app.sh
-          app=".build/app/Mac Media Center.app"
-          codesign --display --requirements - "$app" 2>/dev/null | grep -E "certificate (leaf|root) = H"
-          test "$(plutil -extract MMCUpdateRepository raw "$app/Contents/Info.plist")" = example/Mac-Media-Center
-          test "$(plutil -extract MMCUpdatePublicKey raw "$app/Contents/Info.plist")" = "$public_key"
-          if MMC_IDENTITY_NAME="MMC CI Signing" scripts/make-signing-identity.sh "$keychain"; then exit 1; fi
-          # The runner is discarded after the job, its trust settings with it: removing them waits for an
-          # authorization no one gives.
+          codesign --display --requirements - "$APP" 2>/dev/null | grep -E "certificate (leaf|root) = H"
+          test "$(plutil -extract MMCUpdateRepository raw "$APP/Contents/Info.plist")" = example/Mac-Media-Center
+          archive="$(MMC_RELEASE_TOOL="$tool" scripts/package-release.sh "$APP" "$work/update-key" "$work/release" |
+            tail -1)"
+          test "$archive" = "$work/release/Mac-Media-Center-0.0.1.zip"
+          test -s "$archive.sig"
+          # A key that the app does not carry is refused.
+          "$tool" keygen --key-file "$work/other-key" >/dev/null
+          if MMC_RELEASE_TOOL="$tool" scripts/package-release.sh "$APP" "$work/other-key" "$work/other"; then exit 1; fi
+          # The runner is discarded after the job, its trust settings with it.
           security delete-keychain "$keychain"
 
-  # The TV home screen in a real browser engine, against the page mmc-sim serves. WebKit is the engine the Mac app
-  # shows it in. Node and npm are test tooling only, and come with the runner.
-  home-ui:
+      - name: Save the build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .build
+          key: ${{ steps.cache.outputs.key }}
+
+  scripts:
+    name: Test the CI scripts
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: Tests/HomeUI
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The job token stays out of .git/config while third-party packages are fetched and built.
           persist-credentials: false
-      - run: swift --version
-      - run: swift build --product mmc-sim
-        working-directory: .
-      - run: node --version
-      # The lockfile pins every package; none of them needs an install script.
-      - run: npm ci --ignore-scripts
-      - run: npx playwright install --with-deps webkit
-      - run: npm test
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: scripts/pr-summary/package-lock.json
+
+      - name: Check the shell scripts
+        run: shellcheck scripts/*.sh scripts/ci/*.sh
+
+      - name: Test the scripts and the pull request summary
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit"
+          (cd scripts/pr-summary && npm ci --ignore-scripts)
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/junit/scripts.xml" \
+            scripts/tests/*.test.mjs scripts/pr-summary/summary.test.mjs
+
+      - name: Upload the test results for the pull request summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: junit-scripts
+          path: ${{ runner.temp }}/junit/
+          if-no-files-found: ignore
+
+  dependencies:
+    name: Dependency review
+    # Fails on a vulnerable dependency that the pull request adds or changes: Swift packages and npm. What is disclosed
+    # later about a dependency already on main arrives as a Dependabot alert instead. Fork pull requests are left out.
+    needs: changes
+    if: >-
+      needs.changes.outputs.code == 'true'
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          license-check: false
+
+  codeql:
+    name: Scan the code (${{ matrix.language }})
+    # CodeQL looks for security flaws in the workflow and in the JavaScript, and reports them as code scanning alerts.
+    # The job fails if a scan cannot run, not if it finds something: what a pull request adds shows on it. Swift waits
+    # until CodeQL supports the toolchain CI builds with. Fork pull requests cannot upload results, so they are left out.
+    needs: changes
+    if: >-
+      needs.changes.outputs.code == 'true'
+      && (github.event_name == 'push'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # To upload the results.
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+
+  pr-summary:
+    name: Summarise the run on the pull request
+    # One comment per pull request, replaced on every run. Runs when earlier jobs failed, which is when it matters, but
+    # not when the run was cancelled. Fork pull requests get a read-only token, so they are left out.
+    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, macos, app, scripts, dependencies, codeql]
+    if: >-
+      !cancelled()
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To read this run's start time and the links to its jobs.
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing here pushes, and the steps below run third-party code.
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: scripts/pr-summary/package-lock.json
+
+      # A suite's results are missing when its job failed before running any test.
+      - name: Download the test results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-*
+          path: junit
+
+      - name: Name the result folders after their suites
+        run: |
+          mkdir -p junit
+          for folder in junit/junit-*; do
+            [[ -d "$folder" ]] && mv "$folder" "junit/${folder#junit/junit-}"
+          done
+          ls -R junit
+
+      # The only step here that may fail the job: a broken summary script should fail the pull request that broke it.
+      # Everything after it reports problems as warnings.
+      - name: Test the summary script
+        working-directory: scripts/pr-summary
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+      # Kept apart from the step below, so that the script and its dependency never see the token. Without these
+      # values the summary only loses its duration and its job log links.
+      - name: Read the run's start time and jobs
+        id: run
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          started_at=$(gh api "$run" --jq .run_started_at) || started_at=
+          jobs=$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | {name, html_url, conclusion}] | tojson') || jobs='[]'
+          {
+            echo "started_at=$started_at"
+            echo "jobs=$jobs"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write the summary
+        id: summary
+        continue-on-error: true
+        working-directory: scripts/pr-summary
+        env:
+          # Passed as environment variables rather than written into the script.
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_STARTED_AT: ${{ steps.run.outputs.started_at }}
+          JOBS_JSON: ${{ steps.run.outputs.jobs }}
+          JUNIT_DIR: ${{ github.workspace }}/junit
+          SUMMARY_FILE: ${{ runner.temp }}/summary.md
+        run: |
+          if ! npm run --silent summary; then
+            echo "::warning::The pull request summary could not be written."
+            exit 1
+          fi
+
+      # Delete before posting: if posting fails, the pull request has no summary rather than two. Only this workflow's
+      # own comments are deleted, so pasting the marker into a comment does not get that comment removed.
+      - name: Replace the comment on the pull request
+        if: steps.summary.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SUMMARY_FILE: ${{ runner.temp }}/summary.md
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          trap 'echo "::warning::The pull request summary could not be posted."' ERR
+          live_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)
+          if [[ "$live_head" != "$HEAD_SHA" ]]; then
+            echo "The pull request changed; the newer run posts its own summary."
+            exit 0
+          fi
+          comments="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
+          gh api --paginate "$comments?per_page=100" --jq '.[]
+            | select(.user.login == "github-actions[bot]")
+            | select(.body | startswith("<!-- mac-media-center-ci-summary -->"))
+            | .id' > "$RUNNER_TEMP/previous-summaries"
+          while read -r id; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id"
+          done < "$RUNNER_TEMP/previous-summaries"
+          gh api --method POST "$comments" -F "body=@$SUMMARY_FILE" --silent
+
+  ci-passed:
+    name: CI passed
+    # The one check main requires. It passes only if every job it needs passed, or was left out on purpose, so a new
+    # job is enforced by adding it here rather than to the repository's settings. The release's jobs are not checks.
+    # The summary is: the one step of it that may fail tests the script that writes it.
+    if: always()
+    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, macos, app, scripts, dependencies, codeql, pr-summary]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the result of every job
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, sys
+          needs = json.loads(os.environ['NEEDS_JSON'])
+          for name, job in needs.items():
+              print(f"{name}: {job['result']}")
+          failed = [name for name, job in needs.items() if job['result'] not in ('success', 'skipped')]
+          # Left out on purpose only when the pull request changes nothing but documentation.
+          if needs['changes']['outputs'].get('code') != 'false':
+              for name in ('version', 'linux', 'mmc-sim', 'home-unit', 'e2e-webkit', 'e2e-chromium', 'macos', 'app',
+                           'scripts'):
+                  if needs[name]['result'] != 'success' and name not in failed:
+                      failed.append(f'{name} did not run')
+          if failed:
+              print('::error::Not passed: ' + ', '.join(failed))
+              sys.exit(1)
+          PYTHON
+
+  sign:
+    name: Sign the release
+    # On a release only, once every test passed: signs the app "Build the app" built, with the project's identity, and
+    # its archive with the update key. The only job that sees the secrets, in the release environment, which can be
+    # kept to main (docs/dev/ci-and-releases.md).
+    needs: [version, app, linux, macos, home-unit, e2e-webkit, e2e-chromium, scripts]
+    if: needs.version.outputs.release == 'true'
+    runs-on: macos-26
+    environment: release
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the secrets are there
+        env:
+          HAS_P12: ${{ secrets.MMC_SIGNING_IDENTITY_P12 != '' }}
+          HAS_P12_PASSWORD: ${{ secrets.MMC_SIGNING_IDENTITY_PASSWORD != '' }}
+          HAS_UPDATE_KEY: ${{ secrets.MMC_UPDATE_KEY != '' }}
+          PUBLIC_KEY: ${{ vars.MMC_UPDATE_PUBLIC_KEY }}
+        run: |
+          missing=()
+          [[ "$HAS_P12" == true ]] || missing+=(the secret MMC_SIGNING_IDENTITY_P12)
+          [[ "$HAS_P12_PASSWORD" == true ]] || missing+=(the secret MMC_SIGNING_IDENTITY_PASSWORD)
+          [[ "$HAS_UPDATE_KEY" == true ]] || missing+=(the secret MMC_UPDATE_KEY)
+          [[ -n "$PUBLIC_KEY" ]] || missing+=(the variable MMC_UPDATE_PUBLIC_KEY)
+          if ((${#missing[@]} > 0)); then
+            echo "::error::Nothing is released without ${missing[*]}. See docs/dev/ci-and-releases.md#release-secrets."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-app
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Sign and package the release
+        env:
+          P12: ${{ secrets.MMC_SIGNING_IDENTITY_P12 }}
+          MMC_P12_PASSWORD: ${{ secrets.MMC_SIGNING_IDENTITY_PASSWORD }}
+          UPDATE_KEY: ${{ secrets.MMC_UPDATE_KEY }}
+          PUBLIC_KEY: ${{ vars.MMC_UPDATE_PUBLIC_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          secrets="$RUNNER_TEMP/secrets"
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          # Whatever happens, neither the key nor the identity outlives this step.
+          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$secrets"' EXIT
+          mkdir -p "$secrets"
+          printf '%s' "$P12" | base64 --decode > "$secrets/identity.p12"
+          printf '%s\n' "$UPDATE_KEY" > "$secrets/update-key"
+          tool="$RUNNER_TEMP/unsigned/mmc-release"
+          chmod +x "$tool"
+          if [[ "$("$tool" public-key --key-file "$secrets/update-key")" != "$PUBLIC_KEY" ]]; then
+            echo "::error::MMC_UPDATE_KEY's public half is not MMC_UPDATE_PUBLIC_KEY: installed apps would refuse it."
+            exit 1
+          fi
+          ditto -x -k "$RUNNER_TEMP/unsigned/app.zip" "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/Mac Media Center.app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
+          sha1="$(MMC_KEYCHAIN_PASSWORD="$(openssl rand -hex 16)" \
+            scripts/ci/import-signing-identity.sh "$keychain" "$secrets/identity.p12" | tail -1)"
+          MMC_SIGNING_IDENTITY="$sha1" MMC_SIGNING_KEYCHAIN="$keychain" scripts/sign-app.sh "$app"
+          MMC_RELEASE_TOOL="$tool" scripts/package-release.sh "$app" "$secrets/update-key" "$RUNNER_TEMP/release"
+
+      - name: Upload the release's files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  release:
+    name: Release
+    # Publishes the signed archive and its signature under the release's tag. It builds and signs nothing, so the only
+    # job that may write to the repository runs no build.
+    needs: [version, sign]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # To have GitHub sign the attestation of the archive.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}
+
+      # Signed by GitHub, so that anyone can check that this workflow built the archive from this repository:
+      # gh attestation verify Mac-Media-Center-<version>.zip --repo <owner>/<name>
+      - name: Attest where the archive was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/Mac-Media-Center-${{ needs.version.outputs.version }}.zip
+
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          archive="$RUNNER_TEMP/release/Mac-Media-Center-$VERSION.zip"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "$tag" "$GITHUB_SHA"
+          git push origin "$tag"
+          gh release create "$tag" "$archive" "$archive.sig" --verify-tag --title "Mac Media Center $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          echo "Released $tag" >> "$GITHUB_STEP_SUMMARY"
