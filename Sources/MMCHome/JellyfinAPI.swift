@@ -40,10 +40,14 @@ public struct JellyfinDevice: Sendable, Equatable {
         return "MediaBrowser " + fields.map { "\($0.0)=\"\(Self.encode($0.1))\"" }.joined(separator: ", ")
     }
 
+    /// ASCII letters, digits and `-_.!~*'()` stay, as JavaScript's `encodeURIComponent` keeps them; everything else is
+    /// percent-encoded as UTF-8. Spelled out: `CharacterSet.alphanumerics` holds every script's letters, and a header
+    /// carries ASCII only.
+    private static let unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+
     private static func encode(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-_.!~*'()")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
     }
 }
 

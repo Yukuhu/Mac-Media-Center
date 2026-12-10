@@ -398,6 +398,11 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
             device.authorization()
                 == #"MediaBrowser Client="Mac%20Media%20Center", Device="The%20%22Den%22%20Mac%2C%20downstairs", "#
                 + #"DeviceId="\#(deviceId)", Version="0.1.0""#)
+        // Letters outside ASCII too: a header carries ASCII only.
+        let german = try #require(JellyfinDevice(id: deviceId, name: "Wohnzimmer-Mäc ’25", appVersion: "0.1.0"))
+        let header = german.authorization()
+        #expect(header.contains(#"Device="Wohnzimmer-M%C3%A4c%20%E2%80%9925""#))
+        #expect(header.unicodeScalars.allSatisfy { $0.isASCII })
         #expect(try #require(JellyfinDevice(id: deviceId, name: "  ", appVersion: "1")).name == "Mac Media Center")
         let long = try #require(JellyfinDevice(id: deviceId, name: String(repeating: "x", count: 200), appVersion: "1"))
         #expect(long.name.count == 64)
