@@ -106,7 +106,6 @@ func displayLine(_ action: DisplayAction) -> String {
     jsonLine(["event": "display", "action": action.rawValue])
 }
 
-/// What the overlay's volume indicator shows after a volume key, written by hand as the pointer's lines are.
 /// The Jellyfin sign-in's card, without its code: it is a secret while it lives
 /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md).
 func jellyfinSignInLine(_ card: JellyfinSignInCard?) -> String {
@@ -125,6 +124,7 @@ func jellyfinSignedOutLine() -> String {
     jsonLine(["event": "jellyfinSignedOut"])
 }
 
+/// What the overlay's volume indicator shows after a volume key, written by hand as the pointer's lines are.
 func volumeLine(_ indicator: VolumeIndicator) -> String {
     switch indicator {
     case .level(let volume): #"{"event":"volume","level":\#(number(volume.level)),"muted":\#(volume.muted)}"#
