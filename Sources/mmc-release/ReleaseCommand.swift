@@ -3,7 +3,7 @@ import Foundation
 import MMCUpdate
 
 /// The update key's tool (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md): makes the key, signs a
-/// release's archive, and checks a signature. `scripts/release.sh` runs it.
+/// release's archive, and checks a signature. `scripts/package-release.sh` runs it.
 @main
 struct ReleaseCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
