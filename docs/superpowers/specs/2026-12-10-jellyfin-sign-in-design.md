@@ -1,6 +1,6 @@
 # Jellyfin, part 2: signing in through Home Control
 
-**Status:** built in the same draft pull request, for the owner to review. Follows
+**Status:** built in the same draft pull request, for the owner to review; this document says what was built. Follows
 [part 1](2026-12-10-jellyfin-design.md), whose protocol messages it now uses, and design §12.1 and §14.9. Everything
 marked **[designer's call]** may still be changed.
 
@@ -66,30 +66,41 @@ The overlay shows a card above the Jellyfin surface while the sign-in runs:
 
 | State | Title | Body |
 |---|---|---|
-| asking Jellyfin | Signing in to Jellyfin | One moment… |
-| waiting for Home Control | Signing in to Jellyfin | Home Control is approving the code. Code: **215946** |
-| Home Control could not | Approve the code | {why}. Approve code **215946** in a Jellyfin app signed in to your account, under Quick Connect. |
+| State (`step`) | Title | Body |
+|---|---|---|
+| asking Jellyfin (`starting`) | Signing in to Jellyfin | One moment… |
+| waiting for Home Control (`waiting`) | Signing in to Jellyfin | Home Control is approving the code. Code **215946** |
+| Home Control could not (`approveElsewhere`) | Approve the code | {why} Approve it in a Jellyfin app signed in to your account, under Quick Connect. Code **215946** |
 | signed in | (the card closes) | |
-| failed | Jellyfin sign-in failed | {why}. OK tries again; Back closes. |
+| failed (`failed`) | Jellyfin sign-in failed | {why} OK tries again. Back closes this, and Jellyfin asks you to sign in itself. |
 
-The reasons:
+The reasons (`reason`), from Home Control's `reasonCode` or the MMC's own steps:
 - `notSignedIn`: Home Control isn't signed in to Jellyfin.
 - `approvalUnsupported`: Jellyfin doesn't let Home Control's sign-in approve codes.
-- `unreachable`: Home Control couldn't reach the Jellyfin server.
+- `unreachable`: the Jellyfin server didn't answer.
 - `expired`: the code expired.
-- a user check that fails: Jellyfin signed in another user than Home Control's.
+- `noAnswer`: Home Control didn't answer within 15 seconds.
+- `otherUser`: Jellyfin signed in another user than Home Control's.
+- `quickConnectOff`: Quick Connect is turned off on the server (it answered 401 or 403 to the code).
+- `failed`: anything else.
 
-While the card shows, the remote's keys go to it, not to jellyfin-web. Back closes it and leaves jellyfin-web's own
-sign-in page; OK on a failed card tries again.
+Home Control's failures carry `notSignedIn`, `approvalUnsupported`, `unreachable`, `expired` or `failed`: with any of
+them, and with `noAnswer`, the card asks for the code to be approved elsewhere, and the MMC keeps asking Jellyfin until
+the code expires. The MMC's own failures end on the failed card.
+
+While the card shows, the remote's keys go to it, not to jellyfin-web. Back or Home close it and leave jellyfin-web's
+own sign-in page; OK on a failed card tries again, and on any other closes it. Leaving the Jellyfin surface stops the
+sign-in.
 
 ## mmc-sim
 
-- It signs in against the server Home Control names, with the device id it keeps until it exits, and prints:
-  - `{"event":"jellyfinSignIn","step":"code"}`, then `"waiting"`;
-  - `{"event":"jellyfinSignedIn","userId":"…","deviceId":"…"}` once signed in;
-  - `{"event":"jellyfinSignIn","step":"failed","reason":"…"}` on a failure.
+- It signs in against the server Home Control names, with a device id it makes when it starts and the name it was
+  given, and prints each state of the card:
+  - `{"event":"jellyfinSignIn","step":"starting"}`, then `"waiting"`, or `"approveElsewhere"` with a `reason`;
+  - `{"event":"jellyfinSignIn","step":"failed","reason":"…"}` on a failure, and `"closed"` when the card closes;
+  - `{"event":"jellyfinSignedIn","serverId":"…","userId":"…","deviceId":"…"}` once signed in.
 
-  It prints no code, which is a secret while it lives, and no token.
+  It prints no code, which is a secret while it lives, and no token. Its overlay page shows the card, code included.
 
 ## Tests
 
@@ -100,13 +111,29 @@ sign-in page; OK on a failed card tries again.
   - another user's token dropped;
   - `jellyfinClient` after a sign-in and after a welcome;
   - nothing logged or printed with a code or a token.
-- **Linux, against a real Jellyfin 12.4 on loopback** (CI downloads the official build, pinned by its checksum):
-  - `JellyfinAPI`'s requests;
-  - mmc-sim signing in while a Home Control stand-in approves the code with a real user's token.
-- **Browser, against the real server's jellyfin-web, in WebKit and Chromium:** the TV layout script and the
-  credentials script sign jellyfin-web in, laid out for a TV, and keep it signed in after a reload.
-- **Node:** the card's states in the overlay's model.
-- **macOS:** the page's storage written and read by the surface, against a stand-in page.
+- **Against a real Jellyfin 12.4 on loopback.** `scripts/ci/jellyfin-test-server.sh` downloads the official build,
+  pinned by its checksum, starts it on loopback with discovery off, and runs its startup wizard with one user and a
+  password made for the run.
+  - Swift, in CI's Linux job (`JellyfinServerTests`): `JellyfinAPI`'s requests, an unknown secret, and the host signing
+    in while a Home Control stand-in approves the code with the user's own token.
+  - Browser, in CI's "Jellyfin sign-in" job, in WebKit and Chromium (`Tests/HomeUI/jellyfin-server`):
+    - mmc-sim signs in through a Home Control stand-in; the overlay shows the code; Home Control hears
+      `jellyfinClient`; Jellyfin lists the MMC's device;
+    - Home Control answers `approvalUnsupported`, and the code read off the TV is approved in another Jellyfin app;
+    - a code another user approves signs no one in (`otherUser`);
+    - jellyfin-web, with the surface's scripts, opens signed in as the MMC's device, laid out for a TV, and stays
+      signed in after a reload.
+- **Node:** the card's states and keys, and the surface's scripts against a stand-in storage.
+- **Browser, with mmc-sim alone:** a server that does not answer, OK trying again and Back closing the card.
+- **macOS:** the surface's setup script and the sign-in and check scripts, against a stand-in page.
+
+## Checked by hand on a Mac (needs Home Control's side)
+
+1. With Home Control signed in to Jellyfin, opening Jellyfin shows the code, then jellyfin-web signed in as Home
+   Control's user, under the Mac's name.
+2. After a restart of the app, jellyfin-web is still signed in, and no card shows.
+3. Signing out in jellyfin-web, then opening Jellyfin again, signs in again through Home Control.
+4. With Home Control unable to approve, the code on the TV can be approved in Jellyfin's app on a phone.
 
 ## Out of scope
 
