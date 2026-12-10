@@ -548,7 +548,8 @@ import Testing
             try await sim.waitForKeys(3)
             #expect(
                 sim.keys == [
-                    PageKey(to: "home", key: "ArrowDown"), PageKey(to: "home", key: "Enter"),
+                    // A long OK on the home page is the page's to tell from OK.
+                    PageKey(to: "home", key: "ArrowDown"), PageKey(to: "home", key: "Accept"),
                     PageKey(to: "home", key: "Escape"),
                 ])
         }

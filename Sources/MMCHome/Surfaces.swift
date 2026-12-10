@@ -101,7 +101,8 @@ public struct NativeKey: Sendable, Equatable {
         // The players of YouTube, Prime Video and DAZN seek with the arrows, and play or pause with Space.
         case .left, .rewind: NativeKey(keyCode: 123, characters: "\u{F702}")
         case .right, .fastForward: NativeKey(keyCode: 124, characters: "\u{F703}")
-        case .ok: NativeKey(keyCode: 36, characters: "\r")
+        // A long OK goes to the home page only; a service would get it as OK.
+        case .ok, .okLong: NativeKey(keyCode: 36, characters: "\r")
         case .playPause: NativeKey(keyCode: 49, characters: " ")
         // Menu, info, next, previous and stop wait for helper scripts (§11.2) to map them per service.
         case .back, .menu, .info, .next, .previous, .stop, .home, .pointerToggle, .keyboard: nil

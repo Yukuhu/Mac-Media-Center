@@ -330,3 +330,41 @@ public struct RefreshResult: Sendable, Equatable, CustomStringConvertible {
         "RefreshResult(id: \(id), \(failure.map { "failure: \($0.rawValue)" } ?? "ok"))"
     }
 }
+
+extension FeedSnapshot {
+    /// The snapshot as the `feed.snapshot` message Home Control sends, which `Codec.decode` reads back: the MMC keeps
+    /// the last one on disk for a warm start (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+    public var message: String {
+        let times = ISO8601DateFormatter()
+        times.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let rails: [[String: Any]] = rails.map { rail in
+            var object: [String: Any] = [
+                "key": rail.key, "title": rail.title, "status": rail.status.rawValue,
+                "items": rail.items.map { tile in
+                    var item: [String: Any] = [
+                        "source": tile.source, "item": tile.item, "kind": tile.kind.rawValue, "title": tile.title,
+                        "playableHere": tile.playableHere.rawValue,
+                    ]
+                    item["subtitle"] = tile.subtitle
+                    item["artwork"] = tile.artwork
+                    item["backdrop"] = tile.backdrop
+                    item["progress"] = tile.progress.flatMap { $0.isFinite ? $0 : nil }
+                    item["startsAt"] = tile.startsAt.map(times.string(from:))
+                    item["endsAt"] = tile.endsAt.map(times.string(from:))
+                    item["service"] = tile.service
+                    item["hintKey"] = tile.hint?.rawValue
+                    return item
+                },
+            ]
+            object["error"] = rail.error
+            object["source"] = rail.source
+            return object
+        }
+        let object: [String: Any] = ["type": "feed.snapshot", "version": version, "rails": rails]
+        // Strings, finite numbers and lists of them: this cannot fail.
+        guard
+            let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])
+        else { preconditionFailure("a feed snapshot is not serialisable JSON") }
+        return String(decoding: data, as: UTF8.self)
+    }
+}

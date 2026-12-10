@@ -292,6 +292,11 @@ public actor ControlHub {
         connections.values.contains { $0.speaks(ProtocolV1.featureRequests) }
     }
 
+    /// Whether the welcomed control connection's `hello` listed `feed.v1`: Home Control sends its rows.
+    public var controlSendsFeed: Bool {
+        connections.values.contains { $0.isWelcomed && $0.speaks(ProtocolV1.featureFeed) }
+    }
+
     /// Tells Home Control the Jellyfin device and user the MMC signed in as (`jellyfinClient`), on the control
     /// connection and only if its `hello` listed `jellyfin.v1`. Returns whether it was sent; ids that are not Jellyfin
     /// ids are not.

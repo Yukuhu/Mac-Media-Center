@@ -12,6 +12,9 @@ public enum RemoteCommand: String, Sendable, CaseIterable {
     /// Opens the on-screen keyboard over the surface in front (§9.4): a long press of MENU, only while a surface is in
     /// front.
     case keyboard
+    /// A long press of OK while the home page takes the keys: the page opens the focused tile's menu where it has one,
+    /// and takes it as OK anywhere else (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+    case okLong
 
     /// The command for one of Home Control's `RemoteKey` names; nil for SETTINGS, GUIDE and any key it does not know.
     public init?(remoteKey: String) {
@@ -49,6 +52,7 @@ public enum RemoteCommand: String, Sendable, CaseIterable {
         case .left: "ArrowLeft"
         case .right: "ArrowRight"
         case .ok: "Enter"
+        case .okLong: "Accept"
         case .back: "Escape"
         case .home: "Home"
         case .menu: "ContextMenu"
@@ -176,14 +180,26 @@ public final class InputRouter: Sendable {
         // Any other key ends a repeat, even one that does nothing.
         stop()
         guard var command = RemoteCommand(remoteKey: key.key) else { return }
-        // Over a surface, a long press of OK turns pointer mode on or off, and one of MENU opens the keyboard; anywhere
-        // else each is one OK or one MENU.
-        if key.press == .startLong, command == .ok || command == .menu, Self.surfaceTakesKeys(in: currentState()) {
-            command = command == .ok ? .pointerToggle : .keyboard
+        // Over a surface, a long press of OK turns pointer mode on or off, and one of MENU opens the keyboard. On the
+        // home page a long OK is the page's to tell from OK; anywhere else each is one OK or one MENU.
+        if key.press == .startLong, command == .ok || command == .menu {
+            let now = currentState()
+            if Self.surfaceTakesKeys(in: now) {
+                command = command == .ok ? .pointerToggle : .keyboard
+            } else if command == .ok, Self.homePageTakesKeys(in: now) {
+                command = .okLong
+            }
         }
         send(command, isRepeat: false)
         guard key.press == .startLong, command.repeats else { return }
         startRepeating(command, key: key.key)
+    }
+
+    /// Whether page commands go to the home page itself: no surface in front or app handed over to, no setup, and the
+    /// overlay has nothing open.
+    static func homePageTakesKeys(in state: HomeState) -> Bool {
+        state.service == nil && state.handoff == nil && state.setup == nil && state.prompt == nil
+            && state.keyboard == nil && state.jellyfinSignIn == nil
     }
 
     /// Whether page commands go to the surface in front: one is in front, and the overlay has nothing open.

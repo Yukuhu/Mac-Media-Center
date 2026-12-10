@@ -134,6 +134,12 @@ public final class HomeHost: Sendable {
         /// OK on a tile of Home Control's rows asked Home Control to play it
         /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
         case play(PlayRequest)
+        /// The hero rested on a tile that may play here: Home Control is asked how it would play it
+        /// (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+        case preview(PreviewRequest)
+        /// The home screen came back after playback in a surface: Home Control is asked to load that service's row
+        /// again.
+        case refresh(RefreshRequest)
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
         /// A volume key's result, as the overlay's indicator shows it.
@@ -193,13 +199,52 @@ public final class HomeHost: Sendable {
 
     /// Home Control's rows, with the page's ids and artwork tokens.
     private let feedStore = HomeFeedStore()
+    /// The id of the last request to Home Control: `play`, `preview` and `refresh` share them.
+    private let lastRequest = Mutex(0)
     /// The `play` that waits for Home Control's answer, if one does: one at a time (decision F6).
     private let plays = Mutex(Plays())
     private let playTimeout: Duration
+    /// The `preview` that waits, and the tile asked about after it: one at a time, the latest ask wins (F8).
+    private let previews = Mutex(Previews())
+    private let previewTimeout: Duration
+    /// The rows to refresh, the `refresh` that waits, and when each row was last asked for (F10).
+    private let refreshes = Mutex(Refreshes())
+    private let refreshTimeout: Duration
+    private let refreshInterval: Duration
+    /// The surface in front, and whether something played in it since it came there.
+    private let visit = Mutex<Visit?>(nil)
+    /// The feed kept on disk, and the kept rows while they show (F12).
+    private let feedCache: HomeFeedCache?
+    private let warm: Mutex<WarmStart>
+    private let warmTimeout: Duration
 
     private struct Plays {
-        var next = 0
         var pending: (request: Int, tile: String)?
+        var timeout: Task<Void, Never>?
+    }
+
+    private struct Previews {
+        var pending: (request: Int, tile: FeedTile)?
+        var timeout: Task<Void, Never>?
+        var queued: String?
+    }
+
+    private struct Refreshes {
+        var queue: [RefreshRequest] = []
+        var pending: Int?
+        var timeout: Task<Void, Never>?
+        var last: [String: ContinuousClock.Instant] = [:]
+    }
+
+    private struct Visit {
+        var service: String
+        var played = false
+    }
+
+    private struct WarmStart {
+        /// The snapshot read from disk at start, until the first of Home Control's own.
+        var kept: FeedSnapshot?
+        var showing = false
         var timeout: Task<Void, Never>?
     }
 
@@ -243,7 +288,9 @@ public final class HomeHost: Sendable {
         jellyfinSignedIn: JellyfinSignedIn? = nil, jellyfinDevice: JellyfinDevice? = nil,
         jellyfinAPI: (any JellyfinAPI)? = nil, jellyfinTiming: JellyfinSignInTiming = .standard,
         timing: InputRouter.Timing = .standard, idleSleep: (@Sendable (Duration) async throws -> Void)? = nil,
-        artworkFetcher: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15)
+        artworkFetcher: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15),
+        previewTimeout: Duration = .seconds(5), refreshTimeout: Duration = .seconds(15),
+        refreshInterval: Duration = .seconds(60), feedCache: HomeFeedCache? = nil, warmTimeout: Duration = .seconds(15)
     ) {
         self.hub = hub
         self.feed = feed
@@ -256,6 +303,12 @@ public final class HomeHost: Sendable {
         self.jellyfinSignedIn = signedIn
         self.jellyfinDevice = jellyfinDevice
         self.playTimeout = playTimeout
+        self.previewTimeout = previewTimeout
+        self.refreshTimeout = refreshTimeout
+        self.refreshInterval = refreshInterval
+        self.feedCache = feedCache
+        warm = Mutex(WarmStart(kept: feedCache?.load()))
+        self.warmTimeout = warmTimeout
         let store = feedStore
         artwork = HomeArtwork(
             urls: { store.artworkURL(token: $0) }, fetcher: artworkFetcher ?? URLSessionArtworkFetcher())
@@ -417,18 +470,29 @@ public final class HomeHost: Sendable {
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
+        case .connected: await showKeptRows()
         case .feed(let snapshot):
+            endWarmStart(keep: nil)
             let rails = feedStore.take(snapshot)
+            // Kept first: once the page shows the rows, the next start shows them too.
+            feedCache?.save(snapshot)
             feed.update { $0.rails = rails }
         case .feedRail(let version, let rail):
-            if let rails = feedStore.take(rail, version: version) {
-                feed.update { $0.rails = rails }
-            }
+            // A row of Home Control's snapshot, not of the kept one.
+            guard !warm.withLock({ $0.showing }), let rails = feedStore.take(rail, version: version) else { break }
+            if let snapshot = feedStore.snapshot { feedCache?.save(snapshot) }
+            feed.update { $0.rails = rails }
         case .unpaired:
+            endWarmStart(keep: nil)
+            feedCache?.delete()
             feedStore.clear()
             endPlay()
+            endPreviews()
+            endRefreshes()
             feed.update { $0.rails = [] }
         case .playResult(let result): answered(result)
+        case .previewResult(let result): await previewed(result)
+        case .refreshResult(let result): await refreshed(result)
         default: break
         }
         feed.update { $0.apply(event) }
@@ -517,11 +581,14 @@ public final class HomeHost: Sendable {
     /// Media started playing in the surface `id`: the Jellyfin surface comes to the front, as it is, waking the screen
     /// first. Other surfaces, which pause when they leave the front, and Jellyfin in front change nothing.
     private func playbackStarted(in id: String) async {
-        guard registry.entry(id: id)?.opens == .jellyfin, feed.state.service != id else { return }
+        guard registry.entry(id: id)?.opens == .jellyfin else { return }
+        // Played in this visit: its rows are refreshed on returning home.
+        guard feed.state.service != id else { return played(in: id) }
         let start = jellyfinPage.withLock { $0.loaded } ?? jellyfin.withLock { $0 }.map { JellyfinWeb.start(on: $0) }
         guard let start else { return }
         await turnOn()
         await show(service: id, link: start, resume: true)
+        played(in: id)
     }
 
     /// Opens the Jellyfin surface at the server's jellyfin-web, or as it was left if it last loaded the same server's.
@@ -542,6 +609,10 @@ public final class HomeHost: Sendable {
     private func show(service id: String, link: String, resume: Bool) async {
         if registry.entry(id: id)?.opens != .jellyfin { await signIn?.stop() }
         showsSurface.withLock { $0 = true }
+        // Another page of the same service is the same visit.
+        visit.withLock { visit in
+            if visit?.service != id { visit = Visit(service: id) }
+        }
         // Another surface, or a new page in this one: pointer mode starts off, and the keyboard is closed. A link that
         // comes during a handoff takes the screen back.
         feed.update {
@@ -569,6 +640,11 @@ public final class HomeHost: Sendable {
             return shows
         }
         guard showedSurface else { return }
+        let visited = visit.withLock { visit in
+            defer { visit = nil }
+            return visit
+        }
+        if let visited, visited.played { await refreshRows(of: visited.service) }
         feed.update {
             $0.service = nil
             $0.pointer = nil
@@ -588,8 +664,13 @@ public final class HomeHost: Sendable {
     /// Opens a website where the choice kept for it says
     /// (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md): in its surface, or handed over to the
     /// engine's app, such as Safari.
-    private func open(_ entry: ServiceRegistry.Entry, link: String, resume: Bool) async {
-        let engine = entry.engine(chosen: feed.state.services.first { $0.id == entry.id }?.engine)
+    /// `engine`, offered by the service, opens it there once instead.
+    private func open(_ entry: ServiceRegistry.Entry, link: String, resume: Bool, engine once: ServiceEngine? = nil)
+        async
+    {
+        let choice = feed.state.services.first { $0.id == entry.id }
+        let offered = once.flatMap { engine in choice?.engines.contains(engine) == true ? engine : nil }
+        let engine = entry.engine(chosen: offered ?? choice?.engine)
         if let app = engine.app {
             return await handOff(to: entry, link: link, app: app)
         }
@@ -602,6 +683,7 @@ public final class HomeHost: Sendable {
     private func handOff(to entry: ServiceRegistry.Entry, link: String, app: String?) async {
         await signIn?.stop()
         showsSurface.withLock { $0 = true }
+        visit.withLock { $0 = nil }
         feed.update {
             $0.service = nil
             $0.pointer = nil
@@ -789,6 +871,7 @@ public final class HomeHost: Sendable {
             entry?.readsTitle == false
             ? SurfaceMedia(surface: media.surface, title: nil, playback: media.playback) : media
         let nowPlaying = NowPlaying(reading: reading, serviceName: entry?.name)
+        if nowPlaying?.state == .playing { played(in: media.surface) }
         guard storeNowPlaying(nowPlaying, for: media.surface) else { return }
         // Another surface may have come to the front since: then this reading is not Home Control's to hear.
         await reported.report { state in
@@ -822,14 +905,14 @@ public final class HomeHost: Sendable {
         switch message {
         case .ready:
             return
-        case .open(let id):
+        case .open(let id, let engine):
             guard feed.state.apps.contains(where: { $0.id == id }), let entry = registry.entry(id: id) else {
                 return platform.report(.openRefused(appID: id))
             }
             platform.report(.open(entry))
             switch entry.opens {
             // A website comes to the front; one still alive is resumed as it was left.
-            case .website: await open(entry, link: entry.link, resume: true)
+            case .website: await open(entry, link: entry.link, resume: true, engine: engine)
             case .app: await handOff(to: entry, link: entry.link, app: nil)
             case .jellyfin: await openJellyfin()
             case .settings: break
@@ -891,8 +974,10 @@ public final class HomeHost: Sendable {
             guard let prompter else { return }
             platform.report(.promptAnswer(accept: accept))
             prompter.answer(id: id, accept: accept)
-        case .play(let tile):
-            await play(tile: tile)
+        case .play(let tile, let from):
+            await play(tile: tile, from: from)
+        case .preview(let tile):
+            await preview(tile: tile)
         }
     }
 
@@ -900,14 +985,15 @@ public final class HomeHost: Sendable {
 
     /// Asks Home Control to play the feed's tile with the page's id `id`: one at a time, with a spinner until the
     /// answer, or a toast when it cannot be asked or does not answer in time. A tile it cannot play here only says so.
-    private func play(tile id: String) async {
+    private func play(tile id: String, from: PlayFrom) async {
         guard let tile = feedStore.tile(id: id) else { return }
-        guard tile.playableHere != .no else { return feed.announce(HomeBridge.toastMessage(.cantPlayHere)) }
+        // A preview may have said what Home Control's planning did not.
+        guard feedStore.playable(id: id) != .no else { return feed.announce(HomeBridge.toastMessage(.cantPlayHere)) }
         let request = plays.withLock { plays -> PlayRequest? in
             guard plays.pending == nil else { return nil }
-            plays.next += 1
-            plays.pending = (plays.next, id)
-            return PlayRequest(id: plays.next, source: tile.source, item: tile.item, from: .resume)
+            let request = PlayRequest(id: nextRequestID(), source: tile.source, item: tile.item, from: from)
+            plays.pending = (request.id, id)
+            return request
         }
         guard let request else { return }
         guard await hub.requestPlay(request) else {
@@ -953,6 +1039,210 @@ public final class HomeHost: Sendable {
         ended?.cancel()
         feed.update { $0.pendingPlay = nil }
         return true
+    }
+
+    /// The next id for a request to Home Control.
+    private func nextRequestID() -> Int {
+        lastRequest.withLock { last in
+            last += 1
+            return last
+        }
+    }
+
+    // MARK: Previews, refresh, the warm start (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md)
+
+    /// Asks Home Control how it would play the tile the hero rests on, if it may play here and was not asked about
+    /// since the snapshot. One waits at a time; an ask meanwhile replaces any queued one.
+    private func preview(tile id: String) async {
+        let request = previews.withLock { previews -> PreviewRequest? in
+            guard previews.pending == nil else {
+                previews.queued = id
+                return nil
+            }
+            // Asked about from now on, in the same step as it waits, so that no ask is lost between the two.
+            guard let tile = feedStore.toPreview(id: id) else { return nil }
+            let request = PreviewRequest(id: nextRequestID(), source: tile.source, item: tile.item)
+            previews.pending = (request.id, tile)
+            return request
+        }
+        guard let request else { return }
+        guard await hub.requestPreview(request) else { return endPreviews() }
+        platform.report(.preview(request))
+        let timeout = previewTimeout
+        let waiting = Task { [weak self] in
+            do {
+                try await cancellableSleep(for: timeout)
+            } catch {
+                return
+            }
+            // No answer: the tile stays as it is, and the queued ask goes.
+            guard let self, self.endPreview(ifStill: request.id) != nil else { return }
+            await self.previewQueued()
+        }
+        previews.withLock { previews in
+            if previews.pending?.request == request.id { previews.timeout = waiting } else { waiting.cancel() }
+        }
+    }
+
+    /// Home Control's answer to the `preview` that waits: the tile in the state says what it said.
+    private func previewed(_ result: PreviewResult) async {
+        guard let tile = endPreview(ifStill: result.id) else { return }
+        if let rails = feedStore.take(result, for: tile) {
+            feed.update { $0.rails = rails }
+        }
+        await previewQueued()
+    }
+
+    /// Sends the ask queued while a `preview` waited, if one was.
+    private func previewQueued() async {
+        let queued = previews.withLock { previews -> String? in
+            guard previews.pending == nil else { return nil }
+            defer { previews.queued = nil }
+            return previews.queued
+        }
+        if let queued { await preview(tile: queued) }
+    }
+
+    /// Ends the `preview` that waits, if it is `request`; returns its tile.
+    private func endPreview(ifStill request: Int) -> FeedTile? {
+        let ended = previews.withLock { previews -> (FeedTile, Task<Void, Never>?)? in
+            guard let pending = previews.pending, pending.request == request else { return nil }
+            previews.pending = nil
+            defer { previews.timeout = nil }
+            return (pending.tile, previews.timeout)
+        }
+        ended?.1?.cancel()
+        return ended?.0
+    }
+
+    /// Forgets every preview that waits or is queued, as unpairing or a refused request does.
+    private func endPreviews() {
+        let timeout = previews.withLock { previews -> Task<Void, Never>? in
+            defer { previews = Previews() }
+            return previews.timeout
+        }
+        timeout?.cancel()
+    }
+
+    /// Something played in the surface `id` while it was in front: on returning home, its rows are refreshed.
+    private func played(in id: String) {
+        visit.withLock { visit in
+            if visit?.service == id { visit?.played = true }
+        }
+    }
+
+    /// Asks Home Control to load again each row that lists `service`'s items, not more than once a refresh interval
+    /// each, one `refresh` at a time.
+    private func refreshRows(of service: String) async {
+        let now = ContinuousClock.now
+        let interval = refreshInterval
+        let rails = feedStore.refreshableRails(of: service)
+        refreshes.withLock { refreshes in
+            for rail in rails where !refreshes.queue.contains(where: { $0.rail == rail }) {
+                if let last = refreshes.last[rail], now - last < interval { continue }
+                refreshes.last[rail] = now
+                refreshes.queue.append(RefreshRequest(id: 0, source: service, rail: rail))
+            }
+        }
+        await refreshNext()
+    }
+
+    /// Sends the next queued `refresh`, unless one waits.
+    private func refreshNext() async {
+        let request = refreshes.withLock { refreshes -> RefreshRequest? in
+            guard refreshes.pending == nil, !refreshes.queue.isEmpty else { return nil }
+            var request = refreshes.queue.removeFirst()
+            request.id = nextRequestID()
+            refreshes.pending = request.id
+            return request
+        }
+        guard let request else { return }
+        guard await hub.requestRefresh(request) else { return endRefreshes() }
+        platform.report(.refresh(request))
+        let timeout = refreshTimeout
+        let waiting = Task { [weak self] in
+            do {
+                try await cancellableSleep(for: timeout)
+            } catch {
+                return
+            }
+            guard let self, self.endRefresh(ifStill: request.id) else { return }
+            await self.refreshNext()
+        }
+        refreshes.withLock { refreshes in
+            if refreshes.pending == request.id { refreshes.timeout = waiting } else { waiting.cancel() }
+        }
+    }
+
+    /// Home Control's answer to the `refresh` that waits. Nothing shows either way: a changed row comes as
+    /// `feed.rail`, and one that could not be loaded keeps its tiles.
+    private func refreshed(_ result: RefreshResult) async {
+        guard endRefresh(ifStill: result.id) else { return }
+        await refreshNext()
+    }
+
+    private func endRefresh(ifStill request: Int) -> Bool {
+        let ended = refreshes.withLock { refreshes -> Task<Void, Never>?? in
+            guard refreshes.pending == request else { return nil }
+            refreshes.pending = nil
+            defer { refreshes.timeout = nil }
+            return .some(refreshes.timeout)
+        }
+        guard let ended else { return false }
+        ended?.cancel()
+        return true
+    }
+
+    /// Forgets the queued rows and the `refresh` that waits, as unpairing or a refused request does. When each row
+    /// was last asked for is kept.
+    private func endRefreshes() {
+        let timeout = refreshes.withLock { refreshes -> Task<Void, Never>? in
+            refreshes.queue = []
+            refreshes.pending = nil
+            defer { refreshes.timeout = nil }
+            return refreshes.timeout
+        }
+        timeout?.cancel()
+    }
+
+    /// Home Control is connected: the rows kept from an earlier run show until its first snapshot, if it sends rows
+    /// and none came since the app started, for at most the warm start's time.
+    private func showKeptRows() async {
+        guard feedStore.snapshot == nil, warm.withLock({ $0.kept != nil && !$0.showing }),
+            await hub.controlSendsFeed
+        else { return }
+        // Done in the hub's order: Home Control's snapshot, handled after this, replaces the kept rows.
+        let kept = warm.withLock { warm -> FeedSnapshot? in
+            warm.showing = warm.kept != nil
+            return warm.kept
+        }
+        guard let kept else { return }
+        let rails = feedStore.take(kept)
+        feed.update { $0.rails = rails }
+        let timeout = warmTimeout
+        let waiting = Task { [weak self] in
+            do {
+                try await cancellableSleep(for: timeout)
+            } catch {
+                return
+            }
+            guard let self, self.warm.withLock({ $0.showing }) else { return }
+            self.endWarmStart(keep: nil)
+            self.feedStore.clear()
+            self.feed.update { $0.rails = [] }
+        }
+        warm.withLock { warm in
+            if warm.showing { warm.timeout = waiting } else { waiting.cancel() }
+        }
+    }
+
+    /// The kept rows no longer show; `keep` stays kept for another connection.
+    private func endWarmStart(keep: FeedSnapshot?) {
+        let timeout = warm.withLock { warm -> Task<Void, Never>? in
+            defer { warm = WarmStart(kept: keep) }
+            return warm.timeout
+        }
+        timeout?.cancel()
     }
 }
 
@@ -1009,7 +1299,9 @@ extension HomeHost.Event: CustomStringConvertible {
             "jellyfin signed in as user \(record.userId) on server \(record.serverId), device \(deviceId)"
         case .jellyfinSignedOut: "jellyfin page holds no sign-in"
         case .keepAlive(let id, _, let load): "keep \(id) alive\(load ? ", loading its start page" : "")"
-        case .play(let request): "play \(request.id) from \(request.source)"
+        case .play(let request): "play \(request.id) from \(request.source)\(request.from == .start ? ", from the start" : "")"
+        case .preview(let request): "preview \(request.id) from \(request.source)"
+        case .refresh(let request): "refresh \(request.id): row \(request.rail) of \(request.source)"
         case .command(let command): "native command \(command.rawValue)"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"

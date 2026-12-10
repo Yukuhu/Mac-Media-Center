@@ -44,6 +44,16 @@ private func refreshResultLine(_ result: RefreshResult) -> String {
     return jsonLine(line)
 }
 
+/// A `preview` the hero's rest sent to Home Control (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+func previewLine(_ request: PreviewRequest) -> String {
+    jsonLine(["event": "preview", "id": request.id, "source": request.source, "item": request.item])
+}
+
+/// A `refresh` of one of Home Control's rows, after playback in a surface.
+func refreshLine(_ request: RefreshRequest) -> String {
+    jsonLine(["event": "refresh", "id": request.id, "source": request.source, "rail": request.rail])
+}
+
 /// A `play` the home page's OK sent to Home Control (docs/superpowers/specs/2026-12-10-home-feed-design.md).
 func playLine(_ request: PlayRequest) -> String {
     jsonLine([

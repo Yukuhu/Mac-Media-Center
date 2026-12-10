@@ -17,17 +17,18 @@ import Testing
         for (key, command) in expected {
             #expect(RemoteCommand(remoteKey: key) == command, "\(key)")
         }
-        // pointerToggle has no key of its own: a long press of OK makes it (RoutingToServicesTests).
+        // pointerToggle and okLong have no key of their own: a long press of OK makes them (RoutingToServicesTests,
+        // aLongOKOnTheHomePageIsThePagesToTellFromOK).
         // The other two of the 22, and anything else, are ignored.
         for key in ["SETTINGS", "GUIDE", "dpad_up", "", "OK", "VOLUME"] {
             #expect(RemoteCommand(remoteKey: key) == nil, "\(key)")
         }
-        #expect(Set(expected.values) == Set(RemoteCommand.allCases).subtracting([.pointerToggle, .keyboard]))
+        #expect(Set(expected.values) == Set(RemoteCommand.allCases).subtracting([.pointerToggle, .keyboard, .okLong]))
     }
 
     @Test func pageCommandsHaveTheKeysThePagesRead() {
         let expected: [RemoteCommand: String] = [
-            .up: "ArrowUp", .down: "ArrowDown", .left: "ArrowLeft", .right: "ArrowRight", .ok: "Enter",
+            .up: "ArrowUp", .down: "ArrowDown", .left: "ArrowLeft", .right: "ArrowRight", .ok: "Enter", .okLong: "Accept",
             .back: "Escape", .home: "Home", .menu: "ContextMenu", .info: "Info", .playPause: "MediaPlayPause",
             .next: "MediaTrackNext", .previous: "MediaTrackPrevious", .stop: "MediaStop", .rewind: "MediaRewind",
             .fastForward: "MediaFastForward",
@@ -128,8 +129,28 @@ import Testing
         router.press("DPAD_CENTER", .endLong)
         router.press("SETTINGS", .short)
         router.press("GUIDE", .startLong)
-        #expect(router.deliveries == [.page(.home, key: "Enter", isRepeat: false)])
+        // On the home page a held OK is the long OK, once: the page opens a tile's menu or takes it as OK.
+        #expect(router.deliveries == [.page(.home, key: "Accept", isRepeat: false)])
         #expect(router.sleeper.pending.isEmpty)
+    }
+
+    @Test func aLongOKOnTheHomePageIsThePagesToTellFromOK() async throws {
+        let router = RouterHarness()
+        router.press("DPAD_CENTER", .short)
+        router.press("MENU", .startLong)
+        // With the setup, or anything open in the overlay, a long OK stays one OK.
+        router.feed.update { $0.setup = .start }
+        router.press("DPAD_CENTER", .startLong)
+        router.feed.update {
+            $0.setup = nil
+            $0.keyboard = HomeKeyboard(label: nil, secret: false)
+        }
+        router.press("DPAD_CENTER", .startLong)
+        #expect(
+            router.deliveries == [
+                .page(.home, key: "Enter", isRepeat: false), .page(.home, key: "ContextMenu", isRepeat: false),
+                .page(.home, key: "Enter", isRepeat: false), .page(.overlay, key: "Enter", isRepeat: false),
+            ])
     }
 
     @Test func volumeAndPowerAreNative() async throws {
@@ -226,7 +247,7 @@ import Testing
 
     @Test func aLongPressOfOKTogglesThePointerOnlyOverASurface() {
         let router = RouterHarness()
-        // On the home screen it is one OK, as before.
+        // On the home screen it is the page's long OK (aLongOKOnTheHomePageIsThePagesToTellFromOK).
         router.press("DPAD_CENTER", .startLong)
         router.feed.update { $0.service = "prime" }
         router.press("DPAD_CENTER", .startLong)
@@ -237,7 +258,7 @@ import Testing
         router.press("DPAD_CENTER", .startLong)
         #expect(
             router.deliveries == [
-                .page(.home, key: "Enter", isRepeat: false), .service(.pointerToggle, isRepeat: false),
+                .page(.home, key: "Accept", isRepeat: false), .service(.pointerToggle, isRepeat: false),
                 .service(.ok, isRepeat: false), .page(.overlay, key: "Enter", isRepeat: false),
             ])
         #expect(router.sleeper.pending.isEmpty)
