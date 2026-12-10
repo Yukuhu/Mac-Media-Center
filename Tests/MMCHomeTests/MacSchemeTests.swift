@@ -38,6 +38,33 @@ import Testing
         #expect(response.headers["Content-Security-Policy"] == nil)
     }
 
+    @Test func theFeedsArtworkHasItsOwnAddress() throws {
+        #expect(HomeUI.artworkToken(for: try #require(URL(string: "mmc-home://app/art/a12x"))) == "a12x")
+        for link in [
+            "mmc-home://app/art/a12x?x=1", "mmc-home://app/art/a12x#top", "mmc-home://other/art/a12x",
+            "https://app/art/a12x", "mmc-home://app:80/art/a12x", "mmc-home://app/art/A12X", "mmc-home://app/art/",
+            "mmc-home://app/art/a12x/more", "mmc-home://app/index.html",
+        ] {
+            #expect(HomeUI.artworkToken(for: try #require(URL(string: link))) == nil, "\(link)")
+        }
+        // Without a scheme handler that fetches it, art is not a file of the UI either.
+        #expect(HomeUI.response(for: try #require(URL(string: "mmc-home://app/art/a12x"))).status == 404)
+    }
+
+    @Test func theFeedsArtworkIsAnsweredAsMmcSimAnswersIt() {
+        let image = ArtworkImage(data: Data([0x89, 0x50, 0x4E, 0x47]), contentType: "image/png")
+        let response = HomeUI.artworkResponse(image)
+        #expect(response.status == 200)
+        #expect(response.body == image.data)
+        #expect(
+            response.headers == [
+                "Content-Type": "image/png", "Cache-Control": "private, max-age=86400",
+                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            ])
+        #expect(HomeUI.artworkResponse(nil) == HomeUI.notFound)
+    }
+
     @Test func eachPageHasItsAddress() {
         #expect(HomeUI.url(for: .home).absoluteString == "mmc-home://app/index.html")
         #expect(HomeUI.url(for: .overlay).absoluteString == "mmc-home://app/overlay.html")

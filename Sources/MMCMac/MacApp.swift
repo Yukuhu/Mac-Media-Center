@@ -167,8 +167,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             Log.app.error("Jellyfin's playback script is missing from the app: its playback stays where it is")
             playbackScript = nil
         }
+        let artwork = host.artwork
         let window = HomeWindow(
             feed: feed, onMessage: { message in host.received(message) },
+            artwork: { token in await artwork.image(for: token) },
             makeSurface: { [weak self] id in
                 let isJellyfin = registry.entry(id: id)?.opens == .jellyfin
                 let surface = ServiceSurface(

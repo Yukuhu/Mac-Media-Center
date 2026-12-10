@@ -71,19 +71,40 @@ public enum HomeUI {
         ]
     }
 
+    /// The answer for anything the scheme does not serve.
+    public static let notFound = Response(
+        status: 404,
+        headers: [
+            "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        ],
+        body: Data("Not found".utf8))
+
+    /// Whether `url` is under `mmc-home://app/` with nothing more: no query, fragment, user info or port.
+    private static func isPlain(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == scheme && url.host == schemeHost && url.user == nil && url.password == nil
+            && url.port == nil && url.query == nil && url.fragment == nil
+    }
+
+    /// The artwork token a request for `url` names, `mmc-home://app/art/<token>` with nothing more, or nil. The Mac
+    /// app's scheme handler fetches its image (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    public static func artworkToken(for url: URL) -> String? {
+        guard isPlain(url) else { return nil }
+        return artworkToken(inPath: url.path(percentEncoded: true))
+    }
+
+    /// The answer with the feed's image for a token, or 404 when the feed has none.
+    public static func artworkResponse(_ image: ArtworkImage?) -> Response {
+        guard let image else { return notFound }
+        var headers: [String: String] = [:]
+        for header in artworkHeaders(contentType: image.contentType) { headers[header.name] = header.value }
+        return Response(status: 200, headers: headers, body: image.data)
+    }
+
     /// The answer to a request for `url`: the file under `mmc-home://app/` that `file(at:)` gives, with
     /// `fileHeaders`; 404 for anything else, a query, a fragment, user info or a port included.
     public static func response(for url: URL, in root: URL = root) -> Response {
-        let notFound = Response(
-            status: 404,
-            headers: [
-                "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-            ],
-            body: Data("Not found".utf8))
-        guard url.scheme?.lowercased() == scheme, url.host == schemeHost, url.user == nil, url.password == nil,
-            url.port == nil, url.query == nil, url.fragment == nil
-        else { return notFound }
+        guard isPlain(url) else { return notFound }
         let path = url.path(percentEncoded: true)
         guard let file = Self.file(at: path.isEmpty ? "/" : path, in: root) else { return notFound }
         var headers: [String: String] = [:]

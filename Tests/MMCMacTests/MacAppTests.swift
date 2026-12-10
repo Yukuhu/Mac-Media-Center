@@ -22,6 +22,58 @@ import WebKit
         #expect(task.failure == nil)
     }
 
+    @Test func theFeedsArtworkIsServedByTokenAndNothingElse() async throws {
+        let image = ArtworkImage(data: Data([0x89, 0x50, 0x4E, 0x47]), contentType: "image/png")
+        let handler = HomeSchemeHandler(artwork: { token in token == "a1x" ? image : nil })
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let served = FakeSchemeTask(url: try #require(URL(string: "mmc-home://app/art/a1x")))
+        handler.webView(view, start: served)
+        try await waitForAnswer(served.answers)
+        #expect(served.response?.statusCode == 200)
+        #expect(served.response?.value(forHTTPHeaderField: "Content-Type") == "image/png")
+        #expect(served.response?.value(forHTTPHeaderField: "Content-Security-Policy") == "default-src 'none'; sandbox")
+        #expect(served.body == image.data)
+        #expect(handler.fetchingCount == 0)
+
+        for link in ["mmc-home://app/art/a2x", "mmc-home://app/art/a1x?x=1", "mmc-home://app/art/A1X"] {
+            let task = FakeSchemeTask(url: try #require(URL(string: link)))
+            handler.webView(view, start: task)
+            try await waitForAnswer(task.answers)
+            #expect(task.response?.statusCode == 404, "\(link)")
+        }
+        // Without the host's artwork there is none.
+        let none = FakeSchemeTask(url: try #require(URL(string: "mmc-home://app/art/a1x")))
+        HomeSchemeHandler().webView(view, start: none)
+        #expect(none.response?.statusCode == 404)
+        #expect(none.finished)
+    }
+
+    @Test func aStoppedArtworkRequestIsNotAnswered() async throws {
+        let ended = AsyncStream<Bool>.makeStream()
+        let handler = HomeSchemeHandler(artwork: { _ in
+            // Waits until the fetch is cancelled: the stream ends then.
+            let (waiting, open) = AsyncStream<Void>.makeStream()
+            for await _ in waiting {}
+            open.finish()
+            ended.continuation.yield(Task.isCancelled)
+            return ArtworkImage(data: Data([1]), contentType: "image/png")
+        })
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let task = FakeSchemeTask(url: try #require(URL(string: "mmc-home://app/art/a1x")))
+        handler.webView(view, start: task)
+        #expect(handler.fetchingCount == 1)
+        handler.webView(view, stop: task)
+        #expect(handler.fetchingCount == 0)
+        let stream = ended.stream
+        let cancelled = try await within5s("the stopped fetch's end") {
+            for await cancelled in stream { return cancelled }
+            return false
+        }
+        #expect(cancelled)
+        #expect(task.response == nil)
+        #expect(!task.finished)
+    }
+
     @Test func anythingElseIsNotFound() throws {
         let task = FakeSchemeTask(url: try #require(URL(string: "mmc-home://app/index.html?x=1")))
         HomeSchemeHandler().webView(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()), start: task)
@@ -195,9 +247,13 @@ private final class FakeSchemeTask: NSObject, WKURLSchemeTask {
     var body = Data()
     var finished = false
     var failure: (any Error)?
+    /// One element each time the handler finishes or fails the task.
+    let answers: AsyncStream<Void>
+    private let answered: AsyncStream<Void>.Continuation
 
     init(url: URL) {
         request = URLRequest(url: url)
+        (answers, answered) = AsyncStream<Void>.makeStream()
     }
 
     func didReceive(_ response: URLResponse) {
@@ -210,10 +266,20 @@ private final class FakeSchemeTask: NSObject, WKURLSchemeTask {
 
     func didFinish() {
         finished = true
+        answered.yield()
     }
 
     func didFailWithError(_ error: any Error) {
         failure = error
+        answered.yield()
+    }
+}
+
+/// Waits at most 5 s for a scheme task's first answer; the stream keeps one given before.
+private func waitForAnswer(_ answers: AsyncStream<Void>) async throws {
+    _ = try await within5s("the scheme task's answer") {
+        for await _ in answers { return true }
+        return false
     }
 }
 
