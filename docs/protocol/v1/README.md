@@ -49,6 +49,8 @@ Every message has a string field `type`.
 | `feed.snapshot` | `version`, `rails` | `feed.v1`: every row HC shows (see Feed and requests) | `feed-snapshot.json` |
 | `feed.rail` | `version`, `rail` | `feed.v1`: one row of that snapshot, changed | `feed-rail.json` |
 | `playResult` | `id`, `ok`, `reasonCode` and `reason` when not ok, optional `route` and `service` | `requests.v1`: HC's answer to `play` | `play-result-ok.json`, `play-result-failed.json` |
+| `previewResult` | `id`, `playable` (`yes`, `no`, `maybe`), optional `route` and `label` | `requests.v1`: HC's answer to `preview` | `preview-result.json` |
+| `refreshResult` | `id`, `ok`, `reasonCode` and `reason` when not ok | `requests.v1`: HC's answer to `refresh` | `refresh-result-ok.json`, `refresh-result-failed.json` |
 
 `key` names are HC's 22 `RemoteKey` values: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT`, `DPAD_CENTER`, `BACK`,
 `HOME`, `MENU`, `POWER`, `WAKEUP`, `VOLUME_UP`, `VOLUME_DOWN`, `VOLUME_MUTE`, `PLAY_PAUSE`, `MEDIA_NEXT`,
@@ -69,6 +71,8 @@ the MMC does not know, or that does nothing in the current surface, is ignored s
 | `jellyfinQuickConnect` | `id` (integer), `code` | `jellyfin.v1`: the MMC asks HC to approve a Quick Connect code | `jellyfin-quick-connect.json` |
 | `jellyfinClient` | `deviceId`, `userId` | `jellyfin.v1`: the Jellyfin device and user the MMC signed in as | `jellyfin-client.json` |
 | `play` | `id` (integer), `source`, `item`, `from` (`resume` or `start`) | `requests.v1`: the MMC asks HC to play a tile HC pushed | `play.json` |
+| `preview` | `id` (integer), `source`, `item` | `requests.v1`: the MMC asks how HC would play a tile HC pushed, without playing it | `preview.json` |
+| `refresh` | `id` (integer), `source`, `rail` (a row's `key`) | `requests.v1`: the MMC asks HC to load one of its rows again | `refresh.json` |
 
 `reasonCode` values:
 
@@ -112,12 +116,12 @@ such a connection. Anything else is ignored, as an unknown message is.
 
 Each feature is used when both `hello.features` and `welcome.features` list it; the MMC's `welcome` always lists both.
 The MMC takes `feed.snapshot` and `feed.rail` only from the welcomed connection whose `hello` listed `feed.v1`, and
-`playResult` only from one whose `hello` listed `requests.v1`; it sends `play` only on such a connection. Anything else
-is ignored, as an unknown message is.
+`playResult`, `previewResult` and `refreshResult` only from one whose `hello` listed `requests.v1`; it sends `play`,
+`preview` and `refresh` only on such a connection. Anything else is ignored, as an unknown message is.
 
 | Record | Fields |
 |---|---|
-| FeedRail | `key` (1–64 of `A-Z a-z 0-9 . _ -`), `title` (1–100 characters), `status` (`loading`, `ready`, `failed`), `error` (at most 200 characters, with `failed`), `items` (a list of FeedTiles; at most 50 are kept) |
+| FeedRail | `key` (1–64 of `A-Z a-z 0-9 . _ -`), `title` (1–100 characters), `status` (`loading`, `ready`, `failed`), `error` (at most 200 characters, with `failed`), `items` (a list of FeedTiles; at most 50 are kept), `source` (optional, as a tile's: the source whose items the row lists, when it lists one source's; only such a row can be refreshed) |
 | FeedTile | `source` (1–32 of `a-z 0-9 . -`) and `item` (1–256 characters, opaque), which `play` names; `kind` (`movie`, `episode`, `series`, `video`, `live`, `channel`, `app`; anything else reads as `other`); `title` (1–200 characters); `subtitle` (at most 200); `artwork` and `backdrop` (absolute `http` or `https` URLs with a host, without user info, at most 2,048 characters: device-facing, never HC-proxied); `progress` (0 to 1); `startsAt` and `endsAt` (RFC 3339); `service` (a display name, at most 64 characters); `playableHere` (`yes`, `no`, `maybe`; anything else or nothing reads as `maybe`); `hintKey` (`startPage`: OK opens the service's start page) |
 
 - **`feed.snapshot`** replaces every row, in HC's order. HC sends one after `welcome`, and whenever it rebuilds them.
@@ -134,7 +138,20 @@ is ignored, as an unknown message is.
   `notPlayableHere`, `notFound` (HC no longer has the item), `unreachable` (the service or the device's app could not be
   reached), `failed`; an unknown or missing code reads as `failed`. `reason` is English; the MMC shows it, at most 200
   characters, for a code it does not know. `route` (such as `jellyfin-session`) and `service` say how it played.
-- **Logs.** The MMC logs a feed by its counts, and a `playResult` by its id and code, never titles, items or `reason`.
+- **`preview`** asks how HC would play a tile of its current feed on this Mac, without playing it. The MMC sends one at
+  a time, for a `maybe` tile the TV's focus rests on, and gives up after 5 s. In `previewResult`, `playable` is
+  required (a result without it, or without an integer `id`, is ignored) and replaces the tile's `playableHere` on the
+  TV until the next snapshot. `route` (1–32 of `a-z 0-9 . -`) says how: `jellyfin-session` (Jellyfin's session on this
+  Mac), `app-link` (a link opened in a service's surface or app), `start-page` (the service's start page, not the
+  item); others may come. `label` (at most 100 characters, English) is shown only for a route the MMC does not know. A
+  `route` or `label` that breaks its rule is left out.
+- **`refresh`** asks HC to load one of its rows again; the MMC sends it only for a row with a `source`. HC answers with
+  `refreshResult`, then sends `feed.rail` if the row changed. The MMC sends one at a time and gives up after 15 s. In
+  `refreshResult`, `ok` is a JSON boolean; `reasonCode`: `notFound` (HC no longer has the row), `unreachable` (the
+  source could not be reached), `failed`; an unknown or missing code reads as `failed`. The TV shows no failure: the
+  row keeps its tiles.
+- **Logs.** The MMC logs a feed by its counts, a `playResult` or `refreshResult` by its id and code, and a
+  `previewResult` by its id, `playable` and `route`; never titles, items, `reason` or `label`.
 
 ## Sequences
 

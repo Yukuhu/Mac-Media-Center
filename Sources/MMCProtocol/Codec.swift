@@ -81,6 +81,23 @@ public enum Codec {
             let failure = (object["reasonCode"] as? String).flatMap(PlayFailure.init(rawValue:)) ?? .failed
             let reason = (object["reason"] as? String).map { prefix($0, scalars: FeedV1.maxReason) }
             return .playResult(PlayResult(id: id, failure: failure, reason: reason, route: route, service: service))
+        case "previewResult":
+            guard let id = int(object["id"]),
+                let playable = (object["playable"] as? String).flatMap(FeedPlayable.init(rawValue:))
+            else { return .ignored("previewResult without id or playable") }
+            // A route or label that breaks its rule is left out.
+            let route = (object["route"] as? String).flatMap { FeedV1.isRoute($0) ? $0 : nil }
+            let label = FeedV1.text(object["label"], max: FeedV1.maxLabel)
+            return .previewResult(PreviewResult(id: id, playable: playable, route: route, label: label))
+        case "refreshResult":
+            guard let id = int(object["id"]) else { return .ignored("refreshResult without id") }
+            guard let ok = object["ok"] as? NSNumber, JSONNumber.isBoolean(ok) else {
+                return .ignored("refreshResult without ok")
+            }
+            guard !ok.boolValue else { return .refreshResult(RefreshResult(id: id)) }
+            let failure = (object["reasonCode"] as? String).flatMap(RefreshFailure.init(rawValue:)) ?? .failed
+            let reason = (object["reason"] as? String).map { prefix($0, scalars: FeedV1.maxReason) }
+            return .refreshResult(RefreshResult(id: id, failure: failure, reason: reason))
         default:
             return .ignored("unknown type \(type)")
         }
@@ -128,6 +145,10 @@ public enum Codec {
                 "type": "play", "id": request.id, "source": request.source, "item": request.item,
                 "from": request.from.rawValue,
             ]
+        case .preview(let request):
+            object = ["type": "preview", "id": request.id, "source": request.source, "item": request.item]
+        case .refresh(let request):
+            object = ["type": "refresh", "id": request.id, "source": request.source, "rail": request.rail]
         }
         // Everything above is a string, a finite number, a bool or NSNull, so this cannot fail.
         guard

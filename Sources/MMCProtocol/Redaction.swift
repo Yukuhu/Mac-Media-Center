@@ -55,6 +55,8 @@ extension Inbound: CustomStringConvertible, CustomReflectable {
         case .feedSnapshot(let snapshot): Rendered.feed(snapshot)
         case .feedRail(let version, let rail): Rendered.feedRail(version: version, rail)
         case .playResult(let result): Rendered("playResult", (nil, result))
+        case .previewResult(let result): Rendered("previewResult", (nil, result))
+        case .refreshResult(let result): Rendered("refreshResult", (nil, result))
         case .ignored(let why): Rendered("ignored", (nil, why))
         }
     }
@@ -77,6 +79,9 @@ extension Outbound: CustomStringConvertible, CustomReflectable {
             Rendered("jellyfinClient", ("deviceId", deviceId), ("userId", userId))
         case .play(let request):
             Rendered("play", ("id", request.id), ("source", request.source), ("from", request.from.rawValue))
+        case .preview(let request): Rendered("preview", ("id", request.id), ("source", request.source))
+        case .refresh(let request):
+            Rendered("refresh", ("id", request.id), ("source", request.source), ("rail", request.rail))
         }
     }
 
@@ -101,6 +106,8 @@ extension ControlEvent: CustomStringConvertible, CustomReflectable {
         case .feed(let snapshot): Rendered.feed(snapshot)
         case .feedRail(let version, let rail): Rendered.feedRail(version: version, rail)
         case .playResult(let result): Rendered("playResult", (nil, result))
+        case .previewResult(let result): Rendered("previewResult", (nil, result))
+        case .refreshResult(let result): Rendered("refreshResult", (nil, result))
         }
     }
 

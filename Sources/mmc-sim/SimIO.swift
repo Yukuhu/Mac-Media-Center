@@ -26,7 +26,22 @@ func eventLine(_ event: ControlEvent) -> String {
     case .feedRail(let version, let rail):
         jsonLine(["event": "feedRail", "version": version, "key": rail.key, "tiles": rail.items.count])
     case .playResult(let result): playResultLine(result)
+    case .previewResult(let result): previewResultLine(result)
+    case .refreshResult(let result): refreshResultLine(result)
     }
+}
+
+/// Without Home Control's label, which can name the item.
+private func previewResultLine(_ result: PreviewResult) -> String {
+    var line: [String: Any] = ["event": "previewResult", "id": result.id, "playable": result.playable.rawValue]
+    line["route"] = result.route
+    return jsonLine(line)
+}
+
+private func refreshResultLine(_ result: RefreshResult) -> String {
+    var line: [String: Any] = ["event": "refreshResult", "id": result.id, "ok": result.ok]
+    line["reasonCode"] = result.failure?.rawValue
+    return jsonLine(line)
 }
 
 /// A `play` the home page's OK sent to Home Control (docs/superpowers/specs/2026-12-10-home-feed-design.md).

@@ -90,7 +90,7 @@ public enum HomeToast: String, Sendable, Equatable {
         case .pairingFailed: self = .pairingFailed
         case .storeFailed: self = .storeFailed
         case .promptShown, .connected, .disconnected, .key, .openLink, .unpaired, .jellyfin,
-            .jellyfinQuickConnectResult, .feed, .feedRail, .playResult:
+            .jellyfinQuickConnectResult, .feed, .feedRail, .playResult, .previewResult, .refreshResult:
             return nil
         }
     }
@@ -201,7 +201,7 @@ public struct HomeState: Sendable, Equatable {
         case .jellyfin:
             jellyfinConfigured = true
         case .promptShown, .pairingFailed, .key, .openLink, .jellyfinQuickConnectResult, .feed, .feedRail,
-            .playResult:
+            .playResult, .previewResult, .refreshResult:
             return
         }
     }
