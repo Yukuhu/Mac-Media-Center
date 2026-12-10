@@ -9,8 +9,8 @@ import Testing
 #endif
 
 // Against a real Jellyfin server on loopback (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md). CI's
-// "Jellyfin sign-in" job starts the official build (scripts/ci/jellyfin-test-server.sh) and names it here, with its
-// user, in JELLYFIN_TEST_URL, JELLYFIN_TEST_USER and JELLYFIN_TEST_PASSWORD; elsewhere these tests do not run.
+// Linux job starts the official build (scripts/ci/jellyfin-test-server.sh) and names it here, with its user, in
+// JELLYFIN_TEST_URL, JELLYFIN_TEST_USER and JELLYFIN_TEST_PASSWORD; elsewhere these tests do not run.
 
 /// The test server and its user, from the environment.
 struct JellyfinTestServer {
