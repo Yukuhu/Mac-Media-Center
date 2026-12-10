@@ -519,6 +519,173 @@ body:not([data-ready]) .stage > * {
   border-radius: 0.75rem;
 }
 
+/* The first-run setup (docs/superpowers/specs/2026-12-10-first-run-setup-design.md): above every other layer */
+
+.setup {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: radial-gradient(ellipse at 75% 20%, var(--hc-hero-mid) 0%, var(--hc-bg) 70%);
+}
+
+.setup-safe {
+  display: flex;
+  flex-direction: column;
+  padding: 4rem 1.25rem 1.25rem;
+}
+
+.setup-progress {
+  font-size: 1.5rem;
+  color: var(--hc-muted);
+  letter-spacing: 0.02em;
+}
+
+.setup-title {
+  margin-top: 0.5rem;
+  font-size: 3.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  max-width: 90rem;
+  margin-top: 2.5rem;
+  font-size: 1.75rem;
+  color: var(--hc-tile-text-soft);
+}
+
+.setup-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  list-style: none;
+}
+
+.setup-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.25rem;
+}
+
+/* A check's mark: ✓ good, ! worth changing, ? not checked */
+.setup-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-top: 0.125rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  border-radius: 50%;
+}
+
+.setup-check[data-verdict="good"] .setup-mark {
+  color: var(--hc-on-focus);
+  background: var(--hc-dot);
+}
+
+.setup-check[data-verdict="good"] .setup-mark::before {
+  content: "✓";
+}
+
+.setup-check[data-verdict="warn"] .setup-mark {
+  color: var(--hc-on-live);
+  background: var(--hc-live);
+}
+
+.setup-check[data-verdict="warn"] .setup-mark::before {
+  content: "!";
+}
+
+.setup-check[data-verdict="unknown"] .setup-mark {
+  color: var(--hc-muted);
+  border: 0.125rem solid var(--hc-muted);
+}
+
+.setup-check[data-verdict="unknown"] .setup-mark::before {
+  content: "?";
+}
+
+.setup-check-label {
+  font-weight: 600;
+  color: var(--hc-text);
+}
+
+/* Smaller than the step's text, so that the power step fits at 1080p with every check worth changing. */
+.setup-check-value {
+  font-size: 1.5rem;
+}
+
+.setup-remote {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.setup-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.setup-key {
+  min-width: 7rem;
+  padding: 0.75rem 1.5rem;
+  font-weight: 600;
+  color: var(--hc-muted);
+  text-align: center;
+  background: var(--hc-chip);
+  border: 0.0625rem solid var(--hc-chip-border);
+  border-radius: 0.75rem;
+}
+
+.setup-keys.is-optional .setup-key {
+  font-size: 1.5rem;
+}
+
+.setup-key.is-lit {
+  color: var(--hc-on-focus);
+  background: var(--hc-dot);
+  border-color: var(--hc-dot);
+}
+
+.setup-key.is-lit::before {
+  content: "✓ ";
+}
+
+.setup-remote-note {
+  font-weight: 600;
+  color: var(--hc-text);
+}
+
+/* Room around the buttons for the focus ring and the focused button's scale. */
+.setup-choices,
+.setup-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  padding: 1rem 0 0.25rem;
+}
+
+.setup-buttons {
+  margin-top: 2rem;
+}
+
+.setup-choices .button,
+.setup-buttons .button {
+  margin-top: 0;
+}
+
+.setup .button.is-focused {
+  transform-origin: left center;
+  transform: scale(1.04);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

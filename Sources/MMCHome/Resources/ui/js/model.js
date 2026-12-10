@@ -1,4 +1,5 @@
 import { LANGUAGES } from './i18n.js';
+import { OPTIONAL_BUTTONS, REQUIRED_BUTTONS, STEPS } from './setup.js';
 
 /** How long Home Control may be gone before the home screen says so (design §10: about 10–15 s). */
 export const GRACE_MS = 12_000;
@@ -10,6 +11,10 @@ const IDLE_CHOICES = new Set([0, 15, 30, 60, 120]);
 const FINGERPRINT = /^[0-9a-fA-F]{64}$/;
 /** The host cuts a field's label to this many characters; the page does too. */
 const MAX_LABEL = 64;
+/** The local sources a key can come from (KeySource in Swift, without Home Control). */
+const KEY_SOURCES = Object.freeze(['keyboard', 'controller', 'mediaKeys']);
+/** The firewall as the setup's checks read it (FirewallCheck in Swift). */
+const FIREWALL = Object.freeze(['off', 'allowed', 'blocked', 'on']);
 
 /**
  * The host's `state` message, read tolerantly: unknown fields are ignored and unknown values fall back. Null for any
@@ -51,6 +56,47 @@ export function readState(message) {
     keyboard: readKeyboard(message.keyboard),
     prompt: readPrompt(message.prompt),
     pointer: readPointer(message.pointer),
+    setup: readSetup(message.setup),
+  });
+}
+
+/** The first-run setup while it runs, or null; anything it does not know is dropped. */
+function readSetup(setup) {
+  if (setup === null || typeof setup !== 'object' || Array.isArray(setup) || !STEPS.includes(setup.step)) return null;
+  const known = (list, names) => (Array.isArray(list) ? names.filter((name) => list.includes(name)) : []);
+  return Object.freeze({
+    step: setup.step,
+    pressed: Object.freeze(known(setup.pressed, [...REQUIRED_BUTTONS, ...OPTIONAL_BUTTONS])),
+    homeFrom: Object.freeze(known(setup.homeFrom, KEY_SOURCES)),
+    checks: readChecks(setup.checks),
+    startAtLogin: setup.startAtLogin !== false,
+  });
+}
+
+/** What the Mac's checks found: each field as sent, or null when it is missing, unknown or of the wrong type. */
+function readChecks(checks) {
+  const object = checks !== null && typeof checks === 'object' && !Array.isArray(checks) ? checks : {};
+  const flag = (value) => (typeof value === 'boolean' ? value : null);
+  return Object.freeze({
+    firewall: FIREWALL.includes(object.firewall) ? object.firewall : null,
+    autoLogin: flag(object.autoLogin),
+    fileVault: flag(object.fileVault),
+    sleepPrevented: flag(object.sleepPrevented),
+    restartsAfterPowerFailure: flag(object.restartsAfterPowerFailure),
+    display: readDisplay(object.display),
+  });
+}
+
+function readDisplay(display) {
+  if (display === null || typeof display !== 'object' || Array.isArray(display)) return null;
+  const { count, width, height, refreshRate, hdr } = display;
+  if (![count, width, height].every((value) => Number.isInteger(value) && value > 0)) return null;
+  return Object.freeze({
+    count,
+    width,
+    height,
+    refreshRate: typeof refreshRate === 'number' && refreshRate > 0 ? refreshRate : null,
+    hdr: typeof hdr === 'boolean' ? hdr : null,
   });
 }
 

@@ -70,6 +70,11 @@ export function createView(document) {
   view.dialogBody = $('dialog-body');
   view.dialogCancel = $('dialog-cancel');
   view.dialogConfirm = $('dialog-confirm');
+  view.setup = $('setup');
+  view.setupProgress = $('setup-progress');
+  view.setupTitle = $('setup-title');
+  view.setupBody = $('setup-body');
+  view.setupButtons = $('setup-buttons');
   return view;
 }
 
@@ -90,8 +95,11 @@ function createSettings(view) {
     heading: homeControl.heading,
     status: line('settings-line settings-status', homeControl.node),
     address: line('settings-line', homeControl.node),
-    button: make('div', 'button', make('div', 'settings-controls', homeControl.node)),
   };
+  const hcControls = make('div', 'settings-controls', homeControl.node);
+  view.hc.button = make('div', 'button', hcControls);
+  view.hc.setup = make('div', 'button', hcControls);
+  view.hc.setup.dataset.item = 'run-setup';
   const language = section('language');
   view.languageSection = { heading: language.heading, controls: make('div', 'settings-controls', language.node) };
   const display = section('display');
@@ -149,14 +157,17 @@ export function render(view, scene) {
   view.appsTitle.textContent = scene.appsTitle;
   renderTiles(view, scene.apps);
 
-  // The ring goes on one item: in the dialog, else the panel, else Settings, else the home screen.
-  const onHome = scene.settings === null && scene.panel === null && scene.dialog === null;
+  // The ring goes on one item: in the setup, else the dialog, else the panel, else Settings, else the home screen.
+  const onHome = [scene.setup, scene.settings, scene.panel, scene.dialog].every((layer) => layer === null);
   for (const node of view.rows.querySelectorAll('[data-item]')) {
     node.classList.toggle('is-focused', onHome && node.dataset.item === scene.focused);
   }
 
   view.settings.hidden = scene.settings === null;
-  if (scene.settings) renderSettings(view, scene.settings, scene.panel === null && scene.dialog === null);
+  if (scene.settings) {
+    renderSettings(view, scene.settings, scene.setup === null && scene.panel === null && scene.dialog === null);
+  }
+  renderSetup(view, scene.setup);
 
   view.dialog.hidden = scene.dialog === null;
   if (scene.dialog) {
@@ -194,6 +205,7 @@ function renderSettings(view, settings, focusable) {
   view.hc.button.textContent = settings.homeControl.button.label;
   view.hc.button.dataset.item = settings.homeControl.button.item;
   view.hc.button.classList.toggle('is-danger', settings.homeControl.button.item === 'unpair');
+  view.hc.setup.textContent = settings.homeControl.runSetup;
 
   view.languageSection.heading.textContent = settings.language.heading;
   renderChoices(view, view.languageSection.controls, settings.language.choices);
@@ -227,6 +239,74 @@ function renderChoices(view, parent, choices) {
     node.textContent = choice.label;
     node.classList.toggle('is-selected', choice.selected);
     node.setAttribute('aria-checked', String(choice.selected));
+  }
+}
+
+/**
+ * Draws the setup's step: its paragraphs, the checks (each with its verdict), the remote test, a row of choices, and
+ * the buttons, with the ring on the focused item. The step's body is built again on every draw: it is small.
+ */
+function renderSetup(view, setup) {
+  view.setup.hidden = setup === null;
+  if (setup === null) return;
+  const { make } = view;
+  view.setup.dataset.step = setup.step;
+  view.setupProgress.textContent = setup.progress;
+  view.setupTitle.textContent = setup.title;
+  const blocks = setup.paragraphs.map((text) => Object.assign(make('p', 'setup-text'), { textContent: text }));
+  if (setup.checks.length) {
+    const list = make('ul', 'setup-checks');
+    for (const check of setup.checks) {
+      const row = make('li', 'setup-check', list);
+      row.dataset.check = check.id;
+      row.dataset.verdict = check.verdict;
+      make('span', 'setup-mark', row).setAttribute('aria-hidden', 'true');
+      const text = make('div', 'setup-check-text', row);
+      make('div', 'setup-check-label', text).textContent = check.label;
+      make('div', 'setup-check-value', text).textContent = check.text;
+    }
+    blocks.push(list);
+  }
+  if (setup.remote) {
+    const remote = make('div', 'setup-remote');
+    const keys = (required) => {
+      const grid = make('div', `setup-keys${required ? '' : ' is-optional'}`, remote);
+      for (const key of setup.remote.buttons.filter((button) => button.required === required)) {
+        const node = make('span', `setup-key${key.lit ? ' is-lit' : ''}`, grid);
+        node.dataset.button = key.id;
+        node.textContent = key.label;
+      }
+    };
+    keys(true);
+    make('p', 'setup-text setup-optional', remote).textContent = setup.remote.optional;
+    keys(false);
+    for (const line of [setup.remote.status, ...setup.remote.notes]) {
+      if (line) make('p', 'setup-text setup-remote-note', remote).textContent = line;
+    }
+    blocks.push(remote);
+  }
+  if (setup.choices.length) {
+    const row = make('div', 'setup-choices');
+    for (const choice of setup.choices) {
+      const node = make('div', 'button choice', row);
+      node.dataset.item = choice.item;
+      node.textContent = choice.label;
+      node.classList.toggle('is-selected', choice.selected);
+      node.setAttribute('aria-checked', String(choice.selected));
+    }
+    blocks.push(row);
+  }
+  view.setupBody.replaceChildren(...blocks);
+  view.setupButtons.replaceChildren(
+    ...setup.buttons.map((button) => {
+      const node = make('div', 'button');
+      node.dataset.item = button.item;
+      node.textContent = button.label;
+      return node;
+    }),
+  );
+  for (const node of view.setup.querySelectorAll('[data-item]')) {
+    node.classList.toggle('is-focused', node.dataset.item === setup.focused);
   }
 }
 

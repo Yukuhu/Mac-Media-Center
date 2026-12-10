@@ -12,6 +12,12 @@ export function startFocus(rows, remembered = {}) {
   return rows.length ? at(rows, 0, 0, remembered) : null;
 }
 
+/** The focus on `item`, wherever it is in the rows, keeping what the other rows remember; null if no row has it. */
+export function focusAt(rows, item, remembered = {}) {
+  const r = rows.findIndex((row) => row.items.includes(item));
+  return r >= 0 ? at(rows, r, rows[r].items.indexOf(item), remembered) : null;
+}
+
 /** The focus after `direction` (`up`, `down`, `left`, `right`), or null if there is nothing that way. */
 export function move(focus, rows, direction) {
   const here = focus && locate(focus, rows);

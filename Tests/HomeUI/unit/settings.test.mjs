@@ -15,16 +15,20 @@ test('the idle choices are the host’s', () => {
 
 test('paired, the first row unpairs; not paired, it explains pairing', () => {
   assert.deepEqual(settingsRows(state()), [
-    { id: 'homeControl', items: ['unpair'] },
+    { id: 'homeControl', items: ['unpair', 'run-setup'] },
     { id: 'language', items: ['language:en', 'language:de'] },
     { id: 'idleOff', items: ['idle:0', 'idle:15', 'idle:30', 'idle:60', 'idle:120'] },
   ]);
-  assert.deepEqual(settingsRows(state({ paired: false }))[0], { id: 'homeControl', items: ['pair-help'] });
+  assert.deepEqual(settingsRows(state({ paired: false }))[0], { id: 'homeControl', items: ['pair-help', 'run-setup'] });
+  assert.deepEqual(settingsAction('run-setup'), { kind: 'runSetup' });
 });
 
 test('while the pairings cannot be read, the first row restarts, paired or not', () => {
   for (const paired of [true, false]) {
-    assert.deepEqual(settingsRows(state({ paired, storeFailed: true }))[0], { id: 'homeControl', items: ['restart'] });
+    assert.deepEqual(settingsRows(state({ paired, storeFailed: true }))[0], {
+      id: 'homeControl',
+      items: ['restart', 'run-setup'],
+    });
     assert.equal(homeControlItem(state({ paired, storeFailed: true })), 'restart');
   }
   assert.equal(homeControlItem(state()), 'unpair');
