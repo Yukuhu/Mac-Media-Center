@@ -46,11 +46,19 @@ runs:
 
     # The browser's build is pinned by the lockfile's Playwright. Its system packages come every run, with --with-deps,
     # because the runner is fresh.
+    # A cache key may not hold a comma: the engines are joined with a dash.
+    - name: Name the browsers' cache
+      id: engines
+      shell: bash
+      env:
+        BROWSERS: ${{ inputs.browser }}
+      run: echo "name=${BROWSERS//,/-}" >>"$GITHUB_OUTPUT"
+
     - name: Cache the browser
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ inputs.browser }}-${{ hashFiles('Tests/HomeUI/package-lock.json') }}
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.engines.outputs.name }}-${{ hashFiles('Tests/HomeUI/package-lock.json') }}
 
     - name: Install the browser
       shell: bash
