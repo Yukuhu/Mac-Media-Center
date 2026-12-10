@@ -1,6 +1,7 @@
 # Content-first home, part 1: Home Control's rows on the TV, and OK plays them
 
-**Status:** to be built in the next draft pull request, for the owner to review. Phase 3 of design §21, after Jellyfin
+**Status:** built in the same draft pull request, for the owner to review; this document says what was built. Phase 3
+of design §21, after Jellyfin
 (Phase 2). Refines design §10 (the home screen), §13 (protocol v1's feed and requests) and §12.2 (OK plays an episode).
 Everything marked **[designer's call]** may still be changed.
 
@@ -51,12 +52,14 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - `service` (the service's display name, at most 64 characters);
   - `playableHere` (`yes`, `no` or `maybe`);
   - `hintKey` (optional): `startPage` (OK opens the service's start page, not the item).
-- **Limits:** at most 20 rows. A row with a bad `key` or `title` is dropped; a tile that breaks a rule is dropped from
-  its row; neither drops the message. The 1 MiB message limit holds as before.
+- **Limits:** at most 20 rows. A row with a bad `key` or `title` is dropped; a tile without a good `source`, `item` or
+  `title` is dropped from its row; an optional field that breaks its rule is left out of its tile, and an unknown or
+  missing `playableHere` reads as `maybe`. None of these drops the message. The 1 MiB message limit holds as before.
 - **`play`** is sent only for a tile of the current feed, on the welcomed connection, and only if it listed
   `requests.v1`. One `play` waits at a time; the MMC drops another until the first is answered or times out.
 - **`playResult.reasonCode`:** `notPlayableHere`, `notFound` (HC no longer has the item), `unreachable` (the service
-  or the device's app could not be reached), `failed`. An unknown code shows HC's `reason`.
+  or the device's app could not be reached), `failed`. An unknown or missing code reads as `failed`, and the TV then
+  shows HC's `reason` after its own words.
 - **Answers:** HC answers each `play` once, within 15 s. The MMC gives up after 15 s.
 
 ## The MMC [designer's call]
@@ -88,17 +91,24 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 
 ## On the TV [designer's call]
 
-- **Rows** sit between the pairing card's row and the Apps row, in HC's order:
-  - a `ready` row with no tiles is not shown;
-  - a `loading` row shows its title over three placeholder tiles;
-  - a `failed` row shows its title and "Couldn't load this row".
+- **Rows** sit above the Apps row, in HC's order. There are none before pairing, so the pairing card's row never has
+  them below it.
+  - A row with tiles shows them, whatever its status, so a row HC reloads keeps its tiles.
+  - Without tiles, a `ready` row is not shown, a `loading` row shows its title over three placeholder tiles, and a
+    `failed` row shows its title and "Couldn't load this row". Neither takes the focus.
+  - The hero keeps its height, and the rows take the rest of the screen. When they do not all fit, the focused row
+    slides to the top of theirs, unless everything from an earlier row on fits: the rows always start at a row's top,
+    so no row shows cut off under the hero.
 - **Tiles** are 16:9, with the artwork, the title below, a progress bar, and a "Live" badge while `startsAt` ≤ now <
-  `endsAt` (the page's clock).
-  - A tile that cannot play here is dimmed, and its hero line says "Can't play on this TV".
+  `endsAt` (the page's clock, which redraws at each start and end).
+  - The focus ring goes round the picture; the title below grows with it.
+  - Until its picture loads, or when there is none, a tile shows a colour of the Apps row's.
+  - A tile that cannot play here is dimmed under its ring, and its hero line says "Can't play on this TV".
+  - While its `play` waits for an answer, a tile shows a spinner.
 - **The hero** shows the focused tile after the focus rests 250 ms (H5):
-  - the backdrop, or else the artwork, behind the title;
-  - the title, and the subtitle;
-  - for a tile with progress, "x % watched";
+  - the backdrop, or else the artwork, behind the title, faded into the background as the glow is;
+  - the title, and below it the subtitle;
+  - for a tile with progress, "x% watched" after the subtitle ("x % gesehen" in German);
   - a line saying how OK plays it:
     - "Resume in <service>" for a tile with progress;
     - "Play in <service>" otherwise;
@@ -108,6 +118,12 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   change, focus stays on the same tile if it is still there, else the same position, as H6 says.
 - **Unreachable:** after the page's 12 s grace, the rows go, and only the Apps row stays with the note. Within the
   grace, and once Home Control is back until its snapshot, the kept rows show.
+- **Toasts**, on the overlay:
+  - "Can't play that on this TV" for a tile that cannot play here;
+  - "Home Control didn't answer" after 15 s;
+  - "Home Control can't play anything right now" when Home Control is not connected or does not take requests;
+  - for a failed `play`, the page's words for its code, such as "Home Control doesn't have that anymore"; for
+    `failed` with a reason, "Home Control couldn't play that: <reason>".
 - **Strings** in English and German.
 
 ## mmc-sim
@@ -136,7 +152,21 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - artwork loads through the MMC from a local image server;
   - after the grace, unreachable leaves only the Apps row;
   - screenshots of the looks.
-- **macOS:** the app's scheme handler serves `art/<token>`, and nothing else new.
+- **macOS:** the app's scheme handler serves `art/<token>` with the host's artwork, 404 for any other token or a query,
+  and answers nothing for a request WebKit stopped.
+
+### As built
+
+- The fixtures are new for `feed.snapshot`, `feed.rail`, `play` and both `playResult`s; `welcome.json` lists the four
+  features; `unknown-type.json` is now `x.notYetDefined`, as `feed.snapshot` became a known type. Home Control's
+  byte-identical copy of the fixtures needs the same files.
+- Node: the page's model reads rows and tiles tolerantly (`model.js`), `feed.js` draws them and words the hero, and
+  `prompt.js` words the toasts; their tests are `feed.test.mjs` and `prompt.test.mjs`.
+- Browser (`feed.spec.mjs`), with a loopback image server that makes its own PNGs (`images.mjs`): rows, focus and the
+  hero; artwork through the MMC, a web page refused as artwork, an unknown token; OK, the answer and the spinner;
+  failures and the unplayable tile, with the overlay's toasts; a changed row keeping the focus; unreachable after the
+  grace. The layout checks and screenshots cover three looks with rows, and now measure only what shows inside the
+  rows' view, and a feed tile's ring round its picture.
 
 ## Out of scope
 
