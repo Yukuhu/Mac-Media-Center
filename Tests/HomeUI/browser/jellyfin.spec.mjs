@@ -1,0 +1,93 @@
+// Jellyfin (docs/superpowers/specs/2026-12-10-jellyfin-design.md): the panel while Home Control has named no server,
+// the tile and `mmc:jellyfin` opening jellyfin-web once it has, and a Home Control without `jellyfin.v1` not heard.
+import { expect, test } from './fixtures.mjs';
+import { pairAndConnect } from './home-control.mjs';
+
+/** The values of docs/protocol/v1/fixtures/jellyfin.json. */
+const SERVER = {
+  type: 'jellyfin',
+  serverUrl: 'http://jf.local:8096',
+  serverId: '4c2a9e1f7b3d4a6e8c0f2b4d6a8e0c2f',
+  userId: 'b7e3f1a9c5d24e6f8a0b2c4d6e8f0a1b',
+};
+const JELLYFIN = ['control.v1', 'jellyfin.v1'];
+
+/** Moves to the Jellyfin tile, the first of the Apps row. */
+async function focusJellyfinTile(home) {
+  await home.press('Home');
+  if ((await home.focused.getAttribute('data-item')) === 'pair') await home.press('ArrowDown');
+  for (let i = 0; i < 10 && (await home.focused.getAttribute('data-item')) !== 'app:jellyfin'; i += 1) {
+    await home.press('ArrowLeft');
+  }
+  await home.expectFocus('app:jellyfin');
+}
+
+const inFront = (surface) => (event) => event.event === 'front' && event.surface === surface;
+
+test('without a server, the Jellyfin tile says where to set Jellyfin up', async ({ home, sim }) => {
+  await focusJellyfinTile(home);
+  await expect(home.heroLine).toHaveText('Jellyfin isn’t set up yet. Press OK to see how.');
+  await home.press('Enter');
+  await expect(home.panel).toBeVisible();
+  await expect(home.panelTitle).toHaveText('Jellyfin isn’t set up');
+  await expect(home.panelBody).toContainText('In Home Control, turn on Jellyfin and add this Mac.');
+  await expect(home.page.locator('#panel-back')).toHaveText('Back');
+
+  await home.press('Escape');
+  await expect(home.panel).toBeHidden();
+  await home.expectFocus('app:jellyfin');
+  expect(sim.opened()).toEqual([]);
+  expect(sim.events.some(inFront('jellyfin'))).toBe(false);
+});
+
+test('once Home Control names its server, the tile opens Jellyfin', async ({ home, sim }) => {
+  const control = await pairAndConnect(sim, JELLYFIN);
+  expect((await control.next('welcome')).features).toEqual(JELLYFIN);
+  control.send(SERVER);
+  const named = await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
+  // Without its path; the page never hears the address at all.
+  expect(named.server).toBe('http://jf.local:8096');
+
+  await focusJellyfinTile(home);
+  await expect(home.heroLine).toHaveText('Opens Jellyfin');
+  await home.press('Enter');
+  expect((await sim.event((event) => event.app === 'jellyfin', 'open line')).uri).toBe('mmc:jellyfin');
+  await sim.event(inFront('jellyfin'), 'Jellyfin in front');
+  await expect(home.panel).toBeHidden();
+  await control.until(
+    () => control.messages.some((message) => message.type === 'state' && message.currentApp === 'jellyfin'),
+    'currentApp jellyfin',
+  );
+  expect(await home.page.content()).not.toContain('jf.local');
+  control.drop();
+});
+
+test('mmc:jellyfin from Home Control opens Jellyfin', async ({ sim }) => {
+  const control = await pairAndConnect(sim, JELLYFIN);
+  control.send({ ...SERVER, serverUrl: 'http://192.168.1.5:8096/' });
+  await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
+  control.send({ type: 'openLink', uri: 'mmc:jellyfin' });
+  await sim.event(inFront('jellyfin'), 'Jellyfin in front');
+  // A link on the server opens there too; HOME brings the home screen back.
+  sim.key('HOME');
+  await sim.event(inFront('home'), 'home line');
+  control.send({ type: 'openLink', uri: 'http://192.168.1.5:8096/web/#/details?id=1' });
+  await expect.poll(() => sim.events.filter(inFront('jellyfin')).length).toBe(2);
+  control.drop();
+});
+
+test('a Home Control that does not list jellyfin.v1 is not heard', async ({ home, sim }) => {
+  const control = await pairAndConnect(sim);
+  control.send(SERVER);
+  control.send({ type: 'openLink', uri: 'mmc:jellyfin' });
+  // A key after them: once mmc-sim prints it, it has handled what came before.
+  control.send({ type: 'key', key: 'DPAD_LEFT', press: 'short' });
+  await sim.event((event) => event.event === 'key' && event.key === 'DPAD_LEFT', 'key line');
+
+  expect(sim.events.some((event) => event.event === 'jellyfin')).toBe(false);
+  expect(sim.events.some(inFront('jellyfin'))).toBe(false);
+  await focusJellyfinTile(home);
+  await home.press('Enter');
+  await expect(home.panelTitle).toHaveText('Jellyfin isn’t set up');
+  control.drop();
+});

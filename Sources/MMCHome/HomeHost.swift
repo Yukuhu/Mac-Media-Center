@@ -145,6 +145,11 @@ public final class HomeHost: Sendable {
     /// Whether the platform shows a surface. `HomeState.service` turns nil at once on Home, for the router; this one
     /// when the platform has been told.
     private let showsSurface = Mutex(false)
+    /// Home Control's Jellyfin server, the last it named; nil until it names one
+    /// (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
+    private let jellyfin: Mutex<JellyfinServer?>
+    /// The jellyfin-web start page the Jellyfin surface last loaded: another one is loaded afresh, not resumed.
+    private let jellyfinStart = Mutex<String?>(nil)
 
     /// What changes the screen or the volume, done in order by one task, because it changes what Home Control is told.
     private enum PowerInput {
@@ -174,11 +179,13 @@ public final class HomeHost: Sendable {
         var nowPlaying: NowPlaying?
     }
 
-    /// - Parameter idleSleep: waits out the idle time chosen in Settings; tests pass their own.
+    /// - Parameters:
+    ///   - jellyfin: the Jellyfin server Home Control named last, as kept; the home state is told whether there is one.
+    ///   - idleSleep: waits out the idle time chosen in Settings; tests pass their own.
     public init(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
-        reported: ReportedState, platform: Platform, timing: InputRouter.Timing = .standard,
-        idleSleep: (@Sendable (Duration) async throws -> Void)? = nil
+        reported: ReportedState, platform: Platform, jellyfin: JellyfinServer? = nil,
+        timing: InputRouter.Timing = .standard, idleSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.hub = hub
         self.feed = feed
@@ -186,6 +193,10 @@ public final class HomeHost: Sendable {
         self.prompter = prompter
         self.reported = reported
         self.platform = platform
+        self.jellyfin = Mutex(jellyfin)
+        if feed.state.jellyfinConfigured != (jellyfin != nil) {
+            feed.update { $0.jellyfinConfigured = jellyfin != nil }
+        }
         (pageMessages, pageSink) = AsyncStream.makeStream()
         let (powerInputs, power) = AsyncStream<PowerInput>.makeStream()
         (self.powerInputs, powerSink) = (powerInputs, power)
@@ -310,6 +321,8 @@ public final class HomeHost: Sendable {
         case .disconnected: router.stop()
         // Whoever adds the Mac in Home Control has to see the prompt.
         case .promptShown: powerSink.yield(.wake)
+        // Before the state says there is a server, so the page never opens a tile the host cannot.
+        case .jellyfin(let server): jellyfin.withLock { $0 = server }
         default: break
         }
         feed.update { $0.apply(event) }
@@ -322,14 +335,37 @@ public final class HomeHost: Sendable {
         }
     }
 
-    /// A link from Home Control opens where the service that claims it plays, or in the web surface; a link that is not
-    /// `https` (another app's) is not opened.
+    /// A link from Home Control opens where the service that claims it plays, in the Jellyfin surface (`mmc:jellyfin`,
+    /// or a link on the Jellyfin server), or in the web surface; any other link that is not `https` (another app's) is
+    /// not opened.
     private func open(link: String) async {
+        if link == JellyfinWeb.link {
+            return await openJellyfin()
+        }
         if let service = registry.service(for: link) {
             return await open(service, link: link, resume: false)
         }
+        if let server = jellyfin.withLock({ $0 }), JellyfinWeb.isOn(link, server: server),
+            let entry = registry.entries.first(where: { $0.opens == .jellyfin })
+        {
+            return await show(service: entry.id, link: link, resume: false)
+        }
         guard URLComponents(string: link)?.scheme?.lowercased() == "https" else { return }
         await show(service: Surfaces.web, link: link, resume: false)
+    }
+
+    /// Opens the Jellyfin surface at the server's jellyfin-web, or as it was left if it last loaded the same server's.
+    /// Nothing opens without a server, or without a Jellyfin tile in the registry.
+    private func openJellyfin() async {
+        guard let entry = registry.entries.first(where: { $0.opens == .jellyfin }),
+            let server = jellyfin.withLock({ $0 })
+        else { return }
+        let start = JellyfinWeb.start(on: server)
+        let sameServer = jellyfinStart.withLock { last in
+            defer { last = start }
+            return last == start
+        }
+        await show(service: entry.id, link: start, resume: sameServer)
     }
 
     private func show(service id: String, link: String, resume: Bool) async {
@@ -614,7 +650,8 @@ public final class HomeHost: Sendable {
             // A website comes to the front; one still alive is resumed as it was left.
             case .website: await open(entry, link: entry.link, resume: true)
             case .app: await handOff(to: entry, link: entry.link, app: nil)
-            case .jellyfin, .settings: break
+            case .jellyfin: await openJellyfin()
+            case .settings: break
             }
         case .screen(let screen):
             self.screen.withLock { $0 = screen }

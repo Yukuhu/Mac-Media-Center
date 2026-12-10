@@ -134,6 +134,9 @@ public struct HomeState: Sendable, Equatable {
     /// The services Settings offers a choice of engine for, with the one chosen
     /// (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md).
     public var services: [ServiceChoice]
+    /// Home Control has named a Jellyfin server, so the Jellyfin tile opens it
+    /// (docs/superpowers/specs/2026-12-10-jellyfin-design.md). The server itself stays native, as links do.
+    public var jellyfinConfigured: Bool
 
     /// The idle times Settings offers, in minutes.
     public static let idleOffChoices = [0, 15, 30, 60, 120]
@@ -144,7 +147,7 @@ public struct HomeState: Sendable, Equatable {
         nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?, version: String = "",
         fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil,
         prompt: HomePrompt? = nil, service: String? = nil, pointer: HomePointer? = nil, storeFailed: Bool = false,
-        setup: HomeSetup? = nil, services: [ServiceChoice] = []
+        setup: HomeSetup? = nil, services: [ServiceChoice] = [], jellyfinConfigured: Bool = false
     ) {
         self.language = language
         self.clock = clock
@@ -152,6 +155,7 @@ public struct HomeState: Sendable, Equatable {
         self.storeFailed = storeFailed
         self.setup = setup
         self.services = services
+        self.jellyfinConfigured = jellyfinConfigured
         self.homeControl = homeControl
         self.nowPlaying = nowPlaying
         self.apps = apps
@@ -166,7 +170,7 @@ public struct HomeState: Sendable, Equatable {
     }
 
     /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both. A store that
-    /// could not be read stays failed.
+    /// could not be read stays failed. A Jellyfin server, once named, stays known.
     public mutating func apply(_ event: ControlEvent) {
         switch event {
         case .paired:
@@ -181,7 +185,9 @@ public struct HomeState: Sendable, Equatable {
             homeControl = .disconnected
         case .storeFailed:
             storeFailed = true
-        case .promptShown, .pairingFailed, .key, .openLink, .jellyfin, .jellyfinQuickConnectResult:
+        case .jellyfin:
+            jellyfinConfigured = true
+        case .promptShown, .pairingFailed, .key, .openLink, .jellyfinQuickConnectResult:
             return
         }
     }

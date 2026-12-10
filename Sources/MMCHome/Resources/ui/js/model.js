@@ -60,7 +60,13 @@ export function readState(message) {
     pointer: readPointer(message.pointer),
     setup: readSetup(message.setup),
     services: readServices(message.services),
+    // Whether Home Control named a Jellyfin server; the page never learns its address.
+    jellyfin: Object.freeze({ configured: isObject(message.jellyfin) && message.jellyfin.configured === true }),
   });
+}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object';
 }
 
 /**

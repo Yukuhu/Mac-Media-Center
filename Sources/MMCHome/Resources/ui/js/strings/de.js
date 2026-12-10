@@ -18,6 +18,7 @@ export default Object.freeze({
   'opens.app': 'Öffnet {name}. Dort die eigene Fernbedienung des Macs verwenden.',
   'opens.safari': 'Öffnet {name} in Safari. Dort die eigene Fernbedienung des Macs verwenden.',
   'opens.jellyfin': 'Öffnet Jellyfin',
+  'opens.jellyfinNotSetUp': 'Jellyfin ist noch nicht eingerichtet. Drücke OK, um zu sehen, wie.',
   'opens.settings': 'Öffnet die Einstellungen',
   'opens.other': 'Öffnet {name}',
 
@@ -100,6 +101,10 @@ export default Object.freeze({
   'pairHelp.step4': 'Wenn dieser Fernseher „Home Control erlauben?“ fragt, drücke OK.',
 
   'panel.back': 'Zurück',
+
+  'jellyfinSetup.title': 'Jellyfin ist nicht eingerichtet',
+  'jellyfinSetup.body': 'Schalte in Home Control Jellyfin ein und füge diesen Mac hinzu. Home Control teilt diesem Mac dann seinen Jellyfin-Server mit.',
+  'jellyfinSetup.later': 'Von da an öffnet ihn die Jellyfin-Kachel, auch wenn Home Control gerade nicht verbunden ist.',
 
   'settings.runSetup': 'Einrichtung erneut starten',
 
