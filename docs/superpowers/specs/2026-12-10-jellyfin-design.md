@@ -119,6 +119,8 @@ can be approved from any signed-in Jellyfin app.
   (`NSAllowsLocalNetworking`), which covers IP addresses, `.local` names and unqualified names. A plain-`http` server
   under a full domain name stays refused: Home Control should name it by address or `.local` name. An `https` server
   needs nothing. macOS asks once whether the app may use the local network; `NSLocalNetworkUsageDescription` says why.
+  A surface's main frame otherwise goes only to `https` (§15): it may also stay on the origin (scheme, host and port)
+  of the plain-`http` link the host had it load, and the host loads such links only on the Jellyfin server.
 
 ## mmc-sim
 

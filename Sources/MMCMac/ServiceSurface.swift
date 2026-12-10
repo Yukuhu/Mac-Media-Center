@@ -13,6 +13,9 @@ public final class ServiceSurface: NSObject {
     public let webView: WKWebView
     /// Told when a page has finished loading; for tests.
     var onFinish: (() -> Void)?
+    /// The origin of the plain-`http` link `load(_:)` last loaded, nil if it was none: the main frame may stay on it
+    /// (`SurfaceNavigation`). Only the Jellyfin server's links are plain `http`.
+    private(set) var plainHTTPOrigin: String?
 
     /// - Parameters:
     ///   - store: the service's data store: persistent for a service, not for the web surface (`store(for:)`).
@@ -56,9 +59,10 @@ public final class ServiceSurface: NSObject {
         return SafariIdentity.applicationName(safariVersion: version)
     }
 
-    /// Loads `link` in the surface.
+    /// Loads `link` in the surface; a plain-`http` link (the Jellyfin server's) lets the surface stay on its origin.
     public func load(_ link: String) {
         guard let url = URL(string: link) else { return }
+        plainHTTPOrigin = SurfaceNavigation.plainHTTPOrigin(of: link)
         webView.load(URLRequest(url: url))
     }
 
@@ -222,7 +226,7 @@ extension ServiceSurface: WKNavigationDelegate {
     {
         let url = navigationAction.request.url
         let inMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-        guard SurfaceNavigation.allows(url, inMainFrame: inMainFrame) else {
+        guard SurfaceNavigation.allows(url, inMainFrame: inMainFrame, plainHTTPOrigin: plainHTTPOrigin) else {
             let link = LinkRedaction.redacted(url?.absoluteString ?? "")
             Log.pages.notice("cancelled a navigation to \(link, privacy: .public) in \(self.id, privacy: .public)")
             return .cancel
@@ -246,7 +250,7 @@ extension ServiceSurface: WKUIDelegate {
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if SurfaceNavigation.allows(navigationAction.request.url, inMainFrame: true) {
+        if SurfaceNavigation.allows(navigationAction.request.url, inMainFrame: true, plainHTTPOrigin: plainHTTPOrigin) {
             webView.load(navigationAction.request)
         }
         return nil

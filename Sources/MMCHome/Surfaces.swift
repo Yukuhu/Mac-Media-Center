@@ -111,12 +111,27 @@ public struct NativeKey: Sendable, Equatable {
 }
 
 /// Where a surface may go (§15): its main frame only to `https` pages and `about:blank`, wherever they lead (sign-in
-/// pages are often on other hosts). A frame inside the page may load anything: it cannot change the surface.
+/// pages are often on other hosts), and to plain `http` only on `plainHTTPOrigin`. A frame inside the page may load
+/// anything: it cannot change the surface.
 public enum SurfaceNavigation {
-    public static func allows(_ url: URL?, inMainFrame: Bool) -> Bool {
+    /// - Parameter plainHTTPOrigin: the origin of the plain-`http` link the host had the surface load
+    ///   (`plainHTTPOrigin(of:)`), nil if it was none. The host opens such links only on Home Control's Jellyfin server
+    ///   (docs/superpowers/specs/2026-12-10-jellyfin-design.md), so jellyfin-web may move about its own server.
+    public static func allows(_ url: URL?, inMainFrame: Bool, plainHTTPOrigin: String? = nil) -> Bool {
         guard inMainFrame else { return true }
         guard let url, let scheme = url.scheme?.lowercased() else { return false }
-        return scheme == "https" || url.absoluteString == "about:blank"
+        if scheme == "https" || url.absoluteString == "about:blank" { return true }
+        guard let plainHTTPOrigin else { return false }
+        return Self.plainHTTPOrigin(of: url.absoluteString) == plainHTTPOrigin
+    }
+
+    /// `http://host:port`, in lowercase and with the port always written, for a plain-`http` link without user info;
+    /// nil for any other link.
+    public static func plainHTTPOrigin(of link: String) -> String? {
+        guard let parts = URLComponents(string: link), parts.scheme?.lowercased() == "http",
+            let host = parts.host?.lowercased(), !host.isEmpty, parts.user == nil, parts.password == nil
+        else { return nil }
+        return "http://\(host):\(parts.port ?? 80)"
     }
 }
 

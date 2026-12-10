@@ -89,7 +89,7 @@ import WebKit
             id: "jellyfin", store: .nonPersistent(), applicationName: nil,
             userScripts: [try JellyfinWeb.tvLayoutScript()])
         let other = ServiceSurface(id: "youtube", store: .nonPersistent(), applicationName: nil)
-        let base = URL(string: "http://jf.test:8096/web/")
+        let base = URL(string: "https://jf.test/web/")
         for surface in [jellyfin, other] {
             try await load(surface) { surface.webView.loadHTMLString(layoutPage, baseURL: base) }
         }
@@ -101,6 +101,18 @@ import WebKit
             "localStorage.setItem('layout', 'desktop'); 'saved'", contentWorld: .page)
         try await load(jellyfin) { jellyfin.webView.loadHTMLString(layoutPage, baseURL: base) }
         #expect(jellyfin.webView.title == "default tv, saved tv")
+    }
+
+    /// A plain-`http` Jellyfin server: the surface may stay on the origin of the `http` link it was told to load, and
+    /// on no other (`SurfaceNavigation`).
+    @Test func aPlainHttpLinkLetsTheSurfaceStayOnItsOrigin() {
+        let surface = ServiceSurface(id: "jellyfin", store: .nonPersistent(), applicationName: nil)
+        #expect(surface.plainHTTPOrigin == nil)
+        surface.load("http://jf.test:8096/web/")
+        surface.webView.stopLoading()
+        #expect(surface.plainHTTPOrigin == "http://jf.test:8096")
+        surface.load("about:blank")
+        #expect(surface.plainHTTPOrigin == nil)
     }
 
     @Test func theUserAgentEndsWithSafarisToken() async throws {
