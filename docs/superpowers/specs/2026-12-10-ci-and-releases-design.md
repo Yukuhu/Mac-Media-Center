@@ -1,0 +1,159 @@
+# CI and releases: one gate for pull requests, a signed release after every releasable push to main
+
+**Status:** built in the same draft pull request, for the owner to review. Builds on
+[updates and signing](2026-12-09-updates-and-signing-design.md), whose manual `scripts/release.sh` this replaces.
+Modelled on Home Control's CI (`.github/workflows/ci.yml` and `docs/dev/ci-and-releases.md` there). Everything marked
+**[designer's call]** may still be changed.
+
+## Why now
+
+The owner asked for the CI to be overhauled and made faster, along the lines of Home Control's, and for a release to
+come out of the builds here. Today:
+
+- three jobs (`linux`, `macos`, `home-ui`) run on every pull request, documentation-only ones included;
+- every job compiles the whole package and its dependencies from scratch;
+- the macOS job builds and tests, then builds the app and rehearses a signed release, one step after the other;
+- the browser tests run in WebKit only, and build mmc-sim themselves;
+- nothing checks commit messages, scans the code or reviews new dependencies;
+- a release is made by hand on the owner's Mac (`scripts/release.sh`), with a version raised by hand in `MacApp.swift`.
+
+## Settled by the owner
+
+| Question | Answer |
+|---|---|
+| How does CI release? | **CI signs and publishes.** The signing identity and the update key become secrets. Every push to `main` with releasable commits publishes a signed release, which installed Macs take while the TV is off. Until the secrets exist, a release fails with instructions. |
+| A SonarCloud quality gate? | **Not yet.** CodeQL and the tests gate pull requests. |
+| A summary comment on pull requests? | **Yes:** Home Control's summary script, ported. |
+
+## Goals
+
+- A pull request gets one required check, **CI passed**, that passes only if every job passed or was left out on
+  purpose.
+- A pull request that changes only documentation builds and tests nothing.
+- No job compiles the dependencies again while `Package.resolved` and the toolchain stay the same.
+- WebKit and Chromium each get a job, against one mmc-sim built for both.
+- Every commit of a pull request follows Conventional Commits, from which the version and the release notes are made.
+- A push to `main` with `feat` or `fix` commits publishes `v<version>`, signed with the identity and the update key,
+  from a commit every test passed on.
+- The secrets are seen only by the one job that signs, only on `main`.
+
+## Jobs [designer's call]
+
+The display names are what the summary and the job list show.
+
+| Job | Runs on | What it does |
+|---|---|---|
+| Find out what changed | Linux | `scripts/code-changed.sh` decides whether a pull request changes anything besides documentation. A push to `main` always runs everything. |
+| Check commit messages | Linux | Pull requests only: `scripts/check-commits.sh` on every commit. |
+| Work out the version | Linux | The next version from the commits since the last tag. On a pull request it says what merging would release; on `main` it decides whether to release, and writes the notes. |
+| Build and test on Linux | Linux | `swift build --build-tests`, then `swift test`, with JUnit results. |
+| Build mmc-sim | Linux | One debug mmc-sim with its resources, for both browser jobs. |
+| Home screen unit tests | Linux | `node --test` on the page's modules, with JUnit results. |
+| Browser tests (WebKit), Browser tests (Chromium) | Linux | Playwright in one browser each, against the mmc-sim of this run. |
+| Build and test on macOS | macOS | The package with the Mac app's code, and its tests; on a crash, the crash report and a run one test at a time. |
+| Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: a throwaway identity and update key go through the same scripts as a release. On a release, uploads the app for signing. |
+| Test the CI scripts | Linux | The tests of `check-commits.sh`, `code-changed.sh` and the summary script. |
+| Dependency review | Linux | Pull requests only: fails on a vulnerable dependency the pull request adds or changes (Swift packages and npm). |
+| Scan the code (actions), (javascript-typescript) | Linux | CodeQL on the workflow and the JavaScript; a finding shows on the pull request, a scan that cannot run fails. |
+| Summarise the run on the pull request | Linux | One comment per pull request, replaced on every run. |
+| CI passed | Linux | The one required check. |
+| Sign the release | macOS | On a release only, in the `release` environment: signs the tested app with the identity, archives it, signs the archive with the update key, and checks both. |
+| Release | Linux | Tags the commit, publishes the archive, its signature and the notes as the GitHub release, and attests where the archive was built. It builds nothing. |
+
+Swift's CodeQL scan is left out for now: it needs a macOS build of its own, and CodeQL supports a Swift release some
+time after it ships, so a newer Xcode would fail it. It can be added once CodeQL supports the toolchain CI uses.
+
+## Making it faster [designer's call]
+
+1. **Documentation only:** a pull request whose every file is documentation skips the builds, and CI passed passes.
+   Documentation is `docs/`, the Markdown files at the top, the licence and the GitHub templates. The protocol fixtures
+   are code: the tests read them.
+2. **SwiftPM's build folder is cached** for each runner, toolchain, configuration and `Package.resolved`. A job
+   restores it; only a push to `main` saves it, so pull requests never crowd the cache. The checkout gives the
+   project's own sources new times, so they always build again; the dependencies, whose sources come with the cache,
+   do not.
+3. **mmc-sim is built once** and handed to both browser jobs, which start Playwright while the Swift tests still run.
+4. **Playwright's browsers are cached** per browser and lockfile.
+5. **The app is built in its own macOS job**, beside the tests, instead of after them: it is a release build, which the
+   tests' debug build does not save anyway.
+6. **Runs:** a newer push to a pull request cancels its run. Runs on `main` are never cancelled once started; one that
+   waits is replaced by the next, whose release includes its commits. So two releases never run at once.
+7. **Every job has a time limit** a few times its usual length.
+
+## Versions [designer's call]
+
+- **From the commits**, as in Home Control: since the last `v*` tag, a `feat` raises the minor version, a `fix` or
+  `perf` the patch; a breaking change raises the minor version while the project is below 1.0, and CI refuses to
+  reach 1.0 by accident. `docs`, `test`, `ci`, `build`, `refactor` and `chore` release nothing. The first release,
+  with no tag yet, is `v0.1.0`.
+- **Into the app:** `scripts/build-app.sh` takes the version from `MMC_VERSION`, else from the latest `v*` tag, else
+  `0.0.0`. `MacApp.version` reads the bundle's `CFBundleShortVersionString`, as the updater already does, instead of
+  a constant in the source that someone had to raise. mmc-sim keeps its own version: it is never released.
+
+## Releases [designer's call]
+
+- **When:** a push to `main` whose commits release something, once every test job, the app build and the scripts'
+  tests passed.
+- **Signing**, in "Sign the release" (macOS, `release` environment):
+  1. checks that the secrets and the public key are there, and stops with what to add if not;
+  2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
+  3. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and the one the app
+     carries;
+  4. signs the app built by "Build the app" with the identity (`scripts/sign-app.sh`);
+  5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures
+     (`scripts/package-release.sh`);
+  6. deletes the keychain and the key file, whatever happened.
+- **Publishing**, in "Release" (Linux, the only job that may write to the repository): tags the tested commit
+  `v<version>`, creates the release "Mac Media Center <version>" with the notes and both files, and attests the
+  archive's provenance with GitHub (`gh attestation verify Mac-Media-Center-<version>.zip --repo <this repository>`).
+- **The secrets**, best kept in the `release` environment with deployments limited to `main`:
+  - `MMC_SIGNING_IDENTITY_P12`: the identity exported from Keychain Access as a `.p12`, in base64;
+  - `MMC_SIGNING_IDENTITY_PASSWORD`: that export's passphrase;
+  - `MMC_UPDATE_KEY`: the one line of `~/.config/mac-media-center/update-key`;
+
+  and one repository variable, `MMC_UPDATE_PUBLIC_KEY`, the key's public half, which every build carries.
+- **The rehearsal** on every pull request makes a throwaway identity, exports it as a `.p12` and imports it with the
+  release's script, signs, packages and verifies with a throwaway key. So a release's path is tested before it is
+  needed.
+- `scripts/release.sh` goes: a release from a Mac would race CI's versions. `scripts/package-release.sh` still
+  packages a signed app by hand, for a test.
+
+## The summary comment [designer's call]
+
+Home Control's `scripts/pr-summary`, without SonarCloud and the dependency checksums. It reads JUnit results:
+- the Swift tests on Linux and macOS (`swift test --xunit-output`, Swift Testing's file);
+- the home screen's unit tests (`node --test`'s JUnit reporter);
+- WebKit and Chromium (Playwright's JUnit reporter);
+- the scripts' tests.
+
+It shows a row per job, failed tests with their messages, and the version merging would release.
+
+## Tests
+
+- `scripts/tests`: `check-commits.sh` and `code-changed.sh` against the subjects and file lists they must take and
+  refuse.
+- `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
+  untrusted text kept as code; the comment kept under GitHub's limit.
+- The workflow itself runs on this pull request; its release path is rehearsed on it with the throwaway identity.
+- After merging, the first push to `main` shows the release path for real: it fails with instructions until the
+  secrets are added, and then publishes `v0.1.0`.
+
+## For the owner, once
+
+1. Export the identity (Keychain Access → My Certificates → "Mac Media Center Signing" → Export, `.p12`, a passphrase)
+   and add the three secrets and the variable (`docs/dev/ci-and-releases.md` says how, with `gh`).
+2. Make **CI passed** the one required check for `main` in the repository's rules.
+
+## Decisions made here [designer's call]
+
+| # | Decision |
+|---|---|
+| C1 | One required check, CI passed, as in Home Control |
+| C2 | Documentation-only pull requests build nothing; a push to `main` builds everything |
+| C3 | SwiftPM's build folder cached per toolchain, configuration and lockfile, saved only from `main` |
+| C4 | One mmc-sim per run, for a WebKit and a Chromium job |
+| C5 | The app built beside the macOS tests, not after them |
+| C6 | Versions from Conventional Commits; below 1.0 a breaking change raises the minor version |
+| C7 | Signing in its own job in the `release` environment; publishing in another that builds nothing |
+| C8 | `scripts/release.sh` retired; `MacApp.version` read from the bundle |
+| C9 | CodeQL for the workflow and JavaScript now; Swift once CodeQL supports CI's toolchain |
