@@ -74,8 +74,8 @@ service has any yet, and when they come, the registry's terms field keeps Netfli
   > browsing needs a mouse. Home brings the home screen back.
 
 - **Fitting it in.** Settings filled the screen at 1080p in the last phase. At TV sizes it becomes two columns: Home
-  Control, Language, Display and power, and Services on the left, and About on the right, where the fingerprint wraps.
-  The focusable rows stay one list, top to bottom on the left; About has none.
+  Control, Language, and Display and power on the left; Services and About on the right, where the fingerprint
+  wraps. The focusable rows stay one list: Down from the idle choices goes to the first service's choice.
 - OK on a choice sends `{"type":"setEngine","id":"netflix","engine":"safari"}`. The host takes only an engine the
   service offers, puts it in the state, and reports it. The Mac app keeps it in its user defaults as `engine.<id>`, and
   reads back only an engine the registry still offers.
@@ -104,7 +104,8 @@ service has any yet, and when they come, the registry's terms field keeps Netfli
 - The Netflix tile shows, and Settings' choice works until mmc-sim exits.
 - OK on the tile with Safari chosen prints `{"event":"front","handoff":"netflix","app":"com.apple.Safari"}`, and
   `handoffEnded` ends it, as for Steam.
-- A Netflix link from Home Control prints the same line, with the link (printed without its query, as always).
+- A Netflix link from Home Control prints the same line.
+- A choice prints `{"event":"setting","service":"netflix","engine":"safari"}`.
 
 ## Tests
 
@@ -123,8 +124,8 @@ service has any yet, and when they come, the registry's terms field keeps Netfli
   - Services in Settings, in both languages, inside the safe area at 1080p and 2160p;
   - choosing Safari, then OK on the tile handing over;
   - choosing the MMC again opening the surface.
-- **MMCMacTests (macOS):** Safari's bundle id resolving to an installed app, and the handoff opening a link with a named
-  app, using a stand-in that is not Safari.
+- **MMCMacTests (macOS):** Safari's bundle id resolving to an installed app, and a handoff to an app that is not
+  installed ending at once. CI opens no app.
 
 ## Checked by hand on a Mac
 
@@ -143,7 +144,7 @@ service has any yet, and when they come, the registry's terms field keeps Netfli
 | N2 | Netflix starts on the MMC, which Home Control's remote reaches; Safari is the 4K choice |
 | N3 | Safari is opened by bundle id, whatever the default browser |
 | N4 | Netflix's title is never read (`readsTitle: false`); its playback state still is |
-| N5 | Settings becomes two columns at TV sizes, with About on the right |
+| N5 | Settings becomes two columns at TV sizes, with Services and About on the right |
 | N6 | The choice is kept per service on the Mac only (D20), and read back only if still offered |
 | N7 | A new `tv` glyph for Netflix: no brand marks |
 

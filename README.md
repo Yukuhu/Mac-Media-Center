@@ -134,6 +134,12 @@ controller plays as it would without the MMC. Holding the controller's Home butt
 a keyboard-class remote's Home key, or Steam quitting brings the home screen back. Meanwhile Home Control's other keys
 do nothing, but POWER and the volume, and the screen does not turn itself off mid-game.
 
+**Netflix** plays in the MMC's own web view, like the other services, or in Safari for 4K: Settings › Services chooses
+([design](docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md)). In Safari, OK on the tile or a
+Netflix link from Home Control hands the screen over as for Steam: a remote for the Mac reaches Netflix there (F makes
+the player full screen), Home Control's remote does not, and browsing needs a mouse. Nothing is injected into Netflix,
+and its page's title is never read: Home Control hears whether it plays.
+
 It does not yet open Jellyfin, inject helper scripts into services (so no in-page volume either), open the keyboard by
 itself on a text field, send the volume or power to the TV through Home Control, read a remote's own Home, Back or
 power keys, or set up Jellyfin and the services' sign-ins during the setup. The designs list what to check by hand on
@@ -251,7 +257,9 @@ the home screen's top bar shows it once the home screen is back.
 
 With `--installed-app com.valvesoftware.steam`, OK on the Steam tile prints `{"event":"front","handoff":"steam"}`
 ([handoff](docs/superpowers/specs/2026-12-09-steam-handoff-design.md)); until HOME, keys other than the native ones
-print nothing. `{"command":"handoffEnded"}` stands in for Steam quitting, and brings the home screen back.
+print nothing. `{"command":"handoffEnded"}` stands in for Steam quitting, and brings the home screen back. With Safari
+chosen for Netflix in Settings, OK on its tile, or a Netflix link from Home Control, prints
+`{"event":"front","handoff":"netflix","app":"com.apple.Safari"}` instead of opening its surface.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on
@@ -289,12 +297,14 @@ it is told directly, for trying each state without a Home Control; each field is
 Home Control unreachable shows after a grace of 12 seconds, so that a restart does not flicker.
 
 **Settings** opens from its tile. It shows Home Control's state and this Mac's address, unpairs (after a
-confirmation), and sets the language and when the screen turns off when idle. `mmc-sim` prints what it is asked:
+confirmation), and sets the language, when the screen turns off when idle, and where a service with a choice plays.
+`mmc-sim` prints what it is asked:
 
 ```json
 {"event":"screen","screen":"settings"}
 {"event":"setting","language":"de"}
 {"event":"setting","idleOff":30}
+{"event":"setting","service":"netflix","engine":"safari"}
 ```
 
 An unpair goes through the hub, so it prints `{"event":"unpaired"}` as the `unpair` command does. The screen is also
