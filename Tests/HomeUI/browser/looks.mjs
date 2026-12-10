@@ -45,6 +45,11 @@ export const LOOKS = {
   'Home Control’s rows, a live tile this TV cannot play': async (home, sim) => {
     await showRows(home, sim, 'ArrowDown', 'ArrowRight');
   },
+  'Home Control’s rows, the tile menu': async (home, sim) => {
+    await showRows(home, sim);
+    await home.press('ContextMenu', 'ArrowDown');
+    await expect(home.page.locator('#menu')).toBeVisible();
+  },
   'Home Control’s rows, scrolled to the Apps row': async (home, sim) => {
     await showRows(home, sim, 'ArrowDown', 'ArrowDown');
     await expect(home.focused).toHaveAttribute('data-item', /^app:/);

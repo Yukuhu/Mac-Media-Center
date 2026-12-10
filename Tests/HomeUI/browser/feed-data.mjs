@@ -32,6 +32,7 @@ export function snapshot(server, now, { version = 1, liveArt = null } = {}) {
         key: 'jellyfin.resume',
         title: 'Continue watching',
         status: 'ready',
+        source: 'jellyfin',
         items: [
           {
             source: 'jellyfin',
@@ -77,7 +78,7 @@ export function snapshot(server, now, { version = 1, liveArt = null } = {}) {
           { source: 'cinema', item: 'stream-9', kind: 'video', title: 'Cinema only', playableHere: 'no' },
         ],
       },
-      { key: 'youtube.new', title: 'New on YouTube', status: 'loading', items: [] },
+      { key: 'youtube.new', title: 'New on YouTube', status: 'loading', source: 'youtube', items: [] },
       { key: 'news', title: 'News', status: 'failed', items: [] },
       { key: 'empty', title: 'Nothing new', status: 'ready', items: [] },
     ],

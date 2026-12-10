@@ -8,6 +8,8 @@ const COMMANDS = new Map([
   ['ArrowLeft', 'left'],
   ['ArrowRight', 'right'],
   ['Enter', 'ok'],
+  // A long OK on the home page, as the host's input router sends it: a tile's menu, else OK.
+  ['Accept', 'okLong'],
   ['Escape', 'back'],
   ['BrowserBack', 'back'],
   ['GoBack', 'back'],
@@ -25,7 +27,7 @@ const COMMANDS = new Map([
 ]);
 
 /** The commands whose keys a browser would otherwise act on (scrolling, leaving the page). */
-const CLAIMED = new Set(['up', 'down', 'left', 'right', 'ok', 'back', 'home']);
+const CLAIMED = new Set(['up', 'down', 'left', 'right', 'ok', 'okLong', 'back', 'home']);
 
 /**
  * The command for a keydown event, or null for a key the home screen does not know. Keys held with Ctrl, Alt or Cmd

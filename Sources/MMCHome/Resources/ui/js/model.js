@@ -22,6 +22,7 @@ const FIREWALL = Object.freeze(['off', 'allowed', 'blocked', 'on']);
 const RAIL_KEY = /^[A-Za-z0-9._-]{1,64}$/;
 const TILE_ID = /^t[0-9]{1,16}$/;
 const ART = /^art\/[a-z0-9]{1,32}$/;
+const ROUTE = /^[a-z0-9.-]{1,32}$/;
 const RAIL_STATUSES = new Set(['loading', 'ready', 'failed']);
 const TILE_KINDS = new Set(['movie', 'episode', 'series', 'video', 'live', 'channel', 'app', 'other']);
 const PLAYABLE = new Set(['yes', 'no', 'maybe']);
@@ -130,6 +131,9 @@ function readTile(tile) {
     service: text(tile.service, 64),
     playable: PLAYABLE.has(tile.playable) ? tile.playable : 'maybe',
     hint: tile.hint === 'startPage' ? 'startPage' : null,
+    // How OK would play it, as Home Control's preview said, and its English wording for a route the page does not know.
+    route: typeof tile.route === 'string' && ROUTE.test(tile.route) ? tile.route : null,
+    label: text(tile.label, 100),
   });
 }
 

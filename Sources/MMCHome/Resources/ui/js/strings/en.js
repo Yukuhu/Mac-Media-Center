@@ -33,6 +33,12 @@ export default Object.freeze({
   'feed.cantPlay': 'Can’t play on this TV',
   'feed.failed': 'Couldn’t load this row',
 
+  'menu.resume': 'Resume',
+  'menu.start': 'Play from the start',
+  'menu.open': 'Open',
+  'menu.openSafari': 'Open in Safari',
+  'menu.openHere': 'Open in Mac Media Center',
+
   'pair.title': 'Pair with Home Control',
   'pair.body': 'Open Setup in Home Control and add this Mac by its address.',
   'pair.address': 'This Mac: {address}',
