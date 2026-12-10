@@ -209,6 +209,11 @@ public actor ControlHub {
         }
     }
 
+    /// Whether the control connection's `hello` listed `jellyfin.v1`: Home Control can approve Quick Connect codes.
+    public var controlSpeaksJellyfin: Bool {
+        connections.values.contains { $0.speaksJellyfin }
+    }
+
     /// Asks Home Control to approve a Quick Connect `code` (`jellyfinQuickConnect`), on the control connection and only
     /// if its `hello` listed `jellyfin.v1`. Returns whether it was sent; a code that is not 1 to 16 digits is not.
     @discardableResult

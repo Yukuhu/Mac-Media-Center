@@ -110,6 +110,13 @@ public enum JellyfinV1 {
             }
     }
 
+    /// Whether two Jellyfin ids name the same thing: Jellyfin writes a GUID as 32 hex digits or with dashes, in either
+    /// case.
+    public static func sameID(_ one: String, _ other: String) -> Bool {
+        let plain = { (id: String) in id.lowercased().replacingOccurrences(of: "-", with: "") }
+        return isID(one) && isID(other) && plain(one) == plain(other)
+    }
+
     /// Whether `value` is a Quick Connect code: 1 to 16 ASCII digits.
     public static func isQuickConnectCode(_ value: String) -> Bool {
         (1...16).contains(value.utf8.count)
