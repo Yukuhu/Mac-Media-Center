@@ -1,0 +1,121 @@
+# CI and releases
+
+What runs on every pull request and every push to `main`, and how a release is made. The reasons are in the
+[design](../superpowers/specs/2026-12-10-ci-and-releases-design.md).
+
+## Jobs
+
+`.github/workflows/ci.yml`:
+
+| Job | What it does |
+|---|---|
+| Find out what changed | Decides with `scripts/code-changed.sh` whether a pull request changes anything besides documentation; if not, the jobs that build and test are left out. A push to `main` runs them all. |
+| Check commit messages | On a pull request, checks with `scripts/check-commits.sh` that every commit message follows Conventional Commits. |
+| Work out the version | Works out the next version from the commits since the last `v*` tag. On a pull request it says, in the run's summary and the comment, what merging would release. |
+| Build and test on Linux | `swift build --build-tests` and `swift test`. |
+| Build mmc-sim | One debug `mmc-sim` with its resources, for both browser jobs. |
+| Home screen unit tests | `node --test` on the home page's modules. |
+| Browser tests (WebKit), Browser tests (Chromium) | The Playwright tests in one engine each, against this run's `mmc-sim`. |
+| Build and test on macOS | The package with the Mac app, and its tests; on a crash, the crash report and a run one test at a time. |
+| Build the app | The app bundle at this run's version, the Jellyfin checks, and a rehearsal of a release with a throwaway identity and update key, through the same scripts. |
+| Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks and of the summary script. |
+| Dependency review | On a pull request, fails on a vulnerable Swift package or npm package that it adds or changes. |
+| Scan the code (actions), (javascript-typescript) | CodeQL on the workflow and the JavaScript; what it finds shows under the Security tab, and on the pull request for its lines. |
+| Summarise the run on the pull request | One comment per pull request, replaced on every run (`scripts/pr-summary`). |
+| CI passed | The one check `main` should require. It passes only if every job it needs passed, or was left out on purpose. |
+| Sign the release | On a release only: signs the tested app with the identity and its archive with the update key. The only job that sees the secrets. |
+| Release | On a release only: tags the commit, publishes the archive, its signature and the notes, and attests the archive. It builds nothing. |
+
+**Speed.** SwiftPM's build folder is cached per runner, toolchain, configuration and `Package.resolved`; only runs on
+`main` save it, pull requests restore it. Playwright's browsers are cached per engine and lockfile. A newer push to a
+pull request cancels its run; a run on `main` is never cancelled once it has started.
+
+**Required check.** Make **CI passed** the one required status check for `main` (Settings → Rules, or branch
+protection). A new job is enforced by adding it to that job's `needs`, not in the settings.
+
+## Commits and versions
+
+Every commit message follows [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): description`,
+with `!` after the type or scope for a breaking change. Since the last release:
+
+| Commits | Release |
+|---|---|
+| a `feat` | the minor version: 0.3.0 → 0.4.0 |
+| a `fix` or `perf`, and no `feat` | the patch version: 0.3.0 → 0.3.1 |
+| a breaking change | the minor version while below 1.0; CI refuses to reach 1.0 by accident |
+| only `docs`, `test`, `ci`, `build`, `refactor`, `chore`, `revert` | nothing |
+
+The first release is `v0.1.0`. `scripts/build-app.sh` writes the version into the app (`MMC_VERSION`, else the latest
+tag), and the app reads it from its bundle.
+
+## Releases
+
+A push to `main` with releasable commits, once every test, the app build and the scripts' tests have passed:
+
+1. **Sign the release** (macOS, environment `release`) checks the secrets, imports the identity into a temporary
+   keychain (`scripts/ci/import-signing-identity.sh`), checks the update key against `MMC_UPDATE_PUBLIC_KEY`, signs
+   the app that "Build the app" built (`scripts/sign-app.sh`), and archives and signs it
+   (`scripts/package-release.sh`). The keychain and the key file are deleted whatever happens.
+2. **Release** tags the commit `v<version>`, publishes `Mac-Media-Center-<version>.zip` and `.zip.sig` with the notes,
+   and attests the archive. Anyone can check where it was built:
+
+   ```sh
+   gh attestation verify Mac-Media-Center-0.1.0.zip --repo Yukuhu/Mac-Media-Center
+   ```
+
+Installed apps find the release and install it while the TV is off
+([updates](../superpowers/specs/2026-12-09-updates-and-signing-design.md)).
+
+### Release secrets
+
+Made once, on a Mac, and kept offline as well: a lost identity means every household approves the app and its
+permissions again, and a lost update key means installed apps take no more updates.
+
+1. **The identity**, if it does not exist yet, written as a `.p12` at the same time:
+
+   ```sh
+   MMC_P12_OUT=~/mmc-identity.p12 MMC_P12_PASSWORD='<a long passphrase>' scripts/make-signing-identity.sh
+   ```
+
+   If it exists already, export it from Keychain Access (My Certificates → "Mac Media Center Signing" → Export, as
+   `.p12`, with a passphrase).
+2. **The update key**, if it does not exist yet:
+
+   ```sh
+   swift run mmc-release keygen
+   ```
+
+   It writes `~/.config/mac-media-center/update-key` and prints the public half; `swift run mmc-release public-key`
+   prints it again.
+3. **Into the repository**, best as secrets of a `release` environment whose deployments are limited to `main`
+   (Settings → Environments), so that no other branch's run can read them:
+
+   ```sh
+   gh secret set MMC_SIGNING_IDENTITY_P12 --env release < <(base64 -i ~/mmc-identity.p12)
+   gh secret set MMC_SIGNING_IDENTITY_PASSWORD --env release
+   gh secret set MMC_UPDATE_KEY --env release < ~/.config/mac-media-center/update-key
+   gh variable set MMC_UPDATE_PUBLIC_KEY --body "$(swift run -q mmc-release public-key)"
+   ```
+
+   `MMC_UPDATE_PUBLIC_KEY` is a repository variable, not a secret: every build carries it. Delete `~/mmc-identity.p12`
+   once the secret is set, and keep the identity's backup offline.
+
+Until all four are there, a releasable push to `main` fails at "Sign the release" and says which are missing; nothing
+is tagged or published.
+
+## The pull request summary
+
+After every pull request run, CI comments the results: a row per job, each failed test with its message, and the
+version merging would release. Each run replaces the comment of the one before. Pull requests from forks get no
+comment. Its tests:
+
+```sh
+cd scripts/pr-summary && npm ci && npm test
+```
+
+## Testing the scripts
+
+```sh
+node --test scripts/tests/*.test.mjs
+shellcheck scripts/*.sh scripts/ci/*.sh
+```

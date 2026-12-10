@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="TestResults" errors="0" tests="0" failures="0" skipped="0" time="0.000273258">
+
+  </testsuite>
+  <testsuite name="TestResults" errors="0" tests="3" failures="2" skipped="1" time="0.002080465">
+    <testcase classname="MMCHomeTests.JellyfinHostTests" name="linksOnTheServerOpenInTheJellyfinSurface()" time="0.001179624" >
+      <failure message="Expectation failed: fronts(host.records) == [.surface(id: &quot;jellyfin&quot;)] (error)" />
+    </testcase>
+    <testcase classname="MMCHomeTests.JellyfinWebTests" name="jellyfinWebIsUnderTheServersBaseURL(url:start:)" time="0.001042016" >
+      <failure message="Expectation failed: start == &quot;http://jf.local:8096/web/&quot; (error): the base &lt;url&gt; &amp; its path" />
+    </testcase>
+    <testcase classname="MMCHomeTests.JellyfinWebTests" name="thePagesHearOnlyWhetherThereIsAServer()" time="0.000448307" />
+    <testcase classname="MMCHomeTests.JellyfinHostTests" name="quickConnectSignsIn()" >
+      <skipped>waits for part 2</skipped>
+    </testcase>
+  </testsuite>
+</testsuites>

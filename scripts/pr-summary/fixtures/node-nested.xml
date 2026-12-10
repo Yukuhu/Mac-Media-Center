@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="the model" time="0.002445" disabled="0" errors="0" tests="2" failures="0" skipped="0" hostname="runner">
+		<testcase name="reads jellyfin" time="0.000761" classname="test"/>
+		<testsuite name="services" time="0.000441" disabled="0" errors="0" tests="1" failures="0" skipped="0" hostname="runner">
+			<testcase name="drops unknown engines" time="0.000274" classname="test"/>
+		</testsuite>
+	</testsuite>
+	<testcase name="a test outside any suite" time="0.000274" classname="test"/>
+	<!-- tests 3 -->
+</testsuites>

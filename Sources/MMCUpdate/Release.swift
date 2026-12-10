@@ -49,7 +49,7 @@ public struct UpdateCandidate: Sendable, Equatable {
     public let archive: URL
     public let signature: URL
 
-    /// The archive a release of `version` carries, as `scripts/release.sh` names it; its signature adds `.sig`.
+    /// The archive a release of `version` carries, as `scripts/package-release.sh` names it; its signature adds `.sig`.
     public static func archiveName(for version: AppVersion) -> String {
         "Mac-Media-Center-\(version).zip"
     }

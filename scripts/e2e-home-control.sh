@@ -93,7 +93,7 @@ cleanup() {
     trap - EXIT
     trap '' INT TERM
     [[ -n $CURL_PID ]] && kill -TERM "$CURL_PID" 2>/dev/null
-    [[ -n $SIM_PID && -n $SIM_IN ]] && printf '%s\n' '{"command":"quit"}' 2>/dev/null >&"$SIM_IN"
+    [[ -n $SIM_PID && -n $SIM_IN ]] && printf '%s\n' '{"command":"quit"}' 2>/dev/null 1>&"$SIM_IN"
     [[ -n $HC_PID ]] && kill -TERM "$HC_PID" 2>/dev/null
     if [[ -n $SIM_PID ]]; then
         # quit closes every connection; the TLS close waits at most 1 s for a peer that does not answer it.

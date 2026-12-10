@@ -58,6 +58,8 @@ test('chosen in Settings, Safari opens Netflix by handoff, and HOME brings the h
   expect(handoff.app).toBe('com.apple.Safari');
   sim.key('HOME');
   await sim.event((event) => event.event === 'front' && event.surface === 'home', 'home line');
+  // HOME reaches the page through the host, after mmc-sim's line: wait for it before pressing keys of our own.
+  await home.expectFocus('pair');
 
   // Back to the MMC: the tile opens the surface again.
   await focusNetflixChoice(home, 'safari');

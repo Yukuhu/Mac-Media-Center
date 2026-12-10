@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="the page hears only whether Jellyfin has a server" time="0.000945" classname="test"/>
+	<testcase name="the services with a choice are read tolerantly" time="0.002753" classname="test" failure="Expected values to be strictly deep-equal:+ actual - expected  {+   configured: true-   configured: false  }">
+		<failure type="testCodeFailure" message="Expected values to be strictly deep-equal:+ actual - expected  {+   configured: true-   configured: false  }">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
++   configured: true
+-   configured: false
+  }
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+      at TestContext.&lt;anonymous> (file:///work/Tests/HomeUI/unit/model.test.mjs:4:42)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+}
+		</failure>
+	</testcase>
+	<testcase name="is skipped" time="0.000145" classname="test">
+		<skipped type="skipped" message="not on Linux"/>
+	</testcase>
+	<!-- tests 3 -->
+	<!-- pass 1 -->
+	<!-- fail 1 -->
+	<!-- skipped 1 -->
+</testsuites>

@@ -1,0 +1,80 @@
+name: Browser tests
+description: >-
+  Runs the home screen's Playwright tests in one browser engine, against the mmc-sim the "Build mmc-sim" job uploaded,
+  and uploads their results and, on a failure, their report.
+
+inputs:
+  browser:
+    description: The engine to test in, webkit or chromium.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download mmc-sim
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: mmc-sim
+        path: ${{ runner.temp }}/mmc-sim
+
+    # Artifacts do not keep file modes. mmc-sim then starts once, so that its first start in a test, which must print
+    # its listening line within 5 s, does not also load it and Swift's libraries from a cold disk while the browser
+    # starts.
+    - name: Make mmc-sim executable, and start it once
+      shell: bash
+      run: |
+        chmod +x "$RUNNER_TEMP/mmc-sim/mmc-sim"
+        time "$RUNNER_TEMP/mmc-sim/mmc-sim" --help >/dev/null
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: Tests/HomeUI/package-lock.json
+
+    # The lockfile pins every package; none of them needs an install script.
+    - name: Install the test tools
+      shell: bash
+      working-directory: Tests/HomeUI
+      run: npm ci --ignore-scripts
+
+    # The browser's build is pinned by the lockfile's Playwright. Its system packages come every run, with --with-deps,
+    # because the runner is fresh.
+    - name: Cache the browser
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ inputs.browser }}-${{ hashFiles('Tests/HomeUI/package-lock.json') }}
+
+    - name: Install the browser
+      shell: bash
+      working-directory: Tests/HomeUI
+      env:
+        BROWSER: ${{ inputs.browser }}
+      run: npx playwright install --with-deps "$BROWSER"
+
+    - name: Run the browser tests
+      shell: bash
+      working-directory: Tests/HomeUI
+      env:
+        HOME_UI_BROWSERS: ${{ inputs.browser }}
+        HOME_UI_JUNIT: ${{ runner.temp }}/junit/e2e-${{ inputs.browser }}.xml
+        MMC_SIM: ${{ runner.temp }}/mmc-sim/mmc-sim
+      run: npx playwright test
+
+    - name: Upload the test results for the pull request summary
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: junit-e2e-${{ inputs.browser }}
+        path: ${{ runner.temp }}/junit/
+        if-no-files-found: ignore
+
+    - name: Upload what failed tests left behind
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: e2e-results-${{ inputs.browser }}
+        path: Tests/HomeUI/test-results
+        if-no-files-found: ignore
+        retention-days: 7

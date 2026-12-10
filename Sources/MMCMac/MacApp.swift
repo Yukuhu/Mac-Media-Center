@@ -10,7 +10,11 @@ import SystemConfiguration
 /// in its window, and the Mac's own keys, around one `HomeHost`.
 @MainActor
 public final class MacApp: NSObject, NSApplicationDelegate {
-    public static let version = "0.1.0"
+    /// The app's version, as its bundle says (`scripts/build-app.sh` writes the release's there, and the updater reads
+    /// it too); `0.0.0` outside the app, as in the tests.
+    public static let version: String =
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        .flatMap { AppVersion($0) }?.description ?? "0.0.0"
 
     private var server: ControlServer?
     private var running: Task<Void, Never>?

@@ -1,6 +1,8 @@
 # Updates and signing: one identity, one key, and an updater (Phase 1)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built. Releases are now made by CI rather than by `scripts/release.sh` on the owner's Mac: see
+[CI and releases](2026-12-10-ci-and-releases-design.md), which also takes the version from the release instead of
+`MacApp.version`. Everything else here stands.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the Mac app shell](2026-12-09-mac-app-shell-design.md) and on
 [power, display and volume](2026-12-09-power-display-volume-design.md).

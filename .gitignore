@@ -18,3 +18,4 @@ pairings.json*
 Tests/HomeUI/node_modules/
 Tests/HomeUI/test-results/
 Tests/HomeUI/playwright-report/
+scripts/pr-summary/node_modules/
