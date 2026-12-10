@@ -12,10 +12,11 @@ What runs on every pull request and every push to `main`, and how a release is m
 | Find out what changed | Decides with `scripts/code-changed.sh` whether a pull request changes anything besides documentation; if not, the jobs that build and test are left out. A push to `main` runs them all. |
 | Check commit messages | On a pull request, checks with `scripts/check-commits.sh` that every commit message follows Conventional Commits. |
 | Work out the version | Works out the next version from the commits since the last `v*` tag. On a pull request it says, in the run's summary and the comment, what merging would release. |
-| Build and test on Linux | `swift build --build-tests` and `swift test`. |
+| Build and test on Linux | `swift build --build-tests` and `swift test`, with a Jellyfin server on loopback for the tests that sign in to one. |
 | Build mmc-sim | One debug `mmc-sim` with its resources, for both browser jobs. |
 | Home screen unit tests | `node --test` on the home page's modules. |
 | Browser tests (WebKit), Browser tests (Chromium) | The Playwright tests in one engine each, against this run's `mmc-sim`. |
+| Jellyfin sign-in | The sign-in through Home Control against the official Jellyfin server on loopback (`scripts/ci/jellyfin-test-server.sh`), with this run's `mmc-sim`, and jellyfin-web signed in by the surface's scripts, in WebKit and Chromium. |
 | Build and test on macOS | The package with the Mac app, and its tests; on a crash, the crash report and a run one test at a time. |
 | Build the app | The app bundle at this run's version, the Jellyfin checks, and a rehearsal of a release with a throwaway identity and update key, through the same scripts. |
 | Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks and of the summary script. |
@@ -27,7 +28,8 @@ What runs on every pull request and every push to `main`, and how a release is m
 | Release | On a release only: tags the commit, publishes the archive, its signature and the notes, and attests the archive. It builds nothing. |
 
 **Speed.** SwiftPM's build folder is cached per runner, toolchain, configuration and `Package.resolved`; only runs on
-`main` save it, pull requests restore it. Playwright's browsers are cached per engine and lockfile. A newer push to a
+`main` save it, pull requests restore it. Playwright's browsers are cached per engine and lockfile, and the Jellyfin
+build per version of the script that pins it. A newer push to a
 pull request cancels its run; a run on `main` is never cancelled once it has started.
 
 **Required check.** Make **CI passed** the one required status check for `main` (Settings → Rules, or branch

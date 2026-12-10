@@ -59,6 +59,9 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .engine(let id, let engine): settingLine(engine: engine, for: id)
     case .command(let command): commandLine(command)
     case .volume(let indicator): volumeLine(indicator)
+    case .jellyfinSignIn(let card): jellyfinSignInLine(card)
+    case .jellyfinSignedIn(let record, let deviceId): jellyfinSignedInLine(record, deviceId: deviceId)
+    case .jellyfinSignedOut: jellyfinSignedOutLine()
     }
 }
 
@@ -67,9 +70,13 @@ extension SimCommand {
     /// volume, the surface's keys and what happened print as lines. Nothing plays, and the output's volume starts at
     /// 0.5, or cannot be changed with `fixedVolume`, as on HDMI. A surface has no page to go back to, so Back leaves
     /// it.
+    ///
+    /// It signs in to Jellyfin as `jellyfinDevice`, against the real server Home Control names
+    /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md); with no page to sign in, it prints the sign-in.
     static func makeHost(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
-        reported: ReportedState, fixedVolume: Bool = false, output: @escaping @Sendable (String) -> Void
+        reported: ReportedState, fixedVolume: Bool = false, jellyfinDevice: JellyfinDevice? = nil,
+        jellyfinAPI: (any JellyfinAPI)? = nil, output: @escaping @Sendable (String) -> Void
     ) -> HomeHost {
         let volume = SimOutputVolume()
         return HomeHost(
@@ -83,7 +90,8 @@ extension SimCommand {
                 serviceKey: { command, isRepeat in output(serviceKeyLine(command, isRepeat: isRepeat)) },
                 back: { false },
                 pointer: { action in output(pointerLine(action)) },
-                report: { event in output(hostEventLine(event)) }))
+                report: { event in output(hostEventLine(event)) }),
+            jellyfinDevice: jellyfinDevice, jellyfinAPI: jellyfinAPI)
     }
 }
 

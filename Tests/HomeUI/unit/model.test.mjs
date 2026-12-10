@@ -76,6 +76,7 @@ test('the state message is read tolerantly', () => {
     setup: null,
     services: [],
     jellyfin: { configured: false },
+    jellyfinSignIn: null,
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });
@@ -225,6 +226,28 @@ test('the setup is read tolerantly: unknown buttons, sources and checks are drop
   const bare = state({ setup: { step: 'display', checks: { display: { count: 0, width: 1, height: 1 } } } }).setup;
   assert.equal(bare.checks.display, null);
   assert.equal(state({ setup: { step: 'done', startAtLogin: false } }).setup.startAtLogin, false);
+});
+
+test('the Jellyfin sign-in card is read tolerantly', () => {
+  assert.deepEqual(state({ jellyfinSignIn: { step: 'waiting', code: '215946' } }).jellyfinSignIn, {
+    step: 'waiting',
+    code: '215946',
+    reason: null,
+  });
+  assert.deepEqual(
+    state({ jellyfinSignIn: { step: 'approveElsewhere', code: '215946', reason: 'approvalUnsupported' } }).jellyfinSignIn,
+    { step: 'approveElsewhere', code: '215946', reason: 'approvalUnsupported' },
+  );
+  assert.ok(Object.isFrozen(state({ jellyfinSignIn: { step: 'starting' } }).jellyfinSignIn));
+  // A code that is not digits, or a reason this version does not know, reads as none.
+  assert.deepEqual(state({ jellyfinSignIn: { step: 'failed', code: '<b>1</b>', reason: 'later' } }).jellyfinSignIn, {
+    step: 'failed',
+    code: null,
+    reason: null,
+  });
+  for (const jellyfinSignIn of [undefined, null, 'waiting', [], { step: 'done' }, { code: '1' }]) {
+    assert.equal(state({ jellyfinSignIn }).jellyfinSignIn, null, JSON.stringify(jellyfinSignIn));
+  }
 });
 
 test('the page hears only whether Jellyfin has a server', () => {

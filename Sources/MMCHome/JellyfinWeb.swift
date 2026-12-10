@@ -7,11 +7,44 @@ public enum JellyfinWeb {
     /// The link Home Control sends to open Jellyfin, as the tile's own.
     public static let link = "mmc:jellyfin"
 
-    /// The user script the Jellyfin surface runs before jellyfin-web's own, at every load: it lays jellyfin-web out for
-    /// a TV (`Resources/jellyfin/tv-layout.js`).
-    public static func tvLayoutScript() throws -> String {
+    /// The user script the Jellyfin surface runs before jellyfin-web's own, at every load
+    /// (`Resources/jellyfin/setup.js`): it lays jellyfin-web out for a TV, and gives it `deviceId`, the MMC's Jellyfin
+    /// device (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md). A device id that is not a Jellyfin id is
+    /// left out.
+    public static func setupScript(deviceId: String?) throws -> String {
+        let script = try resource("setup")
+        guard let deviceId, JellyfinV1.isID(deviceId) else { return script }
+        // An id is hex digits and dashes only: it cannot end the string it is written into.
+        return script.replacingOccurrences(of: "/* MMC_DEVICE_ID */ null", with: "\"\(deviceId)\"")
+    }
+
+    /// The function that writes credentials into jellyfin-web's storage (`Resources/jellyfin/sign-in.js`); call it
+    /// with `credentialsEntry(server:credentials:)` as its argument.
+    public static func signInScript() throws -> String {
+        try resource("sign-in")
+    }
+
+    /// The function that says whether jellyfin-web still holds a sign-in (`Resources/jellyfin/signed-in.js`); call it
+    /// with the server's and the user's ids as its arguments.
+    public static func signedInScript() throws -> String {
+        try resource("signed-in")
+    }
+
+    /// The entry jellyfin-web keeps for a server it is signed in to, as it writes one after a typed sign-in: the
+    /// server's id and address, the user, and the token. It carries the token: hand it to the page only.
+    public static func credentialsEntry(server: JellyfinServer, credentials: JellyfinCredentials) -> [String: Any] {
+        var base = Substring(server.serverUrl)
+        while base.hasSuffix("/") { base = base.dropLast() }
+        return [
+            "Id": credentials.serverId, "ManualAddress": String(base), "manualAddressOnly": true,
+            // jellyfin-web's connection mode Manual: the address it was given, not one it discovered.
+            "LastConnectionMode": 2, "AccessToken": credentials.accessToken, "UserId": credentials.userId,
+        ]
+    }
+
+    private static func resource(_ name: String) throws -> String {
         let bundle = HomeResources.bundle
-        guard let url = bundle.url(forResource: "tv-layout", withExtension: "js", subdirectory: "jellyfin") else {
+        guard let url = bundle.url(forResource: name, withExtension: "js", subdirectory: "jellyfin") else {
             throw CocoaError(.fileNoSuchFile)
         }
         return try String(contentsOf: url, encoding: .utf8)

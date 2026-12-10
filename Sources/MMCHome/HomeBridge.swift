@@ -35,6 +35,13 @@ public enum HomeBridge {
         case keyboard(KeyboardAction)
         /// The answer to the pairing prompt `id`: Allow or Don't allow (overlay page).
         case answerPrompt(id: Int, accept: Bool)
+        /// The Jellyfin sign-in's card: Back closes it, OK on a failed one tries again (overlay page).
+        case jellyfinSignIn(JellyfinSignInAction)
+    }
+
+    /// What the Jellyfin sign-in's card asks.
+    public enum JellyfinSignInAction: String, Sendable, Equatable {
+        case cancel, retry
     }
 
     /// What one key on the on-screen keyboard does to the field in front.
@@ -99,7 +106,7 @@ public enum HomeBridge {
     public static func accepts(_ message: PageMessage, from page: KeyTarget) -> Bool {
         switch message {
         case .ready: true
-        case .keyboard, .answerPrompt: page == .overlay
+        case .keyboard, .answerPrompt, .jellyfinSignIn: page == .overlay
         case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine: page == .home
         }
     }
@@ -153,6 +160,8 @@ public enum HomeBridge {
             return .setEngine(id: id, engine: engine)
         case "keyboard":
             return keyboardAction(raw).map(PageMessage.keyboard)
+        case "jellyfinSignIn":
+            return raw.action.flatMap(JellyfinSignInAction.init(rawValue:)).map(PageMessage.jellyfinSignIn)
         case "prompt":
             guard let id = raw.number else { return nil }
             switch raw.answer {
@@ -237,7 +246,21 @@ private struct StateMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
-            fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin
+            fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin, jellyfinSignIn
+    }
+
+    /// The sign-in's card. The code shows on the TV, which is where it is approved from when Home Control cannot.
+    private struct SignIn: Encodable {
+        let card: JellyfinSignInCard
+
+        private enum CodingKeys: String, CodingKey { case step, code, reason }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(card.step.rawValue, forKey: .step)
+            try container.encodeIfPresent(card.code, forKey: .code)
+            try container.encodeIfPresent(card.reason?.rawValue, forKey: .reason)
+        }
     }
 
     /// What the page knows of Jellyfin: whether there is a server, never its address.
@@ -422,6 +445,7 @@ private struct StateMessage: Encodable {
         try encodeOrNull(state.setup.map(Setup.init), forKey: .setup, in: &container)
         try container.encode(state.services.map(Service.init), forKey: .services)
         try container.encode(Jellyfin(configured: state.jellyfinConfigured), forKey: .jellyfin)
+        try encodeOrNull(state.jellyfinSignIn.map(SignIn.init), forKey: .jellyfinSignIn, in: &container)
     }
 }
 

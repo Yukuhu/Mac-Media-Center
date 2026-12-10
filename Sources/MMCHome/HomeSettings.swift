@@ -33,6 +33,9 @@ public struct HomeSettings: Sendable, Equatable {
     public static let jellyfinServerURLKey = "jellyfin.serverUrl"
     public static let jellyfinServerIDKey = "jellyfin.serverId"
     public static let jellyfinUserIDKey = "jellyfin.userId"
+    public static let jellyfinDeviceIDKey = "jellyfin.deviceId"
+    public static let jellyfinSignedInServerKey = "jellyfin.signedIn.serverId"
+    public static let jellyfinSignedInUserKey = "jellyfin.signedIn.userId"
 
     /// The language chosen in Settings, if one was.
     public var language: HomeLanguage?
@@ -45,16 +48,28 @@ public struct HomeSettings: Sendable, Equatable {
     public var engines: [String: ServiceEngine]
     /// The Jellyfin server Home Control named last (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
     public var jellyfin: JellyfinServer?
+    /// The server and user the MMC signed in to Jellyfin as
+    /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md); never the token, which jellyfin-web keeps.
+    public var jellyfinSignedIn: JellyfinSignedIn?
 
     public init(
         language: HomeLanguage?, idleOff: Int?, setupFinished: Bool = false, engines: [String: ServiceEngine] = [:],
-        jellyfin: JellyfinServer? = nil
+        jellyfin: JellyfinServer? = nil, jellyfinSignedIn: JellyfinSignedIn? = nil
     ) {
         self.language = language
         self.idleOff = idleOff
         self.setupFinished = setupFinished
         self.engines = engines
         self.jellyfin = jellyfin
+        self.jellyfinSignedIn = jellyfinSignedIn
+    }
+
+    /// The device the MMC signs in to Jellyfin as: made the first time, then kept in `defaults`.
+    public static func jellyfinDeviceID(in defaults: UserDefaults) -> String {
+        if let id = defaults.string(forKey: jellyfinDeviceIDKey), JellyfinV1.isID(id) { return id }
+        let id = JellyfinDevice.newID()
+        defaults.set(id, forKey: jellyfinDeviceIDKey)
+        return id
     }
 
     /// The choices kept in `defaults`.
@@ -79,6 +94,13 @@ public struct HomeSettings: Sendable, Equatable {
         } else {
             jellyfin = nil
         }
+        if let serverId = defaults.string(forKey: Self.jellyfinSignedInServerKey), JellyfinV1.isID(serverId),
+            let userId = defaults.string(forKey: Self.jellyfinSignedInUserKey), JellyfinV1.isID(userId)
+        {
+            jellyfinSignedIn = JellyfinSignedIn(serverId: serverId, userId: userId)
+        } else {
+            jellyfinSignedIn = nil
+        }
     }
 
     /// Keeps a choice the host reported (language, idle time, a service's engine), that the setup was finished, or the
@@ -93,6 +115,12 @@ public struct HomeSettings: Sendable, Equatable {
             defaults.set(server.serverUrl, forKey: jellyfinServerURLKey)
             defaults.set(server.serverId, forKey: jellyfinServerIDKey)
             defaults.set(server.userId, forKey: jellyfinUserIDKey)
+        case .jellyfinSignedIn(let record, _):
+            defaults.set(record.serverId, forKey: jellyfinSignedInServerKey)
+            defaults.set(record.userId, forKey: jellyfinSignedInUserKey)
+        case .jellyfinSignedOut:
+            defaults.removeObject(forKey: jellyfinSignedInServerKey)
+            defaults.removeObject(forKey: jellyfinSignedInUserKey)
         default: break
         }
     }

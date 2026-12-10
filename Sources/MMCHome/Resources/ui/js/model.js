@@ -62,6 +62,33 @@ export function readState(message) {
     services: readServices(message.services),
     // Whether Home Control named a Jellyfin server; the page never learns its address.
     jellyfin: Object.freeze({ configured: isObject(message.jellyfin) && message.jellyfin.configured === true }),
+    jellyfinSignIn: readSignIn(message.jellyfinSignIn),
+  });
+}
+
+/** The Jellyfin sign-in's steps (JellyfinSignInCard.Step in Swift), and why one needs a person or failed. */
+export const SIGN_IN_STEPS = Object.freeze(['starting', 'waiting', 'approveElsewhere', 'failed']);
+export const SIGN_IN_REASONS = Object.freeze([
+  'notSignedIn',
+  'approvalUnsupported',
+  'unreachable',
+  'expired',
+  'otherUser',
+  'noAnswer',
+  'quickConnectOff',
+  'failed',
+]);
+
+/**
+ * The Jellyfin sign-in's card (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md), or null. A code is
+ * digits only; an unknown reason reads as none.
+ */
+function readSignIn(card) {
+  if (!isObject(card) || Array.isArray(card) || !SIGN_IN_STEPS.includes(card.step)) return null;
+  return Object.freeze({
+    step: card.step,
+    code: typeof card.code === 'string' && /^[0-9]{1,16}$/.test(card.code) ? card.code : null,
+    reason: SIGN_IN_REASONS.includes(card.reason) ? card.reason : null,
   });
 }
 

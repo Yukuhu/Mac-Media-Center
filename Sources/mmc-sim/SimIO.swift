@@ -106,6 +106,24 @@ func displayLine(_ action: DisplayAction) -> String {
     jsonLine(["event": "display", "action": action.rawValue])
 }
 
+/// The Jellyfin sign-in's card, without its code: it is a secret while it lives
+/// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md).
+func jellyfinSignInLine(_ card: JellyfinSignInCard?) -> String {
+    guard let card else { return jsonLine(["event": "jellyfinSignIn", "step": "closed"]) }
+    var line: [String: Any] = ["event": "jellyfinSignIn", "step": card.step.rawValue]
+    line["reason"] = card.reason?.rawValue
+    return jsonLine(line)
+}
+
+/// A Jellyfin sign-in that succeeded, without the token, which only the page keeps.
+func jellyfinSignedInLine(_ record: JellyfinSignedIn, deviceId: String) -> String {
+    jsonLine(["event": "jellyfinSignedIn", "serverId": record.serverId, "userId": record.userId, "deviceId": deviceId])
+}
+
+func jellyfinSignedOutLine() -> String {
+    jsonLine(["event": "jellyfinSignedOut"])
+}
+
 /// What the overlay's volume indicator shows after a volume key, written by hand as the pointer's lines are.
 func volumeLine(_ indicator: VolumeIndicator) -> String {
     switch indicator {

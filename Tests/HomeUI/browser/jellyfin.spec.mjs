@@ -91,3 +91,30 @@ test('a Home Control that does not list jellyfin.v1 is not heard', async ({ home
   await expect(home.panelTitle).toHaveText('Jellyfin isn’t set up');
   control.drop();
 });
+
+// Signing in through Home Control (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md). Here nothing listens
+// at the server's address, so the sign-in fails; the whole sign-in runs against a real server in jellyfin-server/.
+test('a sign-in that cannot reach the server says so on the TV; OK tries again, Back closes', async ({ overlay, sim }) => {
+  const control = await pairAndConnect(sim, JELLYFIN);
+  control.send({ ...SERVER, serverUrl: 'http://127.0.0.1:9' });
+  await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
+  const card = overlay.page.locator('#signin');
+  await expect(card).toBeHidden();
+
+  control.send({ type: 'openLink', uri: 'mmc:jellyfin' });
+  const failed = (event) => event.event === 'jellyfinSignIn' && event.step === 'failed';
+  expect((await sim.event(failed, 'failed sign-in line')).reason).toBe('unreachable');
+  await expect(card).toBeVisible();
+  await expect(overlay.page.locator('#signin-title')).toHaveText('Jellyfin sign-in failed');
+  await expect(card).toContainText('The Jellyfin server didn’t answer.');
+  await expect(overlay.page.locator('#signin-code')).toBeHidden();
+  await expect(overlay.page.locator('#signin-button')).toHaveText('Try again');
+
+  // Home Control's remote reaches the card: OK tries again, Back closes it.
+  sim.key('DPAD_CENTER');
+  await expect.poll(() => sim.events.filter(failed).length).toBe(2);
+  sim.key('BACK');
+  await sim.event((event) => event.event === 'jellyfinSignIn' && event.step === 'closed', 'closed line');
+  await expect(card).toBeHidden();
+  control.drop();
+});

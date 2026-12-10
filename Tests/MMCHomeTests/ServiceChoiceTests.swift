@@ -167,6 +167,8 @@ private func registryProblems(_ entry: String) -> [String] {
     @Test func aLinkOpensWhereTheServiceThatClaimsItPlays() async throws {
         try await withHost(pairedKey: true, registry: try choosingRegistry()) { host in
             host.page(.setEngine(id: "flix", engine: .safari))
+            // The page's messages and Home Control's come by different paths: the link must find the choice made.
+            try await host.wait(for: "the choice") { $0.contains(.event(.engine(id: "flix", engine: .safari))) }
             let control = await host.connect(from: "10.0.0.7")
             await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
             let title = "https://www.flix.example/title/123"

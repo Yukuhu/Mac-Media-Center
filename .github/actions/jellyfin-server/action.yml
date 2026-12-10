@@ -1,0 +1,35 @@
+name: Jellyfin test server
+description: >-
+  Starts the official Jellyfin server on loopback, with one user made for this run (scripts/ci/jellyfin-test-server.sh),
+  and sets JELLYFIN_TEST_URL, JELLYFIN_TEST_USER and JELLYFIN_TEST_PASSWORD for the job's later steps. The server runs
+  until the job ends.
+
+runs:
+  using: composite
+  steps:
+    # The build is pinned by its checksum in the script, which the script checks on every run: a new version is a new
+    # script, and so a new key.
+    - name: Cache the Jellyfin build
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ runner.temp }}/jellyfin-archive
+        key: jellyfin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/jellyfin-test-server.sh') }}
+
+    # Jellyfin does not start without ffmpeg, which the runner's image lacks: Ubuntu's own build is enough here.
+    - name: Install ffmpeg
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+        ffmpeg -hide_banner -version | head -n 1
+
+    # The password is made for this run and opens nothing beyond this runner's loopback; masked all the same.
+    - name: Start Jellyfin
+      shell: bash
+      env:
+        JELLYFIN_ARCHIVE_DIR: ${{ runner.temp }}/jellyfin-archive
+      run: |
+        scripts/ci/jellyfin-test-server.sh "$RUNNER_TEMP/jellyfin" >"$RUNNER_TEMP/jellyfin.env"
+        password="$(sed -n 's/^JELLYFIN_TEST_PASSWORD=//p' "$RUNNER_TEMP/jellyfin.env")"
+        echo "::add-mask::$password"
+        grep -E '^JELLYFIN_TEST_(URL|USER|PASSWORD)=' "$RUNNER_TEMP/jellyfin.env" >>"$GITHUB_ENV"

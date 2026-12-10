@@ -23,6 +23,12 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     /// Nil in a build without update settings, such as every development build.
     private var updater: Updater?
     private var host: HomeHost?
+    /// Home Control's Jellyfin server and the sign-in, as the host last reported them, for checking that jellyfin-web
+    /// still holds the sign-in (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md).
+    private var jellyfinServer: JellyfinServer?
+    private var jellyfinSignedIn: JellyfinSignedIn?
+    /// The registry's Jellyfin tile's id, which is the Jellyfin surface's.
+    private var jellyfinSurfaceID: String?
     /// Another app is in front by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md).
     private var handingOver = false
     private lazy var handoff = Handoff { [weak self] in self?.host?.handoffEnded() }
@@ -101,6 +107,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             return fail(error as? StartFailure ?? .dataDirectory)
         }
         let settings = HomeSettings(defaults: .standard)
+        // The device it signs in to Jellyfin as, made once
+        // (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md).
+        let jellyfinDeviceID = HomeSettings.jellyfinDeviceID(in: .standard)
+        let jellyfinDevice = JellyfinDevice(id: jellyfinDeviceID, name: Self.computerName(), appVersion: Self.version)
         // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
         // home screen says the pairings cannot be read, and offers a restart, rather than offering to pair again.
         let paired = try? store.hasPairings()
@@ -121,7 +131,11 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
         let host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: ReportedState(hub: hub),
-            platform: platform(), jellyfin: settings.jellyfin)
+            platform: platform(), jellyfin: settings.jellyfin, jellyfinSignedIn: settings.jellyfinSignedIn,
+            jellyfinDevice: jellyfinDevice)
+        jellyfinServer = settings.jellyfin
+        jellyfinSignedIn = settings.jellyfinSignedIn
+        jellyfinSurfaceID = registry.entries.first { $0.opens == .jellyfin }?.id
         // Every IPv4 interface, on protocol v1's fixed port. An instance handing over to launchd's may still hold it.
         let server = ControlServer(identity: identity, hub: hub)
         do {
@@ -132,20 +146,29 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         self.server = server
         running = Task { await host.run() }
         let safari = ServiceSurface.safariApplicationName()
-        // Jellyfin's surface lays jellyfin-web out for a TV (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
+        // Jellyfin's surface lays jellyfin-web out for a TV and gives it the MMC's device
+        // (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
         let jellyfinScripts: [String]
         do {
-            jellyfinScripts = [try JellyfinWeb.tvLayoutScript()]
+            jellyfinScripts = [try JellyfinWeb.setupScript(deviceId: jellyfinDeviceID)]
         } catch {
-            Log.app.error("Jellyfin's TV layout script is missing from the app: jellyfin-web keeps its own layout")
+            Log.app.error("Jellyfin's setup script is missing from the app: jellyfin-web keeps its own layout")
             jellyfinScripts = []
         }
         let window = HomeWindow(
             feed: feed, onMessage: { message in host.received(message) },
-            makeSurface: { id in
-                let scripts = registry.entry(id: id)?.opens == .jellyfin ? jellyfinScripts : []
-                return ServiceSurface(
-                    id: id, store: ServiceSurface.store(for: id), applicationName: safari, userScripts: scripts)
+            makeSurface: { [weak self] id in
+                let isJellyfin = registry.entry(id: id)?.opens == .jellyfin
+                let surface = ServiceSurface(
+                    id: id, store: ServiceSurface.store(for: id), applicationName: safari,
+                    userScripts: isJellyfin ? jellyfinScripts : [])
+                if isJellyfin {
+                    surface.onLoad = { [weak self, weak surface] in
+                        guard let surface else { return }
+                        Task { await self?.checkJellyfinPage(surface) }
+                    }
+                }
+                return surface
             })
         self.window = window
         window.show()
@@ -243,6 +266,21 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { app?.restart() }
                     }
+                case .hub(.jellyfin(let server)):
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.jellyfinServer = server }
+                    }
+                case .jellyfinSignedIn(let record, _):
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.jellyfinSignedIn = record }
+                    }
+                case .jellyfinSignedOut:
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.jellyfinSignedIn = nil }
+                    }
                 case .setupFinished(let startAtLogin):
                     // Kept as finished above, before the app may quit to hand over to launchd.
                     DispatchQueue.main.async {
@@ -254,7 +292,50 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     break
                 }
             },
-            setupChecks: { await MacChecks.read() })
+            setupChecks: { await MacChecks.read() },
+            jellyfinSignIn: { [weak self] server, credentials in
+                await self?.signInJellyfinPage(server, credentials)
+            })
+    }
+
+    // MARK: Jellyfin's sign-in (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md)
+
+    /// Writes the credentials into jellyfin-web's storage and loads it again, signed in. The page must be on the
+    /// server: its storage is the server's. The token is never logged.
+    private func signInJellyfinPage(_ server: JellyfinServer, _ credentials: JellyfinCredentials) async {
+        guard let id = jellyfinSurfaceID, let surface = window?.surface(id: id) else {
+            return Log.pages.error("no Jellyfin surface to sign in")
+        }
+        guard let url = surface.webView.url?.absoluteString, JellyfinWeb.isOn(url, server: server) else {
+            return Log.pages.error("the Jellyfin surface is not on the server: not signed in")
+        }
+        do {
+            let written = try await surface.callFunction(
+                try JellyfinWeb.signInScript(),
+                arguments: ["entry": JellyfinWeb.credentialsEntry(server: server, credentials: credentials)],
+                call: "entry")
+            guard written as? Bool == true else { return Log.pages.error("jellyfin-web's storage took no sign-in") }
+        } catch {
+            return Log.pages.error("jellyfin-web could not be signed in")
+        }
+        // Before the page loads again, so that its check finds this sign-in.
+        jellyfinSignedIn = JellyfinSignedIn(serverId: credentials.serverId, userId: credentials.userId)
+        surface.load(JellyfinWeb.start(on: server))
+        Log.pages.info("jellyfin-web signed in")
+    }
+
+    /// After jellyfin-web loaded: if the page on the server no longer holds the sign-in, as when someone signed out in
+    /// it, the host forgets it and signs in again.
+    private func checkJellyfinPage(_ surface: ServiceSurface) async {
+        guard let server = jellyfinServer, let record = jellyfinSignedIn, record.matches(server),
+            let url = surface.webView.url?.absoluteString, JellyfinWeb.isOn(url, server: server)
+        else { return }
+        let holds = try? await surface.callFunction(
+            try JellyfinWeb.signedInScript(), arguments: ["serverId": record.serverId, "userId": record.userId],
+            call: "serverId, userId")
+        guard holds as? Bool == false else { return }
+        Log.pages.info("jellyfin-web holds no sign-in")
+        await host?.jellyfinPageSignedOut()
     }
 
     /// Shows what is in front: a surface or the home screen in the window, or another app by handoff, which opens it
