@@ -1,5 +1,6 @@
 import Foundation
 import MMCProtocol
+import NIOCore
 import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
@@ -628,6 +629,65 @@ private final class SentMessages: Sendable {
                 #expect(try await server.start() == port)
                 let client = try await welcomedClient(port: port)
                 try await client.close()
+            }
+        }
+    }
+
+    /// The app handing over to launchd quits while launchd's instance starts: the new one waits for the port.
+    @Test func aStartThatRetriesBindsOnceThePortIsFree() async throws {
+        try await withIdentity { identity in
+            let port = try await freePort()
+            let holder = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            // Each try comes through `beforeBind`; the holder lets go once two have failed.
+            let (tries, tried) = AsyncStream.makeStream(of: Void.self)
+            let server = ControlServer(
+                host: "127.0.0.1", port: port, identity: identity, hub: try makeHub(),
+                maxMessageBytes: ProtocolV1.maxMessageBytes, limits: .standard,
+                hooks: .init(beforeBind: { tried.yield() }))
+            try await stoppingAfterwards(holder, server) {
+                _ = try await holder.start()
+                async let started = server.start(retryingFor: .seconds(5), every: .milliseconds(50))
+                _ = try await withTimeout(.seconds(5), waitingFor: "three tries") {
+                    var count = 0
+                    for await _ in tries {
+                        count += 1
+                        if count == 3 { break }
+                    }
+                }
+                try await holder.stop()
+                #expect(try await started == port)
+            }
+        }
+    }
+
+    @Test func aStartThatRetriesGivesUpWhenItsTimeIsUp() async throws {
+        try await withIdentity { identity in
+            let port = try await freePort()
+            let holder = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            let server = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            try await stoppingAfterwards(holder, server) {
+                _ = try await holder.start()
+                let began = ContinuousClock.now
+                await #expect(throws: IOError.self) {
+                    _ = try await server.start(retryingFor: .milliseconds(400), every: .milliseconds(100))
+                }
+                #expect(ContinuousClock.now - began >= .milliseconds(200))
+            }
+        }
+    }
+
+    /// Only a port that is taken is worth waiting for.
+    @Test func aStartThatRetriesThrowsAnythingButABindAtOnce() async throws {
+        try await withIdentity { identity in
+            let port = try await freePort()
+            let server = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            try await stoppingAfterwards(server) {
+                _ = try await server.start()
+                let began = ContinuousClock.now
+                await #expect(throws: ControlServer.AlreadyRunning.self) {
+                    _ = try await server.start(retryingFor: .seconds(5), every: .milliseconds(100))
+                }
+                #expect(ContinuousClock.now - began < .seconds(1))
             }
         }
     }
