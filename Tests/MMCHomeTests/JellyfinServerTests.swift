@@ -28,30 +28,35 @@ struct JellyfinTestServer {
         return JellyfinTestServer(url: url, user: user, password: password)
     }
 
-    /// Signs in as the user, as Home Control has: the user's and the server's ids, and the user's token.
-    func signInAsUser() async throws -> (userId: String, serverId: String, token: String) {
+    /// Signs in as the user, as Home Control has, with a device of its own: Jellyfin ends a device's older sign-ins when
+    /// it signs in again, and these tests run side by side.
+    func signInAsUser() async throws -> SignedInApp {
+        let deviceId = JellyfinDevice.newID()
         let object = try await send(
-            "POST", "Users/AuthenticateByName", body: ["Username": user, "Pw": password], token: nil)
+            "POST", "Users/AuthenticateByName", body: ["Username": user, "Pw": password], deviceId: deviceId, token: nil)
         let user = try #require(object["User"] as? [String: Any])
-        return (
-            try #require(user["Id"] as? String), try #require(object["ServerId"] as? String),
-            try #require(object["AccessToken"] as? String)
-        )
+        return SignedInApp(
+            deviceId: deviceId, userId: try #require(user["Id"] as? String),
+            serverId: try #require(object["ServerId"] as? String),
+            token: try #require(object["AccessToken"] as? String))
     }
 
-    /// Approves a Quick Connect code with the user's token, as Home Control does.
-    func approve(code: String, token: String) async throws {
-        _ = try await send("POST", "QuickConnect/Authorize?code=\(code)", body: nil, token: token, expectJSON: false)
+    /// Approves a Quick Connect code as `app`'s user, as Home Control does.
+    func approve(code: String, by app: SignedInApp) async throws {
+        _ = try await send(
+            "POST", "QuickConnect/Authorize?code=\(code)", body: nil, deviceId: app.deviceId, token: app.token,
+            expectJSON: false)
     }
 
     private func send(
-        _ method: String, _ path: String, body: [String: String]?, token: String?, expectJSON: Bool = true
+        _ method: String, _ path: String, body: [String: String]?, deviceId: String, token: String?,
+        expectJSON: Bool = true
     ) async throws -> [String: Any] {
         var request = URLRequest(url: try #require(URL(string: url + "/" + path)))
         request.httpMethod = method
         let tokenField = token.map { #", Token="\#($0)""# } ?? ""
         request.setValue(
-            #"MediaBrowser Client="MMC tests", Device="Home Control stand-in", DeviceId="mmc-tests-home-control", "#
+            #"MediaBrowser Client="MMC tests", Device="Home Control stand-in", DeviceId="\#(deviceId)", "#
                 + #"Version="0.0.1""# + tokenField, forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -63,6 +68,14 @@ struct JellyfinTestServer {
         guard expectJSON else { return [:] }
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
+}
+
+/// A Jellyfin app signed in as the test server's user: its device, the user's and the server's ids, and its token.
+struct SignedInApp {
+    let deviceId: String
+    let userId: String
+    let serverId: String
+    let token: String
 }
 
 @Suite(.enabled(if: JellyfinTestServer.configured, "needs a Jellyfin test server: JELLYFIN_TEST_URL"))
@@ -81,7 +94,7 @@ struct JellyfinServerTests {
         let start = try await api.initiateQuickConnect(on: server, as: device)
         #expect(JellyfinV1.isQuickConnectCode(start.code))
         #expect(try await api.isQuickConnectApproved(secret: start.secret, on: server, as: device) == false)
-        try await jellyfin.approve(code: start.code, token: user.token)
+        try await jellyfin.approve(code: start.code, by: user)
         #expect(try await api.isQuickConnectApproved(secret: start.secret, on: server, as: device))
 
         let credentials = try await api.signIn(secret: start.secret, on: server, as: device)
@@ -128,7 +141,7 @@ struct JellyfinServerTests {
                 Issue.record("no code in \(asked)")
                 return
             }
-            try await jellyfin.approve(code: code, token: user.token)
+            try await jellyfin.approve(code: code, by: user)
             await host.host.hub.received(
                 #"{"type":"jellyfinQuickConnectResult","id":\#(Int(id)),"ok":true}"#, from: control.id)
 
