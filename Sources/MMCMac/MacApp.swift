@@ -22,7 +22,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     /// Another app is in front by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md).
     private var handingOver = false
     private lazy var handoff = Handoff { [weak self] in self?.host?.handoffEnded() }
-    private lazy var homeHotKey = HomeHotKey { [weak self] in self?.goHome() }
+    private lazy var homeHotKey = HomeHotKey { [weak self] in self?.goHome(from: .keyboard) }
     private var window: HomeWindow?
     private let keys = LocalKeyMonitor()
     private let power = DisplayPower()
@@ -132,10 +132,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         NSApp.activate()
         // The local remote (D16): the Mac's keys and a keyboard-class remote's, a game controller, the media keys.
         self.host = host
-        keys.start { command in host.key(command) }
-        controllers.start { command in host.key(command) }
-        controllers.onHomeHeld { [weak self] in self?.goHome() }
-        mediaKeys.start { command in host.key(command) }
+        keys.start { command in host.key(command, from: .keyboard) }
+        controllers.start { command in host.key(command, from: .controller) }
+        controllers.onHomeHeld { [weak self] in self?.goHome(from: .controller) }
+        mediaKeys.start { command in host.key(command, from: .mediaKeys) }
         power.start { [weak self] asleep in
             Log.host.info("the display \(asleep ? "slept" : "woke", privacy: .public)")
             host.displayChanged(asleep: asleep)
@@ -260,9 +260,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// HOME, as the remote's Home key or the controller's held Home button sends it during a handoff.
-    private func goHome() {
-        host?.key(KeyCommand(key: "HOME", press: .short))
+    /// HOME, as the remote's Home key (`keyboard`) or the controller's held Home button sends it during a handoff.
+    private func goHome(from source: KeySource) {
+        host?.key(KeyCommand(key: "HOME", press: .short), from: source)
     }
 
     /// Tells the updater: an update installs while the screen is off.

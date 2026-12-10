@@ -69,6 +69,18 @@ enum Record: Equatable, Sendable {
     case reported(currentApp: String?)
     /// A state reported to Home Control with the power changed.
     case power(on: Bool)
+    /// The setup's checks were read.
+    case checksRead
+}
+
+/// What the harness's platform answers to the setup's checks.
+final class ChecksBox: Sendable {
+    private let state = Mutex(SetupChecks.unknown)
+
+    var value: SetupChecks {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
 }
 
 /// The output's volume as the harness's platform has it: nil if the Mac could not change it.
@@ -123,6 +135,8 @@ final class HostHarness: Sendable {
     /// Whether a video plays in the surface in front.
     let playing = Flag()
     let volume = VolumeBox()
+    /// What the setup's checks find.
+    let checks = ChecksBox()
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
 
@@ -160,7 +174,11 @@ final class HostHarness: Sendable {
                     return surfaceGoesBack.value
                 },
                 pointer: { action in log.update { $0.append(.pointer(action)) } },
-                report: { event in log.update { $0.append(.event(event)) } }),
+                report: { event in log.update { $0.append(.event(event)) } },
+                setupChecks: { [checks] in
+                    log.update { $0.append(.checksRead) }
+                    return checks.value
+                }),
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) })
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
@@ -173,9 +191,9 @@ final class HostHarness: Sendable {
     var records: [Record] { log.value }
     var pageMessages: [String] { feedLog.value }
 
-    /// A short press from Home Control or the Mac's keyboard.
-    func press(_ key: String) {
-        host.key(KeyCommand(key: key, press: .short))
+    /// A short press from the Mac's keyboard, or from `source`.
+    func press(_ key: String, from source: KeySource = .keyboard) {
+        host.key(KeyCommand(key: key, press: .short), from: source)
     }
 
     func page(_ message: HomeBridge.PageMessage) {

@@ -54,6 +54,8 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .promptAnswer(let accept): promptAnswerLine(accept: accept)
     case .unpairFailed: errorLine("unpair failed: the pairings could not be saved")
     case .restart: restartLine()
+    case .setup(let step): setupLine(step)
+    case .setupFinished(let startAtLogin): setupFinishedLine(startAtLogin: startAtLogin)
     case .command(let command): commandLine(command)
     case .volume(let indicator): volumeLine(indicator)
     }

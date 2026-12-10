@@ -227,13 +227,15 @@ struct SimCommand: AsyncParsableCommand {
                     }
                     host.feed.update { $0.keyboard = keyboard }
                 case .key(let key):
-                    host.key(key)
+                    host.key(key, from: .homeControl)
+                case .localKey(let key):
+                    host.key(key, from: .keyboard)
                 case .controller(.button(let button, let pressed)):
-                    for key in controller.button(button, pressed: pressed) { host.key(key) }
+                    for key in controller.button(button, pressed: pressed) { host.key(key, from: .controller) }
                 case .controller(.stick(let x, let y)):
-                    for key in controller.stick(x: x, y: y) { host.key(key) }
+                    for key in controller.stick(x: x, y: y) { host.key(key, from: .controller) }
                 case .media(let command):
-                    host.key(command.key)
+                    host.key(command.key, from: .mediaKeys)
                 case .handoffEnded:
                     host.handoffEnded()
                 case .surface(let title, let playback):

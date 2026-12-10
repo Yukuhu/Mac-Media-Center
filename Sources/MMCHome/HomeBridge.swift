@@ -27,6 +27,8 @@ public enum HomeBridge {
         case unpair
         /// Restart chosen in Settings while the pairings cannot be read (home page).
         case restart
+        /// An action of the first-run setup, or Settings' "Run setup again" (home page).
+        case setup(HomeSetup.Action)
         /// A key on the on-screen keyboard (overlay page).
         case keyboard(KeyboardAction)
         /// The answer to the pairing prompt `id`: Allow or Don't allow (overlay page).
@@ -96,7 +98,7 @@ public enum HomeBridge {
         switch message {
         case .ready: true
         case .keyboard, .answerPrompt: page == .overlay
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart: page == .home
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup: page == .home
         }
     }
 
@@ -140,6 +142,8 @@ public enum HomeBridge {
             return .unpair
         case "restart":
             return .restart
+        case "setup":
+            return setupAction(raw).map(PageMessage.setup)
         case "keyboard":
             return keyboardAction(raw).map(PageMessage.keyboard)
         case "prompt":
@@ -151,6 +155,18 @@ public enum HomeBridge {
             }
         default:
             return nil
+        }
+    }
+
+    private static func setupAction(_ raw: RawPageMessage) -> HomeSetup.Action? {
+        switch raw.action {
+        case "start": .start
+        case "next": .next
+        case "back": .back
+        case "check": .check
+        case "finish": .finish
+        case "startAtLogin": raw.on.map(HomeSetup.Action.startAtLogin)
+        default: nil
         }
     }
 
@@ -180,8 +196,9 @@ private struct RawPageMessage: Decodable {
     /// `id` as a whole number, as a prompt's answer names its prompt.
     var number: Int?
     var answer: String?
+    var on: Bool?
 
-    private enum CodingKeys: String, CodingKey { case type, id, screen, language, minutes, action, text, answer }
+    private enum CodingKeys: String, CodingKey { case type, id, screen, language, minutes, action, text, answer, on }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -196,6 +213,7 @@ private struct RawPageMessage: Decodable {
         text = try? container.decodeIfPresent(String.self, forKey: .text)
         number = try? container.decodeIfPresent(Int.self, forKey: .id)
         answer = try? container.decodeIfPresent(String.self, forKey: .answer)
+        on = try? container.decodeIfPresent(Bool.self, forKey: .on)
     }
 }
 
@@ -208,7 +226,56 @@ private struct StateMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
-            fingerprint, idleOff, keyboard, prompt, pointer
+            fingerprint, idleOff, keyboard, prompt, pointer, setup
+    }
+
+    private struct Setup: Encodable {
+        let setup: HomeSetup
+
+        private enum CodingKeys: String, CodingKey { case step, pressed, homeFrom, checks, startAtLogin }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(setup.step.rawValue, forKey: .step)
+            try container.encode(setup.remote.pressed.sorted().map(\.rawValue), forKey: .pressed)
+            try container.encode(setup.remote.homeFrom.map(\.rawValue).sorted(), forKey: .homeFrom)
+            try container.encode(Checks(checks: setup.checks), forKey: .checks)
+            try container.encode(setup.startAtLogin, forKey: .startAtLogin)
+        }
+    }
+
+    /// Every check is present, as null when it could not be made.
+    private struct Checks: Encodable {
+        let checks: SetupChecks
+
+        private enum CodingKeys: String, CodingKey {
+            case firewall, autoLogin, fileVault, sleepPrevented, restartsAfterPowerFailure, display
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try encodeOrNull(checks.firewall?.rawValue, forKey: .firewall, in: &container)
+            try encodeOrNull(checks.autoLogin, forKey: .autoLogin, in: &container)
+            try encodeOrNull(checks.fileVault, forKey: .fileVault, in: &container)
+            try encodeOrNull(checks.sleepPrevented, forKey: .sleepPrevented, in: &container)
+            try encodeOrNull(checks.restartsAfterPowerFailure, forKey: .restartsAfterPowerFailure, in: &container)
+            try encodeOrNull(checks.display.map(Display.init), forKey: .display, in: &container)
+        }
+    }
+
+    private struct Display: Encodable {
+        let display: DisplayCheck
+
+        private enum CodingKeys: String, CodingKey { case count, width, height, refreshRate, hdr }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(display.count, forKey: .count)
+            try container.encode(display.width, forKey: .width)
+            try container.encode(display.height, forKey: .height)
+            try encodeOrNull(display.refreshRate, forKey: .refreshRate, in: &container)
+            try encodeOrNull(display.hdr, forKey: .hdr, in: &container)
+        }
     }
 
     private struct Pointer: Encodable {
@@ -321,5 +388,17 @@ private struct StateMessage: Encodable {
         } else {
             try container.encodeNil(forKey: .pointer)
         }
+        try encodeOrNull(state.setup.map(Setup.init), forKey: .setup, in: &container)
+    }
+}
+
+/// Encodes `value`, or null for nil: the pages read a missing field and null alike, but the message stays complete.
+private func encodeOrNull<Key: CodingKey>(
+    _ value: (some Encodable)?, forKey key: Key, in container: inout KeyedEncodingContainer<Key>
+) throws {
+    if let value {
+        try container.encode(value, forKey: key)
+    } else {
+        try container.encodeNil(forKey: key)
     }
 }

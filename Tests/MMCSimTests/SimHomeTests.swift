@@ -204,6 +204,11 @@ import Testing
         #expect(promptAnswerLine(accept: false) == #"{"answer":"decline","event":"promptAnswer"}"#)
         #expect(restartLine() == #"{"event":"restart"}"#)
         #expect(hostEventLine(.restart) == restartLine())
+        #expect(hostEventLine(.setup(.remote)) == #"{"event":"setup","step":"remote"}"#)
+        #expect(
+            hostEventLine(.setupFinished(startAtLogin: true)) == #"{"event":"setupFinished","startAtLogin":true}"#)
+        #expect(
+            hostEventLine(.setupFinished(startAtLogin: false)) == #"{"event":"setupFinished","startAtLogin":false}"#)
         #expect(
             openLine(app: "youtube", link: "https://www.youtube.com/")
                 == #"{"app":"youtube","event":"open","uri":"https://www.youtube.com/"}"#)
@@ -494,6 +499,10 @@ import Testing
         #expect(parseCommand(#"{"command":"key","key":"DPAD_DOWN"}"#) == .key(KeyCommand(key: "DPAD_DOWN", press: .short)))
         // A key the router ignores is still a readable command, as from Home Control.
         #expect(parseCommand(#"{"command":"key","key":"SETTINGS"}"#) == .key(KeyCommand(key: "SETTINGS", press: .short)))
+        // The local remote's keys have the same fields.
+        #expect(
+            parseCommand(#"{"command":"localKey","key":"HOME"}"#) == .localKey(KeyCommand(key: "HOME", press: .short)))
+        #expect(parseCommand(#"{"command":"localKey"}"#) == nil)
         for mistyped in [
             #"{"command":"key"}"#, #"{"command":"key","key":7}"#, #"{"command":"key","key":"BACK","press":"double"}"#,
         ] {

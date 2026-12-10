@@ -127,6 +127,8 @@ public struct HomeState: Sendable, Equatable {
     public var handoff: String?
     /// The pointer over the surface in front, while pointer mode is on; the overlay draws it.
     public var pointer: HomePointer?
+    /// The first-run setup, while it runs (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).
+    public var setup: HomeSetup?
 
     /// The idle times Settings offers, in minutes.
     public static let idleOffChoices = [0, 15, 30, 60, 120]
@@ -136,12 +138,14 @@ public struct HomeState: Sendable, Equatable {
         language: HomeLanguage, clock: HomeClock, paired: Bool, homeControl: HomeControlLink,
         nowPlaying: HomeNowPlaying?, apps: [AppTile], address: String?, version: String = "",
         fingerprint: String? = nil, idleOff: Int = defaultIdleOff, keyboard: HomeKeyboard? = nil,
-        prompt: HomePrompt? = nil, service: String? = nil, pointer: HomePointer? = nil, storeFailed: Bool = false
+        prompt: HomePrompt? = nil, service: String? = nil, pointer: HomePointer? = nil, storeFailed: Bool = false,
+        setup: HomeSetup? = nil
     ) {
         self.language = language
         self.clock = clock
         self.paired = paired
         self.storeFailed = storeFailed
+        self.setup = setup
         self.homeControl = homeControl
         self.nowPlaying = nowPlaying
         self.apps = apps
