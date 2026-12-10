@@ -297,7 +297,14 @@ A Home Control whose `hello` lists `feed.v1` sends the rows of the home screen
 for one row, and the home page shows them above the Apps row, with their artwork, which mmc-sim fetches and serves as
 `art/<token>`. With `requests.v1` too, OK on a tile prints `{"event":"play","id":1,"source":"jellyfin","item":…,"from":"resume"}`
 and asks Home Control to play it; its answer prints `{"event":"playResult","id":1,"ok":true}`, with the `reasonCode` when
-not ok, and the overlay page says why.
+not ok, and the overlay page says why. When the hero rests on a tile that may play here, mmc-sim prints
+`{"event":"preview","id":2,"source":"jellyfin","item":…}` and asks Home Control how it would play it; its answer prints
+`{"event":"previewResult","id":2,"playable":"yes","route":"jellyfin-session"}` and changes the hero's line. MENU, or a
+long press of OK, opens a tile's menu: "Play from the start" prints `"from":"start"` in the `play` line, and a service
+with a choice of engines opens once in the other one. Back home after something played in a surface, mmc-sim asks Home
+Control to load that service's rows again, `{"event":"refresh","id":3,"source":"youtube","rail":"youtube.new"}`
+([design](docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md)). It keeps the last rows in `feed.json` in its
+data folder, and shows them after it starts again, once Home Control is back, until Home Control's own arrive.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on

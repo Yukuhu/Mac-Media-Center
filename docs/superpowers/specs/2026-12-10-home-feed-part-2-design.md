@@ -1,6 +1,6 @@
 # Content-first home, part 2: previews, refresh on return, the tile menu, and a warm start
 
-**Status:** to be built in the next draft pull request, for the owner to review. Follows
+**Status:** built in the same draft pull request, for the owner to review; this document says what was built. Follows
 [part 1](2026-12-10-home-feed-design.md) (Home Control's rows, the hero, OK plays a tile) and design §10, §13 and
 §14.3. Everything marked **[designer's call]** may still be changed.
 
@@ -95,7 +95,10 @@ part 1 changes, and a Home Control that never sends these answers is still serve
       chosen).
   - Up and down move, OK chooses, Back or Home closes. The focus starts on the first entry.
   - A long press of OK opens the menu only on the home screen, with nothing open above it. In Settings, a panel, the
-    dialog and the setup it stays one OK.
+    dialog and the setup it stays one OK. The input router cannot see the page's layers, so where the home page takes
+    the keys it sends a long OK as a key of its own (`Accept`), which the page takes as the menu on a tile that has
+    one, and as OK anywhere else. Over a surface it still toggles pointer mode; with the setup or the overlay open it
+    stays OK.
 - **Strings** in English and German.
 
 ## mmc-sim
@@ -126,6 +129,19 @@ part 1 changes, and a Home Control that never sends these answers is still serve
   from the menu; the refresh after `surfacePlaying` and HOME; kept rows after mmc-sim starts again; screenshots of the
   menu.
 - **macOS:** nothing new; the Mac app passes its data folder, as for its pairings.
+
+### As built
+
+- `play`, `preview` and `refresh` share one counter of request ids.
+- The warm start's file is written before the page is given the rows, so that rows the page shows are the rows the
+  next start shows. A Home Control that does not send `feed.v1` never shows kept rows; they stay kept for one that
+  does.
+- The fixtures are new for `preview`, `previewResult`, `refresh` and both `refreshResult`s, and `feed-snapshot.json`'s
+  Jellyfin row names its `source`. Home Control's byte-identical copy of the fixtures needs the same files.
+- Tests: `HomeFeedPart2Tests.swift` (store, previews, refresh, the menu's requests, the warm start and its file),
+  `FeedProtocolTests.swift`, the router's and the bridge's tests; Node `feed.test.mjs` and `keys.test.mjs`; browser
+  `feed-menu.spec.mjs`, which starts mmc-sim a second time on the same data folder for the warm start, and a layout
+  look with the menu open.
 
 ## Out of scope
 
