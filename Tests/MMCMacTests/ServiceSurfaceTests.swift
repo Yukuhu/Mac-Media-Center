@@ -93,14 +93,14 @@ import WebKit
         for surface in [jellyfin, other] {
             try await load(surface) { surface.webView.loadHTMLString(layoutPage, baseURL: base) }
         }
-        #expect(jellyfin.webView.title == "default tv, saved tv")
-        #expect(other.webView.title == "default none, saved none")
+        #expect(try await pageTitle(jellyfin) == "default tv, saved tv")
+        #expect(try await pageTitle(other) == "default none, saved none")
         // Again at the next load: a layout picked in jellyfin-web lasts until then only.
         // The script ends with a value: WebKit's async evaluation stops the process on `undefined`.
         _ = try await jellyfin.webView.evaluateJavaScript(
             "localStorage.setItem('layout', 'desktop'); 'saved'", contentWorld: .page)
         try await load(jellyfin) { jellyfin.webView.loadHTMLString(layoutPage, baseURL: base) }
-        #expect(jellyfin.webView.title == "default tv, saved tv")
+        #expect(try await pageTitle(jellyfin) == "default tv, saved tv")
     }
 
     /// docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md: the setup gives jellyfin-web the MMC's device, and
@@ -276,6 +276,13 @@ private func keysSeen(_ count: Int, in surface: ServiceSurface) async throws -> 
             "return await window.keysSeen(count);", arguments: ["count": count], contentWorld: .page)
         return seen as? [String]
     }
+}
+
+/// The title the page set, read from the page: `WKWebView.title` follows it from the web content's process, and can
+/// still be empty when the load has finished.
+@MainActor
+private func pageTitle(_ surface: ServiceSurface) async throws -> String? {
+    try await surface.callFunction("() => document.title", arguments: [:], call: "") as? String
 }
 
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
