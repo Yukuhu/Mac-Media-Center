@@ -85,6 +85,31 @@ export class JellyfinApp {
     }));
   }
 
+  /**
+   * The sessions of the device `deviceId` that this app's user may control, as Home Control finds the MMC's
+   * (`/Sessions?controllableByUserId=`): `{id, client, supportsRemoteControl}` each.
+   */
+  async controllableSessions(deviceId) {
+    const answer = await send('GET', `Sessions?controllableByUserId=${encodeURIComponent(this.userId)}`, {
+      header: this.header,
+    });
+    return answer
+      .filter((session) => session.DeviceId === deviceId)
+      .map((session) => ({
+        id: session.Id,
+        client: session.Client,
+        supportsRemoteControl: session.SupportsRemoteControl,
+      }));
+  }
+
+  /** Every session of the device `deviceId`, controllable or not: `{id, client}` each. */
+  async sessions(deviceId) {
+    const answer = await send('GET', 'Sessions', { header: this.header });
+    return answer
+      .filter((session) => session.DeviceId === deviceId)
+      .map((session) => ({ id: session.Id, client: session.Client }));
+  }
+
   /** Makes another user, as the administrator does; returns its name and password. */
   async newUser() {
     const name = `guest-${crypto.randomBytes(4).toString('hex')}`;
@@ -94,12 +119,15 @@ export class JellyfinApp {
   }
 }
 
+/** The client the MMC's sign-in names: jellyfin-web's own (`JellyfinDevice.client`). */
+export const MMC_CLIENT = 'Jellyfin Web';
+
 /**
  * Signs `device` in with Quick Connect, the code approved by `approver`, as the MMC does (JellyfinSignInRunner):
- * initiate, approve, then sign in with the secret. Returns the credentials Jellyfin gave.
+ * initiate, approve, then sign in with the secret, as jellyfin-web's client. Returns the credentials Jellyfin gave.
  */
 export async function quickConnect({ device, deviceId, approver }) {
-  const header = authorization({ client: 'Mac Media Center', device, deviceId });
+  const header = authorization({ client: MMC_CLIENT, device, deviceId });
   const start = await send('POST', 'QuickConnect/Initiate', { header });
   await approver.approve(start.Code);
   const answer = await send('POST', 'Users/AuthenticateWithQuickConnect', { body: { Secret: start.Secret }, header });

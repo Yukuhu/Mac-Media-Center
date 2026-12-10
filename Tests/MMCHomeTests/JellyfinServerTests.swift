@@ -48,6 +48,13 @@ struct JellyfinTestServer {
             expectJSON: false)
     }
 
+    /// The client Jellyfin keeps for the device `deviceId`, as `app`'s user, an administrator, sees it.
+    func client(ofDevice deviceId: String, as app: SignedInApp) async throws -> String? {
+        let object = try await send("GET", "Devices", body: nil, deviceId: app.deviceId, token: app.token)
+        let items = try #require(object["Items"] as? [[String: Any]])
+        return items.first { $0["Id"] as? String == deviceId }?["AppName"] as? String
+    }
+
     private func send(
         _ method: String, _ path: String, body: [String: String]?, deviceId: String, token: String?,
         expectJSON: Bool = true
@@ -101,6 +108,9 @@ struct JellyfinServerTests {
         #expect(JellyfinV1.sameID(credentials.userId, user.userId))
         #expect(JellyfinV1.sameID(credentials.serverId, user.serverId))
         #expect(!credentials.accessToken.isEmpty && credentials.accessToken != user.token)
+        // The token is jellyfin-web's client's, so that jellyfin-web's session is one, which Home Control can control
+        // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+        #expect(try await jellyfin.client(ofDevice: device.id, as: user) == JellyfinDevice.client)
     }
 
     @Test func aSecretTheServerDoesNotKnowHasExpired() async throws {

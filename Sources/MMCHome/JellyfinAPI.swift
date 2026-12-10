@@ -9,6 +9,11 @@ import MMCProtocol
 
 /// Who the MMC is to Jellyfin: the device it signs in as, which jellyfin-web is given too.
 public struct JellyfinDevice: Sendable, Equatable {
+    /// The client the MMC's requests name: jellyfin-web's own. The token Jellyfin issues belongs to that client, and
+    /// jellyfin-web uses it; as another client, jellyfin-web's session would split in two, neither of which Home
+    /// Control could control (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+    public static let client = "Jellyfin Web"
+    /// The device's name when the Mac's is empty.
     public static let appName = "Mac Media Center"
     /// The longest device name sent, in characters.
     static let maxNameLength = 64
@@ -36,7 +41,7 @@ public struct JellyfinDevice: Sendable, Equatable {
     /// The `Authorization` header Jellyfin reads the client from. Values are percent-encoded, as jellyfin-web encodes
     /// them, so that a quote or a comma in the Mac's name cannot break the header.
     func authorization() -> String {
-        let fields = [("Client", Self.appName), ("Device", name), ("DeviceId", id), ("Version", appVersion)]
+        let fields = [("Client", Self.client), ("Device", name), ("DeviceId", id), ("Version", appVersion)]
         return "MediaBrowser " + fields.map { "\($0.0)=\"\(Self.encode($0.1))\"" }.joined(separator: ", ")
     }
 

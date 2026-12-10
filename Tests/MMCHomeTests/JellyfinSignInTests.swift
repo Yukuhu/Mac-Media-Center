@@ -390,13 +390,20 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
         #expect(!String(describing: start).contains("215946") && !String(describing: start).contains("s3cr3t"))
     }
 
+    /// docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md: the token is jellyfin-web's, so the MMC asks for it
+    /// as jellyfin-web's client; as another client, it would split jellyfin-web into two sessions, neither controllable.
+    @Test func theSignInIsJellyfinWebsClient() throws {
+        let device = try #require(JellyfinDevice(id: deviceId, name: "Den", appVersion: "0.1.0"))
+        #expect(device.authorization().hasPrefix(#"MediaBrowser Client="Jellyfin%20Web", "#))
+    }
+
     @Test func theDeviceIsOneJellyfinIdAndANameThatCannotBreakTheHeader() throws {
         #expect(JellyfinDevice(id: "not an id", name: "x", appVersion: "0.1.0") == nil)
         let named = JellyfinDevice(id: deviceId, name: "The \"Den\" Mac, downstairs", appVersion: "0.1.0")
         let device = try #require(named)
         #expect(
             device.authorization()
-                == #"MediaBrowser Client="Mac%20Media%20Center", Device="The%20%22Den%22%20Mac%2C%20downstairs", "#
+                == #"MediaBrowser Client="Jellyfin%20Web", Device="The%20%22Den%22%20Mac%2C%20downstairs", "#
                 + #"DeviceId="\#(deviceId)", Version="0.1.0""#)
         // Letters outside ASCII too: a header carries ASCII only.
         let german = try #require(JellyfinDevice(id: deviceId, name: "Wohnzimmer-Mäc ’25", appVersion: "0.1.0"))
