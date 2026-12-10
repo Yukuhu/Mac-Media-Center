@@ -28,6 +28,7 @@ export const CHECKS = [
     { key: "home-unit", job: "Home screen unit tests", label: "Home screen unit tests", suite: "home-unit" },
     { key: "e2e-webkit", job: "Browser tests (WebKit)", label: "Browser tests (WebKit)", suite: "e2e-webkit" },
     { key: "e2e-chromium", job: "Browser tests (Chromium)", label: "Browser tests (Chromium)", suite: "e2e-chromium" },
+    { key: "jellyfin", job: "Jellyfin sign-in", label: "Jellyfin sign-in (real server)", suite: "jellyfin" },
     { key: "scripts", job: "Test the CI scripts", label: "CI scripts", suite: "scripts" },
     { key: "dependencies", job: "Dependency review", label: "Dependency review" },
     { key: "codeql", job: "Scan the code", label: "Code scan (CodeQL)" },

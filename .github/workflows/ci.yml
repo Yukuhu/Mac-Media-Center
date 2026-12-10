@@ -194,6 +194,9 @@ jobs:
 
       - run: swift build --build-tests
 
+      # For the tests that sign in to a real Jellyfin server (JellyfinServerTests); elsewhere they do not run.
+      - uses: ./.github/actions/jellyfin-server
+
       - name: Run the tests
         run: |
           mkdir -p "$RUNNER_TEMP/junit"
@@ -308,6 +311,26 @@ jobs:
       - uses: ./.github/actions/browser-tests
         with:
           browser: chromium
+
+  # Signing in to Jellyfin through Home Control against the official server on loopback, and jellyfin-web signed in by
+  # the Jellyfin surface's scripts, in both engines (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md).
+  jellyfin:
+    name: Jellyfin sign-in
+    needs: mmc-sim
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/jellyfin-server
+
+      - uses: ./.github/actions/browser-tests
+        with:
+          browser: webkit,chromium
+          config: playwright.jellyfin.config.mjs
+          suite: jellyfin
 
   macos:
     name: Build and test on macOS
@@ -589,7 +612,7 @@ jobs:
     name: Summarise the run on the pull request
     # One comment per pull request, replaced on every run. Runs when earlier jobs failed, which is when it matters, but
     # not when the run was cancelled. Fork pull requests get a read-only token, so they are left out.
-    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, macos, app, scripts, dependencies, codeql]
+    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, jellyfin, macos, app, scripts, dependencies, codeql]
     if: >-
       !cancelled()
       && github.event_name == 'pull_request'
@@ -710,7 +733,7 @@ jobs:
     # job is enforced by adding it here rather than to the repository's settings. The release's jobs are not checks.
     # The summary is: the one step of it that may fail tests the script that writes it.
     if: always()
-    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, macos, app, scripts, dependencies, codeql, pr-summary]
+    needs: [changes, commits, version, linux, mmc-sim, home-unit, e2e-webkit, e2e-chromium, jellyfin, macos, app, scripts, dependencies, codeql, pr-summary]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -726,8 +749,8 @@ jobs:
           failed = [name for name, job in needs.items() if job['result'] not in ('success', 'skipped')]
           # Left out on purpose only when the pull request changes nothing but documentation.
           if needs['changes']['outputs'].get('code') != 'false':
-              for name in ('version', 'linux', 'mmc-sim', 'home-unit', 'e2e-webkit', 'e2e-chromium', 'macos', 'app',
-                           'scripts'):
+              for name in ('version', 'linux', 'mmc-sim', 'home-unit', 'e2e-webkit', 'e2e-chromium', 'jellyfin', 'macos',
+                           'app', 'scripts'):
                   if needs[name]['result'] != 'success' and name not in failed:
                       failed.append(f'{name} did not run')
           if failed:
@@ -740,7 +763,7 @@ jobs:
     # On a release only, once every test passed: signs the app "Build the app" built, with the project's identity, and
     # its archive with the update key. The only job that sees the secrets, in the release environment, which can be
     # kept to main (docs/dev/ci-and-releases.md).
-    needs: [version, app, linux, macos, home-unit, e2e-webkit, e2e-chromium, scripts]
+    needs: [version, app, linux, macos, home-unit, e2e-webkit, e2e-chromium, jellyfin, scripts]
     if: needs.version.outputs.release == 'true'
     runs-on: macos-26
     environment: release
