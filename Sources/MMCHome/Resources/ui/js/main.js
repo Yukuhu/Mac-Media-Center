@@ -15,7 +15,7 @@ import {
   showsFeed,
   tileFor,
 } from './model.js';
-import { railsScene, tileHero } from './feed.js';
+import { menuFor, menuMessage, railsScene, tileHero, wantsPreview } from './feed.js';
 import { createView, render } from './render.js';
 import {
   IDLE_CHOICES,
@@ -73,6 +73,11 @@ let dialog = null;
  */
 let setupFocus = null;
 let setupStep = null;
+/**
+ * The tile menu (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md) while it is open: `menuFor`'s
+ * `{item, title, entries}`, and the entry focused. It lies over the home screen; Back and Home close it.
+ */
+let menu = null;
 /** The item the hero shows; it follows the focus once the focus has rested. */
 let heroItem = null;
 let heroTimer = 0;
@@ -94,14 +99,17 @@ const bridge = connectBridge((message) => {
 });
 
 document.addEventListener('keydown', (event) => {
-  const command = commandFor(event);
+  let command = commandFor(event);
   if (command === null) return;
   if (claims(command)) event.preventDefault();
   if (model.state === null) return;
+  // A long OK opens the focused tile's menu on the home screen, where it has one; anywhere else it is OK.
+  if (command === 'okLong') command = onHomeScreen() && tileMenu() !== null ? 'menu' : 'ok';
   const ok = command === 'ok' && !event.repeat;
   if (model.state.setup) return setupKey(command, ok);
   if (command === 'home') return goHome();
   if (dialog) return dialogKey(command, ok);
+  if (menu) return menuKey(command, ok);
   if (panel) {
     if (command === 'back' || ok) closePanel();
     return;
@@ -117,6 +125,9 @@ document.addEventListener('keydown', (event) => {
     case 'ok':
       if (ok) activate();
       return;
+    case 'menu':
+      openMenu();
+      return;
     default:
       // A key that does nothing here is ignored silently (design §9.4).
       return;
@@ -128,10 +139,12 @@ function refresh() {
   const rows = rowsFor(model);
   const before = focus;
   focus = reconcile(focus, rows);
+  // A menu whose tile has gone closes.
+  if (menu !== null && !rows.some((row) => row.items.includes(menu.item))) menu = null;
   if (heroItem === null || !rows.some((row) => row.items.includes(heroItem))) {
     // At first, and when the hero's item is gone, the hero follows at once.
     clearTimeout(heroTimer);
-    heroItem = focus?.item ?? null;
+    showInHero(focus?.item ?? null);
   } else if (before?.item !== focus?.item) {
     restHero();
   }
@@ -156,9 +169,59 @@ function focusOn(next) {
 function restHero() {
   clearTimeout(heroTimer);
   heroTimer = setTimeout(() => {
-    heroItem = focus?.item ?? null;
+    showInHero(focus?.item ?? null);
     draw();
   }, HERO_DELAY_MS);
+}
+
+/**
+ * The hero shows `item`. A tile of Home Control's that may play here, not yet planned, is previewed: the host asks Home
+ * Control how it would play it, once a snapshot, and the hero's line follows the answer.
+ */
+function showInHero(item) {
+  heroItem = item;
+  const feed = tileFor(model, item);
+  if (feed !== null && wantsPreview(feed.tile)) bridge.send({ type: 'preview', id: feed.tile.id });
+}
+
+/** Whether the home screen's rows take the keys: no layer is open above them. */
+function onHomeScreen() {
+  return model.state.setup === null && settings === null && panel === null && dialog === null && menu === null;
+}
+
+/** The focused item's menu, or null where it has none. */
+function tileMenu() {
+  return focus === null ? null : menuFor(model, focus.item, model.state.language);
+}
+
+function openMenu() {
+  const found = tileMenu();
+  if (found === null) return;
+  menu = { ...found, focused: 0 };
+  draw();
+}
+
+/** The menu's keys: up and down move, OK chooses an entry, Back closes it. Home closes it before this (goHome). */
+function menuKey(command, ok) {
+  switch (command) {
+    case 'up':
+    case 'down': {
+      const focused = Math.max(0, Math.min(menu.entries.length - 1, menu.focused + (command === 'up' ? -1 : 1)));
+      if (focused === menu.focused) return;
+      menu = { ...menu, focused };
+      return draw();
+    }
+    case 'back':
+      menu = null;
+      return draw();
+    default: {
+      if (!ok) return;
+      const message = menuMessage(model, menu.item, menu.entries[menu.focused]);
+      menu = null;
+      if (message !== null) bridge.send(message);
+      draw();
+    }
+  }
 }
 
 function activate() {
@@ -177,6 +240,7 @@ function activate() {
 
 /** Home always ends on the home screen, at the first item of the top row (design §9.4). */
 function goHome() {
+  menu = null;
   dialog = null;
   panel = null;
   closeSettings();
@@ -359,6 +423,10 @@ function scene(now) {
       tint: 'abc'[index % 3],
     })),
     focused: focus?.item ?? null,
+    menu:
+      menu === null
+        ? null
+        : { title: menu.title, entries: menu.entries.map((entry) => entry.label), focused: menu.focused },
     settings: settings === null ? null : settingsScene(state, link, language),
     setup: state.setup === null ? null : setupScene(state, language),
     panel: panel === null ? null : panelScene(panel.kind, language, state.address),

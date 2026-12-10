@@ -2,7 +2,8 @@ import Foundation
 import MMCProtocol
 import Synchronization
 
-// Home Control's rows on the home screen (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+// Home Control's rows on the home screen (docs/superpowers/specs/2026-12-10-home-feed-design.md and
+// 2026-12-10-home-feed-part-2-design.md).
 
 /// A row of Home Control's feed as the home page gets it: no links, and no sources' ids (decision F4).
 public struct HomeRail: Sendable, Equatable {
@@ -33,13 +34,19 @@ public struct HomeTile: Sendable, Equatable {
     public var startsAt: Date?
     public var endsAt: Date?
     public var service: String?
+    /// Whether it plays here: Home Control's planning, or its preview once it answered one.
     public var playable: FeedPlayable
     public var hint: FeedHint?
+    /// How OK would play it, as a preview said, such as `jellyfin-session`.
+    public var route: String?
+    /// Home Control's English wording for the route, which the page shows only for a route it does not know.
+    public var label: String?
 
     public init(
         id: String, kind: FeedTileKind, title: String, subtitle: String? = nil, art: String? = nil,
         backdrop: String? = nil, progress: Double? = nil, startsAt: Date? = nil, endsAt: Date? = nil,
-        service: String? = nil, playable: FeedPlayable, hint: FeedHint? = nil
+        service: String? = nil, playable: FeedPlayable, hint: FeedHint? = nil, route: String? = nil,
+        label: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -53,6 +60,8 @@ public struct HomeTile: Sendable, Equatable {
         self.service = service
         self.playable = playable
         self.hint = hint
+        self.route = route
+        self.label = label
     }
 }
 
@@ -66,8 +75,18 @@ public final class HomeFeedStore: Sendable {
         let item: String
     }
 
+    /// What a preview said of a tile.
+    private struct Preview {
+        var playable: FeedPlayable
+        var route: String?
+        var label: String?
+    }
+
     private struct State {
         var snapshot: FeedSnapshot?
+        /// What previews said since the snapshot, and the tiles asked about since then, answered or not.
+        var previews: [TileKey: Preview] = [:]
+        var asked: Set<TileKey> = []
         var tileIDs: [TileKey: String] = [:]
         var tiles: [String: FeedTile] = [:]
         var artTokens: [String: String] = [:]
@@ -93,11 +112,48 @@ public final class HomeFeedStore: Sendable {
             && token.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) }
     }
 
-    /// Takes a new snapshot; returns the page's rows.
+    /// Takes a new snapshot, which clears what previews said; returns the page's rows.
     public func take(_ snapshot: FeedSnapshot) -> [HomeRail] {
         state.withLock { state in
             state.snapshot = snapshot
+            state.previews = [:]
+            state.asked = []
             return Self.rows(of: snapshot, in: &state, run: run)
+        }
+    }
+
+    /// The snapshot as it is now, with the rows changed since; nil before the first.
+    public var snapshot: FeedSnapshot? {
+        state.withLock { $0.snapshot }
+    }
+
+    /// The tile with the page's `id` to preview: one that may play here, not asked about since the snapshot. It counts
+    /// as asked from now on. Nil for any other.
+    public func toPreview(id: String) -> FeedTile? {
+        state.withLock { state in
+            guard let tile = state.tiles[id], tile.playableHere == .maybe else { return nil }
+            let key = TileKey(source: tile.source, item: tile.item)
+            guard !state.asked.contains(key) else { return nil }
+            state.asked.insert(key)
+            return tile
+        }
+    }
+
+    /// Keeps what a preview of `tile` said; returns the page's rows, or nil when the tile was not asked about since
+    /// the snapshot (an answer from before it).
+    public func take(_ result: PreviewResult, for tile: FeedTile) -> [HomeRail]? {
+        state.withLock { state in
+            let key = TileKey(source: tile.source, item: tile.item)
+            guard let snapshot = state.snapshot, state.asked.contains(key) else { return nil }
+            state.previews[key] = Preview(playable: result.playable, route: result.route, label: result.label)
+            return Self.rows(of: snapshot, in: &state, run: run)
+        }
+    }
+
+    /// The rows that list `source`'s items alone, which can be refreshed, by key.
+    public func refreshableRails(of source: String) -> [String] {
+        state.withLock { state in
+            state.snapshot?.rails.filter { $0.source == source }.map(\.key) ?? []
         }
     }
 
@@ -118,6 +174,8 @@ public final class HomeFeedStore: Sendable {
     public func clear() {
         state.withLock { state in
             state.snapshot = nil
+            state.previews = [:]
+            state.asked = []
             state.tileIDs = [:]
             state.tiles = [:]
             state.artTokens = [:]
@@ -128,6 +186,14 @@ public final class HomeFeedStore: Sendable {
     /// The feed's tile with the page's `id`, if the feed still has it.
     public func tile(id: String) -> FeedTile? {
         state.withLock { $0.tiles[id] }
+    }
+
+    /// Whether the tile with the page's `id` plays here, as its preview said or else Home Control's planning.
+    public func playable(id: String) -> FeedPlayable? {
+        state.withLock { state in
+            guard let tile = state.tiles[id] else { return nil }
+            return state.previews[TileKey(source: tile.source, item: tile.item)]?.playable ?? tile.playableHere
+        }
     }
 
     /// The artwork URL of `token`, if the feed still has it.
@@ -170,11 +236,13 @@ public final class HomeFeedStore: Sendable {
                     }
                     tileIDs[key] = id
                     tiles[id] = tile
+                    let preview = state.previews[key]
                     return HomeTile(
                         id: id, kind: tile.kind, title: tile.title, subtitle: tile.subtitle,
                         art: token(for: tile.artwork), backdrop: token(for: tile.backdrop), progress: tile.progress,
                         startsAt: tile.startsAt, endsAt: tile.endsAt, service: tile.service,
-                        playable: tile.playableHere, hint: tile.hint)
+                        playable: preview?.playable ?? tile.playableHere, hint: tile.hint, route: preview?.route,
+                        label: preview?.label)
                 })
         }
         state.tileIDs = tileIDs

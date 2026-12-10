@@ -50,7 +50,7 @@ import Testing
         .keyboard(.delete),
         .answerPrompt(id: 1, accept: true),
         .jellyfinSignIn(.cancel),
-        .play(tile: "t1"),
+        .play(tile: "t1"), .preview(tile: "t1"),
     ])
     func eachPageMaySendOnlyItsOwnMessages(message: HomeBridge.PageMessage) {
         let fromOverlay: Bool
@@ -58,11 +58,26 @@ import Testing
         switch message {
         case .ready: (fromHome, fromOverlay) = (true, true)
         case .keyboard, .answerPrompt, .jellyfinSignIn: (fromHome, fromOverlay) = (false, true)
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine, .play:
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine, .play, .preview:
             (fromHome, fromOverlay) = (true, false)
         }
         #expect(HomeBridge.accepts(message, from: .home) == fromHome)
         #expect(HomeBridge.accepts(message, from: .overlay) == fromOverlay)
+    }
+
+    @Test func theTileMenusAndThePreviewsMessagesAreRead() {
+        #expect(HomeBridge.pageMessage(#"{"type":"open","id":"netflix","engine":"safari"}"#) == .open(appID: "netflix", engine: .safari))
+        #expect(HomeBridge.pageMessage(#"{"type":"open","id":"netflix"}"#) == .open(appID: "netflix"))
+        #expect(HomeBridge.pageMessage(#"{"type":"play","id":"t3","from":"start"}"#) == .play(tile: "t3", from: .start))
+        #expect(HomeBridge.pageMessage(#"{"type":"play","id":"t3"}"#) == .play(tile: "t3", from: .resume))
+        #expect(HomeBridge.pageMessage(#"{"type":"preview","id":"t3"}"#) == .preview(tile: "t3"))
+        // An engine or a starting point the MMC does not have refuses the message.
+        for refused in [
+            #"{"type":"open","id":"netflix","engine":"chrome"}"#, #"{"type":"play","id":"t3","from":"middle"}"#,
+            #"{"type":"preview","id":"app:youtube"}"#, #"{"type":"preview"}"#,
+        ] {
+            #expect(HomeBridge.pageMessage(refused) == nil, "\(refused)")
+        }
     }
 
     @Test func eachPageHasItsOwnHandler() {

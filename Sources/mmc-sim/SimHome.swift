@@ -64,6 +64,8 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .jellyfinSignedOut: jellyfinSignedOutLine()
     case .keepAlive(let id, let link, _): keepAliveLine(surface: id, link: link)
     case .play(let request): playLine(request)
+    case .preview(let request): previewLine(request)
+    case .refresh(let request): refreshLine(request)
     }
 }
 
@@ -78,7 +80,8 @@ extension SimCommand {
     static func makeHost(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
         reported: ReportedState, fixedVolume: Bool = false, jellyfinDevice: JellyfinDevice? = nil,
-        jellyfinAPI: (any JellyfinAPI)? = nil, output: @escaping @Sendable (String) -> Void
+        jellyfinAPI: (any JellyfinAPI)? = nil, feedCache: HomeFeedCache? = nil,
+        output: @escaping @Sendable (String) -> Void
     ) -> HomeHost {
         let volume = SimOutputVolume()
         return HomeHost(
@@ -93,7 +96,7 @@ extension SimCommand {
                 back: { false },
                 pointer: { action in output(pointerLine(action)) },
                 report: { event in output(hostEventLine(event)) }),
-            jellyfinDevice: jellyfinDevice, jellyfinAPI: jellyfinAPI)
+            jellyfinDevice: jellyfinDevice, jellyfinAPI: jellyfinAPI, feedCache: feedCache)
     }
 }
 

@@ -25,7 +25,7 @@ private func fixtureSnapshot() throws -> FeedSnapshot {
                         artwork: "http://jf.local:8096/Items/\(item)/Images/Primary",
                         backdrop: "http://jf.local:8096/Items/\(item)/Images/Backdrop", progress: 0.62,
                         service: "Jellyfin", playableHere: .maybe)
-                ]),
+                ], source: "jellyfin"),
             FeedRail(
                 key: "live.today", title: "Live today", status: .ready,
                 items: [
@@ -76,6 +76,42 @@ private func tiles(of text: String) -> [FeedTile]? {
             Codec.decode(try Fixtures.text("play-result-failed.json"))
                 == .playResult(
                     PlayResult(id: 4, failure: .notPlayableHere, reason: "This Mac can't play this stream.")))
+    }
+
+    @Test func decodesPreviewAndRefreshAnswersAsInTheFixtures() throws {
+        #expect(
+            Codec.decode(try Fixtures.text("preview-result.json"))
+                == .previewResult(
+                    PreviewResult(
+                        id: 5, playable: .yes, route: "jellyfin-session", label: "Resumes in Jellyfin on the Mac")))
+        #expect(Codec.decode(try Fixtures.text("refresh-result-ok.json")) == .refreshResult(RefreshResult(id: 6)))
+        #expect(
+            Codec.decode(try Fixtures.text("refresh-result-failed.json"))
+                == .refreshResult(RefreshResult(id: 6, failure: .unreachable, reason: "Jellyfin did not answer.")))
+    }
+
+    @Test func encodesPreviewAndRefreshAsInTheFixtures() throws {
+        let preview = Codec.encode(.preview(PreviewRequest(id: 5, source: "jellyfin", item: item)))
+        #expect(try JSONTree.parse(preview) == JSONTree.parse(Fixtures.text("preview.json")))
+        let refresh = Codec.encode(.refresh(RefreshRequest(id: 6, source: "jellyfin", rail: "jellyfin.resume")))
+        #expect(try JSONTree.parse(refresh) == JSONTree.parse(Fixtures.text("refresh.json")))
+    }
+
+    @Test func aPreviewsRouteOrLabelBreakingItsRuleIsLeftOut() {
+        let long = String(repeating: "x", count: 101)
+        #expect(
+            Codec.decode(#"{"type":"previewResult","id":1,"playable":"no","route":"Jellyfin Session","label":"\#(long)"}"#)
+                == .previewResult(PreviewResult(id: 1, playable: .no)))
+        #expect(
+            Codec.decode(#"{"type":"previewResult","id":1,"playable":"maybe","route":"app-link","label":7}"#)
+                == .previewResult(PreviewResult(id: 1, playable: .maybe, route: "app-link")))
+        // A row's source follows a tile's rule.
+        let rail = #"{"key":"r","title":"Row","status":"ready","source":"Jelly Fin","items":[]}"#
+        guard case .feedSnapshot(let snapshot) = Codec.decode(snapshot(rail: rail)) else {
+            Issue.record("the snapshot was not read")
+            return
+        }
+        #expect(snapshot.rails.first?.source == nil)
     }
 
     @Test func encodesPlayAsInTheFixture() throws {
@@ -169,7 +205,10 @@ private func tiles(of text: String) -> [FeedTile]? {
             #"{"type":"feed.snapshot","version":1}"#, #"{"type":"feed.rail","version":1}"#,
             #"{"type":"feed.rail","version":1,"rail":{"key":"","title":"T","status":"ready","items":[]}}"#,
             #"{"type":"playResult","ok":true}"#, #"{"type":"playResult","id":1}"#,
-            #"{"type":"playResult","id":1,"ok":1}"#,
+            #"{"type":"playResult","id":1,"ok":1}"#, #"{"type":"previewResult","id":1}"#,
+            #"{"type":"previewResult","playable":"yes"}"#, #"{"type":"previewResult","id":1,"playable":"sometimes"}"#,
+            #"{"type":"refreshResult","ok":true}"#, #"{"type":"refreshResult","id":1}"#,
+            #"{"type":"refreshResult","id":1,"ok":"true"}"#,
         ] {
             guard case .ignored = Codec.decode(text) else {
                 Issue.record("not ignored: \(text)")
@@ -180,6 +219,9 @@ private func tiles(of text: String) -> [FeedTile]? {
         #expect(
             Codec.decode(#"{"type":"playResult","id":2,"ok":false,"reasonCode":"cosmicRays","reason":"Odd."}"#)
                 == .playResult(PlayResult(id: 2, failure: .failed, reason: "Odd.")))
+        #expect(
+            Codec.decode(#"{"type":"refreshResult","id":3,"ok":false,"reasonCode":"cosmicRays"}"#)
+                == .refreshResult(RefreshResult(id: 3, failure: .failed)))
     }
 
     @Test func descriptionsCountTheFeedAndNameNoTitleOrItem() throws {
@@ -191,6 +233,15 @@ private func tiles(of text: String) -> [FeedTile]? {
         #expect(result.description == "playResult(PlayResult(id: 4, failure: notFound))")
         let play = Outbound.play(PlayRequest(id: 1, source: "jellyfin", item: item, from: .start))
         #expect(String(describing: play) == #"play(id: 1, source: "jellyfin", from: "start")"#)
+        let preview = Outbound.preview(PreviewRequest(id: 2, source: "jellyfin", item: item))
+        #expect(String(describing: preview) == #"preview(id: 2, source: "jellyfin")"#)
+        let refresh = Outbound.refresh(RefreshRequest(id: 3, source: "jellyfin", rail: "jellyfin.resume"))
+        #expect(String(describing: refresh) == #"refresh(id: 3, source: "jellyfin", rail: "jellyfin.resume")"#)
+        let previewed = ControlEvent.previewResult(
+            PreviewResult(id: 2, playable: .yes, route: "jellyfin-session", label: "Resumes The Long Way Home"))
+        #expect(previewed.description == "previewResult(PreviewResult(id: 2, playable: yes, route: jellyfin-session))")
+        let refreshed = ControlEvent.refreshResult(RefreshResult(id: 3, failure: .notFound, reason: "Row r is gone"))
+        #expect(refreshed.description == "refreshResult(RefreshResult(id: 3, failure: notFound))")
     }
 }
 
@@ -241,6 +292,36 @@ private func welcomedHub(features: [String]) async throws -> (ControlHub, EventL
         let (other, _, b) = try await welcomedHub(features: ["control.v1", "feed.v1"])
         #expect(!(await other.requestPlay(request)))
         #expect(b.sent.count == 2)
+    }
+
+    @Test func previewAndRefreshGoOnlyToAHomeControlThatListedRequests() async throws {
+        let (hub, events, a) = try await welcomedHub(features: ["control.v1", "feed.v1", "requests.v1"])
+        let preview = PreviewRequest(id: 5, source: "jellyfin", item: item)
+        let refresh = RefreshRequest(id: 6, source: "jellyfin", rail: "jellyfin.resume")
+        #expect(await hub.requestPreview(preview))
+        #expect(await hub.requestRefresh(refresh))
+        try await a.waitForSent(count: 4)
+        #expect(try JSONTree.parse(a.sent[2]) == JSONTree.parse(Fixtures.text("preview.json")))
+        #expect(try JSONTree.parse(a.sent[3]) == JSONTree.parse(Fixtures.text("refresh.json")))
+        // Requests that break the rules are not sent.
+        #expect(!(await hub.requestPreview(PreviewRequest(id: 7, source: "Jelly Fin", item: item))))
+        #expect(!(await hub.requestRefresh(RefreshRequest(id: 8, source: "jellyfin", rail: ""))))
+        await hub.received(try Fixtures.text("preview-result.json"), from: a.id)
+        await hub.received(try Fixtures.text("refresh-result-ok.json"), from: a.id)
+        try await events.waitFor { $0.contains(.refreshResult(RefreshResult(id: 6))) }
+        #expect(events.value.contains { if case .previewResult = $0 { true } else { false } })
+
+        let (other, otherEvents, b) = try await welcomedHub(features: ["control.v1", "feed.v1"])
+        #expect(!(await other.requestPreview(preview)))
+        #expect(!(await other.requestRefresh(refresh)))
+        #expect(b.sent.count == 2)
+        await other.received(try Fixtures.text("preview-result.json"), from: b.id)
+        await other.received(try Fixtures.text("refresh-result-ok.json"), from: b.id)
+        // A key after them: once it is heard, the answers before it have been too.
+        await other.received(#"{"type":"key","key":"DPAD_LEFT","press":"short"}"#, from: b.id)
+        try await otherEvents.waitFor { $0.contains { if case .key = $0 { true } else { false } } }
+        #expect(!otherEvents.value.contains { if case .previewResult = $0 { true } else { false } })
+        #expect(!otherEvents.value.contains { if case .refreshResult = $0 { true } else { false } })
     }
 
     @Test func theWelcomeListsEveryFeature() async throws {

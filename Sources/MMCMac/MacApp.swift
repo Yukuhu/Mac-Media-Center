@@ -101,8 +101,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         let identity: TLSIdentity
         let store: FilePairingStore
         let registry: ServiceRegistry
+        let directory: URL
         do {
-            let directory = try Self.attempt(.dataDirectory) { try Self.dataDirectory() }
+            directory = try Self.attempt(.dataDirectory) { try Self.dataDirectory() }
             identity = try Self.attempt(.identity) { try TLSIdentity.loadOrCreate(in: directory) }
             store = try Self.attempt(.pairings) { try FilePairingStore(directory: directory) }
             registry = try Self.attempt(.bundle) { try ServiceRegistry.bundled() }
@@ -135,7 +136,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         let host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: ReportedState(hub: hub),
             platform: platform(), jellyfin: settings.jellyfin, jellyfinSignedIn: settings.jellyfinSignedIn,
-            jellyfinDevice: jellyfinDevice)
+            jellyfinDevice: jellyfinDevice,
+            // Home Control's last rows, beside the pairings, for a warm start
+            // (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+            feedCache: HomeFeedCache(directory: directory))
         jellyfinServer = settings.jellyfin
         jellyfinSignedIn = settings.jellyfinSignedIn
         jellyfinSurfaceID = registry.entries.first { $0.opens == .jellyfin }?.id

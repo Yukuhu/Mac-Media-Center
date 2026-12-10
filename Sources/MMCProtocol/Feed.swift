@@ -1,7 +1,7 @@
 import Foundation
 
-// Home Control's rows and play requests (`feed.v1`, `requests.v1`; docs/protocol/v1/README.md, "Feed and requests";
-// docs/superpowers/specs/2026-12-10-home-feed-design.md).
+// Home Control's rows and the MMC's requests (`feed.v1`, `requests.v1`; docs/protocol/v1/README.md, "Feed and
+// requests"; docs/superpowers/specs/2026-12-10-home-feed-design.md and 2026-12-10-home-feed-part-2-design.md).
 
 /// The rules of `feed.v1`'s records.
 public enum FeedV1 {
@@ -20,6 +20,7 @@ public enum FeedV1 {
     static let maxURL = 2_048
     static let maxReason = 200
     static let maxRoute = 64
+    static let maxLabel = 100
 
     /// A row's key: 1 to 64 characters of `A-Z a-z 0-9 . _ -`.
     public static func isRailKey(_ text: String) -> Bool {
@@ -34,6 +35,9 @@ public enum FeedV1 {
                 ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) || scalar == "." || scalar == "-"
             }
     }
+
+    /// A preview's route, such as `jellyfin-session`: the same rule as a source.
+    public static func isRoute(_ text: String) -> Bool { isSource(text) }
 
     /// An artwork or backdrop URL: absolute `http` or `https`, with a host, without user info, at most 2,048
     /// characters (design §13: device-facing, never Home Control's).
@@ -153,13 +157,19 @@ public struct FeedRail: Sendable, Equatable {
     /// Why a `failed` row failed, in English.
     public var error: String?
     public var items: [FeedTile]
+    /// The source whose items the row lists, when it lists one source's: only such a row can be refreshed.
+    public var source: String?
 
-    public init(key: String, title: String, status: FeedRailStatus, error: String? = nil, items: [FeedTile]) {
+    public init(
+        key: String, title: String, status: FeedRailStatus, error: String? = nil, items: [FeedTile],
+        source: String? = nil
+    ) {
         self.key = key
         self.title = title
         self.status = status
         self.error = error
         self.items = items
+        self.source = source
     }
 
     /// Nil unless the key, title, status and list of tiles are valid; tiles that break a rule are dropped, and those
@@ -172,7 +182,8 @@ public struct FeedRail: Sendable, Equatable {
         else { return nil }
         self.init(
             key: key, title: title, status: status, error: FeedV1.text(object["error"], max: FeedV1.maxRailError),
-            items: Array(items.compactMap(FeedTile.init(json:)).prefix(FeedV1.maxTiles)))
+            items: Array(items.compactMap(FeedTile.init(json:)).prefix(FeedV1.maxTiles)),
+            source: (object["source"] as? String).flatMap { FeedV1.isSource($0) ? $0 : nil })
     }
 }
 
@@ -241,5 +252,119 @@ public struct PlayResult: Sendable, Equatable, CustomStringConvertible {
     /// Without Home Control's text, which can name what was asked for.
     public var description: String {
         "PlayResult(id: \(id), \(failure.map { "failure: \($0.rawValue)" } ?? "ok"))"
+    }
+}
+
+/// Asks Home Control how it would play a tile it pushed on this Mac, without playing it (`requests.v1`).
+public struct PreviewRequest: Sendable, Equatable {
+    public var id: Int
+    public var source: String
+    public var item: String
+
+    public init(id: Int, source: String, item: String) {
+        self.id = id
+        self.source = source
+        self.item = item
+    }
+}
+
+/// Home Control's answer to a `preview`.
+public struct PreviewResult: Sendable, Equatable, CustomStringConvertible {
+    public var id: Int
+    /// Whether the tile plays on this Mac, now that Home Control has planned it.
+    public var playable: FeedPlayable
+    /// How it would play, such as `jellyfin-session`, `app-link` or `start-page`.
+    public var route: String?
+    /// Home Control's English wording, for a route the TV does not know.
+    public var label: String?
+
+    public init(id: Int, playable: FeedPlayable, route: String? = nil, label: String? = nil) {
+        self.id = id
+        self.playable = playable
+        self.route = route
+        self.label = label
+    }
+
+    /// Without Home Control's label, which can name the item.
+    public var description: String {
+        "PreviewResult(id: \(id), playable: \(playable.rawValue)\(route.map { ", route: \($0)" } ?? ""))"
+    }
+}
+
+/// Asks Home Control to load one of its rows again (`requests.v1`); it answers, then sends `feed.rail` if it changed.
+public struct RefreshRequest: Sendable, Equatable {
+    public var id: Int
+    public var source: String
+    /// The row's key.
+    public var rail: String
+
+    public init(id: Int, source: String, rail: String) {
+        self.id = id
+        self.source = source
+        self.rail = rail
+    }
+}
+
+/// Why Home Control could not load a row again; an unknown code reads as `failed`.
+public enum RefreshFailure: String, Sendable, Equatable {
+    case notFound, unreachable, failed
+}
+
+/// Home Control's answer to a `refresh`. `reason` is Home Control's English text.
+public struct RefreshResult: Sendable, Equatable, CustomStringConvertible {
+    public var id: Int
+    /// Nil when it loaded the row again.
+    public var failure: RefreshFailure?
+    public var reason: String?
+
+    public init(id: Int, failure: RefreshFailure? = nil, reason: String? = nil) {
+        self.id = id
+        self.failure = failure
+        self.reason = reason
+    }
+
+    public var ok: Bool { failure == nil }
+
+    /// Without Home Control's text.
+    public var description: String {
+        "RefreshResult(id: \(id), \(failure.map { "failure: \($0.rawValue)" } ?? "ok"))"
+    }
+}
+
+extension FeedSnapshot {
+    /// The snapshot as the `feed.snapshot` message Home Control sends, which `Codec.decode` reads back: the MMC keeps
+    /// the last one on disk for a warm start (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+    public var message: String {
+        let times = ISO8601DateFormatter()
+        times.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let rails: [[String: Any]] = rails.map { rail in
+            var object: [String: Any] = [
+                "key": rail.key, "title": rail.title, "status": rail.status.rawValue,
+                "items": rail.items.map { tile in
+                    var item: [String: Any] = [
+                        "source": tile.source, "item": tile.item, "kind": tile.kind.rawValue, "title": tile.title,
+                        "playableHere": tile.playableHere.rawValue,
+                    ]
+                    item["subtitle"] = tile.subtitle
+                    item["artwork"] = tile.artwork
+                    item["backdrop"] = tile.backdrop
+                    item["progress"] = tile.progress.flatMap { $0.isFinite ? $0 : nil }
+                    item["startsAt"] = tile.startsAt.map(times.string(from:))
+                    item["endsAt"] = tile.endsAt.map(times.string(from:))
+                    item["service"] = tile.service
+                    item["hintKey"] = tile.hint?.rawValue
+                    return item
+                },
+            ]
+            object["error"] = rail.error
+            object["source"] = rail.source
+            return object
+        }
+        let object: [String: Any] = ["type": "feed.snapshot", "version": version, "rails": rails]
+        // Strings, finite numbers and lists of them: this cannot fail.
+        guard
+            let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])
+        else { preconditionFailure("a feed snapshot is not serialisable JSON") }
+        return String(decoding: data, as: UTF8.self)
     }
 }

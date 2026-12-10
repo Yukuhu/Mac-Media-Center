@@ -58,6 +58,10 @@ public enum ControlEvent: Sendable, Equatable {
     case feedRail(version: Int, FeedRail)
     /// Home Control answered a `play` (`requests.v1`).
     case playResult(PlayResult)
+    /// Home Control answered a `preview` (`requests.v1`).
+    case previewResult(PreviewResult)
+    /// Home Control answered a `refresh` (`requests.v1`).
+    case refreshResult(RefreshResult)
 }
 
 /// Applies protocol v1's rules (`docs/protocol/v1/README.md`, "Sequences" and "Rules") to the connections the server
@@ -199,6 +203,12 @@ public actor ControlHub {
         case .playResult(let result):
             guard connection.speaks(ProtocolV1.featureRequests) else { return }
             eventSink.yield(.playResult(result))
+        case .previewResult(let result):
+            guard connection.speaks(ProtocolV1.featureRequests) else { return }
+            eventSink.yield(.previewResult(result))
+        case .refreshResult(let result):
+            guard connection.speaks(ProtocolV1.featureRequests) else { return }
+            eventSink.yield(.refreshResult(result))
         case .ignored:
             return
         }
@@ -245,17 +255,46 @@ public actor ControlHub {
     /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
     @discardableResult
     public func requestPlay(_ request: PlayRequest) -> Bool {
-        guard FeedV1.isSource(request.source), (1...FeedV1.maxItem).contains(request.item.unicodeScalars.count),
-            let control = connections.values.first(where: \.isWelcomed),
-            control.speaks(ProtocolV1.featureRequests)
+        guard FeedV1.isSource(request.source), (1...FeedV1.maxItem).contains(request.item.unicodeScalars.count) else {
+            return false
+        }
+        return sendRequest(.play(request))
+    }
+
+    /// Asks Home Control how it would play a tile it pushed (`preview`), as `requestPlay` sends `play`
+    /// (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+    @discardableResult
+    public func requestPreview(_ request: PreviewRequest) -> Bool {
+        guard FeedV1.isSource(request.source), (1...FeedV1.maxItem).contains(request.item.unicodeScalars.count) else {
+            return false
+        }
+        return sendRequest(.preview(request))
+    }
+
+    /// Asks Home Control to load one of its rows again (`refresh`), as `requestPlay` sends `play`.
+    @discardableResult
+    public func requestRefresh(_ request: RefreshRequest) -> Bool {
+        guard FeedV1.isSource(request.source), FeedV1.isRailKey(request.rail) else { return false }
+        return sendRequest(.refresh(request))
+    }
+
+    /// Sends a request on the control connection, only if its `hello` listed `requests.v1`.
+    private func sendRequest(_ request: Outbound) -> Bool {
+        guard let control = connections.values.first(where: \.isWelcomed), control.speaks(ProtocolV1.featureRequests)
         else { return false }
-        send(.play(request), on: control)
+        send(request, on: control)
         return true
     }
 
-    /// Whether the control connection's `hello` listed `requests.v1`: Home Control takes `play`.
+    /// Whether the control connection's `hello` listed `requests.v1`: Home Control takes `play`, `preview` and
+    /// `refresh`.
     public var controlTakesRequests: Bool {
         connections.values.contains { $0.speaks(ProtocolV1.featureRequests) }
+    }
+
+    /// Whether the welcomed control connection's `hello` listed `feed.v1`: Home Control sends its rows.
+    public var controlSendsFeed: Bool {
+        connections.values.contains { $0.isWelcomed && $0.speaks(ProtocolV1.featureFeed) }
     }
 
     /// Tells Home Control the Jellyfin device and user the MMC signed in as (`jellyfinClient`), on the control

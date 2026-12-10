@@ -23,8 +23,10 @@ public enum HomeBridge {
     public enum PageMessage: Sendable, Equatable {
         /// The page has loaded and wants the state.
         case ready
-        /// OK on the tile with this id; the host opens its link.
-        case open(appID: String)
+        /// OK on the tile with this id; the host opens its link. With `engine`, the tile menu's "Open in …" opens it
+        /// once in that engine, leaving Settings' choice as it is
+        /// (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+        case open(appID: String, engine: ServiceEngine? = nil)
         /// The page now shows this screen (home page).
         case screen(HomeScreen)
         /// A language chosen in Settings (home page).
@@ -46,8 +48,11 @@ public enum HomeBridge {
         /// The Jellyfin sign-in's card: Back closes it, OK on a failed one tries again (overlay page).
         case jellyfinSignIn(JellyfinSignInAction)
         /// OK on a tile of Home Control's rows: the page's id for it
-        /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
-        case play(tile: String)
+        /// (docs/superpowers/specs/2026-12-10-home-feed-design.md). The tile menu's "Play from the start" plays it
+        /// `from: .start`.
+        case play(tile: String, from: PlayFrom = .resume)
+        /// The hero rested on this tile of Home Control's rows: the host may ask Home Control how it would play it.
+        case preview(tile: String)
     }
 
     /// What the Jellyfin sign-in's card asks.
@@ -126,7 +131,8 @@ public enum HomeBridge {
         switch message {
         case .ready: true
         case .keyboard, .answerPrompt, .jellyfinSignIn: page == .overlay
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine, .play: page == .home
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart, .setup, .setEngine, .play, .preview:
+            page == .home
         }
     }
 
@@ -158,7 +164,9 @@ public enum HomeBridge {
             return .ready
         case "open":
             guard let id = raw.id, ServiceRegistry.isID(id) else { return nil }
-            return .open(appID: id)
+            guard let name = raw.engine else { return .open(appID: id) }
+            // An engine the MMC does not have refuses the message rather than opening where Settings says.
+            return ServiceEngine(rawValue: name).map { .open(appID: id, engine: $0) }
         case "screen":
             return raw.screen.flatMap(HomeScreen.init(rawValue:)).map(PageMessage.screen)
         case "setLanguage":
@@ -181,7 +189,11 @@ public enum HomeBridge {
             return keyboardAction(raw).map(PageMessage.keyboard)
         case "play":
             guard let id = raw.id, HomeBridge.isTileID(id) else { return nil }
-            return .play(tile: id)
+            guard let from = raw.from else { return .play(tile: id) }
+            return PlayFrom(rawValue: from).map { .play(tile: id, from: $0) }
+        case "preview":
+            guard let id = raw.id, HomeBridge.isTileID(id) else { return nil }
+            return .preview(tile: id)
         case "jellyfinSignIn":
             return raw.action.flatMap(JellyfinSignInAction.init(rawValue:)).map(PageMessage.jellyfinSignIn)
         case "prompt":
@@ -236,9 +248,10 @@ private struct RawPageMessage: Decodable {
     var answer: String?
     var on: Bool?
     var engine: String?
+    var from: String?
 
     private enum CodingKeys: String, CodingKey {
-        case type, id, screen, language, minutes, action, text, answer, on, engine
+        case type, id, screen, language, minutes, action, text, answer, on, engine, from
     }
 
     init(from decoder: any Decoder) throws {
@@ -256,6 +269,7 @@ private struct RawPageMessage: Decodable {
         answer = try? container.decodeIfPresent(String.self, forKey: .answer)
         on = try? container.decodeIfPresent(Bool.self, forKey: .on)
         engine = try? container.decodeIfPresent(String.self, forKey: .engine)
+        from = try? container.decodeIfPresent(String.self, forKey: .from)
     }
 }
 
@@ -291,7 +305,8 @@ private struct StateMessage: Encodable {
         let tile: HomeTile
 
         private enum CodingKeys: String, CodingKey {
-            case id, kind, title, subtitle, art, backdrop, progress, startsAt, endsAt, service, playable, hint
+            case id, kind, title, subtitle, art, backdrop, progress, startsAt, endsAt, service, playable, hint, route,
+                label
         }
 
         func encode(to encoder: any Encoder) throws {
@@ -308,6 +323,8 @@ private struct StateMessage: Encodable {
             try container.encodeIfPresent(tile.service, forKey: .service)
             try container.encode(tile.playable.rawValue, forKey: .playable)
             try container.encodeIfPresent(tile.hint?.rawValue, forKey: .hint)
+            try container.encodeIfPresent(tile.route, forKey: .route)
+            try container.encodeIfPresent(tile.label, forKey: .label)
         }
 
         private static func milliseconds(_ date: Date) -> Int64 {

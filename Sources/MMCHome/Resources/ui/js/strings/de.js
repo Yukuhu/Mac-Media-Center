@@ -33,6 +33,12 @@ export default Object.freeze({
   'feed.cantPlay': 'Auf diesem Fernseher nicht abspielbar',
   'feed.failed': 'Diese Reihe konnte nicht geladen werden',
 
+  'menu.resume': 'Fortsetzen',
+  'menu.start': 'Von vorn abspielen',
+  'menu.open': 'Öffnen',
+  'menu.openSafari': 'In Safari öffnen',
+  'menu.openHere': 'In Mac Media Center öffnen',
+
   'pair.title': 'Mit Home Control koppeln',
   'pair.body': 'Öffne in Home Control das Setup und füge diesen Mac über seine Adresse hinzu.',
   'pair.address': 'Dieser Mac: {address}',

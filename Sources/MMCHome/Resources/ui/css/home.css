@@ -647,6 +647,55 @@ body:not([data-ready]) .stage > * {
   color: var(--hc-live);
 }
 
+/* The tile menu: over the home screen, which it dims */
+
+.menu {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: color-mix(in srgb, var(--hc-bg) 70%, transparent);
+}
+
+.menu-safe {
+  align-items: center;
+  justify-content: center;
+}
+
+.menu-box {
+  width: 44rem;
+  padding: 2.5rem 3rem 3rem;
+  background: var(--hc-hero-mid);
+  border: 0.0625rem solid var(--hc-chip-border);
+  border-radius: 1.5rem;
+  box-shadow: 0 2rem 6rem var(--hc-shadow);
+}
+
+.menu-title {
+  overflow: hidden;
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  margin-top: 2rem;
+}
+
+.menu-entries .button {
+  align-self: stretch;
+  margin-top: 0;
+}
+
+.menu-entries .button.is-focused {
+  transform-origin: center;
+  transform: scale(1.03);
+}
+
 /* The unpair dialog: dims everything under it */
 
 .dialog {

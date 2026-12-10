@@ -179,6 +179,8 @@ struct SimCommand: AsyncParsableCommand {
             fixedVolume: fixedVolume,
             // A device of its own until it exits: each run signs in afresh.
             jellyfinDevice: JellyfinDevice(id: JellyfinDevice.newID(), name: name, appVersion: Self.version),
+            // The rows kept for a warm start, beside the pairings.
+            feedCache: HomeFeedCache(directory: directory),
             output: emit)
         let artwork = homeHost.artwork
         let homeServer = uiPort.map {

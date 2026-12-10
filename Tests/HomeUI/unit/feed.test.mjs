@@ -5,7 +5,7 @@ import { js } from './ui.mjs';
 const { GRACE_MS, createModel, isLive, msUntilLiveChange, readState, receive, rowsFor, showsFeed, tileFor } =
   await import(js('model.js'));
 const { reconcile, startFocus, move } = await import(js('focus.js'));
-const { PLACEHOLDERS, railsScene, tileHero } = await import(js('feed.js'));
+const { PLACEHOLDERS, menuFor, menuMessage, railsScene, tileHero, wantsPreview } = await import(js('feed.js'));
 
 const T0 = 1_700_000_000_000;
 const MINUTE = 60_000;
@@ -90,6 +90,8 @@ test('Home Control’s rows are read tolerantly: a row or tile the host would ne
       service: null,
       playable: 'maybe',
       hint: null,
+      route: null,
+      label: null,
     },
     {
       id: 't10',
@@ -104,6 +106,8 @@ test('Home Control’s rows are read tolerantly: a row or tile the host would ne
       service: null,
       playable: 'yes',
       hint: null,
+      route: null,
+      label: null,
     },
   ]);
   assert.equal(read.pendingPlay, 't9');
@@ -280,4 +284,75 @@ test('focus moves through the rows, and stays on its tile when the rows change',
   model = receive(model, state({ rails: [RAILS[1]] }), T0 + 3);
   focus = reconcile(focus, rowsFor(model, T0 + 3));
   assert.equal(focus.item, 'tile:live:t3');
+});
+
+test('a preview’s route and label are read, and the hero says what the route means', () => {
+  const read = (fields) => state({ rails: [{ ...RAILS[0], tiles: [tile('t1', fields)] }] }).rails[0].tiles[0];
+  const odd = read({ route: 'Jellyfin Session', label: 'x'.repeat(101) });
+  assert.deepEqual([odd.route, odd.label], [null, null]);
+  const hero = (fields, language = 'en') => tileHero(read(fields), language);
+  // Jellyfin's session plays it in Jellyfin, whatever the tile's service.
+  assert.equal(hero({ route: 'jellyfin-session', progress: 0.3 }).line, 'Resume in Jellyfin');
+  assert.equal(hero({ route: 'jellyfin-session', service: 'Kino' }, 'de').line, 'In Kino abspielen');
+  assert.equal(hero({ route: 'app-link', service: 'YouTube' }).line, 'Play in YouTube');
+  assert.equal(hero({ route: 'start-page', service: 'DAZN' }).line, 'Opens the DAZN start page');
+  // A route the page does not know: Home Control's words, else the line as before.
+  assert.equal(hero({ route: 'cast-to-tv', label: 'Casts to the TV', service: 'Plex' }).line, 'Casts to the TV');
+  assert.equal(hero({ route: 'cast-to-tv', service: 'Plex' }).line, 'Play in Plex');
+  // What cannot play here says so, whatever the route.
+  assert.equal(hero({ route: 'jellyfin-session', playable: 'no' }).line, 'Can’t play on this TV');
+  // Only a maybe tile without a route is previewed.
+  assert.ok(wantsPreview(read({ playable: 'maybe' })));
+  assert.ok(!wantsPreview(read({ playable: 'maybe', route: 'app-link' })));
+  assert.ok(!wantsPreview(read({ playable: 'yes' })));
+  assert.ok(!wantsPreview(read({ playable: 'no' })));
+});
+
+test('the menu offers play from the start on a tile with progress, and the other engine on an app tile', () => {
+  const services = [{ id: 'netflix', name: 'Netflix', engines: ['embedded', 'safari'], engine: 'embedded' }];
+  const apps = [
+    { id: 'netflix', name: 'Netflix', icon: 'play', opens: 'website' },
+    { id: 'youtube', name: 'YouTube', icon: 'play', opens: 'website' },
+  ];
+  const model = receive(createModel(), state({ services, apps }), T0);
+  const watched = menuFor(model, 'tile:continue:t1', 'en');
+  assert.deepEqual(watched, {
+    item: 'tile:continue:t1',
+    title: 'Film t1',
+    entries: [
+      { action: 'play', label: 'Resume' },
+      { action: 'start', label: 'Play from the start' },
+    ],
+  });
+  assert.deepEqual(menuMessage(model, watched.item, watched.entries[0]), { type: 'play', id: 't1' });
+  assert.deepEqual(menuMessage(model, watched.item, watched.entries[1]), { type: 'play', id: 't1', from: 'start' });
+  // No second entry, no menu: a tile without progress, or one this TV cannot play.
+  assert.equal(menuFor(model, 'tile:continue:t2', 'en'), null);
+  const unplayable = receive(
+    createModel(),
+    state({ rails: [{ ...RAILS[0], tiles: [tile('t1', { progress: 0.5, playable: 'no' })] }] }),
+    T0,
+  );
+  assert.equal(menuFor(unplayable, 'tile:continue:t1', 'en'), null);
+
+  const netflix = menuFor(model, 'app:netflix', 'de');
+  assert.deepEqual(netflix.entries, [
+    { action: 'open', label: 'Öffnen' },
+    { action: 'open', engine: 'safari', label: 'In Safari öffnen' },
+  ]);
+  assert.deepEqual(menuMessage(model, 'app:netflix', netflix.entries[1]), {
+    type: 'open',
+    id: 'netflix',
+    engine: 'safari',
+  });
+  assert.deepEqual(menuMessage(model, 'app:netflix', netflix.entries[0]), { type: 'open', id: 'netflix' });
+  // With Safari chosen, the menu opens it in the MMC.
+  const inSafari = receive(createModel(), state({ services: [{ ...services[0], engine: 'safari' }], apps }), T0);
+  assert.deepEqual(menuFor(inSafari, 'app:netflix', 'en').entries[1], {
+    action: 'open',
+    engine: 'embedded',
+    label: 'Open in Mac Media Center',
+  });
+  assert.equal(menuFor(model, 'app:youtube', 'en'), null);
+  assert.equal(menuMessage(model, 'tile:gone:t9', { action: 'play' }), null);
 });

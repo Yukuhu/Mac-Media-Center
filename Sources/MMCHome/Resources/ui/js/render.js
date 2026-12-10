@@ -81,6 +81,9 @@ export function createView(document) {
     view.heroBackdrop.hidden = true;
   });
   createSettings(view);
+  view.menu = $('menu');
+  view.menuTitle = $('menu-title');
+  view.menuEntries = $('menu-entries');
   view.dialog = $('dialog');
   view.dialogTitle = $('dialog-title');
   view.dialogBody = $('dialog-body');
@@ -183,7 +186,7 @@ export function render(view, scene) {
   renderTiles(view, scene.apps);
 
   // The ring goes on one item: in the setup, else the dialog, else the panel, else Settings, else the home screen.
-  const onHome = [scene.setup, scene.settings, scene.panel, scene.dialog].every((layer) => layer === null);
+  const onHome = [scene.setup, scene.settings, scene.panel, scene.dialog, scene.menu].every((layer) => layer === null);
   for (const node of view.rows.querySelectorAll('[data-item]')) {
     node.classList.toggle('is-focused', onHome && node.dataset.item === scene.focused);
   }
@@ -193,6 +196,8 @@ export function render(view, scene) {
     renderSettings(view, scene.settings, scene.setup === null && scene.panel === null && scene.dialog === null);
   }
   renderSetup(view, scene.setup);
+
+  renderMenu(view, scene.menu);
 
   view.dialog.hidden = scene.dialog === null;
   if (scene.dialog) {
@@ -217,6 +222,23 @@ export function render(view, scene) {
   }
 
   if (onHome) keepFocusedInView(view, scene.focused);
+}
+
+/** The tile menu: its title, and its entries, one under the other, with the ring on the focused one. */
+function renderMenu(view, menu) {
+  view.menu.hidden = menu === null;
+  if (menu === null) return;
+  view.menuTitle.textContent = menu.title;
+  view.menuEntries.replaceChildren(
+    ...menu.entries.map((label, index) => {
+      const node = view.make('div', 'button menu-entry');
+      node.dataset.item = `menu:${index}`;
+      node.setAttribute('role', 'menuitem');
+      node.textContent = label;
+      node.classList.toggle('is-focused', index === menu.focused);
+      return node;
+    }),
+  );
 }
 
 function renderSettings(view, settings, focusable) {

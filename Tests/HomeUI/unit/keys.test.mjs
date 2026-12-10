@@ -13,6 +13,8 @@ test('the remote keys become the input router commands of §9.4', () => {
     ArrowLeft: 'left',
     ArrowRight: 'right',
     Enter: 'ok',
+    // The host's long OK on the home page.
+    Accept: 'okLong',
     Escape: 'back',
     BrowserBack: 'back',
     GoBack: 'back',
@@ -43,7 +45,8 @@ test('a key held with Ctrl, Alt or Cmd is left to the browser', () => {
 });
 
 test('only navigation keys are kept from the browser', () => {
-  for (const command of ['up', 'down', 'left', 'right', 'ok', 'back', 'home']) assert.ok(claims(command), command);
+  const navigation = ['up', 'down', 'left', 'right', 'ok', 'okLong', 'back', 'home'];
+  for (const command of navigation) assert.ok(claims(command), command);
   for (const command of ['menu', 'info', 'playPause', 'next']) assert.ok(!claims(command), command);
 });
 

@@ -5,7 +5,7 @@ public enum ProtocolV1 {
     public static let featureJellyfin = "jellyfin.v1"
     /// Home Control's rows (`feed.snapshot`, `feed.rail`).
     public static let featureFeed = "feed.v1"
-    /// The MMC's requests to Home Control (`play`, `playResult`).
+    /// The MMC's requests to Home Control (`play`, `preview` and `refresh`, and their answers).
     public static let featureRequests = "requests.v1"
     /// What the MMC's `welcome` lists.
     public static let features = [featureControl, featureJellyfin, featureFeed, featureRequests]
@@ -81,6 +81,10 @@ public enum Inbound: Sendable, Equatable {
     case feedRail(version: Int, FeedRail)
     /// Home Control's answer to `play` (`requests.v1`).
     case playResult(PlayResult)
+    /// Home Control's answer to `preview` (`requests.v1`).
+    case previewResult(PreviewResult)
+    /// Home Control's answer to `refresh` (`requests.v1`).
+    case refreshResult(RefreshResult)
     /// A message that is unreadable or of an unknown type; the payload says why (never the content).
     case ignored(String)
 }
@@ -159,4 +163,8 @@ public enum Outbound: Sendable, Equatable {
     case jellyfinClient(deviceId: String, userId: String)
     /// Asks Home Control to play a tile it pushed (`requests.v1`).
     case play(PlayRequest)
+    /// Asks Home Control how it would play a tile it pushed (`requests.v1`).
+    case preview(PreviewRequest)
+    /// Asks Home Control to load one of its rows again (`requests.v1`).
+    case refresh(RefreshRequest)
 }

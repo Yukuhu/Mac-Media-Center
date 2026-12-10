@@ -84,6 +84,30 @@ class Simulator {
   }
 }
 
+/**
+ * Starts mmc-sim on the data folder `data` with `args`, and resolves once it serves the home screen. `dataDir`,
+ * `hcPort`, `fingerprint`, `url` and `overlayUrl` say where. A test that starts one itself quits it.
+ */
+export async function launchSim(data, args = []) {
+  const child = spawn(SIM, ['--data-dir', data, '--port', '0', '--ui-port', '0', ...args], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const sim = new Simulator(child);
+  sim.dataDir = data;
+  try {
+    const control = await sim.event((event) => event.event === 'listening', 'listening line');
+    sim.hcPort = control.port;
+    sim.fingerprint = control.fingerprint;
+    const listening = await sim.event((event) => event.event === 'homeScreen', 'homeScreen line');
+    sim.url = listening.url;
+    sim.overlayUrl = listening.overlay;
+    return sim;
+  } catch (error) {
+    await sim.quit();
+    throw error;
+  }
+}
+
 /** The loaded home screen and what a test reads from it. */
 class Home {
   constructor(page, sim) {
@@ -264,20 +288,12 @@ export const test = base.extend({
   sim: async ({ simArgs, unreadablePairings }, use) => {
     const data = await mkdtemp(path.join(tmpdir(), 'mmc-home-'));
     if (unreadablePairings) await mkdir(path.join(data, 'pairings.json'));
-    const child = spawn(SIM, ['--data-dir', data, '--port', '0', '--ui-port', '0', ...simArgs], {
-      stdio: ['pipe', 'pipe', 'inherit'],
-    });
-    const sim = new Simulator(child);
+    let sim = null;
     try {
-      const control = await sim.event((event) => event.event === 'listening', 'listening line');
-      sim.hcPort = control.port;
-      sim.fingerprint = control.fingerprint;
-      const listening = await sim.event((event) => event.event === 'homeScreen', 'homeScreen line');
-      sim.url = listening.url;
-      sim.overlayUrl = listening.overlay;
+      sim = await launchSim(data, simArgs);
       await use(sim);
     } finally {
-      await sim.quit();
+      await sim?.quit();
       await rm(data, { recursive: true, force: true });
     }
   },

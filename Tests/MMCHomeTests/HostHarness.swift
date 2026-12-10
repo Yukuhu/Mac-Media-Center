@@ -134,12 +134,29 @@ final class Connection: Sendable {
         return try #require(messages.first { $0["type"] == .string(type) })
     }
 
+    /// Waits for the hub's `count`-th message of `type` and returns it.
+    func nth(_ count: Int, _ type: String) async throws -> JSONTree {
+        try await sent.wait(for: "\(count) \(type) messages") { messages in
+            messages.filter { (try? JSONTree.parse($0))?["type"] == .string(type) }.count >= count
+        }
+        return messages.filter { $0["type"] == .string(type) }[count - 1]
+    }
+
     /// The client key of the `paired` message the hub sent, if it sent one.
     var clientKey: String? {
         sent.value.lazy.compactMap { try? JSONTree.parse($0) }
             .first { $0["type"] == "paired" }?["clientKey"]
             .flatMap { if case .string(let key) = $0 { key } else { nil } }
     }
+}
+
+/// The times and the file of the feed's requests and warm start (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
+struct FeedOptions {
+    var previewTimeout: Duration = .seconds(5)
+    var refreshTimeout: Duration = .seconds(15)
+    var refreshInterval: Duration = .seconds(60)
+    var cache: HomeFeedCache?
+    var warmTimeout: Duration = .seconds(15)
 }
 
 /// A `HomeHost` running on a hub with an in-memory store, its platform and the pages' messages recorded.
@@ -168,7 +185,7 @@ final class HostHarness: Sendable {
     init(
         store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil,
         jellyfinSignIn: JellyfinSignInSetup? = nil, artwork: (any ArtworkFetcher)? = nil,
-        playTimeout: Duration = .seconds(15)
+        playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions()
     ) throws {
         let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -218,7 +235,9 @@ final class HostHarness: Sendable {
             jellyfin: jellyfin, jellyfinSignedIn: jellyfinSignIn?.signedIn, jellyfinDevice: jellyfinSignIn?.device,
             jellyfinAPI: jellyfinSignIn?.api, jellyfinTiming: jellyfinSignIn?.timing ?? .standard,
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) },
-            artworkFetcher: artwork, playTimeout: playTimeout)
+            artworkFetcher: artwork, playTimeout: playTimeout, previewTimeout: feedOptions.previewTimeout,
+            refreshTimeout: feedOptions.refreshTimeout, refreshInterval: feedOptions.refreshInterval,
+            feedCache: feedOptions.cache, warmTimeout: feedOptions.warmTimeout)
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
     }
@@ -271,12 +290,12 @@ final class HostHarness: Sendable {
 func withHost(
     store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
     jellyfin: JellyfinServer? = nil, jellyfinSignIn: JellyfinSignInSetup? = nil,
-    artwork: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15),
+    artwork: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(),
     _ body: (HostHarness) async throws -> Void
 ) async throws {
     let harness = try HostHarness(
         store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin, jellyfinSignIn: jellyfinSignIn,
-        artwork: artwork, playTimeout: playTimeout)
+        artwork: artwork, playTimeout: playTimeout, feedOptions: feedOptions)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)
