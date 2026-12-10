@@ -34,9 +34,11 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
 
 - **Who talks to Jellyfin:** the MMC itself, in portable Swift (`JellyfinAPI`, on `URLSession`). So mmc-sim signs in
   exactly as the Mac does, and Linux tests it against a real server.
-- **As which device:** a random device id the MMC makes once and keeps, and the Mac's name, under the app name
-  "Mac Media Center". jellyfin-web is given the same device id (`_deviceId2`) at every load, so that its requests and
-  the session it is signed in with are one device.
+- **As which device:** a random device id the MMC makes once and keeps, and the Mac's name, under jellyfin-web's own
+  client name, "Jellyfin Web". jellyfin-web is given the same device id (`_deviceId2`) at every load, so that its
+  requests and the session it is signed in with are one device. (Built first as the client "Mac Media Center", which
+  split jellyfin-web into two sessions that Home Control could not control; corrected by
+  [part 3](2026-12-10-jellyfin-playback-design.md#one-session-designers-call).)
 - **When:** the Jellyfin surface opens (the tile, `mmc:jellyfin`, or a link on the server), Home Control is connected
   with `jellyfin.v1`, and the MMC is not signed in as Home Control's user on Home Control's server. It is signed in
   once a sign-in succeeded for that server and user; the Mac also checks, when jellyfin-web has loaded, that the page

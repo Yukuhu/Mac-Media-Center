@@ -200,6 +200,14 @@ import Testing
         }
     }
 
+    @Test func aSurfacePlayingCommandNamesTheSurface() {
+        // docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md
+        #expect(parseCommand(#"{"command":"surfacePlaying","surface":"jellyfin"}"#) == .surfacePlaying("jellyfin"))
+        for mistyped in [#"{"command":"surfacePlaying"}"#, #"{"command":"surfacePlaying","surface":7}"#] {
+            #expect(parseCommand(mistyped) == nil, "\(mistyped)")
+        }
+    }
+
     @Test func theHomeScreensLinesAreJson() {
         #expect(
             homeScreenLine(url: "http://127.0.0.1:8080/", overlay: "http://127.0.0.1:8080/overlay.html")

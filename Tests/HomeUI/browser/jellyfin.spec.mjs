@@ -118,3 +118,27 @@ test('a sign-in that cannot reach the server says so on the TV; OK tries again, 
   await expect(card).toBeHidden();
   control.drop();
 });
+
+// Home Control plays to the Mac (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md): playback starting in
+// a hidden Jellyfin brings it to the front, waking the screen first; another surface's playback brings nothing.
+test('playback starting in a hidden Jellyfin brings it to the front, waking the screen', async ({ sim }) => {
+  const control = await pairAndConnect(sim, JELLYFIN);
+  control.send(SERVER);
+  await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
+
+  sim.key('POWER');
+  await sim.event((event) => event.event === 'display' && event.action === 'sleep', 'display sleep line');
+  // YouTube's comes first, in order: once Jellyfin is in front, it has been heard, and brought nothing.
+  sim.send({ command: 'surfacePlaying', surface: 'youtube' });
+  sim.send({ command: 'surfacePlaying', surface: 'jellyfin' });
+  await sim.event(inFront('jellyfin'), 'Jellyfin in front');
+  const wake = sim.events.findIndex((event) => event.event === 'display' && event.action === 'wake');
+  expect(wake).toBeGreaterThan(-1);
+  expect(wake).toBeLessThan(sim.events.findIndex(inFront('jellyfin')));
+  expect(sim.events.filter((event) => event.event === 'front')).toEqual([{ event: 'front', surface: 'jellyfin' }]);
+  await control.until(
+    () => control.messages.some((message) => message.type === 'state' && message.currentApp === 'jellyfin'),
+    'currentApp jellyfin',
+  );
+  control.drop();
+});

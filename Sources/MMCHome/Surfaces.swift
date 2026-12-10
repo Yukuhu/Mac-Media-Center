@@ -162,17 +162,28 @@ public enum SafariIdentity {
     }
 }
 
-/// The surfaces kept alive, the least recently used first.
+/// The surfaces kept alive, the least recently used first, and those kept alive for good.
 public struct AliveSurfaces: Sendable, Equatable {
     public private(set) var ids: [String] = []
+    /// Never closed, and not counted against the limit: the Jellyfin surface, signed in, whose session Home Control
+    /// plays to (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+    public private(set) var kept: Set<String> = []
     public let limit: Int
 
     public init(limit: Int = Surfaces.maxAlive) {
         self.limit = limit
     }
 
-    /// Marks `id` as used now; returns the surfaces to close, oldest first, to stay within the limit.
+    /// Keeps `id` alive for good.
+    public mutating func keep(_ id: String) {
+        kept.insert(id)
+        ids.removeAll { $0 == id }
+    }
+
+    /// Marks `id` as used now; returns the surfaces to close, oldest first, to stay within the limit. A surface kept
+    /// for good is never among them.
     public mutating func use(_ id: String) -> [String] {
+        guard !kept.contains(id) else { return [] }
         ids.removeAll { $0 == id }
         ids.append(id)
         let excess = ids.count - limit

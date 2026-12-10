@@ -178,14 +178,14 @@ test("a job that failed before its tests, or after them, points to its log", () 
         { name: "Build and test on Linux", html_url: "https://github.com/example/job/8", conclusion: "failure" },
     ];
     const comment = render(model({
-        results: { macos: "failure", linux: "failure", app: "failure" },
+        results: { macos: "failure", linux: "failure", "mmc-sim": "failure" },
         suites: { macos: NO_SUITE, linux: PASSED },
         jobs,
     }));
     assert.match(comment,
-        /\| Swift tests \(macOS\) \| ❌ failed before tests ran · \[job log\]\(https:\/\/github\.com\/example\/job\/7\) \|/);
+        /\| Swift tests and the app \(macOS\) \| ❌ failed before tests ran · \[job log\]\(https:\/\/github\.com\/example\/job\/7\) \|/);
     assert.match(comment, /\| Swift tests \(Linux\) \| ❌ 12 passed, 1 skipped, but the job failed · \[job log\]/);
-    assert.match(comment, /\| App and release rehearsal \| ❌ job log \|/);
+    assert.match(comment, /\| mmc-sim \| ❌ job log \|/);
 });
 
 test("a cancelled job fails the run, and a job never reached reads as not run", () => {

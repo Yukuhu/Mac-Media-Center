@@ -124,6 +124,19 @@ func jellyfinSignedOutLine() -> String {
     jsonLine(["event": "jellyfinSignedOut"])
 }
 
+/// Where the Mac app would keep a surface loaded, hidden (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md):
+/// the server without its path, as the `jellyfin` line prints it.
+func keepAliveLine(surface: String, link: String) -> String {
+    jsonLine(["event": "keepAlive", "surface": surface, "server": origin(of: link)])
+}
+
+/// The scheme, host and port of `link`, without its path, user info, query or fragment.
+func origin(of link: String) -> String {
+    guard let parts = URLComponents(string: link), let scheme = parts.scheme, let host = parts.host else { return "" }
+    let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+    return "\(scheme)://\(name)\(parts.port.map { ":\($0)" } ?? "")"
+}
+
 /// What the overlay's volume indicator shows after a volume key, written by hand as the pointer's lines are.
 func volumeLine(_ indicator: VolumeIndicator) -> String {
     switch indicator {
@@ -216,6 +229,9 @@ enum SimInput: Equatable {
     /// What the surface in front shows, as the Mac app reads it
     /// (docs/superpowers/specs/2026-12-09-now-playing-design.md).
     case surface(title: String?, playback: SurfacePlayback)
+    /// Media started playing in this surface, as the Mac app hears it from the Jellyfin surface
+    /// (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+    case surfacePlaying(String)
     /// The app handed over to has gone, or the MMC was brought back, as the Mac app would see it.
     case handoffEnded
     case unpair
@@ -244,7 +260,7 @@ struct HomeChange: Equatable {
 
 /// Reads `{"command":"state",…}`, `{"command":"home",…}`, `{"command":"keyboard",…}`, `{"command":"key",…}`,
 /// `{"command":"localKey",…}`, `{"command":"controller",…}`, `{"command":"media",…}`, `{"command":"surface",…}`,
-/// `{"command":"handoffEnded"}`, `{"command":"unpair"}` or `{"command":"quit"}`, by its `command` first. `handoffEnded`, `unpair` and `quit` take no
+/// `{"command":"surfacePlaying",…}`, `{"command":"handoffEnded"}`, `{"command":"unpair"}` or `{"command":"quit"}`, by its `command` first. `handoffEnded`, `unpair` and `quit` take no
 /// fields and ignore any they are sent, so a script can always stop mmc-sim. The others are read strictly: nil for a
 /// field of the wrong type or an unknown value, so a mistake in a test script is reported, not guessed at. Nil for
 /// anything else.
@@ -274,6 +290,8 @@ func parseCommand(_ line: String) -> SimInput? {
     case "surface":
         guard let playback = command.playback.flatMap(SurfacePlayback.init(rawValue:)) else { return nil }
         return .surface(title: command.title, playback: playback)
+    case "surfacePlaying":
+        return command.surface.map(SimInput.surfacePlaying)
     default: return nil
     }
 }
@@ -289,7 +307,8 @@ private struct CommandName: Decodable {
 /// `{"command":"key","key":"DPAD_DOWN","press":"short"}` or
 /// `{"command":"controller","button":"a","pressed":true}`, `{"command":"controller","stick":{"x":0,"y":1}}` or
 /// `{"command":"media","action":"togglePlayPause"}` or
-/// `{"command":"surface","title":"Big Buck Bunny - YouTube","playback":"playing"}`.
+/// `{"command":"surface","title":"Big Buck Bunny - YouTube","playback":"playing"}` or
+/// `{"command":"surfacePlaying","surface":"jellyfin"}`.
 private struct CommandFields: Decodable {
     struct Stick: Decodable {
         var x: Double
@@ -304,6 +323,7 @@ private struct CommandFields: Decodable {
     }
 
     var command: String
+    var surface: String?
     var currentApp: String?
     var power: String?
     var nowPlaying: Playing?

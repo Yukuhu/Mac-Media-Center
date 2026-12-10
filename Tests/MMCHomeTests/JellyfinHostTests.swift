@@ -72,6 +72,14 @@ private func fronts(_ records: [Record]) -> [Front] {
         #expect(JellyfinWeb.isOn(link, server: try server(url)) == isOn)
     }
 
+    @Test func thePlaybackScriptPostsToItsOwnHandlerForTrustedPlayback() throws {
+        // docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md; Node runs it (jellyfin-page.test.mjs).
+        let script = try JellyfinWeb.playbackScript()
+        #expect(script.contains("window.webkit?.messageHandlers?.\(JellyfinWeb.playbackHandler)"))
+        #expect(script.contains("event.isTrusted"))
+        #expect(script.contains("handler.postMessage('playing')"))
+    }
+
     @Test func theSurfacesScriptLaysJellyfinWebOutForATVAndGivesItTheDevice() throws {
         let plain = try JellyfinWeb.setupScript(deviceId: nil)
         #expect(plain.contains("window.getDefaultLayout = () => 'tv';"))

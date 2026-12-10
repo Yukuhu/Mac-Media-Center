@@ -47,6 +47,15 @@ import Testing
                 == #"{"event":"jellyfinQuickConnectResult","id":3,"ok":false,"reasonCode":"expired"}"#)
     }
 
+    @Test func keepingJellyfinAlivePrintsTheServerWithoutItsPath() {
+        // docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md
+        #expect(
+            hostEventLine(.keepAlive(id: "jellyfin", link: "http://jf.local:8096/base/web/", load: true))
+                == #"{"event":"keepAlive","server":"http://jf.local:8096","surface":"jellyfin"}"#)
+        #expect(origin(of: "https://user:secret@media.example.org/jellyfin/web/?a=1#/home") == "https://media.example.org")
+        #expect(origin(of: "http://[::1]:8096/web/") == "http://[::1]:8096")
+    }
+
     @Test func theSimulatorsOwnLinesAreJsonToo() {
         #expect(
             listeningLine(port: 47800, fingerprint: "AB12")

@@ -68,10 +68,10 @@ npm test
 `npm run test:unit` runs only the Node tests, `npm run test:browser` only the browser tests. The browser tests save a
 screenshot of each look of the home screen, at 1080p and 2160p, in `Tests/HomeUI/test-results/screenshots`.
 
-The Jellyfin sign-in is also tested against the official Jellyfin server, on loopback. On Linux x86-64 with ffmpeg
-installed, which Jellyfin needs to start, `scripts/ci/jellyfin-test-server.sh` downloads it, checks its checksum, starts it with one user made for the run, and
-prints the three variables the tests read; the server keeps running until you stop it (`kill $JELLYFIN_TEST_PID`).
-Without them, those tests do not run.
+Jellyfin's sign-in and playback are also tested against the official Jellyfin server, on loopback. On Linux x86-64
+with ffmpeg installed, which Jellyfin needs to start, `scripts/ci/jellyfin-test-server.sh` downloads it, checks its
+checksum, starts it with one user made for the run and a library of one short clip, and prints the variables the tests
+read; the server keeps running until you stop it (`kill $JELLYFIN_TEST_PID`). Without them, those tests do not run.
 
 ```sh
 set -a; eval "$(scripts/ci/jellyfin-test-server.sh /tmp/jellyfin-test)"; set +a
@@ -161,7 +161,10 @@ macOS asks once whether the app may use the local network. The first time, the M
 Control ([design](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md)): the TV shows a Quick Connect code,
 Home Control approves it as its own Jellyfin user, and jellyfin-web opens signed in, under the Mac's name. If Home
 Control cannot approve it, approve the code shown on the TV in another Jellyfin app, under Quick Connect. The Mac never
-keeps the token: jellyfin-web does, as after a typed sign-in.
+keeps the token: jellyfin-web does, as after a typed sign-in. Signed in, the Mac keeps jellyfin-web loaded, hidden and
+connected, from the moment it starts, so that Home Control can play to it
+([design](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md)): what Home Control plays on the Mac comes to
+the front by itself, from the home screen, another service or Steam, and wakes the screen.
 
 It does not yet inject helper scripts into services (so no in-page volume either), open the keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a
 remote's own Home, Back or power keys, or set up the services' sign-ins during the setup. The designs list what to
@@ -176,8 +179,9 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [updates'](docs/superpowers/specs/2026-12-09-updates-and-signing-design.md#checked-by-hand-on-a-mac),
 [Steam's](docs/superpowers/specs/2026-12-09-steam-handoff-design.md#checked-by-hand-on-a-mac),
 [the hardening's](docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md#checked-by-hand-on-a-mac),
-[Jellyfin's](docs/superpowers/specs/2026-12-10-jellyfin-design.md#checked-by-hand-on-a-mac-needs-home-controls-side) and
-[Jellyfin's sign-in's](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md#checked-by-hand-on-a-mac-needs-home-controls-side).
+[Jellyfin's](docs/superpowers/specs/2026-12-10-jellyfin-design.md#checked-by-hand-on-a-mac-needs-home-controls-side),
+[Jellyfin's sign-in's](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md#checked-by-hand-on-a-mac-needs-home-controls-side) and
+[Jellyfin's playback's](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md#checked-by-hand-on-a-mac-needs-home-controls-side).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language,
 idle time and engines chosen in Settings and Home Control's Jellyfin server in its user defaults, and each service's
@@ -281,7 +285,11 @@ OK on the Jellyfin tile, `mmc:jellyfin` or a link on the server then prints `{"e
 Before that, OK on the tile shows the panel that says where to set Jellyfin up. Then it signs in to that server with
 Quick Connect, as the Mac app does, and sends Home Control the code to approve: the overlay page shows the card with the
 code, and mmc-sim prints each step without it, `{"event":"jellyfinSignIn","step":"waiting"}`, then
-`{"event":"jellyfinSignedIn","serverId":…,"userId":…,"deviceId":…}`. With no page to sign in, the sign-in ends there.
+`{"event":"jellyfinSignedIn","serverId":…,"userId":…,"deviceId":…}`. With no page to sign in, the sign-in ends there,
+and mmc-sim prints `{"event":"keepAlive","surface":"jellyfin","server":"http://jf.local:8096"}` where the Mac app keeps
+jellyfin-web loaded for Home Control to play to. `{"command":"surfacePlaying","surface":"jellyfin"}` stands in for that
+playback starting: Jellyfin comes to the front, and `{"event":"display","action":"wake"}` comes first if the screen
+was off.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on

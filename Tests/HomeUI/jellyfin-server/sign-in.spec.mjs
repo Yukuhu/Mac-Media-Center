@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../browser/fixtures.mjs';
 import { pairAndConnect } from '../browser/home-control.mjs';
-import { JellyfinApp, SERVER_URL, newDeviceId, quickConnect, sameId } from './jellyfin.mjs';
+import { JellyfinApp, MMC_CLIENT, SERVER_URL, newDeviceId, quickConnect, sameId } from './jellyfin.mjs';
 
 const JELLYFIN = ['control.v1', 'jellyfin.v1'];
 
@@ -53,10 +53,21 @@ test('Home Control approves the code on the TV, and the MMC signs in to Jellyfin
   await sim.event(signInStep('closed'), 'closed line');
   await expect(card).toBeHidden();
 
-  // Jellyfin lists the MMC among the user's devices, under its own name.
+  // Jellyfin lists the MMC among the user's devices, as jellyfin-web's client, whose token it is.
   const device = (await homeControl.devices()).find((each) => each.id === done.deviceId);
-  expect(device?.appName).toBe('Mac Media Center');
+  expect(device?.appName).toBe(MMC_CLIENT);
   expect(sameId(device?.userId, homeControl.userId)).toBe(true);
+
+  // Signed in, the MMC keeps Jellyfin alive for Home Control to play to, and its playback brings it to the front
+  // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+  const kept = await sim.event((event) => event.event === 'keepAlive', 'keepAlive line');
+  expect(kept).toEqual({ event: 'keepAlive', surface: 'jellyfin', server: SERVER_URL });
+  sim.key('HOME');
+  await sim.event((event) => event.event === 'front' && event.surface === 'home', 'home line');
+  sim.send({ command: 'surfacePlaying', surface: 'jellyfin' });
+  await expect
+    .poll(() => sim.events.filter((event) => event.event === 'front' && event.surface === 'jellyfin').length)
+    .toBe(2);
   control.drop();
 });
 
@@ -150,4 +161,12 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   await expect(page).toHaveURL(/#\/home/, { timeout: 15_000 });
   const device = (await homeControl.devices()).find((each) => each.id === deviceId);
   expect(sameId(device?.userId, homeControl.userId)).toBe(true);
+
+  // One session for the device, jellyfin-web's, which Home Control's user can control: Home Control plays to it
+  // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). jellyfin-web reports its capabilities a moment
+  // after it starts.
+  await expect
+    .poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 })
+    .toEqual([expect.objectContaining({ client: 'Jellyfin Web', supportsRemoteControl: true })]);
+  expect(await homeControl.sessions(deviceId)).toHaveLength(1);
 });

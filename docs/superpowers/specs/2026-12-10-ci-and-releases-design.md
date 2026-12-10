@@ -51,7 +51,7 @@ The display names are what the summary and the job list show.
 | Home screen unit tests | Linux | `node --test` on the page's modules, with JUnit results. |
 | Browser tests (WebKit), Browser tests (Chromium) | Linux | Playwright in one browser each, against the mmc-sim of this run. |
 | Build and test on macOS | macOS | The package with the Mac app's code, and its tests; on a crash, the crash report and a run one test at a time. |
-| Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: a throwaway identity and update key go through the same scripts as a release. On a release, uploads the app for signing. |
+| Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: a throwaway identity and update key go through the same scripts as a release. On a release, uploads the app for signing. *Since folded into "Build and test on macOS", after its tests, so that a run needs one macOS runner: GitHub's macOS runners can be scarce, and the app's own job sometimes never got one.* |
 | Test the CI scripts | Linux | The tests of `check-commits.sh`, `code-changed.sh` and the summary script. |
 | Dependency review | Linux | Pull requests only: fails on a vulnerable dependency the pull request adds or changes (Swift packages and npm). |
 | Scan the code (actions), (javascript-typescript) | Linux | CodeQL on the workflow and the JavaScript; a finding shows on the pull request, a scan that cannot run fails. |
@@ -99,7 +99,7 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
   3. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and the one the app
      carries;
-  4. signs the app built by "Build the app" with the identity (`scripts/sign-app.sh`);
+  4. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
   5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures
      (`scripts/package-release.sh`);
   6. deletes the keychain and the key file, whatever happened.

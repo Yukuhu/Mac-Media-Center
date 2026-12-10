@@ -34,6 +34,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     private lazy var handoff = Handoff { [weak self] in self?.host?.handoffEnded() }
     private lazy var homeHotKey = HomeHotKey { [weak self] in self?.goHome(from: .keyboard) }
     private var window: HomeWindow?
+    /// A surface to keep alive that the host named before the window was made
+    /// (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+    private var pendingKeepAlive: (id: String, link: String, load: Bool)?
     private let keys = LocalKeyMonitor()
     private let power = DisplayPower()
     private let controllers = GameControllers()
@@ -155,22 +158,40 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             Log.app.error("Jellyfin's setup script is missing from the app: jellyfin-web keeps its own layout")
             jellyfinScripts = []
         }
+        // It also tells the host when playback starts in it: Home Control's comes to the front
+        // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+        let playbackScript: String?
+        do {
+            playbackScript = try JellyfinWeb.playbackScript()
+        } catch {
+            Log.app.error("Jellyfin's playback script is missing from the app: its playback stays where it is")
+            playbackScript = nil
+        }
         let window = HomeWindow(
             feed: feed, onMessage: { message in host.received(message) },
             makeSurface: { [weak self] id in
                 let isJellyfin = registry.entry(id: id)?.opens == .jellyfin
                 let surface = ServiceSurface(
                     id: id, store: ServiceSurface.store(for: id), applicationName: safari,
-                    userScripts: isJellyfin ? jellyfinScripts : [])
+                    userScripts: isJellyfin ? jellyfinScripts : [], keptAlive: isJellyfin,
+                    playbackScript: isJellyfin ? playbackScript : nil)
                 if isJellyfin {
                     surface.onLoad = { [weak self, weak surface] in
                         guard let surface else { return }
                         Task { await self?.checkJellyfinPage(surface) }
                     }
+                    surface.onPlaybackStart = {
+                        Log.pages.info("playback started in \(id, privacy: .public)")
+                        host.surfaceStartedPlaying(id)
+                    }
                 }
                 return surface
             })
         self.window = window
+        if let kept = pendingKeepAlive {
+            pendingKeepAlive = nil
+            window.keepAlive(kept.id, link: kept.link, load: kept.load)
+        }
         window.show()
         NSApp.activate()
         // The local remote (D16): the Mac's keys and a keyboard-class remote's, a game controller, the media keys.
@@ -281,6 +302,11 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { app?.jellyfinSignedIn = nil }
                     }
+                case .keepAlive(let id, let link, let load):
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.keepAlive(id, link: link, load: load) }
+                    }
                 case .setupFinished(let startAtLogin):
                     // Kept as finished above, before the app may quit to hand over to launchd.
                     DispatchQueue.main.async {
@@ -296,6 +322,17 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             jellyfinSignIn: { [weak self] server, credentials in
                 await self?.signInJellyfinPage(server, credentials)
             })
+    }
+
+    /// Keeps the surface `id` alive, hidden unless it is in front; until the window is made, it waits for it.
+    private func keepAlive(_ id: String, link: String, load: Bool) {
+        let loading = load ? ", loading its start page" : ""
+        Log.pages.info("keeping \(id, privacy: .public) alive\(loading, privacy: .public)")
+        guard let window else {
+            pendingKeepAlive = (id, link, load)
+            return
+        }
+        window.keepAlive(id, link: link, load: load)
     }
 
     // MARK: Jellyfin's sign-in (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md)

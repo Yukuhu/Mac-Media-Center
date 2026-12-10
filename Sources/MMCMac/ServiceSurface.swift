@@ -15,6 +15,11 @@ public final class ServiceSurface: NSObject {
     var onFinish: (() -> Void)?
     /// Told when a page has finished loading: the Jellyfin surface checks that jellyfin-web still holds its sign-in.
     public var onLoad: (() -> Void)?
+    /// Told when media starts playing in the page, as the playback script hears it: Home Control's playback brings the
+    /// Jellyfin surface to the front (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+    public var onPlaybackStart: (() -> Void)?
+    /// The content world the playback script and its handler live in: the page's own scripts cannot reach either.
+    static let playbackWorld = WKContentWorld.world(name: "mmc-playback")
     /// The origin of the plain-`http` link `load(_:)` last loaded, nil if it was none: the main frame may stay on it
     /// (`SurfaceNavigation`). Only the Jellyfin server's links are plain `http`.
     private(set) var plainHTTPOrigin: String?
@@ -24,9 +29,28 @@ public final class ServiceSurface: NSObject {
     ///   - applicationName: what follows WebKit's own user agent (`SafariIdentity`); nil leaves it as it is.
     ///   - userScripts: run in the main frame before the page's own scripts, at every load (Jellyfin's setup,
     ///     `JellyfinWeb.setupScript(deviceId:)`).
-    public init(id: String, store: WKWebsiteDataStore, applicationName: String?, userScripts: [String] = []) {
+    ///   - keptAlive: never throttled or suspended while hidden, so that the page stays connected (the Jellyfin
+    ///     surface, whose session Home Control plays to).
+    ///   - playbackScript: run in `playbackWorld` at every load (`JellyfinWeb.playbackScript()`); what it posts to its
+    ///     handler there calls `onPlaybackStart`.
+    public init(
+        id: String, store: WKWebsiteDataStore, applicationName: String?, userScripts: [String] = [],
+        keptAlive: Bool = false, playbackScript: String? = nil
+    ) {
         self.id = id
         let configuration = WKWebViewConfiguration()
+        if keptAlive {
+            configuration.preferences.inactiveSchedulingPolicy = WKPreferences.InactiveSchedulingPolicy.none
+        }
+        let playback = PlaybackRelay()
+        if let playbackScript {
+            let controller = configuration.userContentController
+            controller.addUserScript(
+                WKUserScript(
+                    source: playbackScript, injectionTime: .atDocumentStart, forMainFrameOnly: true,
+                    in: Self.playbackWorld))
+            controller.add(playback, contentWorld: Self.playbackWorld, name: JellyfinWeb.playbackHandler)
+        }
         configuration.websiteDataStore = store
         configuration.applicationNameForUserAgent = applicationName
         for source in userScripts {
@@ -38,6 +62,7 @@ public final class ServiceSurface: NSObject {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        playback.surface = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
         #if DEBUG
@@ -265,5 +290,17 @@ extension ServiceSurface: WKUIDelegate {
             webView.load(navigationAction.request)
         }
         return nil
+    }
+}
+
+/// Hands the playback script's word to its surface, which the content controller would otherwise keep alive for good.
+/// It is registered in the script's own world, so only that script reaches it.
+@MainActor
+private final class PlaybackRelay: NSObject, WKScriptMessageHandler {
+    weak var surface: ServiceSurface?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.body as? String == "playing" else { return }
+        surface?.onPlaybackStart?()
     }
 }
