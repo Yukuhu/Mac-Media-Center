@@ -38,6 +38,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        // While launchd's agent is enabled, only its instance runs, which launchd restarts after a crash.
+        if StartAtLogin.handOverAtLaunch() { return NSApp.terminate(nil) }
         // While the app is active: no Dock, no menu bar, no switching to another app (§9.2).
         NSApp.presentationOptions = [.hideDock, .hideMenuBar, .disableProcessSwitching]
         NSCursor.setHiddenUntilMouseMoves(true)
@@ -106,16 +108,18 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 apps: registry.tiles(installedApps: Self.installedApps(of: registry)),
                 address: HomeState.address(choosingFrom: NetworkInterface.current()), version: Self.version,
                 fingerprint: identity.fingerprint, idleOff: settings.idleOff ?? HomeState.defaultIdleOff,
-                storeFailed: paired == nil))
+                storeFailed: paired == nil,
+                // Until it has been finished once (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).
+                setup: settings.setupFinished ? nil : .start))
         let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(60))
         let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
         let host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: ReportedState(hub: hub),
             platform: platform())
-        // Every IPv4 interface, on protocol v1's fixed port.
+        // Every IPv4 interface, on protocol v1's fixed port. An instance handing over to launchd's may still hold it.
         let server = ControlServer(identity: identity, hub: hub)
         do {
-            _ = try await server.start()
+            _ = try await server.start(retryingFor: .seconds(10))
         } catch {
             return fail(.port)
         }
@@ -223,13 +227,21 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { app?.restart() }
                     }
+                case .setupFinished(let startAtLogin):
+                    // Kept as finished above, before the app may quit to hand over to launchd.
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            if StartAtLogin.apply(startAtLogin) { NSApp.terminate(nil) }
+                        }
+                    }
                 case .open(let entry) where entry.opens != .website:
                     // Jellyfin and handoff (Steam) come with their own phases.
                     Log.host.info("\(entry.id, privacy: .public) does not open yet")
                 default:
                     break
                 }
-            })
+            },
+            setupChecks: { await MacChecks.read() })
     }
 
     /// Shows what is in front: a surface or the home screen in the window, or another app by handoff, which opens it
