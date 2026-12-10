@@ -48,7 +48,7 @@ test('every other subject is named, and the check fails', () => {
   assert.equal(status, 1);
   for (const subject of bad) assert.ok(output.includes(`Not a Conventional Commit: ${subject}`), subject);
   assert.ok(!output.includes('Not a Conventional Commit: fix: a good one'));
-  assert.match(output, new RegExp(`${bad.length} commit message`));
+  assert.ok(output.includes(`${bad.length} commit message`), output);
 });
 
 test('a last subject without a newline is checked too', () => {

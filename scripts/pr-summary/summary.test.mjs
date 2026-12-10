@@ -148,7 +148,7 @@ test("a run where every job passed says so, with a row per job", () => {
     const comment = render(model());
     assert.ok(comment.startsWith(`${MARKER}\n## ✅ CI passed\n`));
     assert.match(comment, /` 0123456 ` · \[run #42\]\(https:\/\/github\.com\/example\/run\/1\) · 7m 5s/);
-    for (const { label } of CHECKS) assert.match(comment, new RegExp(`\\| ${label.replace(/[()]/g, "\\$&")} \\| ✅`));
+    for (const { label } of CHECKS) assert.ok(comment.includes(`| ${label} | ✅`), label);
     assert.match(comment, /\| Swift tests \(Linux\) \| ✅ 12 passed, 1 skipped \|/);
     assert.doesNotMatch(comment, /Failed tests/);
 });
