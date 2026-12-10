@@ -452,7 +452,7 @@ jobs:
       # plain-http server on the home network may load.
       - name: Check the app's Jellyfin pieces
         run: |
-          for script in setup sign-in signed-in; do
+          for script in setup sign-in signed-in playback; do
             find "$APP/Contents/Resources" -path "*/jellyfin/$script.js" | grep -q .
           done
           test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$APP/Contents/Info.plist")" = true

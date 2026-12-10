@@ -30,6 +30,16 @@ public enum JellyfinWeb {
         try resource("signed-in")
     }
 
+    /// The user script that tells the MMC when media starts playing in jellyfin-web (`Resources/jellyfin/playback.js`),
+    /// through the message handler `playbackHandler`; run it in a content world of its own
+    /// (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
+    public static func playbackScript() throws -> String {
+        try resource("playback")
+    }
+
+    /// The name of the message handler `playbackScript()` posts to.
+    public static let playbackHandler = "mmcPlayback"
+
     /// The entry jellyfin-web keeps for a server it is signed in to, as it writes one after a typed sign-in: the
     /// server's id and address, the user, and the token. It carries the token: hand it to the page only.
     public static func credentialsEntry(server: JellyfinServer, credentials: JellyfinCredentials) -> [String: Any] {

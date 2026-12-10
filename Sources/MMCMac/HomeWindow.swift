@@ -88,12 +88,7 @@ public final class HomeWindow {
                 surface = kept
                 if !resume { surface.load(link) }
             } else {
-                surface = makeSurface(id)
-                surfaces[id] = surface
-                surface.webView.frame = overlay.webView.frame
-                surface.webView.autoresizingMask = [.width, .height]
-                let stage = overlay.webView.superview
-                stage?.addSubview(surface.webView, positioned: .below, relativeTo: overlay.webView)
+                surface = add(id)
                 surface.load(link)
             }
             for closed in alive.use(id) {
@@ -102,6 +97,31 @@ public final class HomeWindow {
             self.front = surface
             showOnly(surface.webView)
         }
+    }
+
+    /// Keeps the surface `id` alive for good (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md): made,
+    /// hidden, if it is not alive, and never closed to make room for others. `load` loads `link` in it; a surface made
+    /// here always loads it.
+    public func keepAlive(_ id: String, link: String, load: Bool) {
+        alive.keep(id)
+        if let kept = surfaces[id] {
+            if load { kept.load(link) }
+            return
+        }
+        let surface = add(id)
+        surface.webView.isHidden = true
+        surface.load(link)
+    }
+
+    /// Makes the surface for `id` and puts it between the home page and the overlay.
+    private func add(_ id: String) -> ServiceSurface {
+        let surface = makeSurface(id)
+        surfaces[id] = surface
+        surface.webView.frame = overlay.webView.frame
+        surface.webView.autoresizingMask = [.width, .height]
+        let stage = overlay.webView.superview
+        stage?.addSubview(surface.webView, positioned: .below, relativeTo: overlay.webView)
+        return surface
     }
 
     /// Does a pointer action in the surface in front. The overlay draws the pointer from the state.

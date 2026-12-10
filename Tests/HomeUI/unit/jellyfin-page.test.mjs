@@ -130,3 +130,55 @@ test('the check finds the sign-in by server and user, however Jellyfin wrote the
   assert.equal(call(page(), 'signed-in.js', entry.Id, entry.UserId), false);
   assert.equal(call(page({ failing: true }), 'signed-in.js', entry.Id, entry.UserId), false);
 });
+
+// playback.js (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md), in a page with a document that keeps its
+// capturing listeners, media elements, and the Mac's message handler, which keeps what it is sent.
+function playbackPage({ handler = true } = {}) {
+  class HTMLMediaElement {
+    constructor(paused) {
+      this.paused = paused;
+    }
+  }
+  const listeners = [];
+  const posted = [];
+  const context = vm.createContext({
+    HTMLMediaElement,
+    document: {
+      addEventListener: (type, listener, capture) => listeners.push({ type, listener, capture }),
+    },
+  });
+  context.window = context;
+  if (handler) {
+    context.webkit = { messageHandlers: { mmcPlayback: { postMessage: (message) => posted.push(message) } } };
+  }
+  vm.runInContext(resource('playback.js'), context);
+  /** Fires `type` at `target` as the browser does (`isTrusted`), or as a page's script would. */
+  const fire = (type, target, { isTrusted = true } = {}) => {
+    for (const each of listeners.filter((one) => one.type === type)) each.listener({ type, target, isTrusted });
+  };
+  return { context, listeners, posted, fire, media: (paused = false) => new HTMLMediaElement(paused) };
+}
+
+test('playback tells the Mac when media starts playing, on its way down the document', () => {
+  const page = playbackPage();
+  assert.deepEqual(
+    page.listeners.map(({ type, capture }) => [type, capture]),
+    [['playing', true]],
+  );
+  page.fire('playing', page.media());
+  page.fire('playing', page.media());
+  assert.deepEqual(page.posted, ['playing', 'playing']);
+});
+
+test('a made-up event, paused media or another element is not playback', () => {
+  const page = playbackPage();
+  page.fire('playing', page.media(), { isTrusted: false });
+  page.fire('playing', page.media(true));
+  page.fire('playing', { paused: false });
+  assert.deepEqual(page.posted, []);
+});
+
+test('without the Mac’s handler, as in the page’s own world, the script listens to nothing', () => {
+  const page = playbackPage({ handler: false });
+  assert.deepEqual(page.listeners, []);
+});

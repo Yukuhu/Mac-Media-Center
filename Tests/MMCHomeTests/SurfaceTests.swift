@@ -105,6 +105,26 @@ import Testing
         #expect(one.use("prime") == ["youtube"])
     }
 
+    /// docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md: the Jellyfin surface, kept alive, is never
+    /// closed, and the three most recently used others stay alive besides it.
+    @Test func aKeptSurfaceIsNeverClosedAndLeavesTheOthersTheirRoom() {
+        var alive = AliveSurfaces()
+        #expect(alive.use("jellyfin") == [])
+        alive.keep("jellyfin")
+        #expect(alive.ids.isEmpty)
+        for id in ["youtube", "prime", "dazn"] { #expect(alive.use(id) == []) }
+        #expect(alive.use("jellyfin") == [])
+        #expect(alive.use("web") == ["youtube"])
+        #expect(alive.ids == ["prime", "dazn", "web"])
+        #expect(alive.kept == ["jellyfin"])
+        // Kept before it was ever used: the same.
+        var early = AliveSurfaces(limit: 1)
+        early.keep("jellyfin")
+        #expect(early.use("jellyfin") == [])
+        #expect(early.use("youtube") == [])
+        #expect(early.use("prime") == ["youtube"])
+    }
+
     @Test func eachServiceKeepsItsOwnDataStoreAndTheWebSurfaceNone() throws {
         let suite = "mmc-surface-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -139,6 +139,50 @@ import WebKit
         #expect(other as? Bool == false)
     }
 
+    /// docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md: the Jellyfin surface is not throttled
+    /// while hidden; other surfaces keep WebKit's default.
+    @Test func onlyAKeptAliveSurfaceRunsUnthrottledWhileHidden() {
+        let jellyfin = ServiceSurface(id: "jellyfin", store: .nonPersistent(), applicationName: nil, keptAlive: true)
+        let other = ServiceSurface(id: "youtube", store: .nonPersistent(), applicationName: nil)
+        let unthrottled = WKPreferences.InactiveSchedulingPolicy.none
+        #expect(jellyfin.webView.configuration.preferences.inactiveSchedulingPolicy == unthrottled)
+        #expect(other.webView.configuration.preferences.inactiveSchedulingPolicy != unthrottled)
+    }
+
+    /// The playback script's handler lives in the script's own world: the script reaches it, the page cannot, and a
+    /// `playing` event the page makes up is not playback.
+    @Test func theJellyfinSurfaceHearsPlaybackFromItsScriptsWorldOnly() async throws {
+        let surface = ServiceSurface(
+            id: "jellyfin", store: .nonPersistent(), applicationName: nil, keptAlive: true,
+            playbackScript: try JellyfinWeb.playbackScript())
+        var heard = 0
+        let base = URL(string: "https://jf.test/web/")
+        try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
+        let pageSees = try await surface.webView.evaluateJavaScript(
+            "typeof window.webkit?.messageHandlers?.\(JellyfinWeb.playbackHandler)", contentWorld: .page)
+        #expect(pageSees as? String == "undefined")
+
+        // A made-up event first, then what the script posts for real playback: messages come in order, so once the
+        // second is heard, the first would have been.
+        let posted = Finished(what: "the playback")
+        surface.onPlaybackStart = {
+            heard += 1
+            posted.done()
+        }
+        _ = try await surface.webView.evaluateJavaScript(
+            """
+            const media = document.createElement('audio');
+            document.body.append(media);
+            media.dispatchEvent(new Event('playing'));
+            'sent'
+            """, contentWorld: .page)
+        _ = try await surface.webView.evaluateJavaScript(
+            "window.webkit.messageHandlers.\(JellyfinWeb.playbackHandler).postMessage('playing'); 'posted'",
+            in: nil, contentWorld: ServiceSurface.playbackWorld)
+        try await posted.wait()
+        #expect(heard == 1)
+    }
+
     /// A plain-`http` Jellyfin server: the surface may stay on the origin of the `http` link it was told to load, and
     /// on no other (`SurfaceNavigation`).
     @Test func aPlainHttpLinkLetsTheSurfaceStayOnItsOrigin() {
@@ -206,6 +250,30 @@ import WebKit
         #expect(youtube.webView.superview == nil)
         #expect(stage.subviews.count == 5)
         #expect(stage.subviews.last === window.overlay.webView)
+    }
+
+    /// docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md: a surface kept alive is made hidden, and
+    /// never closed to make room for others.
+    @Test func aSurfaceKeptAliveWaitsHiddenAndIsNeverClosed() throws {
+        let window = HomeWindow(feed: HomeStateFeed(.surfaceSample), onMessage: { _ in })
+        window.keepAlive("jellyfin", link: "about:blank", load: true)
+        let jellyfin = try #require(window.surface(id: "jellyfin"))
+        #expect(window.front == nil)
+        #expect(jellyfin.webView.isHidden && jellyfin.webView.superview != nil)
+        #expect(!window.home.webView.isHidden)
+
+        for id in ["youtube", "prime", "dazn", Surfaces.web] {
+            window.show(.surface(id: id, link: "about:blank", resume: true))
+        }
+        #expect(Set(window.aliveSurfaces.keys) == ["jellyfin", "prime", "dazn", Surfaces.web])
+        #expect(jellyfin.webView.isHidden)
+
+        // Its playback brings it to the front as it is.
+        window.show(.surface(id: "jellyfin", link: "about:blank", resume: true))
+        #expect(window.front === jellyfin && !jellyfin.webView.isHidden)
+        // Kept again, it stays the same surface.
+        window.keepAlive("jellyfin", link: "about:blank", load: false)
+        #expect(window.surface(id: "jellyfin") === jellyfin)
     }
 }
 
