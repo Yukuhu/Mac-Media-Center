@@ -141,18 +141,25 @@ struct SimCommand: AsyncParsableCommand {
     func run() async throws {
         // stdio fully buffers a pipe, and the end-to-end script reads each event as it happens.
         setvbuf(stdout, nil, _IOLBF, 0)
+        // As the Mac app does: a peer that cycles connections must not use up the descriptors the server accepts with.
+        // Standard output carries only events, so a failure goes to standard error; the server runs either way.
+        do {
+            try OpenFileLimit.raise()
+        } catch {
+            fputs("mmc-sim: the open-file limit could not be raised (errno \(error.errno))\n", stderr)
+        }
         let directory = URL(fileURLWithPath: dataDir, isDirectory: true)
         let identity = try TLSIdentity.loadOrCreate(in: directory)
         let store = try FilePairingStore(directory: directory)
         let registry = try ServiceRegistry.bundled()
         // A pairings file that exists but cannot be read holds pairings: the hub then turns Home Control away, and the
-        // home screen says it is not reachable rather than offering to pair again. Without a home screen, no page reads
-        // the feed, and the router's page keys go nowhere.
+        // home screen says the pairings cannot be read, and offers a restart, rather than offering to pair again.
+        // Without a home screen, no page reads the feed, and the router's page keys go nowhere.
         let feed = HomeStateFeed(
             uiPort == nil
                 ? .withoutHomeScreen
                 : initialHomeState(
-                    paired: (try? store.hasPairings()) ?? true, registry: registry, fingerprint: identity.fingerprint))
+                    paired: try? store.hasPairings(), registry: registry, fingerprint: identity.fingerprint))
         let tvPrompter = pairing == .tv ? TVPairingPrompter(feed: feed, timeout: .seconds(promptTimeout)) : nil
         let prompter: any PairingPrompter = tvPrompter ?? SimPrompter(mode: pairing, timeout: .seconds(promptTimeout))
         let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)

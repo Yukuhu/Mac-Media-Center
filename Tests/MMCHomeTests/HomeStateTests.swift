@@ -64,7 +64,7 @@ import Testing
         #expect(
             try JSONTree.parse(HomeBridge.message(for: state)) == [
                 "type": "state", "bridge": 1, "language": "de", "clock": "24h", "paired": true,
-                "homeControl": "connected", "nowPlaying": ["title": "Big Buck Bunny", "state": "playing"],
+                "storeFailed": false, "homeControl": "connected", "nowPlaying": ["title": "Big Buck Bunny", "state": "playing"],
                 "apps": [
                     ["id": "youtube", "name": "YouTube", "icon": "play", "opens": "website"],
                     ["id": "settings", "icon": "gear", "opens": "settings"],
@@ -72,6 +72,21 @@ import Testing
                 "address": "127.0.0.1", "version": "0.1.0", "fingerprint": .string(String(repeating: "ab", count: 32)),
                 "idleOff": 60, "keyboard": nil, "prompt": nil, "pointer": nil,
             ])
+    }
+
+    @Test func aStoreThatCannotBeReadIsSentAndStays() throws {
+        var state = HomeState.sample()
+        state.apply(.storeFailed(host: "10.0.0.7"))
+        #expect(state.storeFailed)
+        #expect(try JSONTree.parse(HomeBridge.message(for: state))["storeFailed"] == true)
+        // Only a restart reads the pairings again: nothing the hub reports clears it.
+        for event in [
+            ControlEvent.connected(host: "10.0.0.7"), .disconnected, .paired(host: "10.0.0.7"), .unpaired,
+        ] {
+            state.apply(event)
+            #expect(state.storeFailed, "\(event)")
+        }
+        #expect(HomeState.sample().storeFailed == false)
     }
 
     @Test func thePointerIsSentAsItsPosition() throws {
@@ -180,6 +195,7 @@ import Testing
             #expect(HomeBridge.pageMessage(#"{"type":"setIdleOff","minutes":\#(minutes)}"#) == .setIdleOff(minutes: minutes))
         }
         #expect(HomeBridge.pageMessage(#"{"type":"unpair"}"#) == .unpair)
+        #expect(HomeBridge.pageMessage(#"{"type":"restart"}"#) == .restart)
         for refused in [
             #"{"type":"screen","screen":"jellyfin"}"#, #"{"type":"screen"}"#,
             #"{"type":"setLanguage","language":"fr"}"#, #"{"type":"setLanguage","language":1}"#,

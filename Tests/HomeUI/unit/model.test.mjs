@@ -43,6 +43,7 @@ test('the state message is read tolerantly', () => {
     language: 'fr',
     clock: 'sundial',
     paired: 'yes',
+    storeFailed: 'yes',
     homeControl: 'connected',
     nowPlaying: { state: 'idle', title: 'x' },
     apps: [
@@ -60,6 +61,7 @@ test('the state message is read tolerantly', () => {
     language: 'en',
     clock: '24h',
     paired: false,
+    storeFailed: false,
     // Connected means nothing without a pairing.
     connected: false,
     nowPlaying: null,
@@ -169,6 +171,20 @@ test('unpairing forgets the grace and the connection', () => {
   // Paired again: never connected since, so connecting, with a new grace.
   assert.equal(linkView(model, T0 + 70_000), 'connecting');
   assert.equal(linkView(model, T0 + 70_000 + GRACE_MS), 'unreachable');
+});
+
+test('pairings that cannot be read say so whatever the link, and need no grace', () => {
+  const failed = state({ storeFailed: true });
+  assert.equal(failed.storeFailed, true);
+  let model = receive(createModel(), failed, T0);
+  assert.equal(linkView(model, T0), 'storeFailed');
+  assert.equal(linkView(model, T0 + GRACE_MS), 'storeFailed');
+  assert.equal(msUntilLinkChange(model, T0), null);
+  // Not paired or connected, as the host could still say, changes nothing: only a restart reads the pairings again.
+  model = receive(model, state({ storeFailed: true, paired: false }), T0 + 1);
+  assert.equal(linkView(model, T0 + 1), 'storeFailed');
+  model = receive(model, state({ storeFailed: true, homeControl: 'connected' }), T0 + 2);
+  assert.equal(linkView(model, T0 + 2), 'storeFailed');
 });
 
 test('an app item names its app', () => {

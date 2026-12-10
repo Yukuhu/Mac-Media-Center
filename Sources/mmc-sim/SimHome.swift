@@ -7,13 +7,15 @@ extension HomeLanguage: ExpressibleByArgument {}
 extension HomeClock: ExpressibleByArgument {}
 
 extension SimCommand {
-    /// What the home screen shows at start: the options, `paired`, the registry's apps that are installed here, and
-    /// this simulator's version and certificate fingerprint.
-    func initialHomeState(paired: Bool, registry: ServiceRegistry, fingerprint: String?) -> HomeState {
+    /// What the home screen shows at start: the options, `paired` (nil when the pairings cannot be read, which shows as
+    /// paired, and as a store that failed), the registry's apps that are installed here, and this simulator's version
+    /// and certificate fingerprint.
+    func initialHomeState(paired: Bool?, registry: ServiceRegistry, fingerprint: String?) -> HomeState {
         HomeState(
-            language: language, clock: clock, paired: paired, homeControl: .disconnected, nowPlaying: nil,
+            language: language, clock: clock, paired: paired ?? true, homeControl: .disconnected, nowPlaying: nil,
             apps: registry.tiles(installedApps: Set(installedApps)),
-            address: HomeState.address(forListeningHost: host), version: Self.version, fingerprint: fingerprint)
+            address: HomeState.address(forListeningHost: host), version: Self.version, fingerprint: fingerprint,
+            storeFailed: paired == nil)
     }
 }
 
@@ -51,6 +53,7 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .keyboard(let action, let secret): keyboardLine(action, secret: secret)
     case .promptAnswer(let accept): promptAnswerLine(accept: accept)
     case .unpairFailed: errorLine("unpair failed: the pairings could not be saved")
+    case .restart: restartLine()
     case .command(let command): commandLine(command)
     case .volume(let indicator): volumeLine(indicator)
     }

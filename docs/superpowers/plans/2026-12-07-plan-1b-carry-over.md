@@ -11,6 +11,11 @@ JSON boolean from a number, the drive's cache is flushed on macOS, mmc-sim reads
 CI never cancels a run on `main`, and the codec, hub, server and simulator tests this list asked for exist. Those
 items are gone from this list. Each section below says why what remains stays. Line numbers are as of the end of that branch.
 
+[The Mac app hardening](../specs/2026-12-09-mac-app-hardening-design.md) closed what was left for the Mac app's own
+code: Settings offers a restart when the pairings cannot be read, a failed directory flush no longer leaves the store's
+memory and its file apart, a crash while the TLS identity is first written no longer leaves a key alone, and the app
+raises its open-file limit. Those items are gone too.
+
 ## Protocol core
 
 These are contracts and limits the Mac app's own code has to keep or decide; they change nothing Home Control sees
@@ -24,14 +29,6 @@ today.
   (`WebSocketBridge.sendText`, `Sources/MMCServer/WebSocketBridge.swift:240`) and never reuses a connection id
   (`WebSocketBridge.lastID`, line 70); `ControlHub.opened` would take a reused id as the end of the connection it
   named first (`ControlHub.swift:135`). The app must keep both.
-
-## Pairing store
-
-The simulator shows the failure; the restart itself is the Mac app's.
-
-- A `pairings.json` that exists but cannot be read fails every call, and stays failed until the store is created again
-  (`Sources/MMCProtocol/PairingStore.swift`). The hub now reports it as `ControlEvent.storeFailed(host:)`, and
-  mmc-sim's overlay shows a toast asking for a restart. The Mac app has to offer the restart.
 
 ## Simulator
 
@@ -68,16 +65,8 @@ These need a Home Control checkout and Java to run and check, which the carry-ov
 
 ## From the CI and hardening branch
 
-The first three are robustness work whose test needs a crash or a failing disk, better done with the Mac app's own
-store. The server's limits change what Home Control sees and want the owner's call. The toolchains need the runner
-images.
+The server's limits change what Home Control sees and want the owner's call. The toolchains need the runner images.
 
-- A directory flush that fails after the rename throws although the file on disk has changed. After such a failure
-  in `unpairAll`, memory and disk differ until the store is created again (`SafeFile.swift:37-39`,
-  `Sources/MMCProtocol/PairingStore.swift:83-89`).
-- A crash between writing the identity's key and its certificate leaves the key alone, which every later start
-  refuses as `Incomplete` until someone deletes it. Writing and flushing both temporary files before either rename
-  would narrow the window (`TLSIdentity.create`, `Sources/MMCServer/TLSIdentity.swift:101-102`).
 - Every read counts as activity, a part of a frame included, so a welcomed peer can hold its slot for as long as it
   drip-feeds a frame (`WebSocketBridge.channelReadComplete`, `Sources/MMCServer/WebSocketBridge.swift:135`).
 - `mmc-sim --host` accepts host names, and the server binds the first address a name resolves to
@@ -89,14 +78,15 @@ images.
   `Sources/MMCServer/ServerLimits.swift:102`).
 - A message before `welcome` may be as large as any other (1 MiB), although `hello` and `ping` need a few hundred
   bytes. A smaller limit before `welcome` would cut what a peer that has not said hello can queue
-  (`ControlServer.configure`, `ControlServer.swift:238`).
+  (`ControlServer.configure`, `ControlServer.swift:238`). The owner decided, for the Mac app hardening, to keep `/hc`
+  as it is: the 1 MiB maximum is part of protocol v1.
 - The messages already waiting when a connection is closed as overloaded still reach the hub, at most 64 messages
   or 4 MiB (`WebSocketBridge.endConnection`, `WebSocketBridge.swift:288`).
 - What the final review's flood probe measured (release mmc-sim on Linux; one address cycling connections that queue
   ~1 MB messages at about 110 MB/s, closing them by overload or by a plain TCP close): bounded memory, with RSS
   levelling off at about 350 MB under glibc's default allocator and at about 60–140 MB with `MALLOC_ARENA_MAX=2`,
-  and a quit of 1 s. What it did not measure: macOS's allocator, the Mac app's file-descriptor limit (a GUI app's soft
-  limit is often 256), and a flood from four addresses at once.
+  and a quit of 1 s. What it did not measure: macOS's allocator, and a flood from four addresses at once. (The Mac app
+  now raises its soft limit on open files to 4096, where a GUI app's is often 256.)
 - CI does not pin its toolchains: it uses the Swift and Xcode that the runner images carry (`ci.yml:19`, `:31` and
   `:46`).
 

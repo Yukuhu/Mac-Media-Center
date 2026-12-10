@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { js } from './ui.mjs';
 
-const { IDLE_CHOICES, fingerprintText, settingsAction, settingsRemembered, settingsRows } = await import(
-  js('settings.js')
-);
+const { IDLE_CHOICES, fingerprintText, homeControlItem, settingsAction, settingsRemembered, settingsRows } =
+  await import(js('settings.js'));
 const { move, startFocus } = await import(js('focus.js'));
 
 const state = (fields = {}) => ({ language: 'en', paired: true, idleOff: 60, ...fields });
@@ -21,6 +20,15 @@ test('paired, the first row unpairs; not paired, it explains pairing', () => {
     { id: 'idleOff', items: ['idle:0', 'idle:15', 'idle:30', 'idle:60', 'idle:120'] },
   ]);
   assert.deepEqual(settingsRows(state({ paired: false }))[0], { id: 'homeControl', items: ['pair-help'] });
+});
+
+test('while the pairings cannot be read, the first row restarts, paired or not', () => {
+  for (const paired of [true, false]) {
+    assert.deepEqual(settingsRows(state({ paired, storeFailed: true }))[0], { id: 'homeControl', items: ['restart'] });
+    assert.equal(homeControlItem(state({ paired, storeFailed: true })), 'restart');
+  }
+  assert.equal(homeControlItem(state()), 'unpair');
+  assert.equal(homeControlItem(state({ paired: false })), 'pair-help');
 });
 
 test('focus starts on the first row, and enters a choice row at its current value', () => {
@@ -42,6 +50,8 @@ test('focus starts on the first row, and enters a choice row at its current valu
 test('OK on each item asks for what it says', () => {
   assert.deepEqual(settingsAction('unpair'), { kind: 'confirmUnpair' });
   assert.deepEqual(settingsAction('pair-help'), { kind: 'pairHelp' });
+  // At once: a restart loses nothing a confirmation would protect.
+  assert.deepEqual(settingsAction('restart'), { kind: 'send', message: { type: 'restart' } });
   assert.deepEqual(settingsAction('language:de'), { kind: 'send', message: { type: 'setLanguage', language: 'de' } });
   assert.deepEqual(settingsAction('idle:120'), { kind: 'send', message: { type: 'setIdleOff', minutes: 120 } });
   assert.equal(settingsAction('idle:45'), null);

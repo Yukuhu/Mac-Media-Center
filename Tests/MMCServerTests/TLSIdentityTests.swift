@@ -123,4 +123,49 @@ private func withDataDirectory(_ body: (URL) throws -> Void) throws {
             }
         }
     }
+
+    /// A crash between the creation's two renames leaves the key, and its certificate staged next to it: the next
+    /// start finishes the creation, with that certificate.
+    @Test func aCreationCutShortBetweenItsRenamesIsFinished() throws {
+        try withDataDirectory { directory in
+            let created = try TLSIdentity.loadOrCreate(in: directory)
+            let certificate = directory.appendingPathComponent("identity-cert.pem")
+            let staged = directory.appendingPathComponent("identity-cert.pem.tmp")
+            try FileManager.default.moveItem(at: certificate, to: staged)
+
+            #expect(try TLSIdentity.loadOrCreate(in: directory).fingerprint == created.fingerprint)
+            #expect(
+                try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == [
+                    "identity-cert.pem", "identity-key.pem",
+                ])
+        }
+    }
+
+    /// Only the key's own certificate finishes a creation: anything else staged next to a key alone leaves it refused,
+    /// and nothing changes on disk.
+    @Test(arguments: ["another key's certificate", "not a certificate"])
+    func aKeyAloneWithAnotherStagedFileIsStillIncomplete(staged: String) throws {
+        try withDataDirectory { other in
+            _ = try TLSIdentity.loadOrCreate(in: other)
+            try withDataDirectory { directory in
+                _ = try TLSIdentity.loadOrCreate(in: directory)
+                let stagedFile = directory.appendingPathComponent("identity-cert.pem.tmp")
+                try FileManager.default.removeItem(at: directory.appendingPathComponent("identity-cert.pem"))
+                let content =
+                    staged == "not a certificate"
+                    ? Data("-----BEGIN CERTIFICATE-----\nnot base64\n".utf8)
+                    : try Data(contentsOf: other.appendingPathComponent("identity-cert.pem"))
+                try content.write(to: stagedFile)
+
+                #expect(throws: TLSIdentity.Incomplete(missingFile: "identity-cert.pem", directory: directory)) {
+                    try TLSIdentity.loadOrCreate(in: directory)
+                }
+                #expect(
+                    try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == [
+                        "identity-cert.pem.tmp", "identity-key.pem",
+                    ])
+                #expect(try Data(contentsOf: stagedFile) == content)
+            }
+        }
+    }
 }

@@ -25,6 +25,8 @@ public enum HomeBridge {
         case setIdleOff(minutes: Int)
         /// Unpair confirmed in Settings (home page).
         case unpair
+        /// Restart chosen in Settings while the pairings cannot be read (home page).
+        case restart
         /// A key on the on-screen keyboard (overlay page).
         case keyboard(KeyboardAction)
         /// The answer to the pairing prompt `id`: Allow or Don't allow (overlay page).
@@ -94,7 +96,7 @@ public enum HomeBridge {
         switch message {
         case .ready: true
         case .keyboard, .answerPrompt: page == .overlay
-        case .open, .screen, .setLanguage, .setIdleOff, .unpair: page == .home
+        case .open, .screen, .setLanguage, .setIdleOff, .unpair, .restart: page == .home
         }
     }
 
@@ -136,6 +138,8 @@ public enum HomeBridge {
             return .setIdleOff(minutes: minutes)
         case "unpair":
             return .unpair
+        case "restart":
+            return .restart
         case "keyboard":
             return keyboardAction(raw).map(PageMessage.keyboard)
         case "prompt":
@@ -203,8 +207,8 @@ private struct StateMessage: Encodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case type, bridge, language, clock, paired, homeControl, nowPlaying, apps, address, version, fingerprint,
-            idleOff, keyboard, prompt, pointer
+        case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
+            fingerprint, idleOff, keyboard, prompt, pointer
     }
 
     private struct Pointer: Encodable {
@@ -290,6 +294,7 @@ private struct StateMessage: Encodable {
         try container.encode(state.language.rawValue, forKey: .language)
         try container.encode(state.clock.rawValue, forKey: .clock)
         try container.encode(state.paired, forKey: .paired)
+        try container.encode(state.storeFailed, forKey: .storeFailed)
         try container.encode(state.homeControl.rawValue, forKey: .homeControl)
         if let nowPlaying = state.nowPlaying {
             try container.encode(Playing(nowPlaying: nowPlaying), forKey: .nowPlaying)

@@ -50,22 +50,27 @@ public enum MacOutputVolume {
         return AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable.boolValue
     }
 
-    private static func read<Value>(
+    /// A property of plain bytes (`Float32`, `UInt32`), passed to Core Audio as its bytes.
+    private static func read<Value: BitwiseCopyable>(
         _ selector: AudioObjectPropertySelector, of device: AudioObjectID, as initial: Value
     ) -> Value? {
         var address = outputAddress(selector)
         guard AudioObjectHasProperty(device, &address) else { return nil }
         var value = initial
         var size = UInt32(MemoryLayout<Value>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value : nil
+        let status = withUnsafeMutableBytes(of: &value) { bytes in
+            AudioObjectGetPropertyData(device, &address, 0, nil, &size, bytes.baseAddress!)
+        }
+        return status == noErr ? value : nil
     }
 
-    private static func write<Value>(
+    private static func write<Value: BitwiseCopyable>(
         _ selector: AudioObjectPropertySelector, of device: AudioObjectID, _ value: Value
     ) {
         var address = outputAddress(selector)
-        var value = value
-        let status = AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Value>.size), &value)
+        let status = withUnsafeBytes(of: value) { bytes in
+            AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(bytes.count), bytes.baseAddress!)
+        }
         if status != noErr {
             Log.host.error("the output's volume could not be set: \(status, privacy: .public)")
         }

@@ -77,6 +77,12 @@ import Testing
         // A wildcard names no one address, so the card asks for the Mac's address instead.
         #expect(withSteam.address == nil)
         #expect(withSteam.apps.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "steam", "settings"])
+        #expect(!state.storeFailed && !withSteam.storeFailed)
+
+        // Pairings that cannot be read hold pairings, and the home screen says they cannot be read.
+        let unreadable = command.initialHomeState(paired: nil, registry: registry, fingerprint: nil)
+        #expect(unreadable.paired)
+        #expect(unreadable.storeFailed)
     }
 
     @Test(arguments: [
@@ -196,6 +202,8 @@ import Testing
         #expect(keyboardLine(.close, secret: false) == #"{"close":true,"event":"keyboard"}"#)
         #expect(promptAnswerLine(accept: true) == #"{"answer":"accept","event":"promptAnswer"}"#)
         #expect(promptAnswerLine(accept: false) == #"{"answer":"decline","event":"promptAnswer"}"#)
+        #expect(restartLine() == #"{"event":"restart"}"#)
+        #expect(hostEventLine(.restart) == restartLine())
         #expect(
             openLine(app: "youtube", link: "https://www.youtube.com/")
                 == #"{"app":"youtube","event":"open","uri":"https://www.youtube.com/"}"#)

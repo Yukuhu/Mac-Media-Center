@@ -139,6 +139,36 @@ import Testing
         }
     }
 
+    /// Restart is what Settings offers while the pairings cannot be read (docs/superpowers/specs/
+    /// 2026-12-09-mac-app-hardening-design.md): the host reports it, and the platform restarts.
+    @Test func aRestartIsReportedWhileThePairingsCannotBeRead() async throws {
+        try await withHost { host in
+            host.host.feed.update { $0.storeFailed = true }
+            host.page(.restart)
+            try await host.wait(for: "the restart") { $0 == [.event(.restart)] }
+        }
+    }
+
+    /// At any other time a restart would only stop the app: the host ignores it. Page messages are handled in order,
+    /// so once the next one's event is in, the restart has been handled.
+    @Test func aRestartIsIgnoredWhileThePairingsCanBeRead() async throws {
+        try await withHost(pairedKey: true) { host in
+            host.page(.restart)
+            host.page(.screen(.settings))
+            try await host.wait(for: "the screen's event") { $0.contains(.event(.screen(.settings))) }
+            #expect(!host.records.contains(.event(.restart)))
+        }
+    }
+
+    @Test func aStoreThatCannotBeReadMarksTheState() async throws {
+        try await withHost(store: MemoryStore(failsToRead: true)) { host in
+            let control = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(String(repeating: "0", count: 64)), from: control.id)
+            try await host.wait(for: "the hub's event") { $0.contains(.event(.hub(.storeFailed(host: "10.0.0.7")))) }
+            #expect(host.host.feed.state.storeFailed)
+        }
+    }
+
     @Test func anUnpairGoesThroughTheHub() async throws {
         try await withHost(pairedKey: true) { host in
             host.page(.unpair)
@@ -162,6 +192,7 @@ import Testing
         #expect(HomeHost.Event.screen(.settings).description == "screen settings")
         #expect(HomeHost.Event.openRefused(appID: "dazn").description == "open dazn refused: not on the Apps row")
         #expect(HomeHost.Event.unpairFailed.description == "unpair failed: the pairings could not be saved")
+        #expect(HomeHost.Event.restart.description == "restart: the pairings cannot be read")
         #expect(
             HomeHost.Event.front(.surface(id: "youtube", link: "https://www.youtube.com/watch?v=s3cret", resume: false))
                 .description == "front youtube")

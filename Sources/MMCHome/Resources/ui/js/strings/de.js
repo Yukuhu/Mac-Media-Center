@@ -6,6 +6,7 @@ export default Object.freeze({
   'status.connected': 'Home Control',
   'status.connecting': 'Verbinde mit Home Control …',
   'status.unreachable': 'Home Control nicht erreichbar',
+  'status.storeFailed': 'Kopplungen nicht lesbar',
   'status.unpaired': 'Nicht gekoppelt',
 
   'hero.ok': 'OK',
@@ -26,15 +27,19 @@ export default Object.freeze({
 
   'unreachable.title': 'Home Control ist nicht erreichbar',
   'unreachable.body': 'Die Apps funktionieren weiterhin.',
+  'storeFailed.title': 'Die Kopplungen dieses Macs sind nicht lesbar',
+  'storeFailed.body': 'Home Control kann sich wieder verbinden, sobald Mac Media Center neu startet. Starte es in den Einstellungen neu.',
 
   'settings.title': 'Einstellungen',
   'settings.homeControl': 'Home Control',
   'settings.status.connected': 'Verbunden',
   'settings.status.connecting': 'Verbinde …',
   'settings.status.unreachable': 'Nicht erreichbar',
+  'settings.status.storeFailed': 'Kopplungen nicht lesbar',
   'settings.status.unpaired': 'Nicht gekoppelt',
   'settings.address': 'Adresse dieses Macs: {address}',
   'settings.unpair': 'Home Control entkoppeln',
+  'settings.restart': 'Mac Media Center neu starten',
   'settings.pairHelp': 'So wird gekoppelt',
   'settings.language': 'Sprache',
   'settings.display': 'Bild und Energie',
@@ -75,7 +80,7 @@ export default Object.freeze({
 
   'toast.paired': 'Home Control ist gekoppelt',
   'toast.pairingFailed': 'Koppeln fehlgeschlagen. Versuche es im Setup von Home Control erneut.',
-  'toast.storeFailed': 'Die Kopplungen dieses Macs sind nicht lesbar. Starte Mac Media Center neu.',
+  'toast.storeFailed': 'Die Kopplungen dieses Macs sind nicht lesbar. Starte Mac Media Center in den Einstellungen neu.',
 
   'volume.level': 'Lautstärke',
   'volume.muted': 'Stumm',

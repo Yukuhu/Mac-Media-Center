@@ -132,8 +132,9 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [power and volume's](docs/superpowers/specs/2026-12-09-power-display-volume-design.md#checked-by-hand-on-a-mac),
 [the local remote's](docs/superpowers/specs/2026-12-09-local-remote-design.md#checked-by-hand-on-a-mac),
 [now playing's](docs/superpowers/specs/2026-12-09-now-playing-design.md#checked-by-hand-on-a-mac),
-[updates'](docs/superpowers/specs/2026-12-09-updates-and-signing-design.md#checked-by-hand-on-a-mac) and
-[Steam's](docs/superpowers/specs/2026-12-09-steam-handoff-design.md#checked-by-hand-on-a-mac).
+[updates'](docs/superpowers/specs/2026-12-09-updates-and-signing-design.md#checked-by-hand-on-a-mac),
+[Steam's](docs/superpowers/specs/2026-12-09-steam-handoff-design.md#checked-by-hand-on-a-mac) and
+[the hardening's](docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md#checked-by-hand-on-a-mac).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
 idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. A
@@ -302,8 +303,13 @@ overlay: "Allow Home Control?", with the address that asks, the name Home Contro
 countdown from `--prompt-timeout`. OK on Allow pairs; Don't allow, Back or Home declines; an unanswered prompt times
 out. An address that was declined, or that let its prompt time out, is declined without a prompt for 30 seconds. The
 answer prints `{"event":"promptAnswer","answer":"accept"}` before the hub's own lines, and the overlay shows a short
-toast when the pairing worked or failed. With or without `--pairing tv`, a pairings file that cannot be read shows a
-toast that asks to restart Mac Media Center whenever it turns a paired Home Control away.
+toast when the pairing worked or failed.
+
+**Pairings that cannot be read:** with or without `--pairing tv`, a pairings file that exists but cannot be read
+(make `pairings.json` in the data directory a folder to try it) turns every paired Home Control away until the app
+restarts. The home screen says so from the start, and the overlay shows a toast whenever a Home Control is turned
+away. Settings then offers "Restart Mac Media Center" in place of Unpair; OK on it prints `{"event":"restart"}`, and
+mmc-sim keeps running. The Mac app quits and opens itself again.
 
 The pages and the service registry are copied into the build, so run `swift build` again after changing them. The
 home screen listens on loopback by default; it has no login, so keep it there unless you know who else is on the

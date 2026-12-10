@@ -8,10 +8,16 @@ import { LANGUAGES } from './i18n.js';
 /** The idle times Settings offers, in minutes; 0 is never. The host's HomeState.idleOffChoices. */
 export const IDLE_CHOICES = Object.freeze([0, 15, 30, 60, 120]);
 
+/** The Home Control section's button: Restart while the pairings cannot be read, else Unpair or How to pair. */
+export function homeControlItem(state) {
+  if (state.storeFailed) return 'restart';
+  return state.paired ? 'unpair' : 'pair-help';
+}
+
 /** The focusable rows: the Home Control button, the language choices, the idle choices. */
 export function settingsRows(state) {
   return [
-    { id: 'homeControl', items: [state.paired ? 'unpair' : 'pair-help'] },
+    { id: 'homeControl', items: [homeControlItem(state)] },
     { id: 'language', items: LANGUAGES.map((language) => `language:${language}`) },
     { id: 'idleOff', items: IDLE_CHOICES.map((minutes) => `idle:${minutes}`) },
   ];
@@ -25,10 +31,11 @@ export function settingsRemembered(state) {
 }
 
 /**
- * What OK on `item` does: `{kind: 'send', message}` for a choice, `{kind: 'confirmUnpair'}`, `{kind: 'pairHelp'}`,
- * or null for anything else.
+ * What OK on `item` does: `{kind: 'send', message}` for a choice and for Restart (at once: a restart loses nothing a
+ * confirmation would protect), `{kind: 'confirmUnpair'}`, `{kind: 'pairHelp'}`, or null for anything else.
  */
 export function settingsAction(item) {
+  if (item === 'restart') return { kind: 'send', message: { type: 'restart' } };
   if (item === 'unpair') return { kind: 'confirmUnpair' };
   if (item === 'pair-help') return { kind: 'pairHelp' };
   if (typeof item !== 'string') return null;
