@@ -16,7 +16,7 @@ What runs on every pull request and every push to `main`, and how a release is m
 | Build mmc-sim | One debug `mmc-sim` with its resources, for both browser jobs. |
 | Home screen unit tests | `node --test` on the home page's modules. |
 | Browser tests (WebKit), Browser tests (Chromium) | The Playwright tests in one engine each, against this run's `mmc-sim`. |
-| Jellyfin sign-in | The sign-in through Home Control against the official Jellyfin server on loopback (`scripts/ci/jellyfin-test-server.sh`), with this run's `mmc-sim`, and jellyfin-web signed in by the surface's scripts, in WebKit and Chromium. |
+| Jellyfin sign-in | The sign-in through Home Control against the official Jellyfin server on loopback (`scripts/ci/jellyfin-test-server.sh`), with this run's `mmc-sim`; jellyfin-web signed in by the surface's scripts, as one session Home Control can control, in WebKit and Chromium; and Home Control playing a clip to it, in Chromium. |
 | Build and test on macOS | The package with the Mac app, and its tests; on a crash, the crash report and a run one test at a time. |
 | Build the app | The app bundle at this run's version, the Jellyfin checks, and a rehearsal of a release with a throwaway identity and update key, through the same scripts. |
 | Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks and of the summary script. |

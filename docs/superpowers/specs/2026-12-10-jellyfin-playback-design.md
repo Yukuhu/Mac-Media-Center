@@ -1,6 +1,6 @@
 # Jellyfin, part 3: Home Control plays to the Mac
 
-**Status:** to be built in the next draft pull request, for the owner to review. Follows
+**Status:** built in the same draft pull request, for the owner to review; this document says what was built. Follows
 [part 2](2026-12-10-jellyfin-sign-in-design.md) and design §12.1 ("kept alive") and §12.2. Everything marked
 **[designer's call]** may still be changed.
 
@@ -84,25 +84,32 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
 
 ## Tests
 
-- **Against a real Jellyfin 12.4 on loopback** (CI's "Jellyfin sign-in" job), in Chromium, with autoplay allowed as
-  the Mac allows it, and in WebKit:
-  - jellyfin-web signed in by the surface's scripts with the MMC's credentials is **one** session, which Home
-    Control's user can control;
-  - in Chromium, Home Control's `PlayNow` with a start position plays the clip from there, and `Pause` pauses it;
-  - the playback script reports that playback, once, and reports nothing for a paused clip or a made-up event.
+- **Against a real Jellyfin 12.4 on loopback.** The test server now has a Movies library with one 20-second VP9 and
+  Opus clip, which `scripts/ci/jellyfin-test-server.sh` makes with ffmpeg and names in `JELLYFIN_TEST_ITEM`.
+  - Browser, in CI's "Jellyfin sign-in" job:
+    - in WebKit and Chromium, jellyfin-web signed in by the surface's scripts with the MMC's credentials is **one**
+      session, which Home Control's user can control; with part 2's client name, that check fails;
+    - in Chromium, with autoplay allowed as the Mac allows it: Home Control's `PlayNow` with a start position plays
+      the clip from there; the playback script reports it, and nothing for a made-up event; `Pause` pauses it;
+    - mmc-sim, signed in, prints the keep-alive, and `surfacePlaying` brings Jellyfin back to the front.
+  - Swift, in CI's Linux job: Jellyfin keeps the MMC's device under jellyfin-web's client.
 - **Swift, with the stub Jellyfin API:**
   - the sign-in's requests name the client "Jellyfin Web";
-  - the host asks to keep Jellyfin alive at start when signed in to the named server, after a sign-in, and not
-    otherwise;
-  - Jellyfin's playback brings it to the front from the home screen, another surface and a handoff, and wakes the
-    screen;
-  - nothing happens over Jellyfin, or for another surface's playback.
-- **Swift, against the real server:** the MMC's credentials and jellyfin-web make one session.
-- **mmc-sim, in the browser tests:** the keep-alive line and the `surfacePlaying` command.
+  - the host keeps Jellyfin alive at start when signed in to the named server, once, and opening it then resumes it;
+    after a sign-in, without loading it again; and not without a sign-in to that server;
+  - Jellyfin's playback brings it to the front from the home screen, another surface and a handoff, waking the screen
+    first;
+  - nothing happens over Jellyfin itself, or for another surface's playback;
+  - a surface kept alive is never closed, and the three most recently used others stay alive besides it.
+- **Node:** the playback script posts for the browser's own `playing` events on playing media only, listens on the
+  way down the document, and does nothing without its handler.
+- **mmc-sim:** the `surfacePlaying` command, the keep-alive line, and, in the browser tests, playback bringing Jellyfin
+  to the front after waking the screen.
 - **macOS:**
-  - the Jellyfin surface is not throttled while hidden, and is never closed for others;
-  - the playback script, in its own world, reports a page's playing media;
-  - other surfaces are unchanged.
+  - only the Jellyfin surface is unthrottled while hidden;
+  - the playback handler is reachable from the script's world, not from the page's, and a made-up event is not
+    playback;
+  - a surface kept alive waits hidden, is never closed for four others, and comes to the front as it is.
 
 ## Checked by hand on a Mac (needs Home Control's side)
 
