@@ -140,8 +140,11 @@ final class HostHarness: Sendable {
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
 
-    /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices.
-    init(store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil) throws {
+    /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices. `jellyfin` is
+    /// the Jellyfin server the host starts with, as kept.
+    init(
+        store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil
+    ) throws {
         let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
         var start = HomeState.sample(paired: pairedKey)
@@ -186,6 +189,7 @@ final class HostHarness: Sendable {
                     log.update { $0.append(.checksRead) }
                     return checks.value
                 }),
+            jellyfin: jellyfin,
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) })
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
@@ -232,9 +236,9 @@ final class HostHarness: Sendable {
 
 func withHost(
     store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
-    _ body: (HostHarness) async throws -> Void
+    jellyfin: JellyfinServer? = nil, _ body: (HostHarness) async throws -> Void
 ) async throws {
-    let harness = try HostHarness(store: store, pairedKey: pairedKey, registry: registry)
+    let harness = try HostHarness(store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)

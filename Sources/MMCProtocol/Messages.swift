@@ -1,6 +1,10 @@
 /// Constants of protocol v1 (`docs/protocol/v1/README.md`).
 public enum ProtocolV1 {
     public static let featureControl = "control.v1"
+    /// Jellyfin's messages (`jellyfin`, `jellyfinQuickConnect`, `jellyfinQuickConnectResult`, `jellyfinClient`).
+    public static let featureJellyfin = "jellyfin.v1"
+    /// What the MMC's `welcome` lists.
+    public static let features = [featureControl, featureJellyfin]
     public static let port = 47800
     public static let path = "/hc"
     public static let maxMessageBytes = 1 << 20
@@ -63,6 +67,10 @@ public enum Inbound: Sendable, Equatable {
     case key(KeyCommand)
     case openLink(String)
     case ping(Int)
+    /// Home Control's Jellyfin server (`jellyfin.v1`).
+    case jellyfin(JellyfinServer)
+    /// Home Control's answer to `jellyfinQuickConnect` (`jellyfin.v1`).
+    case jellyfinQuickConnectResult(QuickConnectResult)
     /// A message that is unreadable or of an unknown type; the payload says why (never the content).
     case ignored(String)
 }
@@ -134,4 +142,9 @@ public enum Outbound: Sendable, Equatable {
     case welcome(Welcome)
     case state(MMCState)
     case pong(Int)
+    /// Asks Home Control to approve a Quick Connect `code` (`jellyfin.v1`). The code is a short-lived secret: it is
+    /// never printed.
+    case jellyfinQuickConnect(id: Int, code: String)
+    /// The Jellyfin device the MMC signed in as, and its user (`jellyfin.v1`).
+    case jellyfinClient(deviceId: String, userId: String)
 }

@@ -43,6 +43,21 @@ public enum Codec {
         case "ping":
             guard let id = int(object["id"]) else { return .ignored("ping without id") }
             return .ping(id)
+        case "jellyfin":
+            guard let url = object["serverUrl"] as? String, let serverId = object["serverId"] as? String,
+                let userId = object["userId"] as? String,
+                let server = JellyfinServer(serverUrl: url, serverId: serverId, userId: userId)
+            else { return .ignored("jellyfin without a valid server") }
+            return .jellyfin(server)
+        case "jellyfinQuickConnectResult":
+            guard let id = int(object["id"]) else { return .ignored("jellyfinQuickConnectResult without id") }
+            guard let ok = object["ok"] as? NSNumber, JSONNumber.isBoolean(ok) else {
+                return .ignored("jellyfinQuickConnectResult without ok")
+            }
+            guard !ok.boolValue else { return .jellyfinQuickConnectResult(QuickConnectResult(id: id)) }
+            // An unknown or missing reason code reads as `failed`. `reason` is English for logs; the MMC keeps none.
+            let failure = (object["reasonCode"] as? String).flatMap(QuickConnectFailure.init(rawValue:)) ?? .failed
+            return .jellyfinQuickConnectResult(QuickConnectResult(id: id, failure: failure))
         default:
             return .ignored("unknown type \(type)")
         }
@@ -81,6 +96,10 @@ public enum Codec {
             object = dict
         case .pong(let id):
             object = ["type": "pong", "id": id]
+        case .jellyfinQuickConnect(let id, let code):
+            object = ["type": "jellyfinQuickConnect", "id": id, "code": code]
+        case .jellyfinClient(let deviceId, let userId):
+            object = ["type": "jellyfinClient", "deviceId": deviceId, "userId": userId]
         }
         // Everything above is a string, a finite number, a bool or NSNull, so this cannot fail.
         guard

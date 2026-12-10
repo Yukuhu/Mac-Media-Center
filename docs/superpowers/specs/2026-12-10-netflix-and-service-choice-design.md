@@ -148,6 +148,6 @@ service has any yet, and when they come, the registry's terms field keeps Netfli
 | N6 | The choice is kept per service on the Mac only (D20), and read back only if still offered |
 | N7 | A new `tv` glyph for Netflix: no brand marks |
 
-## Open questions for the owner
+## Settled by the owner
 
-1. Should Netflix start in Safari instead (picture first), since Phase 0 has not shown it playing in the MMC?
+1. Netflix starts in the MMC (N2 stays); Safari stays the 4K choice in Settings.

@@ -140,10 +140,17 @@ Netflix link from Home Control hands the screen over as for Steam: a remote for 
 the player full screen), Home Control's remote does not, and browsing needs a mouse. Nothing is injected into Netflix,
 and its page's title is never read: Home Control hears whether it plays.
 
-It does not yet open Jellyfin, inject helper scripts into services (so no in-page volume either), open the keyboard by
-itself on a text field, send the volume or power to the TV through Home Control, read a remote's own Home, Back or
-power keys, or set up Jellyfin and the services' sign-ins during the setup. The designs list what to check by hand on
-a Mac:
+**Jellyfin** opens the server's own web app, laid out for a TV, once Home Control has named its server
+([design](docs/superpowers/specs/2026-12-10-jellyfin-design.md), protocol feature `jellyfin.v1`). The Mac keeps the
+server, so the tile works while Home Control is away; until then, OK on the tile says where to turn Jellyfin on. Links
+from Home Control on the server open there too. A plain-`http` server must be named by its address or a `.local` name;
+macOS asks once whether the app may use the local network. Sign in with the on-screen keyboard, or approve
+jellyfin-web's Quick Connect code from another Jellyfin app: signing in through Home Control comes next.
+
+It does not yet sign in to Jellyfin through Home Control, inject helper scripts into services (so no in-page volume
+either), open the keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a
+remote's own Home, Back or power keys, or set up the services' sign-ins during the setup. The designs list what to
+check by hand on a Mac:
 the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
 [service surfaces'](docs/superpowers/specs/2026-12-09-service-surfaces-design.md#checked-by-hand-on-a-mac),
 [pointer mode's](docs/superpowers/specs/2026-12-09-pointer-mode-design.md#checked-by-hand-on-a-mac),
@@ -152,13 +159,15 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [the local remote's](docs/superpowers/specs/2026-12-09-local-remote-design.md#checked-by-hand-on-a-mac),
 [now playing's](docs/superpowers/specs/2026-12-09-now-playing-design.md#checked-by-hand-on-a-mac),
 [updates'](docs/superpowers/specs/2026-12-09-updates-and-signing-design.md#checked-by-hand-on-a-mac),
-[Steam's](docs/superpowers/specs/2026-12-09-steam-handoff-design.md#checked-by-hand-on-a-mac) and
-[the hardening's](docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md#checked-by-hand-on-a-mac).
+[Steam's](docs/superpowers/specs/2026-12-09-steam-handoff-design.md#checked-by-hand-on-a-mac),
+[the hardening's](docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md#checked-by-hand-on-a-mac) and
+[Jellyfin's](docs/superpowers/specs/2026-12-10-jellyfin-design.md#checked-by-hand-on-a-mac-needs-home-controls-side).
 
-The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language and
-idle time chosen in Settings in its user defaults, and each service's sign-in in WebKit's own data store for it. A
-development build's ad-hoc signature changes with every build, so macOS asks again for the firewall and other
-permissions after each rebuild; releases are signed with one identity, so that they keep them. To follow what it does:
+The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language,
+idle time and engines chosen in Settings and Home Control's Jellyfin server in its user defaults, and each service's
+sign-in in WebKit's own data store for it. A development build's ad-hoc signature changes with every build, so macOS
+asks again for the firewall and other permissions after each rebuild; releases are signed with one identity, so that
+they keep them. To follow what it does:
 
 ```sh
 log stream --predicate 'subsystem == "MacMediaCenter"'
@@ -260,6 +269,11 @@ With `--installed-app com.valvesoftware.steam`, OK on the Steam tile prints `{"e
 print nothing. `{"command":"handoffEnded"}` stands in for Steam quitting, and brings the home screen back. With Safari
 chosen for Netflix in Settings, OK on its tile, or a Netflix link from Home Control, prints
 `{"event":"front","handoff":"netflix","app":"com.apple.Safari"}` instead of opening its surface.
+
+A Home Control whose `hello` lists `jellyfin.v1` names its Jellyfin server with `jellyfin`, which prints
+`{"event":"jellyfin","server":"http://jf.local:8096"}` (the server without its path). mmc-sim keeps it until it exits:
+OK on the Jellyfin tile, `mmc:jellyfin` or a link on the server then prints `{"event":"front","surface":"jellyfin"}`.
+Before that, OK on the tile shows the panel that says where to set Jellyfin up.
 
 `mmc-sim` listens on loopback only by default, so only a Home Control on the same machine reaches it. With
 `--host 0.0.0.0` it is reachable from the LAN, and since it accepts every pairing prompt by default, any Home Control on

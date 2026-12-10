@@ -3,7 +3,7 @@ import MMCProtocol
 import Testing
 
 private let welcome = Outbound.welcome(
-    Welcome(mmcVersion: "0.1.0", name: macName, features: ["control.v1"]))
+    Welcome(mmcVersion: "0.1.0", name: macName, features: ["control.v1", "jellyfin.v1"]))
 private let initialState = MMCState(currentApp: nil, powerOn: true, nowPlaying: nil)
 private let youtubeLink = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 

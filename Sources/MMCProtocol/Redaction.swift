@@ -1,5 +1,5 @@
-/// Descriptions and mirrors of the message types. Neither shows a client key (`<redacted>`) or a link's query; every
-/// other case prints as Swift's own enum description would.
+/// Descriptions and mirrors of the message types. Neither shows a client key or a Quick Connect code (`<redacted>`), a
+/// link's query, or a Jellyfin server's path; every other case prints as Swift's own enum description would.
 
 /// A case as `description` and the mirror show it: its name and its payload, labelled where the case labels it.
 private struct Rendered {
@@ -29,7 +29,7 @@ private struct Rendered {
     }
 }
 
-private let redactedKey = "<redacted>"
+private let redacted = "<redacted>"
 
 extension Inbound: CustomStringConvertible, CustomReflectable {
     private var rendered: Rendered {
@@ -38,6 +38,8 @@ extension Inbound: CustomStringConvertible, CustomReflectable {
         case .key(let command): Rendered("key", (nil, command))
         case .openLink(let uri): Rendered("openLink", (nil, LinkRedaction.redacted(uri)))
         case .ping(let id): Rendered("ping", (nil, id))
+        case .jellyfin(let server): Rendered("jellyfin", (nil, server))
+        case .jellyfinQuickConnectResult(let result): Rendered("jellyfinQuickConnectResult", (nil, result))
         case .ignored(let why): Rendered("ignored", (nil, why))
         }
     }
@@ -50,11 +52,14 @@ extension Outbound: CustomStringConvertible, CustomReflectable {
     private var rendered: Rendered {
         switch self {
         case .pairPrompt(let name): Rendered("pairPrompt", ("name", name))
-        case .paired(_, let name): Rendered("paired", ("clientKey", redactedKey), ("name", name))
+        case .paired(_, let name): Rendered("paired", ("clientKey", redacted), ("name", name))
         case .rejected(let reason): Rendered("rejected", (nil, reason))
         case .welcome(let welcome): Rendered("welcome", (nil, welcome))
         case .state(let state): Rendered("state", (nil, state))
         case .pong(let id): Rendered("pong", (nil, id))
+        case .jellyfinQuickConnect(let id, _): Rendered("jellyfinQuickConnect", ("id", id), ("code", redacted))
+        case .jellyfinClient(let deviceId, let userId):
+            Rendered("jellyfinClient", ("deviceId", deviceId), ("userId", userId))
         }
     }
 
@@ -74,6 +79,8 @@ extension ControlEvent: CustomStringConvertible, CustomReflectable {
         case .key(let command): Rendered("key", (nil, command))
         case .openLink(let uri): Rendered("openLink", (nil, LinkRedaction.redacted(uri)))
         case .unpaired: Rendered("unpaired")
+        case .jellyfin(let server): Rendered("jellyfin", (nil, server))
+        case .jellyfinQuickConnectResult(let result): Rendered("jellyfinQuickConnectResult", (nil, result))
         }
     }
 

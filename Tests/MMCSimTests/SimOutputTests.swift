@@ -34,6 +34,19 @@ import Testing
         #expect(eventLine(event) == line)
     }
 
+    @Test func jellyfinEventsPrintTheServerWithoutItsPathAndTheAnswer() throws {
+        let server = try #require(
+            JellyfinServer(
+                serverUrl: "http://jf.local:8096/base", serverId: "4c2a9e1f", userId: "b7e3f1a9"))
+        #expect(eventLine(.jellyfin(server)) == #"{"event":"jellyfin","server":"http://jf.local:8096"}"#)
+        #expect(
+            eventLine(.jellyfinQuickConnectResult(QuickConnectResult(id: 3)))
+                == #"{"event":"jellyfinQuickConnectResult","id":3,"ok":true}"#)
+        #expect(
+            eventLine(.jellyfinQuickConnectResult(QuickConnectResult(id: 3, failure: .expired)))
+                == #"{"event":"jellyfinQuickConnectResult","id":3,"ok":false,"reasonCode":"expired"}"#)
+    }
+
     @Test func theSimulatorsOwnLinesAreJsonToo() {
         #expect(
             listeningLine(port: 47800, fingerprint: "AB12")

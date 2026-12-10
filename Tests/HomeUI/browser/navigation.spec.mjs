@@ -15,7 +15,8 @@ test('arrows move across the pair card and the Apps row, without wrapping', asyn
   await home.press('ArrowDown');
   await home.expectFocus('app:jellyfin');
   await expect(home.heroTitle).toHaveText('Jellyfin');
-  await expect(home.heroLine).toHaveText('Opens Jellyfin');
+  // Until Home Control names its server (jellyfin.spec.mjs).
+  await expect(home.heroLine).toHaveText('Jellyfin isn’t set up yet. Press OK to see how.');
   await home.press('ArrowLeft', 'ArrowDown');
   await home.expectFocus('app:jellyfin');
 
@@ -68,8 +69,10 @@ test('OK on an app asks the Mac to open it; the page never sees its link', async
   await expect(home.panel).toBeHidden();
   // The links stay in mmc-sim.
   expect(await page.content()).not.toContain('youtube.com');
+  // Jellyfin without a server has nothing to open: its panel says where to set it up (jellyfin.spec.mjs).
   await home.press('ArrowLeft', 'Enter');
-  expect((await sim.event((event) => event.app === 'jellyfin', 'open line for Jellyfin')).uri).toBe('mmc:jellyfin');
+  await expect(home.panel).toBeVisible();
+  expect(sim.opened().map((event) => event.app)).toEqual(['youtube']);
 });
 
 test('holding OK opens an app once', async ({ home, sim, page }) => {

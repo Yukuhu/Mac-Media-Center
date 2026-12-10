@@ -61,6 +61,24 @@ import Testing
         #expect(SurfaceNavigation.allows(URL(string: "http://ads.example/frame"), inMainFrame: false))
     }
 
+    /// A plain-`http` Jellyfin server: the surface stays on the origin of the `http` link it was told to load.
+    @Test func aSurfaceToldToLoadAPlainHttpLinkMayMoveAboutItsOrigin() {
+        let origin = SurfaceNavigation.plainHTTPOrigin(of: "http://jf.local:8096/web/")
+        #expect(origin == "http://jf.local:8096")
+        for link in ["http://jf.local:8096/web/#/home", "http://JF.local:8096/System/Info", "https://jf.local/"] {
+            #expect(SurfaceNavigation.allows(URL(string: link), inMainFrame: true, plainHTTPOrigin: origin), "\(link)")
+        }
+        for link in ["http://jf.local:8097/", "http://jf.local/web/", "http://other.local:8096/", "ftp://jf.local/"] {
+            #expect(
+                !SurfaceNavigation.allows(URL(string: link), inMainFrame: true, plainHTTPOrigin: origin), "\(link)")
+        }
+        #expect(SurfaceNavigation.plainHTTPOrigin(of: "http://jf.local/") == "http://jf.local:80")
+        #expect(SurfaceNavigation.plainHTTPOrigin(of: "http://192.168.1.5:8096") == "http://192.168.1.5:8096")
+        for link in ["https://jf.local/", "http://user:pass@jf.local/", "http:///web", "mmc:jellyfin", "not a link"] {
+            #expect(SurfaceNavigation.plainHTTPOrigin(of: link) == nil, "\(link)")
+        }
+    }
+
     @Test func theUserAgentEndsAsSafarisDoes() {
         #expect(SafariIdentity.applicationName(safariVersion: "26.2") == "Version/26.2 Safari/605.1.15")
         #expect(SafariIdentity.applicationName(safariVersion: "18") == "Version/18 Safari/605.1.15")

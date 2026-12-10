@@ -1,4 +1,5 @@
 import Foundation
+import MMCProtocol
 
 extension HomeLanguage {
     /// The language for a Mac whose preferred languages are `languages` (BCP 47, most preferred first): German if the
@@ -20,15 +21,18 @@ extension HomeClock {
     }
 }
 
-/// The Settings choices the Mac app keeps across restarts, in the user defaults, and whether the first-run setup was
-/// finished. A value is read back only if it is one the app offers, so another version's or a hand-edited value is
-/// never taken.
+/// The Settings choices the Mac app keeps across restarts, in the user defaults, whether the first-run setup was
+/// finished, and Home Control's Jellyfin server. A value is read back only if it is one the app offers or the protocol
+/// allows, so another version's or a hand-edited value is never taken.
 public struct HomeSettings: Sendable, Equatable {
     public static let languageKey = "language"
     public static let idleOffKey = "idleOffMinutes"
     public static let setupFinishedKey = "setupFinished"
     /// Each service's engine is kept under this prefix and its id.
     public static let enginePrefix = "engine."
+    public static let jellyfinServerURLKey = "jellyfin.serverUrl"
+    public static let jellyfinServerIDKey = "jellyfin.serverId"
+    public static let jellyfinUserIDKey = "jellyfin.userId"
 
     /// The language chosen in Settings, if one was.
     public var language: HomeLanguage?
@@ -39,14 +43,18 @@ public struct HomeSettings: Sendable, Equatable {
     public var setupFinished: Bool
     /// The engine chosen in Settings for each service, by id; the registry decides which still count.
     public var engines: [String: ServiceEngine]
+    /// The Jellyfin server Home Control named last (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
+    public var jellyfin: JellyfinServer?
 
     public init(
-        language: HomeLanguage?, idleOff: Int?, setupFinished: Bool = false, engines: [String: ServiceEngine] = [:]
+        language: HomeLanguage?, idleOff: Int?, setupFinished: Bool = false, engines: [String: ServiceEngine] = [:],
+        jellyfin: JellyfinServer? = nil
     ) {
         self.language = language
         self.idleOff = idleOff
         self.setupFinished = setupFinished
         self.engines = engines
+        self.jellyfin = jellyfin
     }
 
     /// The choices kept in `defaults`.
@@ -63,16 +71,28 @@ public struct HomeSettings: Sendable, Equatable {
             }
         }
         self.engines = engines
+        if let url = defaults.string(forKey: Self.jellyfinServerURLKey),
+            let serverId = defaults.string(forKey: Self.jellyfinServerIDKey),
+            let userId = defaults.string(forKey: Self.jellyfinUserIDKey)
+        {
+            jellyfin = JellyfinServer(serverUrl: url, serverId: serverId, userId: userId)
+        } else {
+            jellyfin = nil
+        }
     }
 
-    /// Keeps a choice the host reported (`language` or `idleOff`), or that the setup was finished; any other event is
-    /// not a setting.
+    /// Keeps a choice the host reported (language, idle time, a service's engine), that the setup was finished, or the
+    /// Jellyfin server Home Control named; any other event is not a setting.
     public static func save(_ event: HomeHost.Event, to defaults: UserDefaults) {
         switch event {
         case .language(let language): defaults.set(language.rawValue, forKey: languageKey)
         case .idleOff(let minutes): defaults.set(minutes, forKey: idleOffKey)
         case .setupFinished: defaults.set(true, forKey: setupFinishedKey)
         case .engine(let id, let engine): defaults.set(engine.rawValue, forKey: enginePrefix + id)
+        case .hub(.jellyfin(let server)):
+            defaults.set(server.serverUrl, forKey: jellyfinServerURLKey)
+            defaults.set(server.serverId, forKey: jellyfinServerIDKey)
+            defaults.set(server.userId, forKey: jellyfinUserIDKey)
         default: break
         }
     }

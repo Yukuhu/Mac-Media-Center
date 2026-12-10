@@ -39,7 +39,7 @@ let package = Package(
             name: "MMCHome",
             dependencies: ["MMCProtocol"],
             // Copied as they are: the web UI keeps its folders, and needs no build step.
-            resources: [.copy("Resources/ui"), .copy("Resources/services.json")]
+            resources: [.copy("Resources/ui"), .copy("Resources/services.json"), .copy("Resources/jellyfin")]
         ),
         // Updates (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md): portable, so that Linux tests
         // them.

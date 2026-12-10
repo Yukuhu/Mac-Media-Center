@@ -348,7 +348,7 @@ body:not([data-ready]) .stage > * {
   transform: scale(1.02);
 }
 
-/* Layers above the home screen, bottom to top: Settings, the pairing help panel, the unpair dialog */
+/* Layers above the home screen, bottom to top: Settings, a panel (the pairing help, Jellyfin), the unpair dialog */
 
 .settings,
 .panel {
@@ -512,6 +512,10 @@ body:not([data-ready]) .stage > * {
   margin-top: 2.5rem;
   font-size: 1.75rem;
   color: var(--hc-tile-text-soft);
+}
+
+.panel-text + .panel-text {
+  margin-top: 1.25rem;
 }
 
 .panel-steps {

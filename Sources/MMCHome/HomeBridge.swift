@@ -237,7 +237,12 @@ private struct StateMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
-            fingerprint, idleOff, keyboard, prompt, pointer, setup, services
+            fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin
+    }
+
+    /// What the page knows of Jellyfin: whether there is a server, never its address.
+    private struct Jellyfin: Encodable {
+        let configured: Bool
     }
 
     /// A service's choice in Settings: never a link.
@@ -416,6 +421,7 @@ private struct StateMessage: Encodable {
         }
         try encodeOrNull(state.setup.map(Setup.init), forKey: .setup, in: &container)
         try container.encode(state.services.map(Service.init), forKey: .services)
+        try container.encode(Jellyfin(configured: state.jellyfinConfigured), forKey: .jellyfin)
     }
 }
 

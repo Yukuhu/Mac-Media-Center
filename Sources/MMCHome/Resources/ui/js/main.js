@@ -46,8 +46,8 @@ let model = createModel();
 /** The focus engine's focus on the home screen; it stays put while a layer is open above it. */
 let focus = null;
 /**
- * The layers above the home screen, bottom to top: Settings (`{focus}`), a panel (`{kind: 'pairHelp'}`), the unpair
- * dialog (`{focused: 'cancel' | 'confirm'}`). Back closes the top one; Home closes them all.
+ * The layers above the home screen, bottom to top: Settings (`{focus}`), a panel (`{kind: 'pairHelp' | 'jellyfin'}`),
+ * the unpair dialog (`{focused: 'cancel' | 'confirm'}`). Back closes the top one; Home closes them all.
  */
 let settings = null;
 let panel = null;
@@ -152,6 +152,8 @@ function activate() {
   const app = appFor(model, focus.item);
   if (app === null) return;
   if (app.opens === 'settings') return openSettings();
+  // Without a server from Home Control there is nothing to open: the panel says where to set Jellyfin up.
+  if (app.opens === 'jellyfin' && !model.state.jellyfin.configured) return openPanel('jellyfin');
   bridge.send({ type: 'open', id: app.id });
 }
 
@@ -335,7 +337,7 @@ function scene(now) {
     focused: focus?.item ?? null,
     settings: settings === null ? null : settingsScene(state, link, language),
     setup: state.setup === null ? null : setupScene(state, language),
-    panel: panel === null ? null : panelScene(language, state.address),
+    panel: panel === null ? null : panelScene(panel.kind, language, state.address),
     dialog:
       dialog === null
         ? null
@@ -525,7 +527,9 @@ function heroFor(item, language) {
   const name = nameOf(app, language);
   // A service handed over to Safari says so, as Steam's tile does.
   const inSafari = model.state.services.some((service) => service.id === app.id && service.engine === 'safari');
-  const line = inSafari ? t(language, 'opens.safari', { name }) : t(language, `opens.${app.opens}`, { name });
+  const notSetUp = app.opens === 'jellyfin' && !model.state.jellyfin.configured;
+  const opens = inSafari ? 'safari' : notSetUp ? 'jellyfinNotSetUp' : app.opens;
+  const line = t(language, `opens.${opens}`, { name });
   return { title: name, ok: t(language, 'hero.ok'), line };
 }
 
@@ -533,8 +537,19 @@ function nameOf(app, language) {
   return app.name ?? (app.opens === 'settings' ? t(language, 'tile.settings') : app.id);
 }
 
-/** The pairing help, the one panel; it opens from the pair card and from Settings. */
-function panelScene(language, address) {
+/**
+ * A panel: the pairing help, which opens from the pair card and from Settings, or the Jellyfin tile's word that
+ * Jellyfin is not set up (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
+ */
+function panelScene(kind, language, address) {
+  if (kind === 'jellyfin') {
+    return {
+      kind,
+      title: t(language, 'jellyfinSetup.title'),
+      paragraphs: [t(language, 'jellyfinSetup.body'), t(language, 'jellyfinSetup.later')],
+      back: t(language, 'panel.back'),
+    };
+  }
   return {
     kind: 'pairHelp',
     title: t(language, 'pairHelp.title'),

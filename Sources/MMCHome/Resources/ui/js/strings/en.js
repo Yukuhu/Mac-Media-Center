@@ -18,6 +18,7 @@ export default Object.freeze({
   'opens.app': 'Opens {name}. Use the Mac’s own remote there.',
   'opens.safari': 'Opens {name} in Safari. Use the Mac’s own remote there.',
   'opens.jellyfin': 'Opens Jellyfin',
+  'opens.jellyfinNotSetUp': 'Jellyfin isn’t set up yet. Press OK to see how.',
   'opens.settings': 'Opens Settings',
   'opens.other': 'Opens {name}',
 
@@ -100,6 +101,10 @@ export default Object.freeze({
   'pairHelp.step4': 'When this TV asks “Allow Home Control?”, press OK.',
 
   'panel.back': 'Back',
+
+  'jellyfinSetup.title': 'Jellyfin isn’t set up',
+  'jellyfinSetup.body': 'In Home Control, turn on Jellyfin and add this Mac. Home Control then tells this Mac its Jellyfin server.',
+  'jellyfinSetup.later': 'The Jellyfin tile opens it from then on, even while Home Control is away.',
 
   'settings.runSetup': 'Run setup again',
 

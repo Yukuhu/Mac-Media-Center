@@ -1,4 +1,4 @@
-# Home Control ⇄ Mac Media Center protocol, version 1 (`control.v1`)
+# Home Control ⇄ Mac Media Center protocol, version 1 (`control.v1`, `jellyfin.v1`)
 
 **Status:** Draft. It may change freely until the first public MMC release, when it is frozen (design §21). After
 that, each side supports the other's current and previous protocol version (N and N-1).
@@ -10,8 +10,9 @@ the two differ. The client keys and other values in the fixtures are made-up exa
 written `short`, `startLong`, `endLong`; `ping` and `pong` carry an `id`. Rate-limiting repeated pairing prompts
 (design §9.3) is left to the Mac app (plan 1b); v1 only allows one open prompt at a time.
 
-This version covers Phase 1 (pairing, remote keys, opening links, state). The feed, play requests and Jellyfin
-messages of design §13 are later features; a peer that does not know them ignores them (see Tolerance).
+This version covers Phase 1 (pairing, remote keys, opening links, state) and the optional feature `jellyfin.v1` (see
+Jellyfin; design: `docs/superpowers/specs/2026-12-10-jellyfin-design.md`). The feed and play requests of design §13 are
+later features; a peer that does not know them ignores them (see Tolerance).
 
 ## Transport
 
@@ -42,6 +43,8 @@ Every message has a string field `type`.
 | `key` | `key` (an HC `RemoteKey` name), `press` (`short`, `startLong`, `endLong`) | A remote key | `key.json` |
 | `openLink` | `uri` (absolute URI, sent unchanged) | Open a link in whatever surface claims it | `open-link.json` |
 | `ping` | `id` (integer) | Liveness | `ping.json` |
+| `jellyfin` | `serverUrl`, `serverId`, `userId` | `jellyfin.v1`: HC's Jellyfin server (see Jellyfin) | `jellyfin.json` |
+| `jellyfinQuickConnectResult` | `id`, `ok`, `reasonCode` and `reason` when not ok | `jellyfin.v1`: HC's answer to `jellyfinQuickConnect` | `jellyfin-quick-connect-result-ok.json`, `jellyfin-quick-connect-result-unsupported.json` |
 
 `key` names are HC's 22 `RemoteKey` values: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT`, `DPAD_CENTER`, `BACK`,
 `HOME`, `MENU`, `POWER`, `WAKEUP`, `VOLUME_UP`, `VOLUME_DOWN`, `VOLUME_MUTE`, `PLAY_PAUSE`, `MEDIA_NEXT`,
@@ -59,6 +62,8 @@ the MMC does not know, or that does nothing in the current surface, is ignored s
 | `welcome` | `protocol` (1), `mmc.version`, `mmc.name`, `features` | A `hello` with a known `clientKey` | `welcome.json` |
 | `state` | `currentApp` (string or null), `power` (`on`, `off`), `nowPlaying` (optional: `title`, `state`, `position` and `duration` in seconds; numbers may be written with or without a fraction, `596` or `596.0`) | Right after every `welcome` (the MMC always has a current state), then on every change | `state-full.json`, `state-minimal.json` |
 | `pong` | `id` (the ping's id) | Answer to `ping` | `pong.json` |
+| `jellyfinQuickConnect` | `id` (integer), `code` | `jellyfin.v1`: the MMC asks HC to approve a Quick Connect code | `jellyfin-quick-connect.json` |
+| `jellyfinClient` | `deviceId`, `userId` | `jellyfin.v1`: the Jellyfin device and user the MMC signed in as | `jellyfin-client.json` |
 
 `reasonCode` values:
 
@@ -73,6 +78,30 @@ the MMC does not know, or that does nothing in the current surface, is ignored s
 
 `nowPlaying.state` values: `playing`, `paused`, `buffering`, `idle`. `currentApp` is a stable id per surface (`home`,
 `jellyfin`, `youtube`, `prime`, `dazn`, `netflix`, `web`, `safari`, `steam`, `settings`, …); HC shows it as is.
+
+## Jellyfin (`jellyfin.v1`)
+
+A side uses these four messages only when both `hello.features` and `welcome.features` list `jellyfin.v1`. The MMC's
+`welcome` always lists it. The MMC takes `jellyfin` and `jellyfinQuickConnectResult` only from the welcomed connection,
+and only if that connection's `hello` listed `jellyfin.v1`; it sends `jellyfinQuickConnect` and `jellyfinClient` only on
+such a connection. Anything else is ignored, as an unknown message is.
+
+| Field | Rule |
+|---|---|
+| `jellyfin.serverUrl` | The device-facing base URL of HC's Jellyfin server: absolute, `http` or `https`, with a host, an optional port (1–65535) and an optional path, and no user info, query or fragment; printable ASCII (an international host name in its ASCII form), at most 2,048 characters. The MMC opens `<serverUrl>/web/` |
+| `jellyfin.serverId`, `jellyfin.userId`, `jellyfinClient.deviceId`, `jellyfinClient.userId` | 1 to 64 of `0-9`, `a-f`, `A-F` and `-` (Jellyfin's 32-hex and dashed GUIDs) |
+| `jellyfinQuickConnect.code` | The code Jellyfin issued: 1 to 16 digits (6 today) |
+| `jellyfinQuickConnectResult.ok` | A JSON boolean; a result without it, or without an integer `id`, is ignored |
+| `jellyfinQuickConnectResult.reasonCode` | `notSignedIn` (HC has no Jellyfin credential), `unreachable` (the server did not answer), `expired` (Jellyfin no longer knows the code), `approvalUnsupported` (Jellyfin refused HC's credential for approving, as with an API key), `failed` (anything else). An unknown or missing code reads as `failed`. `reason` is English, for logs only |
+
+- **`jellyfin`** comes after `welcome`, and again whenever the server or the user changes. A `jellyfin` that breaks a
+  rule above is ignored. The MMC keeps the last server it was told, across restarts, so its Jellyfin tile works while
+  HC is away. There is no message that forgets it.
+- **`jellyfinQuickConnect`** asks HC to approve a code with its own Jellyfin credential. HC answers with
+  `jellyfinQuickConnectResult` carrying the same `id`, within its request timeout.
+- **`jellyfinClient`** comes after a Jellyfin sign-in on the Mac, and after every `welcome` while signed in.
+- **Secrets.** A Quick Connect code is a short-lived secret: neither side logs it. The MMC logs a server URL without
+  its path.
 
 ## Sequences
 
@@ -134,5 +163,6 @@ MMC → paired {clientKey} (or: rejected {declined | timedOut | failed})
 - **Secrets.** Client keys are never logged. The MMC stores only their SHA-256 hashes. Links can carry credentials in
   their query: neither side logs a link's query, and HC never repeats a link in an error message.
 - **Features.** `hello` and `welcome` list feature names; a side uses a feature only if both list it. Version 1 has
-  one feature, `control.v1`, which both must list; HC refuses a `welcome` without it. The MMC welcomes a known
-  `clientKey` whatever `features` lists, so HC is the side that enforces `control.v1`.
+  two features. `control.v1` is required: both must list it, and HC refuses a `welcome` without it. The MMC welcomes a
+  known `clientKey` whatever `features` lists, so HC is the side that enforces `control.v1`. `jellyfin.v1` is optional
+  (see Jellyfin).

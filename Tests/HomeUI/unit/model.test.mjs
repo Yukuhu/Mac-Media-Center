@@ -75,6 +75,7 @@ test('the state message is read tolerantly', () => {
     pointer: null,
     setup: null,
     services: [],
+    jellyfin: { configured: false },
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));
   const playing = state({ language: 'de', clock: '12h', nowPlaying: { title: '', state: 'paused' }, address: '10.0.0.2' });
@@ -224,6 +225,14 @@ test('the setup is read tolerantly: unknown buttons, sources and checks are drop
   const bare = state({ setup: { step: 'display', checks: { display: { count: 0, width: 1, height: 1 } } } }).setup;
   assert.equal(bare.checks.display, null);
   assert.equal(state({ setup: { step: 'done', startAtLogin: false } }).setup.startAtLogin, false);
+});
+
+test('the page hears only whether Jellyfin has a server', () => {
+  assert.deepEqual(state({ jellyfin: { configured: true } }).jellyfin, { configured: true });
+  assert.ok(Object.isFrozen(state({ jellyfin: { configured: true } }).jellyfin));
+  for (const jellyfin of [undefined, null, true, 'configured', { configured: 'yes' }, { configured: 1 }, []]) {
+    assert.deepEqual(state({ jellyfin }).jellyfin, { configured: false }, JSON.stringify(jellyfin));
+  }
 });
 
 test('the services with a choice are read tolerantly', () => {
