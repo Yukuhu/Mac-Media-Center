@@ -14,6 +14,6 @@
     "test:jellyfin": "playwright test --config playwright.jellyfin.config.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0"
+    "@playwright/test": "1.65.2"
   }
 }
