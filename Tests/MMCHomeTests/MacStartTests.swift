@@ -110,4 +110,21 @@ import Testing
         HomeSettings.save(.idleOff(minutes: 0), to: defaults)
         #expect(HomeSettings(defaults: defaults).idleOff == 0)
     }
+
+    /// Until the setup is finished once, the app starts in it; finishing it again changes nothing.
+    @Test func aFinishedSetupIsKept() throws {
+        let suite = "mmc-home-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(!HomeSettings(defaults: defaults).setupFinished)
+        HomeSettings.save(.setup(.done), to: defaults)
+        #expect(!HomeSettings(defaults: defaults).setupFinished)
+        HomeSettings.save(.setupFinished(startAtLogin: false), to: defaults)
+        #expect(HomeSettings(defaults: defaults).setupFinished)
+        HomeSettings.save(.setupFinished(startAtLogin: true), to: defaults)
+        #expect(HomeSettings(defaults: defaults) == HomeSettings(language: nil, idleOff: nil, setupFinished: true))
+        // Not a Bool: not finished.
+        defaults.set("yes", forKey: HomeSettings.setupFinishedKey)
+        #expect(!HomeSettings(defaults: defaults).setupFinished)
+    }
 }
