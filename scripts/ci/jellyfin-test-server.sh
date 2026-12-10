@@ -6,6 +6,7 @@
 #
 # Usage: scripts/ci/jellyfin-test-server.sh <folder>
 #   folder  where the server and its data go; made if missing
+# Needs ffmpeg on the PATH, without which Jellyfin does not start.
 # Environment, optional:
 #   JELLYFIN_ARCHIVE_DIR  where the downloaded build is kept between runs (default: the folder)
 # Exit status: 0 when the server answers and its user exists; anything else when a step fails.
@@ -21,6 +22,12 @@ url="https://repo.jellyfin.org/files/server/linux/stable/v$version/amd64/jellyfi
 sha256=29831bfda5699018d1d3058085c6b837fb31da34b5eab3c98259aa12da80375f
 port=8096
 server="http://127.0.0.1:$port"
+
+# Jellyfin refuses to start without it.
+if ! command -v ffmpeg >/dev/null; then
+    echo "Jellyfin needs ffmpeg on the PATH: install it first (on Ubuntu: apt-get install ffmpeg)" >&2
+    exit 1
+fi
 
 folder="$1"
 mkdir -p "$folder"/{data,cache,config,log}

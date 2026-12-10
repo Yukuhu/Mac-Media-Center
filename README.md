@@ -68,8 +68,8 @@ npm test
 `npm run test:unit` runs only the Node tests, `npm run test:browser` only the browser tests. The browser tests save a
 screenshot of each look of the home screen, at 1080p and 2160p, in `Tests/HomeUI/test-results/screenshots`.
 
-The Jellyfin sign-in is also tested against the official Jellyfin server, on loopback. On Linux x86-64,
-`scripts/ci/jellyfin-test-server.sh` downloads it, checks its checksum, starts it with one user made for the run, and
+The Jellyfin sign-in is also tested against the official Jellyfin server, on loopback. On Linux x86-64 with ffmpeg
+installed, which Jellyfin needs to start, `scripts/ci/jellyfin-test-server.sh` downloads it, checks its checksum, starts it with one user made for the run, and
 prints the three variables the tests read; the server keeps running until you stop it (`kill $JELLYFIN_TEST_PID`).
 Without them, those tests do not run.
 
