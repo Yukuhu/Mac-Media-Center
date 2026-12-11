@@ -103,7 +103,11 @@ test('a scrolled row that fails and comes back starts at its first tile', async 
   expect(await insideItsRow(tilesOf(page, 'long').first())).toBe(true);
 });
 
-test('a draw while the window has no size, or hardly any, leaves the rows as they were', async ({ home, page }) => {
+test('a draw while the window has no size, or hardly any, leaves the rows as they were', async ({
+  home,
+  page,
+  browserName,
+}) => {
   const tiles = tilesOf(page, 'long');
   for (let i = 1; i < LONG; i += 1) await home.press('ArrowRight');
   // On the row below, so that the rows are slid up as well as the long row sideways.
@@ -112,7 +116,8 @@ test('a draw while the window has no size, or hardly any, leaves the rows as the
     page.locator('.row-track, .rows-track').evaluateAll((tracks) => tracks.map((track) => track.dataset.offset ?? ''));
   const before = await offsets();
   for (const tiny of [
-    { width: 1920, height: 0 },
+    // WebKit takes no window without height, so there it gets one pixel: a rem of 1/67.5 px, as near no size as it goes.
+    { width: 1920, height: browserName === 'webkit' ? 1 : 0 },
     { width: 16, height: 9 },
   ]) {
     await page.setViewportSize(tiny);
