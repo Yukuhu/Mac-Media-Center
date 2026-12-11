@@ -101,7 +101,7 @@ such a connection. Anything else is ignored, as an unknown message is.
 | `jellyfin.serverId`, `jellyfin.userId`, `jellyfinClient.deviceId`, `jellyfinClient.userId` | 1 to 64 of `0-9`, `a-f`, `A-F` and `-` (Jellyfin's 32-hex and dashed GUIDs) |
 | `jellyfinQuickConnect.code` | The code Jellyfin issued: 1 to 16 digits (6 today) |
 | `jellyfinQuickConnectResult.ok` | A JSON boolean; a result without it, or without an integer `id`, is ignored |
-| `jellyfinQuickConnectResult.reasonCode` | `notSignedIn` (HC has no Jellyfin credential), `unreachable` (the server did not answer), `expired` (Jellyfin no longer knows the code), `approvalUnsupported` (Jellyfin refused HC's credential for approving, as with an API key), `failed` (anything else). An unknown or missing code reads as `failed`. `reason` is English, for logs only |
+| `jellyfinQuickConnectResult.reasonCode` | `notSignedIn` (HC has no Jellyfin credential), `unreachable` (the server did not answer), `expired` (Jellyfin no longer knows the code), `approvalUnsupported` (Jellyfin refused HC's credential for approving, for example a revoked token), `failed` (anything else). An unknown or missing code reads as `failed`. `reason` is English, for logs only |
 
 - **`jellyfin`** comes after `welcome`, and again whenever the server or the user changes. A `jellyfin` that breaks a
   rule above is ignored. The MMC keeps the last server it was told, across restarts, so its Jellyfin tile works while

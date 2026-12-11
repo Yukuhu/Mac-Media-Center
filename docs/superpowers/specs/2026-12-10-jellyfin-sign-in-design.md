@@ -22,7 +22,10 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
 
 1. `POST /QuickConnect/Initiate`, with the MMC's `Authorization` header (`Client`, `Device`, `DeviceId`, `Version`),
    answers a `Code` of 6 digits and a `Secret`.
-2. `POST /QuickConnect/Authorize?code=…` with a user's token approves it; an unknown code answers 404.
+2. `POST /QuickConnect/Authorize?code=…` with a user's token approves it, with or without `userId`. With an
+   administrator API key it approves it when the request names the user (`userId=<user id>`), and answers 400 without
+   `userId` (checked afterwards, on 2026-12-10); Home Control always sends `userId`, so its API-key setups approve
+   too. An unknown code answers 404, a code approved before 500, and a rejected credential 401.
 3. `GET /QuickConnect/Connect?secret=…` says `Authenticated: true` once approved.
 4. `POST /Users/AuthenticateWithQuickConnect {Secret}` answers the user, the server's id and an access token. The
    server lists the session under the MMC's device id and name.

@@ -74,7 +74,7 @@ can be approved from any signed-in Jellyfin app.
   - `notSignedIn`: HC has no Jellyfin credential;
   - `unreachable`: the server did not answer;
   - `expired`: Jellyfin no longer knows the code;
-  - `approvalUnsupported`: Jellyfin refused HC's credential, as with an API key (§12.1);
+  - `approvalUnsupported`: Jellyfin refused HC's credential for approving, for example a revoked token (§12.1);
   - `failed`: anything else.
 - **Who may send what.** The MMC takes `jellyfin` and `jellyfinQuickConnectResult` only from the welcomed connection,
   and only if its `hello` listed `jellyfin.v1`. It sends its own two only on such a connection. Anything else is
