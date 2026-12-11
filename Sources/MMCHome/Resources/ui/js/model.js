@@ -75,6 +75,8 @@ export function readState(message) {
     jellyfin: Object.freeze({ configured: isObject(message.jellyfin) && message.jellyfin.configured === true }),
     jellyfinSignIn: readSignIn(message.jellyfinSignIn),
     rails: readRails(message.rails),
+    // How many of Home Control's snapshots the host has taken: a new one means the hero's tile may be asked again.
+    snapshot: Number.isSafeInteger(message.snapshot) && message.snapshot >= 0 ? message.snapshot : 0,
     pendingPlay:
       typeof message.pendingPlay === 'string' && TILE_ID.test(message.pendingPlay) ? message.pendingPlay : null,
   });

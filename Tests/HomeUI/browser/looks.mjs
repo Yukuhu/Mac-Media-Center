@@ -1,6 +1,7 @@
 // The looks of the home screen that the layout checks and the screenshots cover, at the screens they cover.
-import { feedImages, withRows } from './feed-data.mjs';
+import { FEED, feedImages, longRows, withRows } from './feed-data.mjs';
 import { expect, GRACE_MS } from './fixtures.mjs';
+import { pairAndConnect } from './home-control.mjs';
 
 /** One image server for the looks with Home Control's rows, never closed. */
 let images = null;
@@ -53,6 +54,17 @@ export const LOOKS = {
   'Home Control’s rows, scrolled to the Apps row': async (home, sim) => {
     await showRows(home, sim, 'ArrowDown', 'ArrowDown');
     await expect(home.focused).toHaveAttribute('data-item', /^app:/);
+  },
+  'a row longer than the screen, scrolled to its end': async (home, sim) => {
+    const control = await pairAndConnect(sim, FEED);
+    control.send(longRows(await lookImages()));
+    const tiles = home.page.locator('[data-row="feed:long"] .feed-tile');
+    await expect(tiles).toHaveCount(12);
+    await home.press('Home', ...Array.from({ length: 11 }, () => 'ArrowRight'));
+    await home.expectFocus(await tiles.last().getAttribute('data-item'));
+    for (const picture of await home.page.locator('[data-row="feed:long"] .feed-image').all()) {
+      await expect(picture).toBeVisible();
+    }
   },
   'pairing help': async (home) => {
     await home.press('Enter');

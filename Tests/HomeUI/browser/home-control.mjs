@@ -21,7 +21,8 @@ export const helloPaired = (clientKey) => ({ ...HELLO_PAIRING, clientKey });
 
 /**
  * Pairs with `sim` (which must answer prompts with accept), then connects again with the new key, as Home Control
- * does, and waits for the welcome. The second hello lists `features`. Returns the welcomed connection.
+ * does, and waits for the welcome. The second hello lists `features`. Returns the welcomed connection, with the key as
+ * its `clientKey`, for connecting again later.
  */
 export async function pairAndConnect(sim, features = HELLO_PAIRING.features) {
   const pairing = await connectHomeControl(sim);
@@ -31,6 +32,7 @@ export async function pairAndConnect(sim, features = HELLO_PAIRING.features) {
   const control = await connectHomeControl(sim);
   control.send({ ...helloPaired(clientKey), features });
   await control.next('welcome');
+  control.clientKey = clientKey;
   return control;
 }
 

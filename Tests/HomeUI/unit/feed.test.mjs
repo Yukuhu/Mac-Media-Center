@@ -113,6 +113,9 @@ test('Home Control’s rows are read tolerantly: a row or tile the host would ne
   assert.equal(read.pendingPlay, 't9');
   assert.ok(Object.isFrozen(read.rails) && Object.isFrozen(read.rails[0]) && Object.isFrozen(read.rails[0].tiles[0]));
   assert.equal(state({ pendingPlay: 'app:youtube' }).pendingPlay, null);
+  // The count of Home Control's snapshots: a whole number from 0, else 0.
+  assert.equal(state({ snapshot: 3 }).snapshot, 3);
+  for (const odd of [-1, 1.5, '3', null, Number.MAX_SAFE_INTEGER + 1]) assert.equal(state({ snapshot: odd }).snapshot, 0);
   assert.deepEqual(state({ rails: 'many' }).rails, []);
   // At most 20 rows of at most 50 tiles.
   const many = Array.from({ length: 30 }, (_, row) => ({

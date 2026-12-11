@@ -115,7 +115,9 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     - "Opens the <service> start page" with `startPage`;
     - "Can't play on this TV" for `no`.
 - **Focus** follows H6: up and down between rows, left and right within one, each row remembering its tile. When rows
-  change, focus stays on the same tile if it is still there, else the same position, as H6 says.
+  change, focus stays on the same tile if it is still there, else the same position, as H6 says. Until the first key
+  after the page loads, focus follows the start instead, so the rows arriving put it on their first tile (H6 as
+  amended on 2026-12-11).
 - **Unreachable:** after the page's 12 s grace, the rows go, and only the Apps row stays with the note. Within the
   grace, and once Home Control is back until its snapshot, the kept rows show.
 - **Toasts**, on the overlay:

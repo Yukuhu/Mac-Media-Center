@@ -472,11 +472,16 @@ public final class HomeHost: Sendable {
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
         case .connected: await showKeptRows()
         case .feed(let snapshot):
-            endWarmStart(keep: nil)
+            // Taken before the warm start ends, so that a preview asked meanwhile is either refused as one about the
+            // kept rows or counts against this snapshot, never against the kept one.
             let rails = feedStore.take(snapshot)
+            endWarmStart(keep: nil)
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)
-            feed.update { $0.rails = rails }
+            feed.update {
+                $0.rails = rails
+                $0.snapshot += 1
+            }
         case .feedRail(let version, let rail):
             // A row of Home Control's snapshot, not of the kept one.
             guard !warm.withLock({ $0.showing }), let rails = feedStore.take(rail, version: version) else { break }
@@ -1056,8 +1061,11 @@ public final class HomeHost: Sendable {
     // MARK: Previews, refresh, the warm start (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md)
 
     /// Asks Home Control how it would play the tile the hero rests on, if it may play here and was not asked about
-    /// since the snapshot. One waits at a time; an ask meanwhile replaces any queued one.
+    /// since the snapshot. One waits at a time; an ask meanwhile replaces any queued one. While a warm start's kept
+    /// rows show, nothing is asked: Home Control's snapshot is on its way and clears what an answer said, and the page
+    /// asks again once it is taken.
     private func preview(tile id: String) async {
+        guard !warm.withLock({ $0.showing }) else { return }
         let request = previews.withLock { previews -> PreviewRequest? in
             guard previews.pending == nil else {
                 previews.queued = id
@@ -1222,7 +1230,10 @@ public final class HomeHost: Sendable {
         }
         guard let kept else { return }
         let rails = feedStore.take(kept)
-        feed.update { $0.rails = rails }
+        feed.update {
+            $0.rails = rails
+            $0.snapshot += 1
+        }
         let timeout = warmTimeout
         let waiting = Task { [weak self] in
             do {

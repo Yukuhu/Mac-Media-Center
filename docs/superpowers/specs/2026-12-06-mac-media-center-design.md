@@ -510,7 +510,8 @@ Behaviour **[proposed unless marked]**:
   saying how it will play ("Resume in Jellyfin", "Opens DAZN (start page)"). The hero updates after focus has rested
   about 250 ms, so moving quickly through a row stays smooth.
 - **Rows** come from HC in the order the user set there (the phone's order). Up and down move between rows, left and
-  right within a row; focus never moves by itself.
+  right within a row; focus never moves by itself, except that until the first key after the home screen loads it
+  follows the first item of the top row as the rows arrive (owner, 2026-12-11; the home screen design's H6).
 - **Apps row** is last, and never depends on HC: service tiles from the registry, plus Steam (if installed) and
   Settings.
 - **Top bar:** what the Mac is playing (left); clock and HC connection state (right).

@@ -60,6 +60,11 @@ let model = createModel();
 /** The focus engine's focus on the home screen; it stays put while a layer is open above it. */
 let focus = null;
 /**
+ * Whether the household has pressed a key the home screen's rows act on since the page loaded. Until then the focus
+ * follows the start as the rows change; after it, focus never moves by itself (H6 as amended on 2026-12-11).
+ */
+let touched = false;
+/**
  * The layers above the home screen, bottom to top: Settings (`{focus}`), a panel (`{kind: 'pairHelp' | 'jellyfin'}`),
  * the unpair dialog (`{focused: 'cancel' | 'confirm'}`). Back closes the top one; Home closes them all.
  */
@@ -80,6 +85,8 @@ let setupStep = null;
 let menu = null;
 /** The item the hero shows; it follows the focus once the focus has rested. */
 let heroItem = null;
+/** The count of Home Control's snapshots in the last state; a new one may ask again about the hero's tile. */
+let snapshot = 0;
 let heroTimer = 0;
 let linkTimer = 0;
 let clockTimer = 0;
@@ -106,8 +113,12 @@ document.addEventListener('keydown', (event) => {
   // A long OK opens the focused tile's menu on the home screen, where it has one; anywhere else it is OK.
   if (command === 'okLong') command = onHomeScreen() && tileMenu() !== null ? 'menu' : 'ok';
   const ok = command === 'ok' && !event.repeat;
+  // Keys pressed in the setup do not count as the first key: the home screen is behind it.
   if (model.state.setup) return setupKey(command, ok);
-  if (command === 'home') return goHome();
+  if (command === 'home') {
+    touched = true;
+    return goHome();
+  }
   if (dialog) return dialogKey(command, ok);
   if (menu) return menuKey(command, ok);
   if (panel) {
@@ -120,12 +131,17 @@ document.addEventListener('keydown', (event) => {
     case 'down':
     case 'left':
     case 'right':
+      touched = true;
       focusOn(move(focus, rowsFor(model), command));
       return;
     case 'ok':
-      if (ok) activate();
+      // A repeated OK does nothing here, so it is no first key either.
+      if (!ok) return;
+      touched = true;
+      activate();
       return;
     case 'menu':
+      touched = true;
       openMenu();
       return;
     default:
@@ -138,14 +154,26 @@ document.addEventListener('keydown', (event) => {
 function refresh() {
   const rows = rowsFor(model);
   const before = focus;
-  focus = reconcile(focus, rows);
+  // Until the first key, the focus follows the start; after it, it stays on its item wherever that is now.
+  focus = touched ? reconcile(focus, rows) : startFocus(rows, focus?.remembered);
   // A menu whose tile has gone closes.
   if (menu !== null && !rows.some((row) => row.items.includes(menu.item))) menu = null;
+  const followedStart = !touched && before?.item !== focus?.item;
+  const newSnapshot = model.state.snapshot !== snapshot;
+  snapshot = model.state.snapshot;
   if (heroItem === null || !rows.some((row) => row.items.includes(heroItem))) {
     // At first, and when the hero's item is gone, the hero follows at once.
     clearTimeout(heroTimer);
     showInHero(focus?.item ?? null);
+  } else if (followedStart) {
+    // The focus followed the start: the hero shows its item at once, and asks about it once it has rested there, so
+    // that a tile the start only passed through is not asked about.
+    heroItem = focus?.item ?? null;
+    restHero();
   } else if (before?.item !== focus?.item) {
+    restHero();
+  } else if (newSnapshot && heroItem === focus?.item) {
+    // A new snapshot cleared what previews said: once rested, the hero asks about its tile again.
     restHero();
   }
   // Settings' items change with the state too (Unpair becomes How to pair); focus moves only if its item went.

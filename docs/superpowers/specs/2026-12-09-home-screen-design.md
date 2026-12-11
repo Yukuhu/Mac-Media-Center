@@ -206,6 +206,15 @@ sees the same events as from a keyboard. **[builder]** writes the NSEvent side i
   pairing card once the Mac is paired, a tile that leaves the registry), focus goes to the same row's item at the same
   position, else to the row below, else above. State changes, the clock, the grace, now playing and a change of
   language never move it.
+- **Until the first key, focus follows the start.** **[owner, 2026-12-11]** From the time the page loads until the
+  household first presses a key the home screen's rows act on (an arrow, OK, a long OK, MENU or Home), the focus
+  stays on the start, the first item of the top row: whenever the rows change, it goes there, and the hero shows it at
+  once (a preview of it, as of any tile, waits for the 250 ms rest). Keys pressed in the first-run setup do not count,
+  since the home screen is behind it, and neither does a repeated OK, which the rows ignore. After that first key,
+  focus never moves by itself, as above. So after an app start or an update, the home screen opens on the first tile
+  of Home Control's top row once its rows arrive, not on the Apps row the page showed before them; so does a first
+  pairing made without a key on the home screen (OK on the pairing card, to read its help, is one). Once the
+  household has pressed a key, Home Control's rows coming back after an outage leave the focus where it is.
 - **OK** on a tile the host opens sends `open`; on Settings it opens the placeholder panel; on the pairing card it
   opens the pairing help panel. A panel takes the focus (its one button, "Back"); OK on that button or Back closes the
   panel and focus returns to the item that opened it. Home closes it too, and moves focus to the start, as below.
@@ -359,7 +368,7 @@ sign-in (Phase 2); any macOS code; changes to Home Control or to protocol v1.
 | H3 | The bridge sends the whole state as one `state` message; the page sends `ready` and `open` |
 | H4 | The page never gets links or keys: native code owns the registry and opens tiles by id |
 | H5 | The clock and the 12 s grace live in the page |
-| H6 | Rows remember their last item; no wrap-around; focus moves without a key only when its item disappears |
+| H6 | Rows remember their last item; no wrap-around; focus moves without a key only when its item disappears, or, until the first key, to follow the start |
 | H7 | Home on the home screen moves focus to the start |
 | H8 | Generic glyphs instead of service logos |
 | H9 | 5 % safe margins, a 120×67.5 rem canvas, 24 px minimum type at 1080p |

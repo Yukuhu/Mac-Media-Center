@@ -1,8 +1,8 @@
 // Previews, the tile menu, refresh on return and the warm start
 // (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
-import { FEED, feedImages, snapshot, withRows } from './feed-data.mjs';
+import { FEED, feedImages, longRows, snapshot, withRows } from './feed-data.mjs';
 import { expect, launchSim, test } from './fixtures.mjs';
-import { HELLO_PAIRING, connectHomeControl, helloPaired } from './home-control.mjs';
+import { HELLO_PAIRING, connectHomeControl, helloPaired, pairAndConnect } from './home-control.mjs';
 
 /** The `count`-th message of `type` Home Control has heard, waiting at most 5 s for it. */
 async function nth(control, type, count = 1) {
@@ -44,6 +44,72 @@ test('the hero asks how a tile plays, and says what Home Control answered', asyn
   await home.run(1_000);
   await expect(home.heroTitle).toHaveText('Harbour Lights');
   expect(control.messages.filter((message) => message.type === 'preview')).toHaveLength(1);
+  control.drop();
+});
+
+test('the hero waits until the focus has rested 250 ms, and only that tile is asked about', async ({
+  home,
+  sim,
+  page,
+}) => {
+  const control = await pairAndConnect(sim, FEED);
+  control.send(longRows(server, { playable: 'maybe' }));
+  const tiles = page.locator('[data-row="feed:long"] .feed-tile');
+  await expect(tiles).toHaveCount(12);
+  // Before any key the hero is on the first tile, and has asked about it; once answered, nothing waits.
+  const first = await nth(control, 'preview');
+  expect(first).toMatchObject({ item: 'long-1' });
+  control.send({ type: 'previewResult', id: first.id, playable: 'yes', route: 'jellyfin-session' });
+  await sim.event((event) => event.event === 'previewResult' && event.id === first.id, 'previewResult line');
+  await expect(home.heroTitle).toHaveText('Film 1');
+
+  await home.pauseClock();
+  await home.press('ArrowRight', 'ArrowRight', 'ArrowRight');
+  await home.expectFocus(await tiles.nth(3).getAttribute('data-item'));
+  await home.run(249);
+  await expect(home.heroTitle).toHaveText('Film 1');
+  await home.run(1);
+  await expect(home.heroTitle).toHaveText('Film 4');
+  // The tiles passed over were never asked about: the next ask is for the one the focus rests on.
+  const rested = await nth(control, 'preview', 2);
+  expect(rested).toMatchObject({ item: 'long-4' });
+  control.send({ type: 'previewResult', id: rested.id, playable: 'no' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+  expect(control.messages.filter((message) => message.type === 'preview')).toHaveLength(2);
+  control.drop();
+});
+
+test('a new snapshot asks again about the tile the hero rests on, with no key', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  const [first] = await itemsOf(page, 'feed:jellyfin.resume');
+  // Before any key the focus is on the first tile, and the hero has asked about it.
+  await home.expectFocus(first);
+  const preview = await nth(control, 'preview');
+  control.send({ type: 'previewResult', id: preview.id, playable: 'no', route: 'app-link' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+  // Home Control rebuilds its rows: what the preview said goes with the old snapshot, so the tile is asked again.
+  control.send(snapshot(server, await page.evaluate(() => Date.now()), { version: 2 }));
+  const again = await nth(control, 'preview', 2);
+  expect(again).toMatchObject({ source: 'jellyfin', item: 'episode-1' });
+  control.send({ type: 'previewResult', id: again.id, playable: 'no', route: 'app-link' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+  await home.expectFocus(first);
+  control.drop();
+});
+
+test('an answer from before a new snapshot is dropped, and the tile is asked again', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  const preview = await nth(control, 'preview');
+  control.send(snapshot(server, await page.evaluate(() => Date.now()), { version: 2 }));
+  // Too late: it answers for the snapshot before. Once the host has handled it, the tile still says what it did.
+  control.send({ type: 'previewResult', id: preview.id, playable: 'no', route: 'app-link' });
+  await sim.event((event) => event.event === 'previewResult' && event.id === preview.id, 'previewResult line');
+  const again = await nth(control, 'preview', 2);
+  expect(again).toMatchObject({ source: 'jellyfin', item: 'episode-1' });
+  await expect(home.heroLine).toHaveText('Resume in Jellyfin');
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile').first()).not.toHaveClass(/is-unplayable/);
+  control.send({ type: 'previewResult', id: again.id, playable: 'no', route: 'app-link' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
   control.drop();
 });
 
