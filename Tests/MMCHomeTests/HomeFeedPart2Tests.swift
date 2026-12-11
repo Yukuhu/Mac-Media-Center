@@ -375,6 +375,39 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
         }
     }
 
+    @Test func theWarmStartsTimeUpAfterHomeControlsSnapshotLeavesItsRows() async throws {
+        try await withFolder { folder in
+            let cache = HomeFeedCache(directory: folder)
+            cache.save(try snapshot(otherRows))
+            // The warm start's time is up just as Home Control's snapshot comes: its sleep ends after the snapshot, as a
+            // timer that has fired already, which cancelling does not stop.
+            let sleeper = ManualSleeper(cancellable: false)
+            var options = FeedOptions()
+            options.cache = cache
+            options.feedSleep = { try await sleeper.sleep(for: $0) }
+            try await withHost(pairedKey: true, feedOptions: options) { host in
+                let control = try await connectHomeControl(host)
+                try await host.waitForState("the kept rows") { $0["rails"]?[0]?["key"] == "news" }
+                try await sleeper.waitForPending(1)
+                let ids = try await feed(host, from: control)
+                #expect(try await sleeper.advance() == .seconds(15))
+                // Nothing clears Home Control's rows: no state without rows comes.
+                await #expect(throws: WaitTimedOut.self) {
+                    try await host.waitForPageMessages("no rows", timeout: .milliseconds(300)) { messages in
+                        let states = messages.compactMap { try? JSONTree.parse($0) }.filter { $0["type"] == "state" }
+                        return states.last?["rails"] == []
+                    }
+                }
+                #expect(host.host.feed.state.rails.map(\.key) == ["jellyfin.resume", "youtube.new", "mixed"])
+                // The host still has the snapshot's tiles: OK on one asks Home Control to play it.
+                host.page(.play(tile: ids[1][0]))
+                #expect(try await control.next("play")["item"] == "y1")
+                // The play's own time, so that no sleep is left.
+                _ = try await sleeper.advance()
+            }
+        }
+    }
+
     @Test func unpairingDeletesTheKeptFeedAndABrokenFileIsIgnored() async throws {
         try await withFolder { folder in
             let cache = HomeFeedCache(directory: folder)

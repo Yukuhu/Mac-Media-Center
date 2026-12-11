@@ -485,12 +485,12 @@ public final class HomeHost: Sendable {
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
         case .connected: await showKeptRows()
         case .feed(let snapshot):
-            // Taken before the warm start ends, so that a preview asked meanwhile is either refused as one about the
-            // kept rows or counts against this snapshot, never against the kept one.
-            let rails = feedStore.take(snapshot)
-            endWarmStart(keep: nil)
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)
+            // Taken in the same step as the warm start ends, under its lock: a preview asked meanwhile is either
+            // refused as one about the kept rows or counts against this snapshot, never against the kept one, and the
+            // warm start's time, if it is up meanwhile, clears the kept rows wholly before this snapshot or not at all.
+            let rails = endWarmStart(taking: snapshot)
             feed.update {
                 $0.rails = rails
                 $0.snapshot += 1
@@ -1255,10 +1255,16 @@ public final class HomeHost: Sendable {
             } catch {
                 return
             }
-            guard let self, self.warm.withLock({ $0.showing }) else { return }
-            self.endWarmStart(keep: nil)
-            self.feedStore.clear()
-            self.feed.update { $0.rails = [] }
+            guard let self else { return }
+            // Whether they still show, their end and their clearing in one step, under the lock Home Control's snapshot
+            // is taken under: the kept rows go wholly before the snapshot, or the snapshot ended the warm start and
+            // nothing goes.
+            self.warm.withLock { warm in
+                guard warm.showing else { return }
+                warm = WarmStart(kept: nil)
+                self.feedStore.clear()
+                self.feed.update { $0.rails = [] }
+            }
         }
         warm.withLock { warm in
             if warm.showing { warm.timeout = waiting } else { waiting.cancel() }
@@ -1272,6 +1278,16 @@ public final class HomeHost: Sendable {
             return warm.timeout
         }
         timeout?.cancel()
+    }
+
+    /// Takes Home Control's `snapshot` in the same step as the kept rows no longer show, and returns its rows.
+    private func endWarmStart(taking snapshot: FeedSnapshot) -> [HomeRail] {
+        let (rails, timeout) = warm.withLock { warm -> ([HomeRail], Task<Void, Never>?) in
+            defer { warm = WarmStart(kept: nil) }
+            return (feedStore.take(snapshot), warm.timeout)
+        }
+        timeout?.cancel()
+        return rails
     }
 }
 
