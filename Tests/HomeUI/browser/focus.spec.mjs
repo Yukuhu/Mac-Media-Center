@@ -1,4 +1,5 @@
-// Focus never moves by itself: not with time, and not when the state changes around the focused item.
+// Focus never moves by itself once a key was pressed: not with time, and not when the state changes around the focused
+// item. Until the first key it follows the start, which start-focus.spec.mjs covers.
 import { expect, test } from './fixtures.mjs';
 
 test('focus stays put while time passes', async ({ home }) => {
