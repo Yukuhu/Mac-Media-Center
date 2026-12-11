@@ -527,24 +527,27 @@ function renderFeedTiles(view, drawn, rail) {
 
 /**
  * Slides the rows up or down so that the focused item's row stays in view under the hero, and that row sideways so
- * that the item stays inside it (and so inside the safe area).
+ * that the item stays inside it (and so inside the safe area). Every other row keeps its offset, held to what its tiles
+ * now need, so that a row that lost tiles while it was scrolled still shows them. Offsets are kept in rem, as the
+ * whole screen is laid out, so that they still fit after the screen's resolution changes.
  */
 function keepFocusedInView(view, item) {
-  keepRowInView(view, item);
+  const rem = parseFloat(getComputedStyle(view.rows.ownerDocument.documentElement).fontSize);
+  keepRowInView(view, item, rem);
   for (const track of view.rows.querySelectorAll('.row-track')) {
     const node = [...track.children].find((child) => child.dataset.item === item);
-    if (!node) continue;
     const rowView = track.parentElement;
     const style = getComputedStyle(rowView);
     const visible = rowView.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    let offset = Number(track.dataset.offset ?? 0);
-    const left = node.offsetLeft;
-    const right = left + node.offsetWidth;
-    if (right - offset > visible) offset = right - visible;
-    if (left - offset < 0) offset = left;
+    let offset = Number(track.dataset.offset ?? 0) * rem;
+    if (node) {
+      const left = node.offsetLeft;
+      const right = left + node.offsetWidth;
+      if (right - offset > visible) offset = right - visible;
+      if (left - offset < 0) offset = left;
+    }
     offset = Math.max(0, Math.min(offset, Math.max(0, track.scrollWidth - visible)));
-    track.dataset.offset = String(offset);
-    track.style.transform = offset ? `translateX(${-offset}px)` : '';
+    slide(track, 'X', offset / rem);
   }
 }
 
@@ -552,7 +555,7 @@ function keepFocusedInView(view, item) {
  * When the rows do not all fit, the focused item's row goes to the top of their view, unless everything from an earlier
  * row on fits: the view always starts at a row's top, so that no row shows cut off under the hero.
  */
-function keepRowInView(view, item) {
+function keepRowInView(view, item, rem) {
   const track = view.rowsTrack;
   const node =
     item === null ? null : [...track.querySelectorAll('[data-item]')].find((each) => each.dataset.item === item);
@@ -567,6 +570,11 @@ function keepRowInView(view, item) {
     const rest = blocks.find((block) => end - block.offsetTop <= visible);
     offset = Math.min(row.offsetTop, rest ? rest.offsetTop : row.offsetTop);
   }
+  slide(track, 'Y', offset / rem);
+}
+
+/** Moves `track` back by `offset` rem along `axis` (`X` or `Y`), and keeps the offset on it. */
+function slide(track, axis, offset) {
   track.dataset.offset = String(offset);
-  track.style.transform = offset ? `translateY(${-offset}px)` : '';
+  track.style.transform = offset ? `translate${axis}(${-offset}rem)` : '';
 }
