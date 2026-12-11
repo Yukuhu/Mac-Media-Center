@@ -148,9 +148,6 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-// A new screen size (the TV's resolution changed) draws again, so that the rows' offsets fit the new layout.
-window.addEventListener('resize', () => draw());
-
 /** Re-reads the rows after the state or the time changed, and draws. */
 function refresh() {
   const rows = rowsFor(model);

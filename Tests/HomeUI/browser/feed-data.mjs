@@ -96,10 +96,11 @@ export async function withRows(home, sim, server, options = {}) {
 }
 
 /**
- * A snapshot with a row longer than the screen, `long`, of `count` tiles, and a short row under it, `short`. Its
- * pictures come from `server`; whether its tiles play here is `playable`.
+ * A snapshot with a row longer than the screen, `long`, of `count` tiles with the status `status`, and a short row
+ * under it, `short`, whose first tile has progress (so it has a menu). Its pictures come from `server`; whether its
+ * tiles play here is `playable`.
  */
-export function longRows(server, { count = 12, version = 1, playable = 'yes' } = {}) {
+export function longRows(server, { count = 12, version = 1, playable = 'yes', status = 'ready' } = {}) {
   const tile = (key, index) => ({
     source: 'jellyfin',
     item: `${key}-${index + 1}`,
@@ -113,8 +114,13 @@ export function longRows(server, { count = 12, version = 1, playable = 'yes' } =
     type: 'feed.snapshot',
     version,
     rails: [
-      { key: 'long', title: 'A long row', status: 'ready', items: Array.from({ length: count }, (_, i) => tile('long', i)) },
-      { key: 'short', title: 'A short row', status: 'ready', items: [tile('short', 0), tile('short', 1)] },
+      { key: 'long', title: 'A long row', status, items: Array.from({ length: count }, (_, i) => tile('long', i)) },
+      {
+        key: 'short',
+        title: 'A short row',
+        status: 'ready',
+        items: [{ ...tile('short', 0), progress: 0.5 }, tile('short', 1)],
+      },
     ],
   };
 }

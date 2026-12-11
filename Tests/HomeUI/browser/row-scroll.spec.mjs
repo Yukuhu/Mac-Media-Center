@@ -58,20 +58,58 @@ test('a scrolled row that loses tiles while the focus is elsewhere still shows t
   for (const tile of await tilesOf(page, 'long').all()) expect(await insideItsRow(tile)).toBe(true);
 });
 
-test('after the resolution changes, the focused tile and the other rows stay in view', async ({ home, page }) => {
+const SIZES = [
+  { width: 3840, height: 2160 },
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+];
+
+test('after the resolution changes, every row keeps its place', async ({ home, page }) => {
   const tiles = tilesOf(page, 'long');
   for (let i = 1; i < LONG; i += 1) await home.press('ArrowRight');
   const last = tiles.last();
   await home.expectFocus(await last.getAttribute('data-item'));
-  for (const size of [
-    { width: 3840, height: 2160 },
-    { width: 1280, height: 720 },
-    { width: 1920, height: 1080 },
-  ]) {
+  for (const size of SIZES) {
     await page.setViewportSize(size);
     await expect(last).toBeInViewport({ ratio: 0.99 });
     expect(await insideItsRow(last)).toBe(true);
     // The row below, never scrolled, still starts at its first tile.
     await expect(tilesOf(page, 'short').first()).toBeInViewport({ ratio: 0.99 });
   }
+  // A row the focus has left keeps its place as well: nothing draws on a resize, and none is needed.
+  await home.press('ArrowDown');
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await expect.poll(() => insideItsRow(last)).toBe(true);
+  }
+});
+
+test('a scrolled row that fails and comes back starts at its first tile', async ({ home, page }) => {
+  for (let i = 1; i < LONG; i += 1) await home.press('ArrowRight');
+  await home.press('ArrowDown');
+  control.send(longRows(server, { count: 0, status: 'failed', version: 2 }));
+  await expect(page.locator('[data-row="feed:long"] .row-note')).toBeVisible();
+  await sendRows(home, control, LONG, 3);
+  expect(await insideItsRow(tilesOf(page, 'long').first())).toBe(true);
+});
+
+test('a draw while the window has no size leaves the rows as they were', async ({ home, page }) => {
+  const tiles = tilesOf(page, 'long');
+  for (let i = 1; i < LONG; i += 1) await home.press('ArrowRight');
+  await page.setViewportSize({ width: 1920, height: 0 });
+  // The clock's minute draws the page.
+  await home.run(60_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await home.press('ArrowLeft', 'ArrowRight');
+  await expect(tiles.last()).toBeInViewport({ ratio: 0.99 });
+  expect(await insideItsRow(tiles.last())).toBe(true);
+});
+
+test('under the tile menu, a row that loses tiles still shows them', async ({ home, page }) => {
+  for (let i = 1; i < LONG; i += 1) await home.press('ArrowRight');
+  await home.press('ArrowDown', 'ContextMenu');
+  await expect(page.locator('#menu')).toBeVisible();
+  await sendRows(home, control, 2, 2);
+  await expect(page.locator('#menu')).toBeVisible();
+  for (const tile of await tilesOf(page, 'long').all()) expect(await insideItsRow(tile)).toBe(true);
 });

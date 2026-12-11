@@ -62,6 +62,9 @@ export const LOOKS = {
     await expect(tiles).toHaveCount(12);
     await home.press('Home', ...Array.from({ length: 11 }, () => 'ArrowRight'));
     await home.expectFocus(await tiles.last().getAttribute('data-item'));
+    for (const picture of await home.page.locator('[data-row="feed:long"] .feed-image').all()) {
+      await expect(picture).toBeVisible();
+    }
   },
   'pairing help': async (home) => {
     await home.press('Enter');
