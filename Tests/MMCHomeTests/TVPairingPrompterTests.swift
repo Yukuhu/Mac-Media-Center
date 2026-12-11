@@ -69,7 +69,9 @@ import Testing
     }
 
     @Test func anAddressThatWasDeclinedOrIgnoredWaitsBeforeItMayAskAgain() async throws {
-        let tv = PromptHarness(timeout: .milliseconds(100))
+        // A prompt's time runs out only when the test says, so that the first prompt is answered in time.
+        let sleeper = ManualSleeper()
+        let tv = PromptHarness(sleeper: sleeper)
         let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
         tv.prompter.answer(id: try tv.id(of: try await tv.waitForPrompt()), accept: false)
         #expect(await asking.value == .decline)
@@ -77,15 +79,19 @@ import Testing
 
         // Within the wait: declined at once, and nothing shows.
         let shownBefore = tv.promptsShown
-        #expect(await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) == .decline)
+        #expect(await decision(of: Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }) == .decline)
         #expect(tv.promptsShown == shownBefore)
         // Another address may ask; this one is ignored until it times out, which starts its own wait.
-        #expect(await tv.prompter.approve(host: "10.0.0.8", deviceName: nil) == .timedOut)
-        #expect(await tv.prompter.approve(host: "10.0.0.8", deviceName: nil) == .decline)
+        let ignored = Task { await tv.prompter.approve(host: "10.0.0.8", deviceName: nil) }
+        #expect(try await sleeper.advance() == .seconds(60))
+        #expect(await ignored.value == .timedOut)
+        #expect(await decision(of: Task { await tv.prompter.approve(host: "10.0.0.8", deviceName: nil) }) == .decline)
 
         // After the wait, the first address may ask again.
         tv.advance(by: TVPairingPrompter.defaultCooldown)
-        #expect(await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) == .timedOut)
+        let again = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
+        #expect(try await sleeper.advance() == .seconds(60))
+        #expect(await again.value == .timedOut)
         #expect(tv.promptsShown == shownBefore + 2)
     }
 
@@ -100,6 +106,17 @@ import Testing
     }
 }
 
+/// What `asking` decides without a prompt's time running out: a prompt that shows instead, which would wait for the
+/// test's sleeper, is withdrawn after 5 s, and then reads as timed out.
+private func decision(of asking: Task<PairingDecision, Never>) async -> PairingDecision {
+    let withdraw = Task {
+        try await cancellableSleep(for: .seconds(5))
+        asking.cancel()
+    }
+    defer { withdraw.cancel() }
+    return await asking.value
+}
+
 /// A feed, a prompter on a clock the test moves, and the prompt as the pages see it.
 private final class PromptHarness: Sendable {
     let feed: HomeStateFeed
@@ -110,13 +127,16 @@ private final class PromptHarness: Sendable {
     private let elapsed: Watched<Duration>
     private let subscription: HomeStateFeed.Subscription
 
-    init(timeout: Duration = .seconds(60)) {
+    /// With `sleeper`, a prompt's time runs out when the test advances it, not by the clock.
+    init(timeout: Duration = .seconds(60), sleeper: ManualSleeper? = nil) {
         // Made here and handed on, rather than read back from `self` before it is initialized.
         let feed = HomeStateFeed(HomeState.sample(paired: false))
         self.feed = feed
         let elapsed = Watched(Duration.zero)
         self.elapsed = elapsed
-        prompter = TVPairingPrompter(feed: feed, timeout: timeout, now: { elapsed.value })
+        var sleep: (@Sendable (Duration) async throws -> Void)?
+        if let sleeper { sleep = { try await sleeper.sleep(for: $0) } }
+        prompter = TVPairingPrompter(feed: feed, timeout: timeout, now: { elapsed.value }, sleep: sleep)
         let watched = Watched<(prompt: JSONTree, ids: Set<Int>)>((.null, []))
         self.watched = watched
         // Runs while the feed is locked: it reads the message, never the feed.

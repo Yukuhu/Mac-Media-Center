@@ -81,6 +81,25 @@ final class Watched<Value: Sendable>: Sendable {
     }
 }
 
+/// Holds whoever passes it until the test opens it, and lets the test wait until someone is held.
+final class Gate: Sendable {
+    private let state = Watched<(held: Int, open: Bool)>((0, false))
+
+    /// Returns once the gate is open, or after 5 s.
+    func pass() async {
+        state.update { $0.held += 1 }
+        try? await state.wait(for: "the gate to open") { $0.open }
+    }
+
+    func waitUntilHeld() async throws {
+        try await state.wait(for: "someone at the gate") { $0.held > 0 }
+    }
+
+    func open() {
+        state.update { $0.open = true }
+    }
+}
+
 /// What a raw connection received so far.
 struct Received: Sendable {
     var bytes: [UInt8] = []
