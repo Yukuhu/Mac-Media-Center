@@ -148,6 +148,9 @@ public struct HomeState: Sendable, Equatable {
     public var jellyfinSignIn: JellyfinSignInCard?
     /// Home Control's rows, as the page gets them (docs/superpowers/specs/2026-12-10-home-feed-design.md).
     public var rails: [HomeRail] = []
+    /// How many of Home Control's snapshots the page has been given, the kept rows' included. A new one clears what
+    /// previews said, so the page asks again about the tile the hero rests on (F8: once a snapshot).
+    public var snapshot = 0
     /// The page's id of the tile whose `play` waits for Home Control's answer, which shows a spinner.
     public var pendingPlay: String?
 

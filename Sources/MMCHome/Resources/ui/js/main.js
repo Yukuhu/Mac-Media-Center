@@ -85,6 +85,8 @@ let setupStep = null;
 let menu = null;
 /** The item the hero shows; it follows the focus once the focus has rested. */
 let heroItem = null;
+/** The count of Home Control's snapshots in the last state; a new one may ask again about the hero's tile. */
+let snapshot = 0;
 let heroTimer = 0;
 let linkTimer = 0;
 let clockTimer = 0;
@@ -158,12 +160,18 @@ function refresh() {
   // A menu whose tile has gone closes.
   if (menu !== null && !rows.some((row) => row.items.includes(menu.item))) menu = null;
   const followedStart = !touched && before?.item !== focus?.item;
+  const newSnapshot = model.state.snapshot !== snapshot;
+  snapshot = model.state.snapshot;
   if (heroItem === null || followedStart || !rows.some((row) => row.items.includes(heroItem))) {
     // At first, when the focus followed the start, and when the hero's item is gone, the hero follows at once.
     clearTimeout(heroTimer);
     showInHero(focus?.item ?? null);
   } else if (before?.item !== focus?.item) {
     restHero();
+  } else if (newSnapshot && heroItem === focus?.item) {
+    // A new snapshot cleared what previews said: the tile the hero rests on is asked about again. While the focus has
+    // not rested yet, the hero's rest asks for the tile it comes to.
+    showInHero(heroItem);
   }
   // Settings' items change with the state too (Unpair becomes How to pair); focus moves only if its item went.
   if (settings) settings = { focus: reconcile(settings.focus, settingsRows(model.state)) };

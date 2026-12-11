@@ -78,6 +78,7 @@ test('the state message is read tolerantly', () => {
     jellyfin: { configured: false },
     jellyfinSignIn: null,
     rails: [],
+    snapshot: 0,
     pendingPlay: null,
   });
   assert.ok(Object.isFrozen(odd) && Object.isFrozen(odd.apps) && Object.isFrozen(odd.apps[0]));

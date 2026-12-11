@@ -476,7 +476,10 @@ public final class HomeHost: Sendable {
             let rails = feedStore.take(snapshot)
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)
-            feed.update { $0.rails = rails }
+            feed.update {
+                $0.rails = rails
+                $0.snapshot += 1
+            }
         case .feedRail(let version, let rail):
             // A row of Home Control's snapshot, not of the kept one.
             guard !warm.withLock({ $0.showing }), let rails = feedStore.take(rail, version: version) else { break }
@@ -1222,7 +1225,10 @@ public final class HomeHost: Sendable {
         }
         guard let kept else { return }
         let rails = feedStore.take(kept)
-        feed.update { $0.rails = rails }
+        feed.update {
+            $0.rails = rails
+            $0.snapshot += 1
+        }
         let timeout = warmTimeout
         let waiting = Task { [weak self] in
             do {

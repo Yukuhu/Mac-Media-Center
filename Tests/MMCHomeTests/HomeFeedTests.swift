@@ -166,12 +166,19 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
             let message = try #require(host.pageMessages.last { $0.contains(#""rails""#) })
             #expect(!message.contains("jf.local") && !message.contains("a1b2c3d4"))
             #expect(message.contains(#""id":"\#(id)""#))
+            // The page counts snapshots, to ask again about the hero's tile after each (F8).
+            #expect(message.contains(#""snapshot":1"#))
 
-            // A row of the same version changes; unpairing forgets them all.
+            // A row of the same version changes; it is no new snapshot.
             await host.host.hub.received(
                 #"{"type":"feed.rail","version":7,"rail":{"key":"youtube.new","title":"New on YouTube","status":"failed","items":[]}}"#,
                 from: control.id)
             try await host.waitForState("the failed row") { $0["rails"]?[1]?["status"] == "failed" }
+            #expect(host.host.feed.state.snapshot == 1)
+            // Each snapshot counts, even one with the same rows.
+            await host.host.hub.received(snapshot, from: control.id)
+            try await host.waitForState("the second snapshot") { $0["snapshot"] == 2 }
+            // Unpairing forgets the rows.
             host.page(.unpair)
             try await host.waitForState("no rows") { $0["rails"] == [] }
         }

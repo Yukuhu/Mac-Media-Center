@@ -71,7 +71,8 @@ import Testing
                 ],
                 "address": "127.0.0.1", "version": "0.1.0", "fingerprint": .string(String(repeating: "ab", count: 32)),
                 "idleOff": 60, "keyboard": nil, "prompt": nil, "pointer": nil, "setup": nil, "services": [],
-                "jellyfin": ["configured": false], "jellyfinSignIn": nil, "rails": [], "pendingPlay": nil,
+                "jellyfin": ["configured": false], "jellyfinSignIn": nil, "rails": [], "snapshot": 0,
+                "pendingPlay": nil,
             ])
     }
 

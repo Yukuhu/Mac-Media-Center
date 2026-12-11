@@ -305,8 +305,11 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
                 #expect(host.host.feed.state.rails.isEmpty)
                 let control = try await connectHomeControl(host)
                 try await host.waitForState("the kept rows") { $0["rails"]?[0]?["key"] == "jellyfin.resume" }
+                // The kept rows count as a snapshot, and Home Control's own as the next.
+                #expect(host.host.feed.state.snapshot == 1)
                 _ = try await feed(host, otherRows, from: control)
                 #expect(host.host.feed.state.rails.map(\.key) == ["news"])
+                #expect(host.host.feed.state.snapshot == 2)
                 #expect(cache.load() == (try snapshot(otherRows)))
             }
         }

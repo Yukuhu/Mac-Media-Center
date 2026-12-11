@@ -283,7 +283,7 @@ private struct StateMessage: Encodable {
     private enum CodingKeys: String, CodingKey {
         case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
             fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin, jellyfinSignIn, rails,
-            pendingPlay
+            snapshot, pendingPlay
     }
 
     /// A row of Home Control's feed. Times go as milliseconds since 1970, as the page's clock counts.
@@ -530,6 +530,7 @@ private struct StateMessage: Encodable {
         try container.encode(Jellyfin(configured: state.jellyfinConfigured), forKey: .jellyfin)
         try encodeOrNull(state.jellyfinSignIn.map(SignIn.init), forKey: .jellyfinSignIn, in: &container)
         try container.encode(state.rails.map(Rail.init), forKey: .rails)
+        try container.encode(state.snapshot, forKey: .snapshot)
         try encodeOrNull(state.pendingPlay, forKey: .pendingPlay, in: &container)
     }
 }

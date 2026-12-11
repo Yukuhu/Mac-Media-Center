@@ -47,6 +47,38 @@ test('the hero asks how a tile plays, and says what Home Control answered', asyn
   control.drop();
 });
 
+test('a new snapshot asks again about the tile the hero rests on, with no key', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  const [first] = await itemsOf(page, 'feed:jellyfin.resume');
+  // Before any key the focus is on the first tile, and the hero has asked about it.
+  await home.expectFocus(first);
+  const preview = await nth(control, 'preview');
+  control.send({ type: 'previewResult', id: preview.id, playable: 'no', route: 'app-link' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+  // Home Control rebuilds its rows: what the preview said goes with the old snapshot, so the tile is asked again.
+  control.send(snapshot(server, await page.evaluate(() => Date.now()), { version: 2 }));
+  const again = await nth(control, 'preview', 2);
+  expect(again).toMatchObject({ source: 'jellyfin', item: 'episode-1' });
+  control.send({ type: 'previewResult', id: again.id, playable: 'no', route: 'app-link' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+  await home.expectFocus(first);
+  control.drop();
+});
+
+test('an answer from before a new snapshot is dropped, and the tile is asked again', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  const preview = await nth(control, 'preview');
+  control.send(snapshot(server, await page.evaluate(() => Date.now()), { version: 2 }));
+  // Too late: it answers for the snapshot before.
+  control.send({ type: 'previewResult', id: preview.id, playable: 'no', route: 'app-link' });
+  const again = await nth(control, 'preview', 2);
+  expect(again).toMatchObject({ source: 'jellyfin', item: 'episode-1' });
+  await expect(home.heroLine).toHaveText('Resume in Jellyfin');
+  control.send({ type: 'previewResult', id: again.id, playable: 'no', route: 'app-link' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+  control.drop();
+});
+
 test('a long OK opens a watched tile’s menu, which plays it from the start', async ({ home, sim, page }) => {
   const control = await withRows(home, sim, server);
   const [first, second] = await itemsOf(page, 'feed:jellyfin.resume');
