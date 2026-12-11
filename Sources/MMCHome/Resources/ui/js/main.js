@@ -60,6 +60,11 @@ let model = createModel();
 /** The focus engine's focus on the home screen; it stays put while a layer is open above it. */
 let focus = null;
 /**
+ * Whether the household has pressed a key the home screen's rows act on since the page loaded. Until then the focus
+ * follows the start as the rows change; after it, focus never moves by itself (H6 as amended on 2026-12-11).
+ */
+let touched = false;
+/**
  * The layers above the home screen, bottom to top: Settings (`{focus}`), a panel (`{kind: 'pairHelp' | 'jellyfin'}`),
  * the unpair dialog (`{focused: 'cancel' | 'confirm'}`). Back closes the top one; Home closes them all.
  */
@@ -106,8 +111,12 @@ document.addEventListener('keydown', (event) => {
   // A long OK opens the focused tile's menu on the home screen, where it has one; anywhere else it is OK.
   if (command === 'okLong') command = onHomeScreen() && tileMenu() !== null ? 'menu' : 'ok';
   const ok = command === 'ok' && !event.repeat;
+  // Keys pressed in the setup do not count as the first key: the home screen is behind it.
   if (model.state.setup) return setupKey(command, ok);
-  if (command === 'home') return goHome();
+  if (command === 'home') {
+    touched = true;
+    return goHome();
+  }
   if (dialog) return dialogKey(command, ok);
   if (menu) return menuKey(command, ok);
   if (panel) {
@@ -120,12 +129,15 @@ document.addEventListener('keydown', (event) => {
     case 'down':
     case 'left':
     case 'right':
+      touched = true;
       focusOn(move(focus, rowsFor(model), command));
       return;
     case 'ok':
+      touched = true;
       if (ok) activate();
       return;
     case 'menu':
+      touched = true;
       openMenu();
       return;
     default:
@@ -138,11 +150,13 @@ document.addEventListener('keydown', (event) => {
 function refresh() {
   const rows = rowsFor(model);
   const before = focus;
-  focus = reconcile(focus, rows);
+  // Until the first key, the focus follows the start; after it, it stays on its item wherever that is now.
+  focus = touched ? reconcile(focus, rows) : startFocus(rows, focus?.remembered);
   // A menu whose tile has gone closes.
   if (menu !== null && !rows.some((row) => row.items.includes(menu.item))) menu = null;
-  if (heroItem === null || !rows.some((row) => row.items.includes(heroItem))) {
-    // At first, and when the hero's item is gone, the hero follows at once.
+  const followedStart = !touched && before?.item !== focus?.item;
+  if (heroItem === null || followedStart || !rows.some((row) => row.items.includes(heroItem))) {
+    // At first, when the focus followed the start, and when the hero's item is gone, the hero follows at once.
     clearTimeout(heroTimer);
     showInHero(focus?.item ?? null);
   } else if (before?.item !== focus?.item) {
