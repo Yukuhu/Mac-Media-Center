@@ -127,7 +127,8 @@ test('a long OK opens a watched tile’s menu, which plays it from the start', a
   await expect(home.focused).toHaveCount(0);
   await home.press('ArrowDown', 'Enter');
   await expect(menu(page)).toBeHidden();
-  expect(await nth(control, 'play')).toMatchObject({ source: 'jellyfin', item: 'episode-1', from: 'start' });
+  const played = await nth(control, 'play');
+  expect(played).toMatchObject({ source: 'jellyfin', item: 'episode-1', from: 'start' });
   expect(await sim.event((event) => event.event === 'play', 'play line')).toMatchObject({ from: 'start' });
   await home.expectFocus(first);
 
@@ -136,7 +137,10 @@ test('a long OK opens a watched tile’s menu, which plays it from the start', a
   await expect(menu(page)).toBeVisible();
   await home.press('Escape');
   await expect(menu(page)).toBeHidden();
-  control.send({ type: 'playResult', id: (await nth(control, 'play')).id, ok: true });
+  control.send({ type: 'playResult', id: played.id, ok: true });
+  // The host asks one play at a time, and handles Home Control's answer apart from the page's next OK: until it has
+  // the answer, that OK would ask nothing.
+  await sim.event((event) => event.event === 'playResult' && event.id === played.id, 'playResult line');
   await home.press('ArrowRight');
   await home.expectFocus(second);
   sim.key('DPAD_CENTER', 'startLong');
