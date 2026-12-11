@@ -91,6 +91,37 @@ test('focus stays on its item when rows come and go around it', () => {
   assert.equal(reconcile(afterUnpairing, pairAndApps), afterUnpairing);
 });
 
+test('focus stays on its item when two rows swap', () => {
+  const rows = [
+    { id: 'resume', items: ['r1', 'r2'] },
+    { id: 'live', items: ['l1', 'l2', 'l3'] },
+    { id: 'apps', items: ['app:a', 'app:b'] },
+  ];
+  const onL2 = walk(rows, 'down', 'right');
+  assert.deepEqual([onL2.row, onL2.item, onL2.rowIndex, onL2.itemIndex], ['live', 'l2', 1, 1]);
+  const swapped = [rows[1], rows[0], rows[2]];
+  const after = reconcile(onL2, swapped);
+  assert.deepEqual([after.row, after.item, after.rowIndex, after.itemIndex], ['live', 'l2', 0, 1]);
+  // The moves go from where it is now: up from the top row is nothing, down is the row that was above.
+  assert.equal(move(after, swapped, 'up'), null);
+  assert.equal(move(after, swapped, 'down').row, 'resume');
+});
+
+test('focus stays on its item when the tiles of its row reorder', () => {
+  const rows = [{ id: 'resume', items: ['r1', 'r2', 'r3'] }, appsOnly[0]];
+  const onR2 = walk(rows, 'right');
+  const reordered = [{ id: 'resume', items: ['r3', 'r1', 'r2'] }, appsOnly[0]];
+  const after = reconcile(onR2, reordered);
+  assert.deepEqual([after.row, after.item, after.rowIndex, after.itemIndex], ['resume', 'r2', 0, 2]);
+  // The moves go from where it is now: nothing to the right of the row's last tile.
+  assert.equal(move(after, reordered, 'right'), null);
+  assert.equal(move(after, reordered, 'left').item, 'r1');
+  // Both at once: the rows swap and the tiles reorder.
+  const both = [appsOnly[0], { id: 'resume', items: ['r2', 'r3', 'r1'] }];
+  const moved = reconcile(onR2, both);
+  assert.deepEqual([moved.row, moved.item, moved.rowIndex, moved.itemIndex], ['resume', 'r2', 1, 0]);
+});
+
 test('focus moves only when its item is gone', () => {
   // The focused app's tile goes: the item now at its place in the row.
   const onB = walk(appsOnly, 'right');

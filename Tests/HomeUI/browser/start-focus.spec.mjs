@@ -18,13 +18,22 @@ async function outage(home, control) {
   await expect(home.page.locator('[data-row^="feed:"]')).toHaveCount(0);
 }
 
-/** Connects again as the Home Control paired with `key`, and sends the test feed. */
+/** A tile Home Control's rows did not have before. */
+const ADDED = { source: 'jellyfin', item: 'new-3', title: 'Just added', service: 'Jellyfin' };
+
+/**
+ * Connects again as the Home Control paired with `key`, and sends the test feed with a tile more at the end of its top
+ * row. Once connected, the page shows the rows it had before the outage again: only the tile more says that the host
+ * has taken the new snapshot.
+ */
 async function comeBack(home, sim, key) {
   const control = await connectHomeControl(sim);
   control.send({ ...helloPaired(key), features: FEED });
   await control.next('welcome');
-  control.send(snapshot(server, await home.page.evaluate(() => Date.now()), { version: 2 }));
-  await expect(home.page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  const fresh = snapshot(server, await home.page.evaluate(() => Date.now()), { version: 2 });
+  const [resume, ...rest] = fresh.rails;
+  control.send({ ...fresh, rails: [{ ...resume, items: [...resume.items, ADDED] }, ...rest] });
+  await expect(home.page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(3);
   return control;
 }
 
@@ -148,11 +157,13 @@ test('once a key was pressed, the rows coming back after an outage leave the foc
   sim,
 }) => {
   const control = await withRows(home, sim, server);
-  await home.press('ArrowDown');
+  // The Apps row's second tile, which is nowhere the start could be.
+  await home.press('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight');
+  await home.expectFocus(await home.tiles.nth(1).getAttribute('data-item'));
   await home.pauseClock();
   await outage(home, control);
   const focused = await home.focused.getAttribute('data-item');
-  expect(focused).toMatch(/^app:/);
+  expect(focused).toBe(await home.tiles.nth(1).getAttribute('data-item'));
   const back = await comeBack(home, sim, control.clientKey);
   await home.expectFocus(focused);
   back.drop();
@@ -178,6 +189,47 @@ test('after the app starts again, the kept rows take the focus before any key', 
     await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
     const first = await firstTile(page).getAttribute('data-item');
     await expect(page.locator('#rows .is-focused')).toHaveAttribute('data-item', first);
+    back.drop();
+  } finally {
+    await page.close();
+    await again.quit();
+  }
+});
+
+test('a kept tile a key focused keeps the focus when Home Control’s snapshot replaces the kept rows', async ({
+  sim,
+  browser,
+}) => {
+  const control = await pairAndConnect(sim, FEED);
+  control.send(snapshot(server, Date.now()));
+  await sim.event((event) => event.event === 'feed', 'feed line');
+  control.drop();
+  await sim.quit();
+
+  const again = await launchSim(sim.dataDir);
+  const page = await browser.newPage();
+  try {
+    await page.goto(again.url);
+    await expect(page.locator('body[data-ready]')).toBeAttached();
+    const back = await connectHomeControl(again);
+    back.send({ ...helloPaired(control.clientKey), features: FEED });
+    await back.next('welcome');
+    // No snapshot yet: the kept rows, with the focus on their first tile; a key moves it to the second.
+    const kept = page.locator('[data-row="feed:jellyfin.resume"] [data-item]');
+    await expect(kept).toHaveCount(2);
+    const focused = page.locator('#rows .is-focused');
+    await expect(focused).toHaveAttribute('data-item', await kept.first().getAttribute('data-item'));
+    const second = await kept.nth(1).getAttribute('data-item');
+    await page.keyboard.press('ArrowRight');
+    await expect(focused).toHaveAttribute('data-item', second);
+    // Home Control's snapshot puts a new tile in front of it: the focus stays on its tile, not on its place.
+    const fresh = snapshot(server, Date.now(), { version: 2 });
+    const [resume, ...rest] = fresh.rails;
+    back.send({ ...fresh, rails: [{ ...resume, items: [ADDED, ...resume.items] }, ...rest] });
+    await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(3);
+    await expect(kept.nth(2)).toHaveAttribute('data-item', second);
+    await expect(focused).toHaveCount(1);
+    await expect(focused).toHaveAttribute('data-item', second);
     back.drop();
   } finally {
     await page.close();
