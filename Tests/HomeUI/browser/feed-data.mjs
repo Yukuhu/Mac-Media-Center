@@ -97,9 +97,9 @@ export async function withRows(home, sim, server, options = {}) {
 
 /**
  * A snapshot with a row longer than the screen, `long`, of `count` tiles, and a short row under it, `short`. Its
- * pictures come from `server`.
+ * pictures come from `server`; whether its tiles play here is `playable`.
  */
-export function longRows(server, { count = 12, version = 1 } = {}) {
+export function longRows(server, { count = 12, version = 1, playable = 'yes' } = {}) {
   const tile = (key, index) => ({
     source: 'jellyfin',
     item: `${key}-${index + 1}`,
@@ -107,7 +107,7 @@ export function longRows(server, { count = 12, version = 1 } = {}) {
     title: `Film ${index + 1}`,
     artwork: server.url(index % 2 ? '/second.png' : '/poster.png'),
     service: 'Jellyfin',
-    playableHere: 'yes',
+    playableHere: playable,
   });
   return {
     type: 'feed.snapshot',
