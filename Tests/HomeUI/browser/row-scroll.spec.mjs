@@ -76,11 +76,21 @@ test('after the resolution changes, every row keeps its place', async ({ home, p
     // The row below, never scrolled, still starts at its first tile.
     await expect(tilesOf(page, 'short').first()).toBeInViewport({ ratio: 0.99 });
   }
-  // A row the focus has left keeps its place as well: nothing draws on a resize, and none is needed.
+  // A row the focus has left keeps its place as well, and the rows keep the focused one at the top of their view:
+  // nothing draws on a resize (the clock is stopped, so not even its minute), and nothing needs to.
+  await home.pauseClock();
   await home.press('ArrowDown');
+  await home.run(1_000);
+  const shortRowGap = () =>
+    page.evaluate(() => {
+      const rows = document.querySelector('#rows').getBoundingClientRect();
+      return Math.abs(document.querySelector('[data-row="feed:short"]').getBoundingClientRect().top - rows.top);
+    });
+  expect(await shortRowGap()).toBeLessThan(1);
   for (const size of SIZES) {
     await page.setViewportSize(size);
-    await expect.poll(() => insideItsRow(last)).toBe(true);
+    expect(await insideItsRow(last)).toBe(true);
+    expect(await shortRowGap()).toBeLessThan(1.5 * (size.width / 1920));
   }
 });
 
@@ -93,16 +103,29 @@ test('a scrolled row that fails and comes back starts at its first tile', async 
   expect(await insideItsRow(tilesOf(page, 'long').first())).toBe(true);
 });
 
-test('a draw while the window has no size leaves the rows as they were', async ({ home, page }) => {
+test('a draw while the window has no size, or hardly any, leaves the rows as they were', async ({ home, page }) => {
   const tiles = tilesOf(page, 'long');
   for (let i = 1; i < LONG; i += 1) await home.press('ArrowRight');
-  await page.setViewportSize({ width: 1920, height: 0 });
-  // The clock's minute draws the page.
-  await home.run(60_000);
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await home.press('ArrowLeft', 'ArrowRight');
+  // On the row below, so that the rows are slid up as well as the long row sideways.
+  await home.press('ArrowDown');
+  const offsets = () =>
+    page.locator('.row-track, .rows-track').evaluateAll((tracks) => tracks.map((track) => track.dataset.offset ?? ''));
+  const before = await offsets();
+  for (const tiny of [
+    { width: 1920, height: 0 },
+    { width: 16, height: 9 },
+  ]) {
+    await page.setViewportSize(tiny);
+    // The clock's minute draws the page.
+    await home.run(60_000);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    // No key since, so nothing has drawn at the real size: the rows are as the draw at the tiny one left them.
+    expect(await offsets()).toEqual(before);
+    expect(await insideItsRow(tiles.last())).toBe(true);
+  }
+  // And the rows still move.
+  await home.press('ArrowUp', 'ArrowLeft', 'ArrowRight');
   await expect(tiles.last()).toBeInViewport({ ratio: 0.99 });
-  expect(await insideItsRow(tiles.last())).toBe(true);
 });
 
 test('under the tile menu, a row that loses tiles still shows them', async ({ home, page }) => {

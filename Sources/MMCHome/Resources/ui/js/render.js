@@ -536,8 +536,9 @@ function renderFeedTiles(view, drawn, rail) {
  */
 function keepFocusedInView(view, item) {
   const rem = parseFloat(getComputedStyle(view.rows.ownerDocument.documentElement).fontSize);
-  // A window with no size yet has nothing to measure; the next draw with one places the rows.
-  if (!(rem > 0)) return;
+  // A window with no size, or hardly any, has nothing to measure (whole-pixel positions over a tiny rem would give
+  // wild offsets); the next draw at a real size places the rows.
+  if (!(rem >= 1)) return;
   keepRowInView(view, item, rem);
   for (const track of view.rows.querySelectorAll('.row-track')) {
     const node = [...track.children].find((child) => child.dataset.item === item);
