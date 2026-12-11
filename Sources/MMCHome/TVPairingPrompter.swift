@@ -36,18 +36,22 @@ public final class TVPairingPrompter: PairingPrompter {
     private let timeout: Duration
     private let cooldown: Duration
     private let now: @Sendable () -> Duration
+    private let sleep: @Sendable (Duration) async throws -> Void
     private let state = Mutex(State())
 
     /// - Parameters:
     ///   - timeout: how long a prompt stays before it times out.
     ///   - now: a monotonic clock, as time since some start; tests pass their own.
+    ///   - sleep: waits out a prompt's time; tests pass their own.
     public init(
         feed: HomeStateFeed, timeout: Duration, cooldown: Duration = defaultCooldown,
-        now: (@Sendable () -> Duration)? = nil
+        now: (@Sendable () -> Duration)? = nil, sleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.feed = feed
         self.timeout = timeout
         self.cooldown = cooldown
+        // Not an async closure as the default argument: see `cancellableSleep(for:)`.
+        self.sleep = sleep ?? { try await cancellableSleep(for: $0) }
         if let now {
             self.now = now
         } else {
@@ -68,11 +72,11 @@ public final class TVPairingPrompter: PairingPrompter {
         guard let id else { return .decline }
         // A local of its own name, declared before any closure uses it: Swift 6.3 refuses a closure that names a local
         // declared after it, even when the name also means the property.
-        let promptTime = timeout
+        let (promptTime, sleep) = (timeout, sleep)
         feed.update { $0.prompt = HomePrompt(id: id, host: host, name: deviceName, timeout: promptTime) }
         let timer = Task { [weak self] in
             // Throws when cancelled, once the prompt is over.
-            guard (try? await cancellableSleep(for: promptTime)) != nil else { return }
+            guard (try? await sleep(promptTime)) != nil else { return }
             self?.finish(id, .timedOut)
         }
         defer { timer.cancel() }

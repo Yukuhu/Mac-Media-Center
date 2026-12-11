@@ -2,7 +2,8 @@ import Synchronization
 
 @testable import MMCHome
 
-/// A sleep that ends when the test says: `advance` ends the oldest one, and a cancelled one ends at once.
+/// A sleep that ends when the test says: `advance` ends the oldest one, and a cancelled one ends at once, unless the
+/// sleeper is made not `cancellable`.
 final class ManualSleeper: Sendable {
     private struct Sleeping {
         let id: Int
@@ -19,6 +20,13 @@ final class ManualSleeper: Sendable {
     private let state = Mutex(State())
     /// The durations still sleeping, oldest first, for waiting on.
     private let watched = Watched<[Duration]>([])
+    private let cancellable: Bool
+
+    /// Not `cancellable`, a sleep ends only when `advance` ends it, as a timer that has fired already ends: cancelling
+    /// its task changes nothing.
+    init(cancellable: Bool = true) {
+        self.cancellable = cancellable
+    }
 
     var pending: [Duration] { watched.value }
 
@@ -29,6 +37,14 @@ final class ManualSleeper: Sendable {
         let id = state.withLock { state in
             defer { state.nextID += 1 }
             return state.nextID
+        }
+        guard cancellable else {
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                state.withLock { state in
+                    state.sleeping.append(Sleeping(id: id, duration: duration, continuation: continuation))
+                    publish(state)
+                }
+            }
         }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in

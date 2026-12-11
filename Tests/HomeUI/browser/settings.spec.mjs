@@ -101,6 +101,56 @@ test('How to pair opens the pairing help above Settings, and Back returns to Set
   await home.expectSettingsFocus('pair-help');
 });
 
+test('a long OK in Settings, the unpair dialog and the pairing help is one OK, and opens no tile menu', async ({
+  home,
+  sim,
+  page,
+}) => {
+  // Records each key the page has handled: added after the page's own listener, so it runs after it.
+  await page.evaluate(() => {
+    window.__keys = [];
+    document.addEventListener('keydown', (event) => window.__keys.push(event.key));
+  });
+  /** Holds OK through mmc-sim, as Home Control's remote does, and returns the keys the page then handled. */
+  const longOk = async () => {
+    const before = await page.evaluate(() => window.__keys.length);
+    sim.key('DPAD_CENTER', 'startLong');
+    sim.key('DPAD_CENTER', 'endLong');
+    await expect.poll(() => page.evaluate(() => window.__keys.length)).toBeGreaterThan(before);
+    return page.evaluate((from) => window.__keys.slice(from), before);
+  };
+  const menu = page.locator('#menu');
+
+  sim.send({ command: 'home', paired: true, homeControl: 'connected' });
+  await home.expectLink('connected');
+  await home.openSettings();
+  await home.expectSettingsFocus('unpair');
+  // On Unpair, one OK opens the dialog on Cancel; a second would have closed it.
+  expect(await longOk()).toEqual(['Accept']);
+  await expect(home.dialog).toBeVisible();
+  await expect(home.dialogFocused).toHaveText('Cancel');
+  await expect(menu).toBeHidden();
+  // On Cancel, one OK closes it; a second would have opened it again.
+  expect(await longOk()).toEqual(['Accept']);
+  await expect(home.dialog).toBeHidden();
+  await home.expectSettingsFocus('unpair');
+  await expect(menu).toBeHidden();
+  expect(sim.events.filter((event) => event.event === 'unpaired')).toEqual([]);
+
+  // Unpaired, the same button is How to pair: one OK opens the pairing help, and one more closes it.
+  sim.send({ command: 'home', paired: false });
+  await home.expectSettingsFocus('pair-help');
+  expect(await longOk()).toEqual(['Accept']);
+  await expect(home.panel).toBeVisible();
+  await expect(home.panelTitle).toHaveText('Pair with Home Control');
+  await expect(menu).toBeHidden();
+  expect(await longOk()).toEqual(['Accept']);
+  await expect(home.panel).toBeHidden();
+  await expect(home.settings).toBeVisible();
+  await home.expectSettingsFocus('pair-help');
+  await expect(menu).toBeHidden();
+});
+
 test('Home closes every layer at once', async ({ home, sim }) => {
   sim.send({ command: 'home', paired: true, homeControl: 'connected' });
   await home.expectLink('connected');

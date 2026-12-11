@@ -141,15 +141,19 @@ private func sent(_ control: Connection, _ type: String) -> [JSONTree] {
     }
 
     @Test func noAnswerLeavesTheTileAsItWasUntilTheNextSnapshot() async throws {
+        let sleeper = ManualSleeper()
         var options = FeedOptions()
-        options.previewTimeout = .milliseconds(200)
+        options.feedSleep = { try await sleeper.sleep(for: $0) }
         try await withHost(pairedKey: true, feedOptions: options) { host in
             let control = try await connectHomeControl(host)
             let ids = try await feed(host, from: control)
             host.page(.preview(tile: ids[0][0]))
             _ = try await control.nth(1, "preview")
             host.page(.preview(tile: ids[0][1]))
-            // No answer in time: the queued ask goes.
+            try await pageSettled(host)
+            #expect(sent(control, "preview").count == 1)
+            // No answer in time: the queued ask goes. The second's time never runs out: its answer is in time.
+            #expect(try await sleeper.advance() == .seconds(5))
             #expect(try await control.nth(2, "preview")["item"] == "j2")
             #expect(host.host.feed.state.rails[0].tiles[0].playable == .maybe)
             // Too late, the answer changes nothing; the first tile is not asked about again.
@@ -250,7 +254,10 @@ private func sent(_ control: Connection, _ type: String) -> [JSONTree] {
             host.page(.play(tile: ids[0][0], from: .start))
             let play = try await control.next("play")
             #expect(play["from"] == "start" && play["item"] == "j1")
-            #expect(host.records.contains { if case .event(.play(let request)) = $0 { request.from == .start } else { false } })
+            // The host reports the play once it has sent it, which can be after Home Control has it.
+            try await host.wait(for: "the play reported") { records in
+                records.contains { if case .event(.play(let request)) = $0 { request.from == .start } else { false } }
+            }
         }
     }
 
@@ -354,10 +361,49 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
                 #expect(host.host.feed.state.rails.isEmpty)
                 await host.host.hub.closed(quiet.id)
                 try await host.wait(for: "disconnected") { $0.contains(.event(.hub(.disconnected))) }
-                // One that does, but sends no snapshot in time: the kept rows show, then go.
+                // One that does, but sends no snapshot in time: the kept rows show, then go. They may have gone already
+                // when this looks, so any state with them counts, and then the last one without.
                 _ = try await connectHomeControl(host)
-                try await host.waitForState("the kept rows") { $0["rails"]?[0]?["key"] == "jellyfin.resume" }
+                try await host.waitForPageMessages("the kept rows") { messages in
+                    messages.contains { message in
+                        guard let state = try? JSONTree.parse(message), state["type"] == "state" else { return false }
+                        return state["rails"]?[0]?["key"] == "jellyfin.resume"
+                    }
+                }
                 try await host.waitForState("no rows") { $0["rails"] == [] }
+            }
+        }
+    }
+
+    @Test func theWarmStartsTimeUpAfterHomeControlsSnapshotLeavesItsRows() async throws {
+        try await withFolder { folder in
+            let cache = HomeFeedCache(directory: folder)
+            cache.save(try snapshot(otherRows))
+            // The warm start's time is up just as Home Control's snapshot comes: its sleep ends after the snapshot, as a
+            // timer that has fired already, which cancelling does not stop.
+            let sleeper = ManualSleeper(cancellable: false)
+            var options = FeedOptions()
+            options.cache = cache
+            options.feedSleep = { try await sleeper.sleep(for: $0) }
+            try await withHost(pairedKey: true, feedOptions: options) { host in
+                let control = try await connectHomeControl(host)
+                try await host.waitForState("the kept rows") { $0["rails"]?[0]?["key"] == "news" }
+                try await sleeper.waitForPending(1)
+                let ids = try await feed(host, from: control)
+                #expect(try await sleeper.advance() == .seconds(15))
+                // Nothing clears Home Control's rows: no state without rows comes.
+                await #expect(throws: WaitTimedOut.self) {
+                    try await host.waitForPageMessages("no rows", timeout: .milliseconds(300)) { messages in
+                        let states = messages.compactMap { try? JSONTree.parse($0) }.filter { $0["type"] == "state" }
+                        return states.last?["rails"] == []
+                    }
+                }
+                #expect(host.host.feed.state.rails.map(\.key) == ["jellyfin.resume", "youtube.new", "mixed"])
+                // The host still has the snapshot's tiles: OK on one asks Home Control to play it.
+                host.page(.play(tile: ids[1][0]))
+                #expect(try await control.next("play")["item"] == "y1")
+                // The play's own time, so that no sleep is left.
+                _ = try await sleeper.advance()
             }
         }
     }

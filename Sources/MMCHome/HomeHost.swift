@@ -217,6 +217,10 @@ public final class HomeHost: Sendable {
     private let feedCache: HomeFeedCache?
     private let warm: Mutex<WarmStart>
     private let warmTimeout: Duration
+    /// Waits out the play's, the preview's, the refresh's and the warm start's times.
+    private let feedSleep: @Sendable (Duration) async throws -> Void
+    /// Awaited once Home Control has been sent a `play`, before its spinner shows; for tests.
+    private let playSent: (@Sendable (PlayRequest) async -> Void)?
 
     private struct Plays {
         var pending: (request: Int, tile: String)?
@@ -282,6 +286,10 @@ public final class HomeHost: Sendable {
     ///   - jellyfinDevice: the device the MMC signs in to Jellyfin as; without one, it never signs in.
     ///   - jellyfinAPI: Jellyfin's API; tests stand in for it.
     ///   - idleSleep: waits out the idle time chosen in Settings; tests pass their own.
+    ///   - feedSleep: waits out the times of Home Control's rows: how long a `play`, a `preview` and a `refresh` wait for
+    ///     an answer, and how long the warm start's kept rows show; tests pass their own.
+    ///   - playSent: awaited once Home Control has been sent a `play`, before its spinner shows, so that a test can
+    ///     answer in between.
     public init(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
         reported: ReportedState, platform: Platform, jellyfin: JellyfinServer? = nil,
@@ -290,7 +298,9 @@ public final class HomeHost: Sendable {
         timing: InputRouter.Timing = .standard, idleSleep: (@Sendable (Duration) async throws -> Void)? = nil,
         artworkFetcher: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15),
         previewTimeout: Duration = .seconds(5), refreshTimeout: Duration = .seconds(15),
-        refreshInterval: Duration = .seconds(60), feedCache: HomeFeedCache? = nil, warmTimeout: Duration = .seconds(15)
+        refreshInterval: Duration = .seconds(60), feedCache: HomeFeedCache? = nil, warmTimeout: Duration = .seconds(15),
+        feedSleep: (@Sendable (Duration) async throws -> Void)? = nil,
+        playSent: (@Sendable (PlayRequest) async -> Void)? = nil
     ) {
         self.hub = hub
         self.feed = feed
@@ -309,6 +319,9 @@ public final class HomeHost: Sendable {
         self.feedCache = feedCache
         warm = Mutex(WarmStart(kept: feedCache?.load()))
         self.warmTimeout = warmTimeout
+        // Not an async closure as the default argument: see `cancellableSleep(for:)`.
+        self.feedSleep = feedSleep ?? { try await cancellableSleep(for: $0) }
+        self.playSent = playSent
         let store = feedStore
         artwork = HomeArtwork(
             urls: { store.artworkURL(token: $0) }, fetcher: artworkFetcher ?? URLSessionArtworkFetcher())
@@ -472,12 +485,12 @@ public final class HomeHost: Sendable {
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
         case .connected: await showKeptRows()
         case .feed(let snapshot):
-            // Taken before the warm start ends, so that a preview asked meanwhile is either refused as one about the
-            // kept rows or counts against this snapshot, never against the kept one.
-            let rails = feedStore.take(snapshot)
-            endWarmStart(keep: nil)
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)
+            // Taken in the same step as the warm start ends, under its lock: a preview asked meanwhile is either
+            // refused as one about the kept rows or counts against this snapshot, never against the kept one, and the
+            // warm start's time, if it is up meanwhile, clears the kept rows wholly before this snapshot or not at all.
+            let rails = endWarmStart(taking: snapshot)
             feed.update {
                 $0.rails = rails
                 $0.snapshot += 1
@@ -1005,16 +1018,17 @@ public final class HomeHost: Sendable {
             endPlay()
             return feed.announce(HomeBridge.toastMessage(.playUnavailable))
         }
+        await playSent?(request)
         // The spinner shows only while the play still waits: Home Control may have answered, or the Mac been unpaired,
         // before this resumed. `endPlay` clears it in the same step as it ends the play, so the two never cross.
         plays.withLock { plays in
             if plays.pending?.request == request.id { feed.update { $0.pendingPlay = id } }
         }
         platform.report(.play(request))
-        let timeout = playTimeout
+        let (timeout, sleep) = (playTimeout, feedSleep)
         let waiting = Task { [weak self] in
             do {
-                try await cancellableSleep(for: timeout)
+                try await sleep(timeout)
             } catch {
                 return
             }
@@ -1080,10 +1094,10 @@ public final class HomeHost: Sendable {
         guard let request else { return }
         guard await hub.requestPreview(request) else { return endPreviews() }
         platform.report(.preview(request))
-        let timeout = previewTimeout
+        let (timeout, sleep) = (previewTimeout, feedSleep)
         let waiting = Task { [weak self] in
             do {
-                try await cancellableSleep(for: timeout)
+                try await sleep(timeout)
             } catch {
                 return
             }
@@ -1171,10 +1185,10 @@ public final class HomeHost: Sendable {
         guard let request else { return }
         guard await hub.requestRefresh(request) else { return endRefreshes() }
         platform.report(.refresh(request))
-        let timeout = refreshTimeout
+        let (timeout, sleep) = (refreshTimeout, feedSleep)
         let waiting = Task { [weak self] in
             do {
-                try await cancellableSleep(for: timeout)
+                try await sleep(timeout)
             } catch {
                 return
             }
@@ -1234,17 +1248,23 @@ public final class HomeHost: Sendable {
             $0.rails = rails
             $0.snapshot += 1
         }
-        let timeout = warmTimeout
+        let (timeout, sleep) = (warmTimeout, feedSleep)
         let waiting = Task { [weak self] in
             do {
-                try await cancellableSleep(for: timeout)
+                try await sleep(timeout)
             } catch {
                 return
             }
-            guard let self, self.warm.withLock({ $0.showing }) else { return }
-            self.endWarmStart(keep: nil)
-            self.feedStore.clear()
-            self.feed.update { $0.rails = [] }
+            guard let self else { return }
+            // Whether they still show, their end and their clearing in one step, under the lock Home Control's snapshot
+            // is taken under: the kept rows go wholly before the snapshot, or the snapshot ended the warm start and
+            // nothing goes.
+            self.warm.withLock { warm in
+                guard warm.showing else { return }
+                warm = WarmStart(kept: nil)
+                self.feedStore.clear()
+                self.feed.update { $0.rails = [] }
+            }
         }
         warm.withLock { warm in
             if warm.showing { warm.timeout = waiting } else { waiting.cancel() }
@@ -1258,6 +1278,16 @@ public final class HomeHost: Sendable {
             return warm.timeout
         }
         timeout?.cancel()
+    }
+
+    /// Takes Home Control's `snapshot` in the same step as the kept rows no longer show, and returns its rows.
+    private func endWarmStart(taking snapshot: FeedSnapshot) -> [HomeRail] {
+        let (rails, timeout) = warm.withLock { warm -> ([HomeRail], Task<Void, Never>?) in
+            defer { warm = WarmStart(kept: nil) }
+            return (feedStore.take(snapshot), warm.timeout)
+        }
+        timeout?.cancel()
+        return rails
     }
 }
 

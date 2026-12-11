@@ -157,6 +157,11 @@ struct FeedOptions {
     var refreshInterval: Duration = .seconds(60)
     var cache: HomeFeedCache?
     var warmTimeout: Duration = .seconds(15)
+    /// Waits out the play's, the preview's, the refresh's and the warm start's times instead of the clock, such as a
+    /// `ManualSleeper`'s `sleep`.
+    var feedSleep: (@Sendable (Duration) async throws -> Void)?
+    /// Awaited once Home Control has been sent a `play`, before the host shows its spinner.
+    var playSent: (@Sendable (PlayRequest) async -> Void)?
 }
 
 /// A `HomeHost` running on a hub with an in-memory store, its platform and the pages' messages recorded.
@@ -237,7 +242,8 @@ final class HostHarness: Sendable {
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) },
             artworkFetcher: artwork, playTimeout: playTimeout, previewTimeout: feedOptions.previewTimeout,
             refreshTimeout: feedOptions.refreshTimeout, refreshInterval: feedOptions.refreshInterval,
-            feedCache: feedOptions.cache, warmTimeout: feedOptions.warmTimeout)
+            feedCache: feedOptions.cache, warmTimeout: feedOptions.warmTimeout, feedSleep: feedOptions.feedSleep,
+            playSent: feedOptions.playSent)
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
     }
@@ -262,10 +268,12 @@ final class HostHarness: Sendable {
         try await log.wait(for: what, until: done)
     }
 
-    /// Waits until every message the pages were sent satisfies `done`. `done` runs under the log's lock: it must use
-    /// its argument, never `pageMessages`.
-    func waitForPageMessages(_ what: String, until done: @escaping @Sendable ([String]) -> Bool) async throws {
-        try await feedLog.wait(for: what, until: done)
+    /// Waits, at most `timeout`, until every message the pages were sent satisfies `done`. `done` runs under the log's
+    /// lock: it must use its argument, never `pageMessages`.
+    func waitForPageMessages(
+        _ what: String, timeout: Duration = .seconds(5), until done: @escaping @Sendable ([String]) -> Bool
+    ) async throws {
+        try await feedLog.wait(for: what, timeout: timeout, until: done)
     }
 
     /// Waits until the last state the pages were sent satisfies `done`.
