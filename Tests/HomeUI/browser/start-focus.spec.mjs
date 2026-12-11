@@ -2,7 +2,7 @@
 // the start"): until the household presses a key the rows act on, the focus goes to the start whenever the rows change,
 // so Home Control's rows arriving after the page's first state take it. After that first key, it never moves by itself.
 import { GRACE_MS, expect, launchSim, test } from './fixtures.mjs';
-import { FEED, feedImages, snapshot, withRows } from './feed-data.mjs';
+import { FEED, feedImages, longRows, snapshot, withRows } from './feed-data.mjs';
 import { connectHomeControl, helloPaired, pairAndConnect } from './home-control.mjs';
 
 /** The first tile of Home Control's top row in the test feed. */
@@ -67,6 +67,69 @@ test('Home counts as the first key', async ({ home, sim, page }) => {
   control.send(snapshot(server, await page.evaluate(() => Date.now())));
   await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
   await home.expectFocus(first);
+  control.drop();
+});
+
+test('OK counts as the first key, as on the pairing card before pairing', async ({ home, sim, page }) => {
+  // OK on the pairing card opens its help; Back closes it.
+  await home.expectFocus('pair');
+  await home.press('Enter');
+  await expect(home.panel).toBeVisible();
+  await home.press('Escape');
+  const control = await pairAndConnect(sim, FEED);
+  await expect(home.pairCard).toBeHidden();
+  const first = await home.tiles.first().getAttribute('data-item');
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  await home.expectFocus(first);
+  control.drop();
+});
+
+test('MENU counts as the first key, even on a tile without a menu', async ({ home, sim, page }) => {
+  const control = await pairAndConnect(sim, FEED);
+  await expect(home.pairCard).toBeHidden();
+  const first = await home.tiles.first().getAttribute('data-item');
+  await home.press('ContextMenu');
+  await expect(page.locator('#menu')).toBeHidden();
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  await home.expectFocus(first);
+  control.drop();
+});
+
+test('a repeated OK, which the rows ignore, is no first key', async ({ home, sim, page }) => {
+  const control = await pairAndConnect(sim, FEED);
+  await expect(home.pairCard).toBeHidden();
+  // As a held OK's repeats reach the page, say after it pressed the setup's Finish.
+  await page.evaluate(() =>
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true })),
+  );
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  control.drop();
+});
+
+test('following the start, the hero asks only about the tile it comes to rest on', async ({ home, sim, page }) => {
+  const control = await pairAndConnect(sim, FEED);
+  await expect(home.pairCard).toBeHidden();
+  await home.pauseClock();
+  // The top row is still loading: the start is the row under it, for now.
+  control.send(longRows(server, { count: 0, status: 'loading', playable: 'maybe' }));
+  const short = page.locator('[data-row="feed:short"] [data-item]').first();
+  await home.expectFocus(await short.getAttribute('data-item'));
+  await home.run(100);
+  // Within the hero's rest the top row fills, and the start moves to it.
+  const full = longRows(server, { playable: 'maybe' });
+  control.send({ type: 'feed.rail', version: full.version, rail: full.rails[0] });
+  const long = page.locator('[data-row="feed:long"] [data-item]').first();
+  await expect(page.locator('[data-row="feed:long"] .feed-tile')).toHaveCount(12);
+  await home.expectFocus(await long.getAttribute('data-item'));
+  await home.run(250);
+  const asked = await control.next('preview');
+  expect(asked).toMatchObject({ item: 'long-1' });
+  control.send({ type: 'previewResult', id: asked.id, playable: 'no' });
+  await expect(home.heroLine).toHaveText('Can’t play on this TV');
+  expect(control.messages.filter((message) => message.type === 'preview')).toHaveLength(1);
   control.drop();
 });
 

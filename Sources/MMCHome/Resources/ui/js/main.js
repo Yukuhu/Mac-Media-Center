@@ -135,8 +135,10 @@ document.addEventListener('keydown', (event) => {
       focusOn(move(focus, rowsFor(model), command));
       return;
     case 'ok':
+      // A repeated OK does nothing here, so it is no first key either.
+      if (!ok) return;
       touched = true;
-      if (ok) activate();
+      activate();
       return;
     case 'menu':
       touched = true;
@@ -159,17 +161,20 @@ function refresh() {
   const followedStart = !touched && before?.item !== focus?.item;
   const newSnapshot = model.state.snapshot !== snapshot;
   snapshot = model.state.snapshot;
-  if (heroItem === null || followedStart || !rows.some((row) => row.items.includes(heroItem))) {
-    // At first, when the focus followed the start, and when the hero's item is gone, the hero follows at once.
+  if (heroItem === null || !rows.some((row) => row.items.includes(heroItem))) {
+    // At first, and when the hero's item is gone, the hero follows at once.
     clearTimeout(heroTimer);
     showInHero(focus?.item ?? null);
+  } else if (followedStart) {
+    // The focus followed the start: the hero shows its item at once, and asks about it once it has rested there, so
+    // that a tile the start only passed through is not asked about.
+    heroItem = focus?.item ?? null;
+    restHero();
   } else if (before?.item !== focus?.item) {
     restHero();
   } else if (newSnapshot && heroItem === focus?.item) {
-    // A new snapshot cleared what previews said: the tile the hero rests on is asked about again. While the focus has
-    // not rested yet, the hero's rest asks for the tile it comes to.
-    clearTimeout(heroTimer);
-    showInHero(heroItem);
+    // A new snapshot cleared what previews said: once rested, the hero asks about its tile again.
+    restHero();
   }
   // Settings' items change with the state too (Unpair becomes How to pair); focus moves only if its item went.
   if (settings) settings = { focus: reconcile(settings.focus, settingsRows(model.state)) };
