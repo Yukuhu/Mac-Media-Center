@@ -1000,7 +1000,11 @@ public final class HomeHost: Sendable {
             endPlay()
             return feed.announce(HomeBridge.toastMessage(.playUnavailable))
         }
-        feed.update { $0.pendingPlay = id }
+        // The spinner shows only while the play still waits: Home Control may have answered, or the Mac been unpaired,
+        // before this resumed. `endPlay` clears it in the same step as it ends the play, so the two never cross.
+        plays.withLock { plays in
+            if plays.pending?.request == request.id { feed.update { $0.pendingPlay = id } }
+        }
         platform.report(.play(request))
         let timeout = playTimeout
         let waiting = Task { [weak self] in
@@ -1032,12 +1036,12 @@ public final class HomeHost: Sendable {
         let ended = plays.withLock { plays -> Task<Void, Never>?? in
             guard let pending = plays.pending, request == nil || pending.request == request else { return nil }
             plays.pending = nil
+            feed.update { $0.pendingPlay = nil }
             defer { plays.timeout = nil }
             return .some(plays.timeout)
         }
         guard let ended else { return false }
         ended?.cancel()
-        feed.update { $0.pendingPlay = nil }
         return true
     }
 
