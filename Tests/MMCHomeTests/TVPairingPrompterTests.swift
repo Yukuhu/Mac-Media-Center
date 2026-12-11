@@ -97,7 +97,7 @@ import Testing
         _ = await asking.value
         #expect(clock.now - start < .seconds(2))
         try await tv.waitForNoPrompt()
-        // A withdrawn prompt starts no wait: the same address may ask again at once.
+        // A first withdrawal starts no wait: someone who cancels in Home Control and tries again at once gets a prompt.
         let again = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
         try tv.allow(try await tv.waitForPrompt())
         #expect(await again.value == .accept)
@@ -148,6 +148,91 @@ import Testing
             #expect(await asking.value == .accept)
             try await tv.waitForNoPrompt()
         }
+    }
+
+    @Test func anAddressWhosePromptIsWithdrawnTwiceWithinTenMinutesWaitsBeforeItMayAskAgain() async throws {
+        #expect(TVPairingPrompter.defaultWithdrawalWindow == .seconds(600))
+        // A prompt's time runs out only when the test says: every prompt here ends by its withdrawal.
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        try await tv.askAndWithdraw("10.0.0.7")
+        tv.advance(by: TVPairingPrompter.defaultWithdrawalWindow - .milliseconds(1))
+        try await tv.askAndWithdraw("10.0.0.7")
+
+        // Within the wait: declined at once, and nothing shows.
+        let shownBefore = tv.promptsShown
+        #expect(await decision(of: tv.ask("10.0.0.7")) == .decline)
+        #expect(tv.promptsShown == shownBefore)
+        // Another address may ask, and its own first withdrawal starts no wait.
+        try await tv.askAndWithdraw("10.0.0.8")
+        try await tv.askAndWithdraw("10.0.0.8")
+        let shownByTheOther = tv.promptsShown
+        tv.advance(by: TVPairingPrompter.defaultCooldown - .milliseconds(1))
+        #expect(await decision(of: tv.ask("10.0.0.7")) == .decline)
+        #expect(tv.promptsShown == shownByTheOther)
+
+        // After the wait the address may ask again, and a withdrawal within ten minutes of the last starts the wait
+        // again: the device gets a prompt once every 30 s at most, not two.
+        tv.advance(by: .milliseconds(1))
+        try await tv.askAndWithdraw("10.0.0.7")
+        let shownAfterTheWait = tv.promptsShown
+        #expect(await decision(of: tv.ask("10.0.0.7")) == .decline)
+        #expect(tv.promptsShown == shownAfterTheWait)
+    }
+
+    @Test func aWithdrawalTenMinutesAfterTheLastStartsNoWait() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        try await tv.askAndWithdraw("10.0.0.7")
+        // Asked within the ten minutes, but withdrawn as they end: what counts is when the withdrawal comes.
+        tv.advance(by: TVPairingPrompter.defaultWithdrawalWindow - .seconds(1))
+        try await tv.askAndWithdraw("10.0.0.7", openFor: .seconds(1))
+        #expect(try await tv.askAndAllow("10.0.0.7") == .accept)
+    }
+
+    @Test func aDeviceThatClosesBeforeItsPromptShowsIsMadeToWaitToo() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        // Connect, say hello and close at once: the hub withdraws the prompt before the prompter waits for it.
+        for _ in 0..<2 {
+            let asking = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await tv.prompter.approve(host: "10.0.0.7", deviceName: nil)
+            }
+            #expect(await asking.value == .timedOut)
+            try await tv.waitForNoPrompt()
+        }
+        let shownBefore = tv.promptsShown
+        #expect(await decision(of: tv.ask("10.0.0.7")) == .decline)
+        #expect(tv.promptsShown == shownBefore)
+    }
+
+    @Test func anAcceptForgetsTheAddressesWithdrawals() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        try await tv.askAndWithdraw("10.0.0.7")
+        #expect(try await tv.askAndAllow("10.0.0.7") == .accept)
+        // After the Allow, the next withdrawal is a first one again.
+        try await tv.askAndWithdraw("10.0.0.7")
+        #expect(try await tv.askAndAllow("10.0.0.7") == .accept)
+    }
+
+    @Test func theAddressesKeptAreDroppedOnceTheirTimeIsOver() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        // One address declined, and another withdrawn twice: a wait each, and the other's withdrawal kept.
+        let declined = tv.ask("10.0.0.7")
+        tv.prompter.answer(id: try tv.id(of: try await tv.waitForPrompt()), accept: false)
+        #expect(await declined.value == .decline)
+        try await tv.waitForNoPrompt()
+        try await tv.askAndWithdraw("10.0.0.8")
+        try await tv.askAndWithdraw("10.0.0.8")
+        #expect(tv.prompter.remembered.waiting == 2)
+        #expect(tv.prompter.remembered.withdrawn == 1)
+
+        // The next ask, from anyone, drops the waits that are over; a withdrawal is kept for its ten minutes.
+        tv.advance(by: TVPairingPrompter.defaultCooldown)
+        #expect(try await tv.askAndAllow("10.0.0.9") == .accept)
+        #expect(tv.prompter.remembered.waiting == 0)
+        #expect(tv.prompter.remembered.withdrawn == 1)
+        tv.advance(by: TVPairingPrompter.defaultWithdrawalWindow)
+        #expect(try await tv.askAndAllow("10.0.0.9") == .accept)
+        #expect(tv.prompter.remembered.withdrawn == 0)
     }
 }
 
@@ -214,6 +299,31 @@ private final class PromptHarness: Sendable {
     func allow(_ prompt: JSONTree) throws {
         advance(by: armTime)
         prompter.answer(id: try id(of: prompt), accept: true)
+    }
+
+    /// Asks from `host`, as the hub does for a `hello` without a client key.
+    func ask(_ host: String) -> Task<PairingDecision, Never> {
+        Task { await prompter.approve(host: host, deviceName: nil) }
+    }
+
+    /// Asks from `host`, and once the prompt shows, withdraws it after `openFor` on the prompter's clock, as the hub
+    /// does when Home Control gives up.
+    func askAndWithdraw(_ host: String, openFor: Duration = .zero) async throws {
+        let asking = ask(host)
+        _ = try await waitForPrompt()
+        advance(by: openFor)
+        asking.cancel()
+        _ = await asking.value
+        try await waitForNoPrompt()
+    }
+
+    /// Asks from `host`, allows the prompt once it shows, and returns what the prompter decided.
+    func askAndAllow(_ host: String) async throws -> PairingDecision {
+        let asking = ask(host)
+        try allow(try await waitForPrompt())
+        let decision = await asking.value
+        try await waitForNoPrompt()
+        return decision
     }
 
     func waitForPrompt() async throws -> JSONTree {

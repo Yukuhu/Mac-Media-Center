@@ -62,9 +62,26 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
   never too early here. The check is for a page that answers sooner. `isArming(id)` tells the host's message handler
   the same, so that an Allow kept out is not reported as an answer either (no `promptAnswer` line in `mmc-sim`).
 - **Rate limit [designer's call]:** after a prompt from an address is declined or times out, another request from that
-  address within 30 s is declined at once, without a prompt. A withdrawn prompt (Home Control gave up) and an accepted
-  one start no wait. With the hub's rule of one open prompt at a time, this keeps a device on the network from
-  covering the TV with prompts.
+  address within 30 s is declined at once, without a prompt. An accepted prompt starts no wait. With the hub's rule of
+  one open prompt at a time, this keeps a device on the network from covering the TV with prompts.
+- **Withdrawn prompts [designer's call, pending the owner, 2026-12-11]:** the hub withdraws a prompt when the
+  connection that asked closes while it is open, so without a rule for it one address could ask, close and ask again
+  at once, forever. A withdrawn prompt therefore starts the same 30 s wait when the same address already had a prompt
+  withdrawn within the last 10 minutes. The first withdrawal starts no wait, so that someone who cancels in Home
+  Control and tries again at once still gets a prompt; someone who cancels twice within 10 minutes is declined without
+  a prompt for 30 s.
+  - The 10 minutes are `withdrawalWindow`, an init parameter (`TVPairingPrompter.defaultWithdrawalWindow`), measured
+    on the prompter's `now` from the address's last withdrawal to the moment the new one comes, not to when its prompt
+    showed. A withdrawal exactly 10 minutes after the last counts as a first one.
+  - Every withdrawal becomes the address's last, the ones that start a wait included, so a device that keeps doing it
+    gets one prompt every 30 s at most.
+  - An accepted prompt forgets the address's withdrawals. A decline or a timeout leaves them as they are and starts
+    its wait as above.
+  - Only a real withdrawal counts: the hub cancels a prompt only when its connection closes, and an answer or a
+    timeout that came first is the prompt's outcome instead. The hub's rule of one prompt at a time is unchanged.
+  - At every request the prompter drops the waits that are over and the withdrawals older than 10 minutes, so it keeps
+    no address that stopped asking.
+  - The limit is per address: a device that changes its address is not stopped by it (open question 2).
 - The hub already allows one prompt at a time (`rejected {busy}` for a second), so the prompter holds at most one.
 
 ## The bridge, extended
@@ -135,8 +152,11 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
 - **Swift:**
   - **the prompter:** shown with its id, address, name and time; Allow and Don't allow; an answer to an old id
     ignored; the timeout; a withdrawn prompt returning at once and leaving the state; the rate limit, on a clock the
-    test moves; the arm time: an Allow before it ignored and the prompt still open, one at its end taken, Don't allow
-    taken at once;
+    test moves; withdrawals: a first one starting no wait, a second within 10 minutes (and one withdrawn before its
+    prompt shows) declining the next request without a prompt until 30 s have passed, a third after the wait starting
+    it again, one 10 minutes after the last starting none, an Allow forgetting them, another address unaffected, and
+    the waits and withdrawals that are over dropped; the arm time: an Allow before it ignored and the prompt still
+    open, one at its end taken, Don't allow taken at once;
   - **the host:** an Allow before the arm time neither reported nor taken;
   - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
   - **the feed:** one-shot messages reach the subscribers and are not kept;
@@ -175,7 +195,7 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 | P1 | The prompt lives in the overlay, above every surface and above the keyboard, and takes every key while open |
 | P2 | Focus starts on Allow, so that OK allows, as the pairing help says |
 | P3 | Back and Home answer Don't allow |
-| P4 | After a declined or timed-out prompt, the same address is declined without a prompt for 30 s |
+| P4 | After a declined or timed-out prompt, the same address is declined without a prompt for 30 s; after a withdrawn one too, when the address had another withdrawn within the last 10 minutes **[designer's call, pending the owner, 2026-12-11]** |
 | P5 | Toasts are one-shot messages, not state, so a page loaded later shows none |
 | P6 | The hub reports a failed pairing as `pairingFailed`, shown as a toast |
 | P7 | `--pairing tv` needs `--ui-port`; `accept` stays the default |
@@ -185,5 +205,6 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 
 1. **Focus on Allow.** OK allows, as the pairing help says. The safer default would be Don't allow, at the cost of one
    more key press. Keep Allow?
-2. **The rate limit.** 30 s per address after a decline or a timeout. Longer, or a limit for all addresses together?
+2. **The rate limit.** 30 s per address after a decline, a timeout, or a second withdrawal within 10 minutes. A device
+   that changes its address is not stopped by it. Longer, or a limit for all addresses together?
 3. **The prompt's time.** 60 s by default, with a visible countdown. Is a minute right for finding the remote?

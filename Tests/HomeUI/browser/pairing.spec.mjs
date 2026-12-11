@@ -133,7 +133,7 @@ test('Home Control giving up withdraws the prompt', async ({ overlay, sim }) => 
   await expect(overlay.prompt).toBeVisible();
   homeControl.drop();
   await expect(overlay.prompt).toBeHidden();
-  // A withdrawn prompt starts no wait: the next request prompts again.
+  // A first withdrawal starts no wait: the next request prompts again.
   const again = await connectHomeControl(sim);
   again.send(HELLO_PAIRING);
   await expect(overlay.prompt).toBeVisible();
