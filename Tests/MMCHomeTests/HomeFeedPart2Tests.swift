@@ -162,8 +162,10 @@ private func sent(_ control: Connection, _ type: String) -> [JSONTree] {
             #expect(sent(control, "preview").count == 2)
             #expect(host.host.feed.state.rails[0].tiles[0].playable == .maybe)
 
-            // A new snapshot: asked again.
-            _ = try await feed(host, from: control)
+            // A new snapshot: asked again. It has the same rows, so `feed` would not wait for it; what the previews
+            // said is forgotten with it, in the same step as what was asked.
+            await host.host.hub.received(rows, from: control.id)
+            try await host.waitForState("the new snapshot") { $0["rails"]?[0]?["tiles"]?[1]?["playable"] == "maybe" }
             host.page(.preview(tile: ids[0][0]))
             #expect(try await control.nth(3, "preview")["item"] == "j1")
         }

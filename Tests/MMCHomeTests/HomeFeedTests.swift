@@ -217,6 +217,29 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
         }
     }
 
+    @Test func anAnswerThatComesAtOnceStillEndsTheSpinner() async throws {
+        // Home Control answers as soon as it hears the play, which can be before the host shows the spinner.
+        try await withHost(pairedKey: true) { host in
+            let control = try await connectHomeControl(host)
+            let id = try await feedRows(host, from: control)
+            let settings: @Sendable ([Record]) -> Int = { $0.filter { $0 == .event(.screen(.settings)) }.count }
+            for count in 1...20 {
+                host.page(.play(tile: id))
+                _ = try await control.nth(count, "play")
+                await host.host.hub.received(
+                    #"{"type":"playResult","id":\#(count),"ok":false,"reasonCode":"failed"}"#, from: control.id)
+                try await host.waitForPageMessages("toast \(count)") { messages in
+                    messages.filter { $0.contains(#""toast":"playFailed""#) }.count == count
+                }
+                // Page messages are handled in order: once Settings is shown, the play has been handled to its end.
+                let shown = settings(host.records)
+                host.page(.screen(.settings))
+                try await host.wait(for: "Settings shown") { settings($0) > shown }
+                try #require(host.host.feed.state.pendingPlay == nil, "play \(count)")
+            }
+        }
+    }
+
     @Test func noAnswerInTimeShowsItsToast() async throws {
         try await withHost(pairedKey: true, playTimeout: .milliseconds(200)) { host in
             let control = try await connectHomeControl(host)
