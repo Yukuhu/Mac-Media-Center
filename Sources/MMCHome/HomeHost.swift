@@ -472,8 +472,10 @@ public final class HomeHost: Sendable {
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
         case .connected: await showKeptRows()
         case .feed(let snapshot):
-            endWarmStart(keep: nil)
+            // Taken before the warm start ends, so that a preview asked meanwhile is either refused as one about the
+            // kept rows or counts against this snapshot, never against the kept one.
             let rails = feedStore.take(snapshot)
+            endWarmStart(keep: nil)
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)
             feed.update {

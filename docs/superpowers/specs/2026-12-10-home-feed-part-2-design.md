@@ -61,7 +61,8 @@ part 1 changes, and a Home Control that never sends these answers is still serve
   - The host sends one `preview` at a time. A newer ask while one waits replaces any queued one, so the latest focus
     wins and quick scrolling sends at most two.
   - The answer goes into the tile in the state: its `playable`, its `route`, and Home Control's label for an unknown
-    route. A new snapshot clears what previews said.
+    route. A new snapshot clears what previews said, so the page asks again about the tile the hero rests on once it
+    has rested there; the page's state counts snapshots (the kept rows' included) for this.
   - No answer, or a failure: the tile stays `maybe`, silently; it is not asked again until the next snapshot.
 - **Refresh on return.**
   - The home screen comes back from a surface in which something played during that visit.
@@ -77,6 +78,8 @@ part 1 changes, and a Home Control that never sends these answers is still serve
   - Once Home Control is connected and speaks `feed.v1`, the kept rows show until its first snapshot of that
     connection.
   - If none comes within 15 s, the kept rows go. Unpairing deletes the file.
+  - While the kept rows show, nothing is previewed: Home Control's snapshot follows its welcome and clears what an
+    answer said. Once that snapshot is taken, the page asks about the hero's tile as for any new snapshot.
   - OK on a kept tile sends `play` as usual; Home Control answers `notFound` if it no longer has the tile.
   - An unreadable or too large file is ignored and replaced.
 
