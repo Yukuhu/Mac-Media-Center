@@ -48,7 +48,8 @@ public final class ControlServer: Sendable {
     }
 
     private let host: String
-    private let port: Int
+    /// The port it binds; internal so that tests can say who holds it when the bind fails.
+    let port: Int
     private let identity: TLSIdentity
     private let hub: ControlHub
     private let maxMessageBytes: Int

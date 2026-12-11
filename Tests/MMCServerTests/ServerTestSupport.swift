@@ -271,7 +271,7 @@ func allOf(_ futures: [EventLoopFuture<Void>]) -> EventLoopFuture<Void> {
 }
 
 /// Runs `body`, then stops each of `servers` with `stopAfterTest` (a stopped one does nothing), also when `body` or a
-/// stop throws; then throws the first error.
+/// stop throws; then throws the first error. A bind that found its port taken says who holds the servers' ports.
 func stoppingAfterwards(_ servers: ControlServer..., body: () async throws -> Void) async throws {
     var failure: (any Error)?
     do {
@@ -286,7 +286,52 @@ func stoppingAfterwards(_ servers: ControlServer..., body: () async throws -> Vo
             failure = failure ?? error
         }
     }
-    if let failure { throw failure }
+    guard let failure else { return }
+    guard (failure as? IOError)?.errnoCode == EADDRINUSE else { throw failure }
+    throw PortTaken(failure, ports: servers.map(\.port))
+}
+
+/// A bind that found its port taken, with who holds the port as `lsof` sees it: a test's port should be free, so the
+/// holder says what took it.
+struct PortTaken: Error, CustomStringConvertible {
+    let description: String
+
+    init(_ error: any Error, ports: [Int]) {
+        let list = Set(ports).sorted().map(String.init).joined(separator: ",")
+        let range = TestPorts.range
+        description = """
+            \(error) on port \(list); freePort() hands out \(range.lowerBound)..<\(range.upperBound). \
+            Holders (lsof -nP -iTCP:\(list)):
+            \(Self.lsof(["-nP", "-iTCP:\(list)"]))
+            """
+    }
+
+    /// What `lsof` prints for `arguments`: through `sudo -n`, which sees every user's sockets, where that needs no
+    /// password (as on CI's runners), and else as this user.
+    private static func lsof(_ arguments: [String]) -> String {
+        if let all = run("/usr/bin/env", ["sudo", "-n", "lsof"] + arguments), !all.isEmpty { return all }
+        guard let own = run("/usr/bin/env", ["lsof"] + arguments) else { return "(lsof could not run)" }
+        return own.isEmpty ? "(none)" : own
+    }
+
+    /// The standard output of `executable` with `arguments`, at most 64 lines; nil when it could not start.
+    private static func run(_ executable: String, _ arguments: [String]) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: true)
+        return lines.prefix(64).joined(separator: "\n")
+    }
 }
 
 /// Whether `future` completes (either way) within `timeout`. It can be asked again: waiting does not consume it.
@@ -308,12 +353,27 @@ struct NoPort: Error {}
 /// bind to port 0 or as the source port of a connection (32768 on Linux by default, 49152 on macOS).
 private enum TestPorts {
     static let range: Range<Int> = {
-        let linuxRange = try? String(contentsOfFile: "/proc/sys/net/ipv4/ip_local_port_range", encoding: .utf8)
-        let ephemeralFirst = linuxRange.flatMap { Int($0.split(whereSeparator: \.isWhitespace).first ?? "") } ?? 49152
+        let ephemeralFirst = firstEphemeralPort() ?? 49152
         return max(1024, ephemeralFirst - 8192)..<max(1024, ephemeralFirst)
     }()
     /// Counts the ports handed out, from a random start, so that two test processes rarely use the same ones.
     static let handedOut = Atomic<Int>(Int.random(in: 0..<8192))
+}
+
+/// The first port the system hands out on its own, as this machine is set up: Linux's `ip_local_port_range`, or the
+/// lower of macOS's `net.inet.ip.portrange.first` and `hifirst`. Nil when it cannot be read.
+private func firstEphemeralPort() -> Int? {
+    #if canImport(Darwin)
+        let firsts = ["net.inet.ip.portrange.first", "net.inet.ip.portrange.hifirst"].compactMap { name -> Int? in
+            var value: Int32 = 0
+            var size = MemoryLayout<Int32>.size
+            return sysctlbyname(name, &value, &size, nil, 0) == 0 ? Int(value) : nil
+        }
+        return firsts.min()
+    #else
+        let range = try? String(contentsOfFile: "/proc/sys/net/ipv4/ip_local_port_range", encoding: .utf8)
+        return range.flatMap { Int($0.split(whereSeparator: \.isWhitespace).first ?? "") }
+    #endif
 }
 
 /// A port on 127.0.0.1 for a test that needs to know its port before it binds, or to hand it from one listener to the

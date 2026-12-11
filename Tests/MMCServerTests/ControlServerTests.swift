@@ -633,6 +633,24 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// A test's bind that finds its port taken says who holds the port, so that a port taken by surprise can be traced.
+    @Test func aTakenPortIsReportedWithItsHolders() async throws {
+        try await withIdentity { identity in
+            let port = try await freePort()
+            let holder = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            let server = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            try await stoppingAfterwards(holder) {
+                _ = try await holder.start()
+                let taken = await #expect(throws: PortTaken.self) {
+                    try await stoppingAfterwards(server) { _ = try await server.start() }
+                }
+                let description = taken?.description ?? ""
+                #expect(description.contains("on port \(port);"), "\(description)")
+                #expect(description.contains("Holders (lsof -nP -iTCP:\(port)):"), "\(description)")
+            }
+        }
+    }
+
     /// The app handing over to launchd quits while launchd's instance starts: the new one waits for the port.
     @Test func aStartThatRetriesBindsOnceThePortIsFree() async throws {
         try await withIdentity { identity in
