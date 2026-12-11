@@ -168,6 +168,7 @@ function refresh() {
   } else if (newSnapshot && heroItem === focus?.item) {
     // A new snapshot cleared what previews said: the tile the hero rests on is asked about again. While the focus has
     // not rested yet, the hero's rest asks for the tile it comes to.
+    clearTimeout(heroTimer);
     showInHero(heroItem);
   }
   // Settings' items change with the state too (Unpair becomes How to pair); focus moves only if its item went.

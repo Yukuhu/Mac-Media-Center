@@ -101,11 +101,13 @@ test('an answer from before a new snapshot is dropped, and the tile is asked aga
   const control = await withRows(home, sim, server);
   const preview = await nth(control, 'preview');
   control.send(snapshot(server, await page.evaluate(() => Date.now()), { version: 2 }));
-  // Too late: it answers for the snapshot before.
+  // Too late: it answers for the snapshot before. Once the host has handled it, the tile still says what it did.
   control.send({ type: 'previewResult', id: preview.id, playable: 'no', route: 'app-link' });
+  await sim.event((event) => event.event === 'previewResult' && event.id === preview.id, 'previewResult line');
   const again = await nth(control, 'preview', 2);
   expect(again).toMatchObject({ source: 'jellyfin', item: 'episode-1' });
   await expect(home.heroLine).toHaveText('Resume in Jellyfin');
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile').first()).not.toHaveClass(/is-unplayable/);
   control.send({ type: 'previewResult', id: again.id, playable: 'no', route: 'app-link' });
   await expect(home.heroLine).toHaveText('Can’t play on this TV');
   control.drop();

@@ -1059,8 +1059,11 @@ public final class HomeHost: Sendable {
     // MARK: Previews, refresh, the warm start (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md)
 
     /// Asks Home Control how it would play the tile the hero rests on, if it may play here and was not asked about
-    /// since the snapshot. One waits at a time; an ask meanwhile replaces any queued one.
+    /// since the snapshot. One waits at a time; an ask meanwhile replaces any queued one. While a warm start's kept
+    /// rows show, nothing is asked: Home Control's snapshot is on its way and clears what an answer said, and the page
+    /// asks again once it is taken.
     private func preview(tile id: String) async {
+        guard !warm.withLock({ $0.showing }) else { return }
         let request = previews.withLock { previews -> PreviewRequest? in
             guard previews.pending == nil else {
                 previews.queued = id

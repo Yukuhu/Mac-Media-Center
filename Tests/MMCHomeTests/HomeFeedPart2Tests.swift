@@ -315,6 +315,31 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
         }
     }
 
+    @Test func keptRowsAreNotPreviewedUntilHomeControlsSnapshot() async throws {
+        try await withFolder { folder in
+            let cache = HomeFeedCache(directory: folder)
+            cache.save(try snapshot(rows))
+            var options = FeedOptions()
+            options.cache = cache
+            try await withHost(pairedKey: true, feedOptions: options) { host in
+                let control = try await connectHomeControl(host)
+                try await host.waitForState("the kept rows") { $0["rails"]?[0]?["key"] == "jellyfin.resume" }
+                let kept = try #require(host.host.feed.state.rails.first?.tiles.first?.id)
+                // Home Control's snapshot follows its welcome and clears what an answer would say: nothing is asked.
+                host.page(.preview(tile: kept))
+                try await pageSettled(host)
+                #expect(sent(control, "preview").isEmpty)
+                await host.host.hub.received(rows, from: control.id)
+                try await host.waitForState("Home Control's snapshot") { $0["snapshot"] == 2 }
+                // The page asks again for the new snapshot, and now Home Control is asked.
+                let tile = try #require(host.host.feed.state.rails.first?.tiles.first?.id)
+                #expect(tile == kept)
+                host.page(.preview(tile: tile))
+                #expect(try await control.nth(1, "preview")["item"] == "j1")
+            }
+        }
+    }
+
     @Test func withoutFeedNoKeptRowsShowAndAfterTheirTimeTheyGo() async throws {
         try await withFolder { folder in
             let cache = HomeFeedCache(directory: folder)
