@@ -941,8 +941,9 @@ private func withSimulator(
     let clientKey = paired ? try store.pairNew() : nil
     // Without a home screen, as in mmc-sim, no page reads the feed.
     let feed = HomeStateFeed(home ? .simSample : .withoutHomeScreen)
-    // The TV's prompts last 5 s here, the longest any wait in these tests takes.
-    let tvPrompter = tv ? TVPairingPrompter(feed: feed, timeout: .seconds(5)) : nil
+    // The TV's prompts last 5 s here, the longest any wait in these tests takes, and take the page's Allow at once, as
+    // `--prompt-arm 0` does: the page here is the test, which answers as soon as the prompt shows.
+    let tvPrompter = tv ? TVPairingPrompter(feed: feed, timeout: .seconds(5), armTime: .zero) : nil
     let hub = ControlHub(
         name: "Test Mac", version: "0.1.0", store: store,
         prompter: tvPrompter ?? SimPrompter(mode: .accept, timeout: .seconds(1)) as any PairingPrompter)

@@ -13,9 +13,55 @@ import Testing
         #expect(prompt["host"] == "10.0.0.7")
         #expect(prompt["name"] == "Living Room Mac")
         #expect(prompt["timeout"] == 60)
-        tv.prompter.answer(id: try tv.id(of: prompt), accept: true)
+        try tv.allow(prompt)
         #expect(await asking.value == .accept)
         try await tv.waitForNoPrompt()
+    }
+
+    @Test func anAllowSoonerThanTheArmTimeIsNoAnswerAndThePromptStaysOpen() async throws {
+        #expect(TVPairingPrompter.defaultArmTime == .milliseconds(500))
+        // The prompt's time runs out only when the test says.
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
+        let id = try tv.id(of: try await tv.waitForPrompt())
+        #expect(tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        tv.advance(by: TVPairingPrompter.defaultArmTime - .milliseconds(1))
+        #expect(tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        // Still open, as it was.
+        #expect(tv.feed.state.prompt?.id == id)
+        #expect(tv.promptsShown == 1)
+        // The answer is the one that comes next.
+        tv.prompter.answer(id: id, accept: false)
+        #expect(await decision(of: asking) == .decline)
+        try await tv.waitForNoPrompt()
+    }
+
+    @Test func anAllowOnceTheArmTimeIsOverIsTaken() async throws {
+        let tv = PromptHarness(armTime: .seconds(2), sleeper: ManualSleeper())
+        let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
+        let id = try tv.id(of: try await tv.waitForPrompt())
+        tv.advance(by: .seconds(2) - .milliseconds(1))
+        tv.prompter.answer(id: id, accept: true)
+        #expect(tv.feed.state.prompt?.id == id)
+        tv.advance(by: .milliseconds(1))
+        #expect(!tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        #expect(await decision(of: asking) == .accept)
+        try await tv.waitForNoPrompt()
+    }
+
+    @Test func aDontAllowIsTakenAtOnce() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
+        let id = try tv.id(of: try await tv.waitForPrompt())
+        tv.prompter.answer(id: id, accept: false)
+        #expect(await decision(of: asking) == .decline)
+        try await tv.waitForNoPrompt()
+        // A decline as any other: the address waits before it may ask again.
+        #expect(await decision(of: Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }) == .decline)
+        #expect(tv.promptsShown == 1)
     }
 
     @Test func anAnswerToAnotherPromptIsIgnored() async throws {
@@ -53,8 +99,7 @@ import Testing
         try await tv.waitForNoPrompt()
         // A withdrawn prompt starts no wait: the same address may ask again at once.
         let again = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
-        let prompt = try await tv.waitForPrompt()
-        tv.prompter.answer(id: try tv.id(of: prompt), accept: true)
+        try tv.allow(try await tv.waitForPrompt())
         #expect(await again.value == .accept)
     }
 
@@ -99,7 +144,7 @@ import Testing
         let tv = PromptHarness()
         for _ in 0..<2 {
             let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
-            tv.prompter.answer(id: try tv.id(of: try await tv.waitForPrompt()), accept: true)
+            try tv.allow(try await tv.waitForPrompt())
             #expect(await asking.value == .accept)
             try await tv.waitForNoPrompt()
         }
@@ -125,10 +170,14 @@ private final class PromptHarness: Sendable {
     private let watched: Watched<(prompt: JSONTree, ids: Set<Int>)>
     /// The prompter's clock, which only `advance` moves.
     private let elapsed: Watched<Duration>
+    private let armTime: Duration
     private let subscription: HomeStateFeed.Subscription
 
     /// With `sleeper`, a prompt's time runs out when the test advances it, not by the clock.
-    init(timeout: Duration = .seconds(60), sleeper: ManualSleeper? = nil) {
+    init(
+        timeout: Duration = .seconds(60), armTime: Duration = TVPairingPrompter.defaultArmTime,
+        sleeper: ManualSleeper? = nil
+    ) {
         // Made here and handed on, rather than read back from `self` before it is initialized.
         let feed = HomeStateFeed(HomeState.sample(paired: false))
         self.feed = feed
@@ -136,7 +185,9 @@ private final class PromptHarness: Sendable {
         self.elapsed = elapsed
         var sleep: (@Sendable (Duration) async throws -> Void)?
         if let sleeper { sleep = { try await sleeper.sleep(for: $0) } }
-        prompter = TVPairingPrompter(feed: feed, timeout: timeout, now: { elapsed.value }, sleep: sleep)
+        self.armTime = armTime
+        prompter = TVPairingPrompter(
+            feed: feed, timeout: timeout, armTime: armTime, now: { elapsed.value }, sleep: sleep)
         let watched = Watched<(prompt: JSONTree, ids: Set<Int>)>((.null, []))
         self.watched = watched
         // Runs while the feed is locked: it reads the message, never the feed.
@@ -157,6 +208,12 @@ private final class PromptHarness: Sendable {
 
     func advance(by duration: Duration) {
         elapsed.update { $0 += duration }
+    }
+
+    /// Allows `prompt` as a viewer would: once its arm time is over.
+    func allow(_ prompt: JSONTree) throws {
+        advance(by: armTime)
+        prompter.answer(id: try id(of: prompt), accept: true)
     }
 
     func waitForPrompt() async throws -> JSONTree {

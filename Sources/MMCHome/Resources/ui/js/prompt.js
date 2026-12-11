@@ -1,8 +1,23 @@
 /**
  * The pairing prompt and toasts in the overlay, pure (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md). A
- * prompt is a frozen `{id, host, name, timeout, shownAt, focused, answered}`: focus starts on Allow, left and right
- * move between the buttons, OK answers, Back and Home decline, and a prompt answers only once.
+ * prompt is a frozen `{id, host, name, timeout, shownAt, focused, answeredAt}`: focus starts on Allow, left and right
+ * move between the buttons, OK answers once the prompt has been shown for `ARM_MS`, Back and Home decline at once, and
+ * an answer holds the keys while the host closes the prompt.
  */
+
+/**
+ * How long a new prompt takes no OK, whichever button has focus. Any device on the network can raise a prompt, and an
+ * OK the viewer pressed for something else, just as it appeared, must not pair a stranger. The host's own time
+ * (`TVPairingPrompter.defaultArmTime`) is shorter on purpose: the page shows a prompt a little after the host does.
+ */
+export const ARM_MS = 1_000;
+
+/**
+ * How long an answer holds the keys. The host closes the prompt as soon as it takes an answer, so a prompt still open
+ * after this kept it out (an Allow that reached the host before its own arm time was over): the keys work again rather
+ * than leave the prompt dead until it times out.
+ */
+export const ANSWER_WAIT_MS = 1_000;
 
 /** How long a toast shows. */
 export const TOAST_MS = 4_000;
@@ -47,22 +62,48 @@ export function toastText(toast) {
 
 /** The prompt `asked` (from `readState`) as the page first sees it at `now`. */
 export function openPrompt(asked, now) {
-  return Object.freeze({ ...asked, shownAt: now, focused: 'allow', answered: false });
+  return Object.freeze({ ...asked, shownAt: now, focused: 'allow', answeredAt: null });
 }
 
-/** What `command` does to the prompt: `{prompt, answer}`, `answer` being `accept`, `decline` or null. */
-export function promptKey(prompt, command) {
-  if (prompt.answered) return { prompt, answer: null };
+/**
+ * The prompt to show at `now` for the host's `asked` (from `readState`), `shown` being the one shown so far: the same
+ * one, with its time and focus, for as long as the host's prompt has the same id, so that no state push starts its arm
+ * time again; a new one for a new id; null for none.
+ */
+export function promptFor(shown, asked, now) {
+  if (asked === null) return null;
+  if (shown?.id === asked.id) return shown;
+  return openPrompt(asked, now);
+}
+
+/** Whether the prompt takes OK at `now`: it has been shown for `ARM_MS`. */
+export function isArmed(prompt, now) {
+  return now - prompt.shownAt >= ARM_MS;
+}
+
+/** Whether the prompt's answer holds the keys at `now`, while the host closes it. */
+export function isAnswered(prompt, now) {
+  return prompt.answeredAt !== null && now - prompt.answeredAt < ANSWER_WAIT_MS;
+}
+
+/**
+ * What `command` at `now` does to the prompt: `{prompt, answer}`, `answer` being `accept`, `decline` or null. `repeat`
+ * is the key event's: a held OK answers once, at its first press, and only if that came once the prompt was armed, so
+ * that an OK held from before never answers when the arm time ends.
+ */
+export function promptKey(prompt, command, now, repeat = false) {
+  if (isAnswered(prompt, now)) return { prompt, answer: null };
   switch (command) {
     case 'left':
       return { prompt: with_(prompt, { focused: 'allow' }), answer: null };
     case 'right':
       return { prompt: with_(prompt, { focused: 'deny' }), answer: null };
     case 'ok':
-      return answered(prompt, prompt.focused === 'allow' ? 'accept' : 'decline');
+      if (repeat || !isArmed(prompt, now)) return { prompt, answer: null };
+      return answered(prompt, prompt.focused === 'allow' ? 'accept' : 'decline', now);
     case 'back':
     case 'home':
-      return answered(prompt, 'decline');
+      return answered(prompt, 'decline', now);
     default:
       return { prompt, answer: null };
   }
@@ -79,8 +120,15 @@ export function msToNextSecond(prompt, now) {
   return 1_000 - (((elapsed % 1_000) + 1_000) % 1_000);
 }
 
-function answered(prompt, answer) {
-  return { prompt: with_(prompt, { answered: true }), answer };
+/** Milliseconds until the prompt looks different: its countdown's number changes, it takes OK, or its answer lets go. */
+export function msToNextDraw(prompt, now) {
+  const waits = [msToNextSecond(prompt, now), prompt.shownAt + ARM_MS - now];
+  if (prompt.answeredAt !== null) waits.push(prompt.answeredAt + ANSWER_WAIT_MS - now);
+  return Math.min(...waits.filter((wait) => wait > 0));
+}
+
+function answered(prompt, answer, now) {
+  return { prompt: with_(prompt, { answeredAt: now }), answer };
 }
 
 function with_(prompt, changes) {

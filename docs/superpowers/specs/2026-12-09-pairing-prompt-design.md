@@ -54,6 +54,13 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
 
   In every case the prompt leaves the state.
 - **`answer(id:accept:)`** takes the page's answer. An answer to any other `id` (a prompt already over) is ignored.
+- **Arm time [designer's call, pending the owner, 2026-12-11]:** an Allow that comes less than `armTime` after
+  `approve` put the prompt into the state is no answer: the prompt stays open, no wait starts, and the prompt still
+  waits for its answer. Don't allow is taken at any time. `armTime` is an init parameter, 500 ms by default
+  (`TVPairingPrompter.defaultArmTime`), measured on the prompter's `now`. It is shorter than the page's second on
+  purpose: the page shows the prompt a little after the host puts it into the state, so an Allow the page took is
+  never too early here. The check is for a page that answers sooner. `isArming(id)` tells the host's message handler
+  the same, so that an Allow kept out is not reported as an answer either (no `promptAnswer` line in `mmc-sim`).
 - **Rate limit [designer's call]:** after a prompt from an address is declined or times out, another request from that
   address within 30 s is declined at once, without a prompt. A withdrawn prompt (Home Control gave up) and an accepted
   one start no wait. With the hub's rule of one open prompt at a time, this keeps a device on the network from
@@ -88,7 +95,17 @@ Everything is additive; the bridge's version stays 1.
   - The buttons are **Allow** and **Don't allow**. **Focus starts on Allow [designer's call]**, because the pairing
     help and §9.3 say "press OK". Left and right move between the buttons. OK answers, and a held OK answers once.
     Back and Home answer Don't allow.
-  - After an answer, keys do nothing until the prompt is gone.
+  - **For its first second OK does nothing [designer's call, pending the owner, 2026-12-11]**, on either button, a
+    long press included: any device on the network can raise a prompt, and an OK the viewer pressed for something
+    else as it appeared must not pair a stranger. Left, right, Back and Home work at once. The second (`ARM_MS` in
+    `prompt.js`) starts when the page first sees a prompt's `id`; a state push or the countdown's redraw for the same
+    `id` does not start it again, and a new `id` does. Until then the buttons are dimmed, the focus ring with them; no
+    text says so. A held OK answers only at its first press, so one held from within the second never answers when
+    the second ends.
+  - After an answer, keys do nothing until the prompt is gone, for at most a second
+    **[designer's call, pending the owner, 2026-12-11]**: the host closes the prompt as soon as it takes an answer, so
+    a prompt still open after a second kept the answer out (an Allow the host found too early, see the prompter). The
+    ring then comes back and the keys work again, rather than leave the prompt dead until it times out.
 - **Keys:** while a prompt is open it takes every key. An open keyboard stays as it was, behind it, and gets the keys
   back when the prompt closes.
 - **Toasts** show at the top of the safe area, in the middle, for 4 s, one at a time (a new one replaces the old):
@@ -100,6 +117,10 @@ Everything is additive; the bridge's version stays 1.
 - **`--pairing tv`** answers prompts on the TV: the hub's prompter is `TVPairingPrompter`, with `--prompt-timeout` as
   its time. It needs `--ui-port`; without it `mmc-sim` refuses to start. `accept`, `decline` and `ignore` are
   unchanged, and `accept` stays the default, so the end-to-end script works as before.
+- **`--prompt-arm <seconds>`** is the prompter's arm time (0 to 3600; the prompter's 0.5 by default). The browser
+  tests move the page's clock on faster than `mmc-sim`'s runs, so an Allow after the page's faked second can reach
+  `mmc-sim` within its half second: the tests that allow give `--prompt-arm 0`, and one gives a minute, to see the page
+  recover from an Allow the host kept out.
 - **Lines:**
   - a page's answer prints `{"event":"promptAnswer","answer":"accept"}`, then the hub's `paired` follows;
   - the hub's new event prints `{"event":"pairingFailed","host":…}`.
@@ -114,18 +135,27 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
 - **Swift:**
   - **the prompter:** shown with its id, address, name and time; Allow and Don't allow; an answer to an old id
     ignored; the timeout; a withdrawn prompt returning at once and leaving the state; the rate limit, on a clock the
-    test moves;
+    test moves; the arm time: an Allow before it ignored and the prompt still open, one at its end taken, Don't allow
+    taken at once;
+  - **the host:** an Allow before the arm time neither reported nor taken;
   - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
   - **the feed:** one-shot messages reach the subscribers and are not kept;
   - **the hub:** `pairingFailed` on a store failure;
   - **`mmc-sim`:** `--pairing tv` and its check; with a real hub and a recorded connection, a `hello` without a key
     prompts on the TV, the page's Allow sends `paired`, and Don't allow sends `rejected {declined}`; toasts on the
     hub's events.
-- **Node:** the overlay's prompt model (focus, answer once, countdown text) and string parity.
+- **Node:** the overlay's prompt model (focus, answer once, countdown text) and string parity; the arm time: OK on
+  either button ignored before the second and taken at it, the arrows, Back and Home at once, state pushes every
+  500 ms for the same id not starting it again, a new id starting its own, a long or held OK from within it never
+  answering, and an answer the host kept out freeing the keys a second later.
 - **Playwright, WebKit:** a minimal Home Control stand-in in the test tools, a wss client that pins `mmc-sim`'s
   certificate fingerprint as Home Control does, sends `hello` without a key and reads the answers. The specs cover:
   - Allow → `paired` with a 64-hex key (never printed), the toast, then the toast gone after 4 s on the fake clock;
-  - Don't allow and Back → `rejected {declined}`;
+  - Don't allow and Back → `rejected {declined}`, Back within the first second;
+  - OK in the first second on either button, and an OK held through it, answering nothing, and the buttons dimmed
+    until then; then OK → `paired`;
+  - with `--prompt-arm 60`, an Allow `mmc-sim` keeps out → the ring back a second later, and Don't allow still
+    declines;
   - the rate limit → a second request declined with no prompt;
   - a short `--prompt-timeout` → `rejected {timedOut}` and the prompt gone;
   - the client closing → the prompt withdrawn;
@@ -149,6 +179,7 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 | P5 | Toasts are one-shot messages, not state, so a page loaded later shows none |
 | P6 | The hub reports a failed pairing as `pairingFailed`, shown as a toast |
 | P7 | `--pairing tv` needs `--ui-port`; `accept` stays the default |
+| P8 | A new prompt takes no OK for 1 s on the page and no Allow for 0.5 s on the host; its buttons are dimmed meanwhile, and an answer the host keeps out frees the keys a second later **[designer's call, pending the owner, 2026-12-11]** |
 
 ## Open questions for the owner
 

@@ -990,6 +990,10 @@ public final class HomeHost: Sendable {
         case .answerPrompt(let id, let accept):
             // Without the TV's prompter no prompt shows on the TV, so there is nothing to answer.
             guard let prompter else { return }
+            // An Allow sooner than the prompt's arm time is no answer: not reported, and the prompter ignores it. Asked
+            // before the report, which comes before the hub's own events; the clock only moves on, so an Allow that
+            // passes here passes in `answer` too.
+            if accept && prompter.isArming(id) { return }
             platform.report(.promptAnswer(accept: accept))
             prompter.answer(id: id, accept: accept)
         case .play(let tile, let from):

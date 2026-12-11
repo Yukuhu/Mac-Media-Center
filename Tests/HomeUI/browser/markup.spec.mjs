@@ -2,13 +2,14 @@
 // service, a preview's label and a failed play's reason on the home screen and the overlay, and the name Home Control
 // will call the Mac on the pairing prompt.
 import { FEED } from './feed-data.mjs';
-import { expect, test } from './fixtures.mjs';
+import { PROMPT_ARM_MS, expect, test } from './fixtures.mjs';
 import { HELLO_PAIRING, connectHomeControl, helloPaired } from './home-control.mjs';
 
 /** Markup that would run if it were read as HTML. */
 const MARKUP = `<img src=x onerror="document.title='owned'">`;
 
-test.use({ simArgs: ['--pairing', 'tv'] });
+// mmc-sim's own arm time is off: the test moves the page's past its first second faster than mmc-sim's clock runs.
+test.use({ simArgs: ['--pairing', 'tv', '--prompt-arm', '0'] });
 
 /** Expects `locator` to show `text` as written, with no element made of it. */
 async function expectText(locator, text) {
@@ -33,6 +34,8 @@ test('Home Control’s words show as written, and none of them runs', async ({ h
   pairing.send({ ...HELLO_PAIRING, deviceName: MARKUP });
   await expect(overlay.locator('#prompt')).toBeVisible();
   await expectText(overlay.locator('#prompt-name'), `It will call this Mac “${MARKUP}”.`);
+  // The home page's fixture put Playwright's clock into the whole context, this page's included.
+  await overlay.clock.runFor(PROMPT_ARM_MS);
   await overlay.keyboard.press('Enter');
   const { clientKey } = await pairing.next('paired');
   pairing.drop();

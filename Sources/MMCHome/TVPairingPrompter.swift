@@ -3,10 +3,16 @@ import Synchronization
 
 /// Asks on the TV whether Home Control may pair: puts the prompt into the home state, where the overlay page shows it,
 /// and waits for the page's answer, the prompt's time, or the hub withdrawing it. After a prompt from an address is
-/// declined or times out, that address is declined without a prompt for `cooldown` (design §9.3). See
+/// declined or times out, that address is declined without a prompt for `cooldown` (design §9.3). An Allow that comes
+/// sooner than `armTime` after the prompt showed is no answer. See
 /// `docs/superpowers/specs/2026-12-09-pairing-prompt-design.md`.
 public final class TVPairingPrompter: PairingPrompter {
     public static let defaultCooldown: Duration = .seconds(30)
+    /// Any device on the network can raise a prompt, and an OK the viewer pressed for something else as it appeared must
+    /// not pair a stranger. The page takes no OK for its first second already (`ARM_MS` in `prompt.js`); this is the
+    /// host's own check, for a page that answers sooner. It is shorter than the page's on purpose: the page shows the
+    /// prompt a little after the host puts it into the state, so an Allow the page took is never too soon here.
+    public static let defaultArmTime: Duration = .milliseconds(500)
 
     /// How the open prompt ended.
     private enum Outcome {
@@ -19,6 +25,8 @@ public final class TVPairingPrompter: PairingPrompter {
     private struct Open {
         let id: Int
         let host: String
+        /// When the prompt went into the state, on `now`'s clock.
+        let shownAt: Duration
         var continuation: CheckedContinuation<Outcome, Never>?
         /// An outcome that came before the prompt's task was waiting for it.
         var early: Outcome?
@@ -35,21 +43,25 @@ public final class TVPairingPrompter: PairingPrompter {
     private let feed: HomeStateFeed
     private let timeout: Duration
     private let cooldown: Duration
+    private let armTime: Duration
     private let now: @Sendable () -> Duration
     private let sleep: @Sendable (Duration) async throws -> Void
     private let state = Mutex(State())
 
     /// - Parameters:
     ///   - timeout: how long a prompt stays before it times out.
+    ///   - armTime: how long after a prompt shows an Allow is still no answer.
     ///   - now: a monotonic clock, as time since some start; tests pass their own.
     ///   - sleep: waits out a prompt's time; tests pass their own.
     public init(
         feed: HomeStateFeed, timeout: Duration, cooldown: Duration = defaultCooldown,
-        now: (@Sendable () -> Duration)? = nil, sleep: (@Sendable (Duration) async throws -> Void)? = nil
+        armTime: Duration = defaultArmTime, now: (@Sendable () -> Duration)? = nil,
+        sleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.feed = feed
         self.timeout = timeout
         self.cooldown = cooldown
+        self.armTime = armTime
         // Not an async closure as the default argument: see `cancellableSleep(for:)`.
         self.sleep = sleep ?? { try await cancellableSleep(for: $0) }
         if let now {
@@ -63,10 +75,11 @@ public final class TVPairingPrompter: PairingPrompter {
 
     public func approve(host: String, deviceName: String?) async -> PairingDecision {
         let id: Int? = state.withLock { state in
-            if let until = state.quietUntil[host], now() < until { return nil }
+            let time = now()
+            if let until = state.quietUntil[host], time < until { return nil }
             let id = state.nextID
             state.nextID += 1
-            state.open = Open(id: id, host: host)
+            state.open = Open(id: id, host: host, shownAt: time)
             return id
         }
         guard let id else { return .decline }
@@ -103,9 +116,18 @@ public final class TVPairingPrompter: PairingPrompter {
         }
     }
 
-    /// The page's answer to prompt `id`; ignored unless that prompt is still open.
+    /// The page's answer to prompt `id`; ignored unless that prompt is still open, and an Allow while it `isArming`.
     public func answer(id: Int, accept: Bool) {
         finish(id, .answered(accept ? .accept : .decline))
+    }
+
+    /// Whether prompt `id` is open and showed less than `armTime` ago: an Allow for it now would be no answer, and leave
+    /// it open. Don't allow is taken at any time.
+    public func isArming(_ id: Int) -> Bool {
+        state.withLock { state in
+            guard let open = state.open, open.id == id else { return false }
+            return now() - open.shownAt < armTime
+        }
     }
 
     /// Ends prompt `id` with `outcome`, once: takes it off the screen, starts the address's wait after a decline or a
@@ -113,6 +135,8 @@ public final class TVPairingPrompter: PairingPrompter {
     private func finish(_ id: Int, _ outcome: Outcome) {
         let continuation: CheckedContinuation<Outcome, Never>?? = state.withLock { state in
             guard var open = state.open, open.id == id, open.early == nil else { return .none }
+            // Too soon: the prompt stays as it was, starts no wait, and still waits for its answer.
+            if case .answered(.accept) = outcome, now() - open.shownAt < armTime { return .none }
             switch outcome {
             case .answered(.decline), .answered(.timedOut), .timedOut:
                 state.quietUntil[open.host] = now() + cooldown

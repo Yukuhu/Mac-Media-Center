@@ -32,7 +32,8 @@ test('a controller moves the focus on the home page and opens a tile, and a medi
 });
 
 test.describe('with the TV answering prompts', () => {
-  test.use({ simArgs: ['--pairing', 'tv'] });
+  // mmc-sim's own arm time is off: the test moves the page's past its first second faster than mmc-sim's clock runs.
+  test.use({ simArgs: ['--pairing', 'tv', '--prompt-arm', '0'] });
 
   test('a controller answers the pairing prompt', async ({ overlay, sim }) => {
     const homeControl = await connectHomeControl(sim);
@@ -41,6 +42,8 @@ test.describe('with the TV answering prompts', () => {
     tap(sim, 'right');
     await expect(overlay.promptFocused).toHaveText('Don’t allow');
     tap(sim, 'left');
+    await expect(overlay.promptFocused).toHaveText('Allow');
+    await overlay.armPrompt();
     tap(sim, 'a');
     await homeControl.next('paired');
     await expect(overlay.prompt).toBeHidden();

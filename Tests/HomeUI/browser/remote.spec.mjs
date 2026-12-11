@@ -87,7 +87,8 @@ test('Home from Home Control closes the keyboard and returns the home page to th
 });
 
 test.describe('with the TV answering prompts', () => {
-  test.use({ simArgs: ['--pairing', 'tv'] });
+  // mmc-sim's own arm time is off: the test moves the page's past its first second faster than mmc-sim's clock runs.
+  test.use({ simArgs: ['--pairing', 'tv', '--prompt-arm', '0'] });
 
   test('the remote answers the pairing prompt', async ({ overlay, sim }) => {
     const homeControl = await connectHomeControl(sim);
@@ -96,6 +97,8 @@ test.describe('with the TV answering prompts', () => {
     sim.key('DPAD_RIGHT');
     await expect(overlay.promptFocused).toHaveText('Don’t allow');
     sim.key('DPAD_LEFT');
+    await expect(overlay.promptFocused).toHaveText('Allow');
+    await overlay.armPrompt();
     sim.key('DPAD_CENTER');
     await homeControl.next('paired');
     await expect(overlay.prompt).toBeHidden();

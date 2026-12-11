@@ -79,6 +79,13 @@ struct SimCommand: AsyncParsableCommand {
 
     @Option(
         help: """
+            With --pairing tv, seconds after a prompt shows during which the TV takes no Allow (0 to 3600). Browser \
+            tests that move the page's clock on faster than the host's set 0.
+            """)
+    var promptArm: Double = TVPairingPrompter.defaultArmTime / .seconds(1)
+
+    @Option(
+        help: """
             Seconds between the server's WebSocket pings and its checks for silent connections (0.1 to 3600, and \
             shorter than --idle-timeout).
             """)
@@ -129,6 +136,9 @@ struct SimCommand: AsyncParsableCommand {
             throw ValidationError("--prompt-timeout must be between 1 and 3600 seconds.")
         }
         // `contains` is false for nan, which `Duration` could not hold.
+        guard (0...3600).contains(promptArm) else {
+            throw ValidationError("--prompt-arm must be between 0 and 3600 seconds.")
+        }
         guard (0.1...3600).contains(pingInterval) else {
             throw ValidationError("--ping-interval must be between 0.1 and 3600 seconds.")
         }
@@ -140,6 +150,9 @@ struct SimCommand: AsyncParsableCommand {
             throw ValidationError("--idle-timeout must be longer than --ping-interval.")
         }
     }
+
+    /// How long after a prompt on the TV shows an Allow is still no answer.
+    var promptArmTime: Duration { .seconds(promptArm) }
 
     /// The server's standard limits, with the ping interval and idle timeout these options set.
     var limits: ControlServer.Limits {
@@ -171,7 +184,9 @@ struct SimCommand: AsyncParsableCommand {
                 ? .withoutHomeScreen
                 : initialHomeState(
                     paired: try? store.hasPairings(), registry: registry, fingerprint: identity.fingerprint))
-        let tvPrompter = pairing == .tv ? TVPairingPrompter(feed: feed, timeout: .seconds(promptTimeout)) : nil
+        let tvPrompter =
+            pairing == .tv
+            ? TVPairingPrompter(feed: feed, timeout: .seconds(promptTimeout), armTime: promptArmTime) : nil
         let prompter: any PairingPrompter = tvPrompter ?? SimPrompter(mode: pairing, timeout: .seconds(promptTimeout))
         let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)
         let homeHost = Self.makeHost(
