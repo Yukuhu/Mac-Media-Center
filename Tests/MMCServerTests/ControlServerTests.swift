@@ -641,6 +641,7 @@ private final class SentMessages: Sendable {
             let server = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
             try await stoppingAfterwards(holder) {
                 _ = try await holder.start()
+                #expect(!descriptors(boundTo: port).isEmpty)  // what `startOnReleasedPort` expects to be empty
                 let taken = await #expect(throws: PortTaken.self) {
                     try await stoppingAfterwards(server) { _ = try await server.start() }
                 }
