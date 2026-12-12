@@ -35,9 +35,11 @@ public final class Updater {
     /// Nil without update settings, a version or a bundle identifier in `bundle`.
     /// - Parameters:
     ///   - defaults: where the release refused last is kept.
+    ///   - screenOff: whether the screen is off as the app starts, as an update's new app starts.
     ///   - playing: whether media plays in the surface in front.
     public init?(
-        bundle: Bundle = .main, defaults: UserDefaults = .standard, playing: @escaping @MainActor () async -> Bool
+        bundle: Bundle = .main, defaults: UserDefaults = .standard, screenOff: Bool = false,
+        playing: @escaping @MainActor () async -> Bool
     ) {
         guard let info = bundle.infoDictionary, let settings = UpdateSettings(info: info),
             let version = (info["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init),
@@ -48,6 +50,7 @@ public final class Updater {
         self.identifier = identifier
         running = bundle.bundleURL
         self.defaults = defaults
+        self.screenOff = screenOff
         self.playing = playing
     }
 
@@ -187,8 +190,13 @@ public final class Updater {
 
     // MARK: Installing
 
+    /// Whether an update may install now: the screen is off and nothing plays.
+    func mayInstall() async -> Bool {
+        UpdateTiming.mayInstall(screenOn: !screenOff, playing: await playing())
+    }
+
     private func installIfIdle() async {
-        guard let staged, UpdateTiming.mayInstall(screenOn: !screenOff, playing: await playing()) else { return }
+        guard let staged, await mayInstall() else { return }
         let backup = running.deletingLastPathComponent().appendingPathComponent(".Mac Media Center.app.old")
         try? FileManager.default.removeItem(at: backup)
         let script = Process()
