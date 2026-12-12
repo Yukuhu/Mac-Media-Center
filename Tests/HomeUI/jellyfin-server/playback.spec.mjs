@@ -26,8 +26,8 @@ test('Home Control’s PlayNow plays in jellyfin-web from where it says, the scr
   await expect(page).toHaveURL(/#\/home/, { timeout: 15_000 });
 
   // A wait on what the server says ends, when it fails, with what the page and the server told each other.
-  const explained = (waiting) => waiting.catch((error) => {
-    throw watch.explained(error);
+  const explained = (waiting) => waiting.catch(async (error) => {
+    throw await watch.explained(error);
   });
   const sessions = await watch.controllable(homeControl, deviceId);
   expect(sessions).toEqual([expect.objectContaining({ supportsRemoteControl: true })]);
@@ -55,6 +55,9 @@ test('Home Control’s PlayNow plays in jellyfin-web from where it says, the scr
   });
   expect(madeUp).toBe(0);
 
+  // jellyfin-web drops a report made while another is on its way (`noProgressReportOnItsWay`): a Pause it took then
+  // would never reach the server.
+  await watch.noProgressReportOnItsWay();
   await homeControl.pause(session.id);
   await expect.poll(() => page.evaluate(() => document.querySelector('video').paused)).toBe(true);
   await explained(expect.poll(() => homeControl.playing(session.id)).toEqual({ item: TEST_ITEM, paused: true }));

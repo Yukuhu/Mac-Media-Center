@@ -73,13 +73,11 @@ import Testing
     }
 
     @Test func anIgnoredPromptEndsAsSoonAsItIsWithdrawn() async {
-        // Its timeout is the longest wait a test may take; a prompt that ignored the hub's cancel would run it out.
-        let prompt = Task { await SimPrompter(mode: .ignore, timeout: .seconds(5)).approve(host: "h", deviceName: nil) }
-        let clock = ContinuousClock()
-        let start = clock.now
+        // A prompt that ignored the hub's cancel would wait out its hour, long past the 30 s the test gives it.
+        let prompter = SimPrompter(mode: .ignore, timeout: .seconds(3600))
+        let prompt = Task { await prompter.approve(host: "h", deviceName: nil) }
         prompt.cancel()
-        #expect(await prompt.value == .timedOut)
-        #expect(clock.now - start < .seconds(2))
+        #expect(await value(of: prompt, within: .seconds(30)) == .timedOut)
     }
 
     @Test(arguments: [
@@ -241,4 +239,22 @@ private func withinFiveSeconds<Value: Sendable>(
         guard let first = try await group.next() else { throw TimedOut() }
         return first
     }
+}
+
+/// The value `task` ends with, or nil when it has not ended within `limit`. A test that a cancelled task ends at once
+/// then fails, rather than hanging the run, when the task ignores its cancel; and the limit is long enough that a busy
+/// runner, which can take seconds to schedule even a cancelled task, never reaches it.
+private func value<T: Sendable>(of task: Task<T, Never>, within limit: Duration) async -> T? {
+    let (ends, end) = AsyncStream<T?>.makeStream()
+    let waiting = Task { end.yield(await task.value) }
+    let timer = Task {
+        try? await Task.sleep(for: limit)
+        end.yield(nil)
+    }
+    defer {
+        waiting.cancel()
+        timer.cancel()
+    }
+    for await value in ends { return value }
+    return nil
 }
