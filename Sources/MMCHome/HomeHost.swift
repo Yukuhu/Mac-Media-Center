@@ -476,6 +476,15 @@ public final class HomeHost: Sendable {
         powerSink.yield(.displayChanged(asleep: asleep))
     }
 
+    /// The platform's word that the screens changed: a display came or went, or changed its mode. A TV that drops its
+    /// link while off and was turned on again with its own remote comes back this way, while the host counts the screen
+    /// as on all along, and its picture lights up some seconds later. A pairing prompt open meanwhile could not be
+    /// seen, so its longer arm starts again, as when the screen turns on; a change that hid nothing only holds OK back
+    /// a while (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P12).
+    public func screensChanged() {
+        prompter?.rearm(after: .screenOn)
+    }
+
     /// Handles the hub's events, the native commands and the pages' messages until the task running it is cancelled.
     /// Run it once: the hub's events have one consumer.
     public func run() async {

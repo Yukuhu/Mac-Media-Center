@@ -193,6 +193,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 }
                 return surface
             })
+        // A TV switched off and on with its own remote shows the Mac nothing but this, where it drops its link while
+        // off: a pairing prompt open meanwhile arms again.
+        window.onScreensChanged = { host.screensChanged() }
         self.window = window
         if let kept = pendingKeepAlive {
             pendingKeepAlive = nil

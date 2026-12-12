@@ -15,6 +15,8 @@ public final class HomeWindow {
     private var alive = AliveSurfaces()
     private let makeSurface: @MainActor (String) -> ServiceSurface
     private var screenObserver: (any NSObjectProtocol)?
+    /// Told when the screens changed, after the window followed the main screen.
+    public var onScreensChanged: (@MainActor () -> Void)?
 
     /// - Parameters:
     ///   - onMessage: each message either page sent and may send, in order.
@@ -46,11 +48,15 @@ public final class HomeWindow {
         // Without a prompt or the keyboard, the overlay lets the mouse through to the home page.
         overlay.webView.takesMouse = { feed.state.prompt != nil || feed.state.keyboard != nil }
         window.contentView = stage
-        // The TV switched off and on, or another display: the window follows the main screen.
+        // The TV switched off and on, or another display: the window follows the main screen, and the host hears of
+        // it, as a TV that came back may light up only now.
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fitScreen() }
+            MainActor.assumeIsolated {
+                self?.fitScreen()
+                self?.onScreensChanged?()
+            }
         }
     }
 

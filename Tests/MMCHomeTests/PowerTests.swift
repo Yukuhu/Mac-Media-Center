@@ -243,4 +243,29 @@ import Testing
             #expect(try await host.allow(id))
         }
     }
+
+    @Test func aChangeOfTheScreensStartsAnOpenPromptsLongerArm() async throws {
+        // P12: a TV that drops its link while off, switched off and on again with its own remote. The host counted the
+        // screen as on all along; the Mac saw only the screens change.
+        let clock = TestClock()
+        try await withHost(prompt: Self.shippedArms(clock)) { host in
+            clock.advance(by: .seconds(100))
+            let (_, id) = try await host.askToPair(from: "10.0.0.7")
+            #expect(host.host.feed.state.prompt?.armMs == 1_000)
+            clock.advance(by: .seconds(20))
+            host.host.screensChanged()
+            #expect(host.host.feed.state.prompt?.arm == 1)
+            #expect(host.host.feed.state.prompt?.armMs == 5_000)
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(4_499))
+            #expect(try await !host.allow(id))
+            #expect(host.host.feed.state.prompt?.id == id)
+            clock.advance(by: .milliseconds(1))
+            #expect(try await host.allow(id))
+            try await host.waitForState("the prompt gone") { $0["prompt"] == .null }
+            // The screen counted as on throughout: nothing else changed for it.
+            #expect(!host.records.contains(.display(.wake)))
+            #expect(!host.records.contains(.power(on: true)))
+        }
+    }
 }
