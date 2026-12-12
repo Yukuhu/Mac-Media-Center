@@ -202,6 +202,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/junit"
           swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/linux.xml"
 
+      # On its own, not with the tests above: it spawns processes as fast as it can, which would make their port
+      # handovers fail now and then. See FreePortSpawnTests.
+      - name: Check that a port from freePort() stays free while processes are spawned
+        env:
+          MMC_FREE_PORT_SPAWNS: "1"
+        run: swift test --skip-build --filter FreePortSpawnTests
+
       # Uploaded even when tests fail, which is when the pull request's summary needs them most.
       - name: Upload the test results for the pull request summary
         if: always()
@@ -362,6 +369,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/junit"
           swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/macos.xml"
+
+      # On its own, not with the tests above: it spawns processes as fast as it can, which would make their port
+      # handovers fail now and then. See FreePortSpawnTests.
+      - name: Check that a port from freePort() stays free while processes are spawned
+        env:
+          MMC_FREE_PORT_SPAWNS: "1"
+        run: swift test --skip-build --filter FreePortSpawnTests
 
       - name: Upload the test results for the pull request summary
         if: always()
