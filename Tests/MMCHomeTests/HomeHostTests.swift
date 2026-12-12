@@ -203,8 +203,8 @@ import Testing
         }
     }
 
-    // A request the prompter turns away at once, as during its address's wait, opens no prompt, though the hub announces
-    // it: nobody has anything to see.
+    // A request the prompter turns away at once, as during its address's wait, opens no prompt, though the hub
+    // announces it: nobody has anything to see (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P13).
 
     /// Asks from `address` again within its wait, and waits until the host has done all it does for it: the hub
     /// announces the request, the host hands an event on before it reports it, and the power task is done.

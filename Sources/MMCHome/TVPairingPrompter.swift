@@ -141,15 +141,15 @@ public final class TVPairingPrompter: PairingPrompter {
             let id = state.nextID
             state.nextID += 1
             var open = Open(id: id, host: host, armedAt: time + armTime, pageArmedAt: time + Self.pageArmTime)
-            // The screen may have turned on just before, for a key or by itself, and over HDMI-CEC the TV lights up some
-            // seconds later: nobody sees the prompt yet, so it has the rest of the longer arm.
+            // The screen may have turned on just before, for a key or by itself, and over HDMI-CEC the TV lights up
+            // some seconds later: nobody sees the prompt yet, so it has the rest of the longer arm.
             if let on = state.screenOnAt {
                 open.armedAt = max(open.armedAt, on + wakeArmTime)
                 open.pageArmedAt = max(open.pageArmedAt, on + Self.pageWakeArmTime)
             }
             state.open = open
-            // In the same step, so that no re-arm comes between the prompt opening and the page hearing of it, and no key
-            // reaches the prompt before the host has had its say.
+            // In the same step, so that no re-arm comes between the prompt opening and the page hearing of it, and no
+            // key reaches the prompt before the host has had its say.
             let opened = state.opened
             feed.update {
                 $0.prompt = HomePrompt(

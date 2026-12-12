@@ -847,11 +847,12 @@ public final class HomeHost: Sendable {
 
     /// For the pairing prompt `id`, which just opened on the TV, covered (`TVPairingPrompter.whenOpened`): whoever asks
     /// has to see it. The screen turns on, and a surface's player in full screen, which covers the overlay as on macOS
-    /// WebKit shows it in a window of its own, is taken out of it. Until it is, the router lets no key but Home reach the
-    /// prompt, and then the prompt's arm starts again, as after a handoff: an OK pressed for the player, which stopped
-    /// taking keys when the prompt opened, must not pair a stranger
-    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11). With no player in full screen the prompt is in
-    /// reach as soon as the host has looked, before the screen has woken: while it is off, keys only turn it on.
+    /// WebKit shows it in a window of its own, is taken out of it. Until it is, the router lets no key but Home reach
+    /// the prompt, and then the prompt's arm starts again, as after a handoff: an OK pressed for the player, which
+    /// stopped taking keys when the prompt opened, must not pair a stranger
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11 and P13). With no player in full screen the
+    /// prompt is in reach as soon as the host has looked, before the screen has woken: while it is off, keys only turn
+    /// it on.
     private func reveal(prompt id: Int) async {
         let covered = await platform.isFullScreen()
         if !covered { uncover(prompt: id) }
