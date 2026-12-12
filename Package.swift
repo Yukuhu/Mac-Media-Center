@@ -107,6 +107,14 @@ let package = Package(
             dependencies: ["MMCUpdate"]
         ),
         .testTarget(
+            name: "MMCReleaseTests",
+            dependencies: [
+                "mmc-release",
+                "MMCUpdate",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ]
+        ),
+        .testTarget(
             name: "MMCSimTests",
             dependencies: ["mmc-sim", "MMCProtocol", "MMCServer", "MMCHome"]
         ),

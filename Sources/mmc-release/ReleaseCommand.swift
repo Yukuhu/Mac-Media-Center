@@ -26,9 +26,14 @@ extension ReleaseCommand {
         @OptionGroup var key: KeyOption
 
         func run() throws {
+            print(try output())
+        }
+
+        /// Writes the key file, and returns what `run()` prints: the public half.
+        func output() throws -> String {
             let pair = UpdateSigning.makeKeyPair()
             try KeyFile.write(pair.privateKey, to: key.path)
-            print(pair.publicKey)
+            return pair.publicKey
         }
     }
 
@@ -39,7 +44,12 @@ extension ReleaseCommand {
         @OptionGroup var key: KeyOption
 
         func run() throws {
-            print(try UpdateSigning.publicKey(of: KeyFile.read(from: key.path)))
+            print(try output())
+        }
+
+        /// What `run()` prints.
+        func output() throws -> String {
+            try UpdateSigning.publicKey(of: KeyFile.read(from: key.path))
         }
     }
 
@@ -50,8 +60,13 @@ extension ReleaseCommand {
         @Argument(help: "The release archive.") var archive: String
 
         func run() throws {
+            print(try output())
+        }
+
+        /// What `run()` prints.
+        func output() throws -> String {
             let data = try Data(contentsOf: URL(fileURLWithPath: archive))
-            print(try UpdateSigning.sign(data, privateKey: KeyFile.read(from: key.path)))
+            return try UpdateSigning.sign(data, privateKey: KeyFile.read(from: key.path))
         }
     }
 
