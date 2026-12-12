@@ -121,7 +121,8 @@ OK on YouTube, Prime Video or DAZN opens the service full screen in its own web 
 Home Control sends opens in the service that claims it, or in a plain web view. The remote's arrows, OK and play/pause
 reach the service as keyboard keys, Back goes back inside it and leaves it at its first page, and Home returns to the
 home screen, where OK on the tile resumes the service. A keyboard attached to the Mac types into the service, to sign
-in.
+in. A pairing prompt takes a player out of full screen, which on the Mac covers the MMC's own window, and takes no OK
+for a second once it shows.
 
 **Pointer mode,** for menus built for a mouse: over a service, a long press of OK on Home Control shows a pointer. The
 arrows move it (faster while held), the page sees the mouse move under it, OK clicks there, pushing against an edge of

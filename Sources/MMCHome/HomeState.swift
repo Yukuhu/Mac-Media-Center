@@ -157,6 +157,10 @@ public struct HomeState: Sendable, Equatable {
     /// `steam`, or nil. The pages do not get it either. The host ends a handoff only through `takeScreenBack`, which
     /// first starts the arm of a pairing prompt that waited behind the app again.
     public var handoff: String?
+    /// A surface's player in full screen covers the overlay while the platform takes it out of full screen: on macOS
+    /// WebKit shows it in a window of its own, above the MMC's. Until then a pairing prompt cannot be seen, and the
+    /// router lets no key but Home reach it. The pages do not get it either.
+    public var overlayCovered = false
     /// The pointer over the surface in front, while pointer mode is on; the overlay draws it.
     public var pointer: HomePointer?
     /// The first-run setup, while it runs (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).

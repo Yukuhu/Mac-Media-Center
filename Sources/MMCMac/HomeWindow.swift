@@ -143,6 +143,20 @@ public final class HomeWindow {
         front.press(key, isRepeat: isRepeat)
     }
 
+    /// Whether a surface's player is in full screen, which covers this window, the overlay included. A surface that
+    /// left the front in full screen covers it too.
+    public var isCoveredByFullScreen: Bool {
+        surfaces.values.contains { $0.isFullScreen }
+    }
+
+    /// Takes every surface's player out of full screen, and returns once none covers the window any more, or after a
+    /// few seconds at most.
+    public func leaveFullScreen() async {
+        for surface in surfaces.values {
+            await surface.leaveFullScreen()
+        }
+    }
+
     /// Whether media plays in the surface in front; the home screen plays nothing.
     public func frontIsPlaying() async -> Bool {
         await front?.isPlaying() ?? false

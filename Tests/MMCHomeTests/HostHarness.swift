@@ -86,6 +86,8 @@ enum Record: Equatable, Sendable {
     case checksRead
     /// jellyfin-web was handed these credentials.
     case jellyfinPage(JellyfinCredentials)
+    /// The platform was asked to take the players out of full screen.
+    case leaveFullScreen
 }
 
 /// What the harness's platform answers to the setup's checks.
@@ -204,6 +206,10 @@ final class HostHarness: Sendable {
     let checks = ChecksBox()
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
+    /// Whether a surface's player is in full screen, covering the overlay.
+    let fullScreen = Flag()
+    /// Holds the platform's leaving full screen until the test ends it with `advance()`.
+    let fullScreenExit = ManualSleeper()
 
     /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices. `jellyfin` is
     /// the Jellyfin server the host starts with, as kept. `prompt` is the TV prompter's arm times and clock.
@@ -258,7 +264,13 @@ final class HostHarness: Sendable {
                     log.update { $0.append(.checksRead) }
                     return checks.value
                 },
-                jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } }),
+                jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } },
+                isFullScreen: { [fullScreen] in fullScreen.value },
+                leaveFullScreen: { [fullScreen, fullScreenExit] in
+                    log.update { $0.append(.leaveFullScreen) }
+                    try? await fullScreenExit.sleep(for: .zero)
+                    fullScreen.value = false
+                }),
             jellyfin: jellyfin, jellyfinSignedIn: jellyfinSignIn?.signedIn, jellyfinDevice: jellyfinSignIn?.device,
             jellyfinAPI: jellyfinSignIn?.api, jellyfinTiming: jellyfinSignIn?.timing ?? .standard,
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) },

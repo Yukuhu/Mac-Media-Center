@@ -96,6 +96,80 @@ import Testing
         }
     }
 
+    // A player in full screen covers the overlay, where on macOS WebKit shows it in a window of its own: a pairing
+    // prompt takes it out of full screen, is out of reach until then, and arms again once it shows
+    // (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11).
+
+    /// Waits until the power task has done what came before: a volume key's command goes through it in order.
+    private func waitForThePowerTask(_ host: HostHarness) async throws {
+        let before = host.records.count
+        host.press("VOLUME_UP")
+        try await host.wait(for: "the volume key") { $0.dropFirst(before).contains(.event(.command(.volumeUp))) }
+    }
+
+    private func isKey(_ record: Record) -> Bool {
+        switch record {
+        case .key, .serviceKey: true
+        default: false
+        }
+    }
+
+    @Test func aPromptUnderAPlayerInFullScreenTakesItOutAndArmsAgainOnceItShows() async throws {
+        let clock = TestClock()
+        let timing = PromptTiming(armTime: .milliseconds(500), wakeArmTime: .milliseconds(4500), now: clock.now)
+        try await withHost(prompt: timing) { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front") {
+                $0.contains { if case .event(.front(.surface)) = $0 { true } else { false } }
+            }
+            host.fullScreen.value = true
+            let (_, id) = try await host.askToPair(from: "10.0.0.7")
+            try await host.wait(for: "the player asked out of full screen") { $0.contains(.leaveFullScreen) }
+            #expect(host.host.feed.state.overlayCovered)
+            // Leaving full screen takes longer than the prompt's first arm, and the player takes no keys meanwhile: the
+            // viewer presses OK again, for the player.
+            clock.advance(by: .seconds(2))
+            let before = host.records.count
+            for key in ["DPAD_CENTER", "DPAD_LEFT", "DPAD_CENTER", "BACK"] { host.press(key) }
+            #expect(!host.records.dropFirst(before).contains(where: isKey))
+            #expect(host.host.feed.state.prompt?.id == id)
+            #expect(host.host.feed.state.prompt?.arm == 0)
+            // The player is out of full screen, and the prompt shows: its arm starts again, as after a handoff.
+            _ = try await host.fullScreenExit.advance()
+            try await waitForThePowerTask(host)
+            #expect(!host.host.feed.state.overlayCovered)
+            #expect(host.host.feed.state.prompt?.arm == 1)
+            #expect(host.host.feed.state.prompt?.armMs == 1_000)
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(499))
+            #expect(try await !host.allow(id))
+            // The prompt takes the keys again.
+            let shown = host.records.count
+            host.press("DPAD_CENTER")
+            let enter = HomeBridge.keyMessage(to: .overlay, key: "Enter", isRepeat: false)
+            #expect(host.records.dropFirst(shown).contains(.key(.overlay, enter)))
+            clock.advance(by: .milliseconds(1))
+            #expect(try await host.allow(id))
+            try await host.waitForState("the prompt gone") { $0["prompt"] == .null }
+        }
+    }
+
+    @Test func aPromptWithNoPlayerInFullScreenLeavesThePlayersAndItsArmAsTheyAre() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front") {
+                $0.contains { if case .event(.front(.surface)) = $0 { true } else { false } }
+            }
+            _ = try await host.askToPair(from: "10.0.0.7")
+            let announced = Record.event(.hub(.promptShown(host: "10.0.0.7")))
+            try await host.wait(for: "the prompt announced") { $0.contains(announced) }
+            try await waitForThePowerTask(host)
+            #expect(!host.records.contains(.leaveFullScreen))
+            #expect(!host.host.feed.state.overlayCovered)
+            #expect(host.host.feed.state.prompt?.arm == 0)
+        }
+    }
+
     @Test func theHubsEventsChangeTheStateAndShowToasts() async throws {
         try await withHost { host in
             let connection = await host.connect(from: "10.0.0.7")

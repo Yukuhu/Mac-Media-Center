@@ -33,6 +33,9 @@ public final class TVPairingPrompter: PairingPrompter {
         /// The app handed over to has gone, and the MMC is in front again
         /// (docs/superpowers/specs/2026-12-09-steam-handoff-design.md).
         case handoffEnded
+        /// A surface's player left full screen, where on macOS WebKit shows it in a window of its own, above the
+        /// MMC's window and the overlay in it.
+        case fullScreenEnded
         /// The screen turned on.
         case screenOn
     }
@@ -91,7 +94,8 @@ public final class TVPairingPrompter: PairingPrompter {
 
     /// - Parameters:
     ///   - timeout: how long a prompt stays before it times out.
-    ///   - armTime: how long after a prompt shows, or shows again after a handoff, an Allow is still no answer.
+    ///   - armTime: how long after a prompt shows, or shows again after a handoff or a player's full screen, an Allow
+    ///     is still no answer.
     ///   - wakeArmTime: how long after the screen turns on with a prompt open an Allow is still no answer.
     ///   - withdrawalWindow: how soon after an address's last withdrawal another one starts its wait.
     ///   - now: a monotonic clock, as time since some start; tests pass their own.
@@ -188,12 +192,12 @@ public final class TVPairingPrompter: PairingPrompter {
         }
     }
 
-    /// The open prompt could not be seen until now, as `reveal` says: behind an app handed over to, or on a screen
-    /// that was off. An OK pressed for something else as it appears, such as one that turned the TV on, must not pair
-    /// a stranger, so its arm starts again, measured on `now`: `armTime` after a handoff, and `wakeArmTime` once the
-    /// screen turned on. In the same step the state's `arm` moves on, which tells the page to start its own arm again,
-    /// and `armMs` says for how long. An arm that runs longer already keeps its end. The prompt's time, and the page's
-    /// countdown, go on as they were.
+    /// The open prompt could not be seen until now, as `reveal` says: behind an app handed over to, under a player in
+    /// full screen, or on a screen that was off. An OK pressed for something else as it appears, such as one that
+    /// turned the TV on, must not pair a stranger, so its arm starts again, measured on `now`: `armTime` after a
+    /// handoff or a full screen, and `wakeArmTime` once the screen turned on. In the same step the state's `arm` moves
+    /// on, which tells the page to start its own arm again, and `armMs` says for how long. An arm that runs longer
+    /// already keeps its end. The prompt's time, and the page's countdown, go on as they were.
     ///
     /// Without an open prompt nothing changes, but the time the screen turned on is kept: a prompt that opens within
     /// `wakeArmTime` of it has the rest of that arm, as the screen may have turned on for it.
@@ -202,7 +206,7 @@ public final class TVPairingPrompter: PairingPrompter {
             let time = now()
             let (hostArm, pageArm) =
                 switch reveal {
-                case .handoffEnded: (armTime, Self.pageArmTime)
+                case .handoffEnded, .fullScreenEnded: (armTime, Self.pageArmTime)
                 case .screenOn: (wakeArmTime, Self.pageWakeArmTime)
                 }
             if reveal == .screenOn { state.screenOnAt = time }

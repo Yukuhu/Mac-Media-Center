@@ -61,6 +61,12 @@ public final class HomeHost: Sendable {
         /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the Mac writes them into the page and loads
         /// it again. The token in them is never logged or printed.
         public var jellyfinSignIn: @Sendable (JellyfinServer, JellyfinCredentials) async -> Void
+        /// Whether a surface's player is in full screen, or going into or out of it: on macOS WebKit shows it in a
+        /// window of its own, above the overlay. False wherever a player stays in the host's window.
+        public var isFullScreen: @Sendable () async -> Bool
+        /// Takes the surfaces' players out of full screen, and returns once none covers the overlay any more, or after
+        /// a few seconds at most.
+        public var leaveFullScreen: @Sendable () async -> Void
 
         public init(
             deliverKey: @escaping @Sendable (KeyTarget, String) -> Void,
@@ -73,7 +79,9 @@ public final class HomeHost: Sendable {
             pointer: @escaping @Sendable (PointerAction) -> Void,
             report: @escaping @Sendable (Event) -> Void,
             setupChecks: (@Sendable () async -> SetupChecks)? = nil,
-            jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil
+            jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil,
+            isFullScreen: (@Sendable () async -> Bool)? = nil,
+            leaveFullScreen: (@Sendable () async -> Void)? = nil
         ) {
             self.deliverKey = deliverKey
             self.display = display
@@ -87,6 +95,8 @@ public final class HomeHost: Sendable {
             // Not an async closure as the default argument: see `cancellableSleep(for:)`.
             self.setupChecks = setupChecks ?? { .unknown }
             self.jellyfinSignIn = jellyfinSignIn ?? { _, _ in }
+            self.isFullScreen = isFullScreen ?? { false }
+            self.leaveFullScreen = leaveFullScreen ?? {}
         }
     }
 
@@ -188,8 +198,10 @@ public final class HomeHost: Sendable {
     /// What changes the screen or the volume, done in order by one task, because it changes what Home Control is told.
     private enum PowerInput {
         case command(RemoteCommand)
-        /// A key while the screen is off, or a pairing prompt.
+        /// A key while the screen is off.
         case wake
+        /// A pairing prompt opened: whoever asks has to see it.
+        case promptShown
         /// The idle time of the count with this generation is up.
         case idle(generation: Int)
         case displayChanged(asleep: Bool)
@@ -493,7 +505,7 @@ public final class HomeHost: Sendable {
         case .key(let key): self.key(key, from: .homeControl)
         case .disconnected: router.stop()
         // Whoever adds the Mac in Home Control has to see the prompt.
-        case .promptShown: powerSink.yield(.wake)
+        case .promptShown: powerSink.yield(.promptShown)
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
@@ -753,6 +765,9 @@ public final class HomeHost: Sendable {
             }
         case .wake:
             await turnOn()
+        case .promptShown:
+            await turnOn()
+            await uncoverOverlay()
         case .idle(let generation):
             // A key, or the screen turning off, since the count ended wins.
             guard idle.isCurrent(generation), screenOn.withLock({ $0 }) else { return }
@@ -815,6 +830,21 @@ public final class HomeHost: Sendable {
         prompter?.rearm(after: .screenOn)
         screenOn.withLock { $0 = true }
         return true
+    }
+
+    /// For a pairing prompt that just opened: a surface's player in full screen covers the overlay, as on macOS WebKit
+    /// shows it in a window of its own, so the platform takes it out of full screen. Until it has, the router lets no
+    /// key but Home reach the prompt, and then the prompt's arm starts again, as after a handoff: an OK pressed for the
+    /// player, which stopped taking keys when the prompt opened, must not pair a stranger
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11). The hub may announce the prompt before it is
+    /// open: one that opens meanwhile is covered too, and one that opens later shows at once, with its own arm.
+    private func uncoverOverlay() async {
+        guard await platform.isFullScreen() else { return }
+        feed.update { $0.overlayCovered = true }
+        await platform.leaveFullScreen()
+        // Before the router lets keys through again.
+        prompter?.rearm(after: .fullScreenEnded)
+        feed.update { $0.overlayCovered = false }
     }
 
     /// Steps the output's volume, or says that the Mac cannot; the overlay shows the result for a moment.

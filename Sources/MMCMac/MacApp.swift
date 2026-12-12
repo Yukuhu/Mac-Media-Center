@@ -327,6 +327,13 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             setupChecks: { await MacChecks.read() },
             jellyfinSignIn: { [weak self] server, credentials in
                 await self?.signInJellyfinPage(server, credentials)
+            },
+            isFullScreen: { [weak self] in
+                let app = self
+                return await app?.isCoveredByFullScreen() ?? false
+            },
+            leaveFullScreen: { [weak self] in
+                await self?.leaveFullScreen()
             })
     }
 
@@ -427,6 +434,16 @@ public final class MacApp: NSObject, NSApplicationDelegate {
     /// Back in the surface in front: false if there is none, or it has nothing to go back to.
     private func backInFront() -> Bool {
         window?.front?.back() ?? false
+    }
+
+    /// Whether a surface's player in full screen covers the window, and a pairing prompt in the overlay with it.
+    private func isCoveredByFullScreen() -> Bool {
+        window?.isCoveredByFullScreen ?? false
+    }
+
+    /// Takes the surfaces' players out of full screen, so that a pairing prompt can be seen.
+    private func leaveFullScreen() async {
+        await window?.leaveFullScreen()
     }
 
     /// `body`'s value, or `failure` if it throws.

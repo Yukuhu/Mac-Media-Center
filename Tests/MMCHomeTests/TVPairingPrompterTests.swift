@@ -117,6 +117,27 @@ import Testing
         try await tv.waitForNoPrompt()
     }
 
+    @Test func aPlayerLeavingFullScreenStartsTheOpenPromptsUsualArmAgain() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        let asking = tv.ask("10.0.0.7")
+        let id = try tv.id(of: try await tv.waitForPrompt())
+        // Under the player for a while, as it left full screen: its first arm is over, though nobody saw it.
+        tv.advance(by: .seconds(2))
+        #expect(!tv.prompter.isArming(id))
+        tv.prompter.rearm(after: .fullScreenEnded)
+        #expect(tv.feed.state.prompt?.arm == 1)
+        #expect(tv.feed.state.prompt?.armMs == 1_000)
+        tv.advance(by: TVPairingPrompter.defaultArmTime - .milliseconds(1))
+        #expect(tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        #expect(tv.feed.state.prompt?.id == id)
+        tv.advance(by: .milliseconds(1))
+        #expect(!tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        #expect(await decision(of: asking) == .accept)
+        try await tv.waitForNoPrompt()
+    }
+
     @Test func theScreenTurningOnStartsTheOpenPromptsArmAgainForLonger() async throws {
         let tv = PromptHarness(sleeper: ManualSleeper())
         let asking = tv.ask("10.0.0.7")
