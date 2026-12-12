@@ -20,6 +20,7 @@ import Testing
         try await withArtworkServer(answers) { server in
             #expect(await URLSessionArtworkFetcher().image(at: server.url("/large.png")) == nil)
             let written = try await server.whenOver("/large.png")
+            print("ARTWORK head written \(written)")
             #expect(written < ArtworkPolicy.maxBytes, "the server wrote \(written) bytes of the body")
         }
     }
@@ -34,6 +35,7 @@ import Testing
         try await withArtworkServer(answers) { server in
             #expect(await URLSessionArtworkFetcher().image(at: server.url("/endless.png")) == nil)
             let written = try await server.whenOver("/endless.png")
+            print("ARTWORK written \(written)")
             #expect(written >= ArtworkPolicy.maxBytes)
             #expect(written <= 2 * ArtworkPolicy.maxBytes, "the server wrote \(written) bytes of the body")
         }

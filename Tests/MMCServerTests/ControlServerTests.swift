@@ -460,6 +460,9 @@ private final class SentMessages: Sendable {
                 try await waitForEvent(.disconnected, from: server.hub)
 
                 for attempt in 1...5 {
+                    if attempt == 3, ProcessInfo.processInfo.environment["MMC_SLOT_STALL"] != nil {
+                        try await Task.sleep(for: .milliseconds(2500))  // PROBE: a stall longer than tlsShutdownTimeout
+                    }
                     let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
                     #expect(await refused.waitUntilClosed(timeout: .seconds(1)), "attempt \(attempt) was not refused")
                     await refused.close()

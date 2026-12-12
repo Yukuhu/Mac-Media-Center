@@ -200,7 +200,18 @@ jobs:
       - name: Run the tests
         run: |
           mkdir -p "$RUNNER_TEMP/junit"
-          swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/linux.xml"
+          # PROBE (not to merge): where the bytes past maxBytes go, and the slot test with a stall injected.
+          echo "PROBE cpus $(getconf _NPROCESSORS_ONLN)"
+          cat /proc/sys/net/ipv4/tcp_rmem /proc/sys/net/ipv4/tcp_wmem 2>/dev/null || sysctl net.inet.tcp.recvspace net.inet.tcp.sendspace net.inet.tcp.autorcvbufmax || true
+          for mode in shared own; do
+            if [ "$mode" = own ]; then export MMC_ARTWORK_PROBE_OWNQUEUE=1; fi
+            for i in $(seq 1 20); do
+              MMC_ARTWORK_PROBE=1 MMC_ARTWORK_PROBE_ROUNDS=1 MMC_ARTWORK_PROBE_LOADS=0 swift test --skip-build --filter MMCHomeTests 2>&1 \
+                | grep -a -E "PROBE|ARTWORK|Test run with" | sed "s/^/$mode $i /" || true
+            done
+          done
+          MMC_SLOT_STALL=1 swift test --skip-build --filter aClosingConnectionKeepsItsSlotUntilItsSocketIsGone 2>&1 \
+            | grep -a -E "not refused|passed after|failed after" || true
 
       # On its own, not with the tests above: it spawns processes as fast as it can, which would make their port
       # handovers fail now and then. See FreePortSpawnTests.
@@ -368,7 +379,18 @@ jobs:
         id: tests
         run: |
           mkdir -p "$RUNNER_TEMP/junit"
-          swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/macos.xml"
+          # PROBE (not to merge): where the bytes past maxBytes go, and the slot test with a stall injected.
+          echo "PROBE cpus $(getconf _NPROCESSORS_ONLN)"
+          cat /proc/sys/net/ipv4/tcp_rmem /proc/sys/net/ipv4/tcp_wmem 2>/dev/null || sysctl net.inet.tcp.recvspace net.inet.tcp.sendspace net.inet.tcp.autorcvbufmax || true
+          for mode in shared own; do
+            if [ "$mode" = own ]; then export MMC_ARTWORK_PROBE_OWNQUEUE=1; fi
+            for i in $(seq 1 8); do
+              MMC_ARTWORK_PROBE=1 MMC_ARTWORK_PROBE_ROUNDS=1 MMC_ARTWORK_PROBE_LOADS=0 swift test --skip-build  2>&1 \
+                | grep -a -E "PROBE|ARTWORK|Test run with" | sed "s/^/$mode $i /" || true
+            done
+          done
+          MMC_SLOT_STALL=1 swift test --skip-build --filter aClosingConnectionKeepsItsSlotUntilItsSocketIsGone 2>&1 \
+            | grep -a -E "not refused|passed after|failed after" || true
 
       # On its own, not with the tests above: it spawns processes as fast as it can, which would make their port
       # handovers fail now and then. See FreePortSpawnTests.
