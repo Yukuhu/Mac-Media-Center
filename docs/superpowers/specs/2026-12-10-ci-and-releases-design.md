@@ -51,7 +51,7 @@ The display names are what the summary and the job list show.
 | Home screen unit tests | Linux | `node --test` on the page's modules, with JUnit results. |
 | Browser tests (WebKit), Browser tests (Chromium) | Linux | Playwright in one browser each, against the mmc-sim of this run. |
 | Build and test on macOS | macOS | The package with the Mac app's code, and its tests; on a crash, the crash report and a run one test at a time. Never after a failed build, when the test binary would be the build cache's, an older commit's **[owner, 2026-12-12]**. |
-| Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: a throwaway identity and update key go through the same scripts as a release. On a release, uploads the app for signing. *Since folded into "Build and test on macOS", after its tests, so that a run needs one macOS runner: GitHub's macOS runners can be scarce, and the app's own job sometimes never got one.* |
+| Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: the release's own signing script, `scripts/ci/sign-release.sh`, with a throwaway identity and update key. On a release, uploads the app for signing. *Since folded into "Build and test on macOS", after its tests, so that a run needs one macOS runner: GitHub's macOS runners can be scarce, and the app's own job sometimes never got one.* |
 | Test the CI scripts | Linux | The tests of `check-commits.sh`, `code-changed.sh`, the summary script and the workflow's steps for a failed test run. |
 | Dependency review | Linux | Pull requests only: fails on a vulnerable dependency the pull request adds or changes (Swift packages and npm). |
 | Scan the code (actions), (javascript-typescript) | Linux | CodeQL on the workflow and the JavaScript; a finding shows on the pull request, a scan that cannot run fails. |
@@ -98,12 +98,15 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 
 - **When:** a push to `main` whose commits release something, once every test job, the app build and the scripts'
   tests passed.
-- **Signing**, in "Sign the release" (macOS, `release` environment):
-  1. checks that the secrets and the public key are there, and stops with what to add if not;
-  2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
-  3. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and the one the app
+- **Signing**, in "Sign the release" (macOS, `release` environment), checks that the secrets and the public key are
+  there, and stops with what to add if not. Then `scripts/ci/sign-release.sh`, with the secrets in its environment
+  only:
+  1. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and the one the app
      carries;
-  4. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
+  2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
+  3. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
+  4. checks that the signature's designated requirement names the identity's certificate, by the SHA-1 the import
+     printed, so that an app signed by another identity is never packaged **[designer's call]**;
   5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures
      (`scripts/package-release.sh`);
   6. deletes the keychain and the key file, whatever happened.
@@ -116,9 +119,12 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   - `MMC_UPDATE_KEY`: the one line of `~/.config/mac-media-center/update-key`;
 
   and one repository variable, `MMC_UPDATE_PUBLIC_KEY`, the key's public half, which every build carries.
-- **The rehearsal** on every pull request makes a throwaway identity, exports it as a `.p12` and imports it with the
-  release's script, signs, packages and verifies with a throwaway key. So a release's path is tested before it is
-  needed.
+- **The rehearsal** on every pull request runs the release's own script, `scripts/ci/sign-release.sh`, on a throwaway
+  set given to it as the release's secrets are: an identity made and exported as a `.p12`, an update key, and an app
+  built with the key's public half and zipped as the release's is. It checks the archive and its signature, that
+  another update key is refused, before the import and once the app is signed, and that the script left nothing
+  behind **[designer's call]**. So the script a release runs has run before it is needed. Only the identity check's
+  refusal is not rehearsed: the script always signs with the identity it imported.
 - `scripts/release.sh` goes: a release from a Mac would race CI's versions. `scripts/package-release.sh` still
   packages a signed app by hand, for a test.
 
@@ -139,10 +145,12 @@ It shows a row per job, failed tests with their messages, and the version mergin
   malformed version, on a pull request and on `main`; and the workflow, read as text: a step that runs on a failure
   names the earlier step it is for (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one
   test at a time wait on the tests, not on the build **[owner, 2026-12-12]**; the version step runs
-  `plan-version.sh` with the action's outputs and every tag.
+  `plan-version.sh` with the action's outputs and every tag; the release and its rehearsal run
+  `scripts/ci/sign-release.sh`, the release with its secrets in the environment, and no other step signs or packages
+  the app **[designer's call]**.
 - `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
   untrusted text kept as code; the comment kept under GitHub's limit.
-- The workflow itself runs on this pull request; its release path is rehearsed on it with the throwaway identity.
+- The workflow itself runs on this pull request; the release's signing script runs on it with the throwaway identity.
 - After merging, the first push to `main` shows the release path for real: it fails with instructions until the
   secrets are added, and then publishes `v0.1.0`.
 
