@@ -239,7 +239,7 @@ public final class TVPairingPrompter: PairingPrompter {
     /// key or page can see it. Only a prompt that opens: a request declined without one, as during its address's wait,
     /// tells it nothing. The host marks the prompt as covered until it has looked for a player in full screen over it,
     /// and has the screen turned on for it: whoever asks has to see it
-    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11). `hook` runs with the prompter and the feed
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P13). `hook` runs with the prompter and the feed
     /// locked: it may change the state it is given and hand work on, and must never call back into either.
     func whenOpened(_ hook: @escaping Opened) {
         state.withLock { $0.opened = hook }

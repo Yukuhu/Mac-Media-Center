@@ -181,8 +181,7 @@ import Testing
             try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
             let (_, id) = try await host.askToPair(from: "10.0.0.7")
             try await host.wait(for: "the display awake") { $0.contains(.display(.wake)) }
-            // The screen turns on just before the prompt opens or just after it: either way the page hears of the
-            // longer arm.
+            // The prompt opens first, and the screen turning on for it starts its longer arm, which the page hears of.
             try await host.waitForState("the longer arm") { $0["prompt"]?["armMs"] == 5_000 }
             #expect(try await !host.allow(id))
             clock.advance(by: .milliseconds(4_499))
