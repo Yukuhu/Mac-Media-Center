@@ -200,8 +200,8 @@ public final class HomeHost: Sendable {
         case command(RemoteCommand)
         /// A key while the screen is off.
         case wake
-        /// A pairing prompt opened: whoever asks has to see it.
-        case promptShown
+        /// The pairing prompt `id` opened on the TV, covered until the host has looked for a player in full screen.
+        case promptOpened(id: Int)
         /// The idle time of the count with this generation is up.
         case idle(generation: Int)
         case displayChanged(asleep: Bool)
@@ -365,6 +365,13 @@ public final class HomeHost: Sendable {
         (pageMessages, pageSink) = AsyncStream.makeStream()
         let (powerInputs, power) = AsyncStream<PowerInput>.makeStream()
         (self.powerInputs, powerSink) = (powerInputs, power)
+        // Only a prompt that opens: the hub announces every request without a key, the ones the prompter turns away at
+        // once included, and those must neither take a player out of full screen nor wake the screen. Covered in the
+        // same step as it opens, so that no key reaches it before the power task has looked (`reveal(prompt:)`).
+        prompter?.whenOpened { id, state in
+            state.overlayCovered = true
+            power.yield(.promptOpened(id: id))
+        }
         // Not an async closure as the default argument: see `cancellableSleep(for:)`.
         let idleSleep = idleSleep ?? { try await cancellableSleep(for: $0) }
         idle = IdleCountdown(sleep: idleSleep) { generation in power.yield(.idle(generation: generation)) }
@@ -513,8 +520,6 @@ public final class HomeHost: Sendable {
         switch event {
         case .key(let key): self.key(key, from: .homeControl)
         case .disconnected: router.stop()
-        // Whoever adds the Mac in Home Control has to see the prompt.
-        case .promptShown: powerSink.yield(.promptShown)
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
@@ -774,9 +779,8 @@ public final class HomeHost: Sendable {
             }
         case .wake:
             await turnOn()
-        case .promptShown:
-            await turnOn()
-            await uncoverOverlay()
+        case .promptOpened(let id):
+            await reveal(prompt: id)
         case .idle(let generation):
             // A key, or the screen turning off, since the count ended wins.
             guard idle.isCurrent(generation), screenOn.withLock({ $0 }) else { return }
@@ -841,19 +845,31 @@ public final class HomeHost: Sendable {
         return true
     }
 
-    /// For a pairing prompt that just opened: a surface's player in full screen covers the overlay, as on macOS WebKit
-    /// shows it in a window of its own, so the platform takes it out of full screen. Until it has, the router lets no
-    /// key but Home reach the prompt, and then the prompt's arm starts again, as after a handoff: an OK pressed for the
-    /// player, which stopped taking keys when the prompt opened, must not pair a stranger
-    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11). The hub may announce the prompt before it is
-    /// open: one that opens meanwhile is covered too, and one that opens later shows at once, with its own arm.
-    private func uncoverOverlay() async {
-        guard await platform.isFullScreen() else { return }
-        feed.update { $0.overlayCovered = true }
+    /// For the pairing prompt `id`, which just opened on the TV, covered (`TVPairingPrompter.whenOpened`): whoever asks
+    /// has to see it. The screen turns on, and a surface's player in full screen, which covers the overlay as on macOS
+    /// WebKit shows it in a window of its own, is taken out of it. Until it is, the router lets no key but Home reach the
+    /// prompt, and then the prompt's arm starts again, as after a handoff: an OK pressed for the player, which stopped
+    /// taking keys when the prompt opened, must not pair a stranger
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11). With no player in full screen the prompt is in
+    /// reach as soon as the host has looked, before the screen has woken: while it is off, keys only turn it on.
+    private func reveal(prompt id: Int) async {
+        let covered = await platform.isFullScreen()
+        if !covered { uncover(prompt: id) }
+        await turnOn()
+        guard covered else { return }
         await platform.leaveFullScreen()
         // Before the router lets keys through again.
         prompter?.rearm(after: .fullScreenEnded)
-        feed.update { $0.overlayCovered = false }
+        uncover(prompt: id)
+    }
+
+    /// The prompt `id` is no longer covered. Another one that opened since stays covered until the host has looked for
+    /// it in its own turn.
+    private func uncover(prompt id: Int) {
+        feed.update { state in
+            guard state.prompt.map({ $0.id == id }) ?? true else { return }
+            state.overlayCovered = false
+        }
     }
 
     /// Steps the output's volume, or says that the Mac cannot; the overlay shows the result for a moment.

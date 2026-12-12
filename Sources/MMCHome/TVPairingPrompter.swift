@@ -42,6 +42,9 @@ public final class TVPairingPrompter: PairingPrompter {
         case screenOn
     }
 
+    /// Told of a prompt as it opens, with its id, in the same step as it goes into `state` (`whenOpened(_:)`).
+    typealias Opened = @Sendable (_ id: Int, _ state: inout HomeState) -> Void
+
     /// How the open prompt ended.
     private enum Outcome {
         case answered(PairingDecision)
@@ -75,6 +78,8 @@ public final class TVPairingPrompter: PairingPrompter {
         var lastWithdrawn: [String: Duration] = [:]
         /// When the screen last turned on, on `now`'s clock; nil until it does.
         var screenOnAt: Duration?
+        /// Told of each prompt as it opens: the host's.
+        var opened: Opened?
 
         /// Drops the waits that are over at `time` and the withdrawals older than `window`: they decide nothing any
         /// more, and an address that stopped asking must not stay in either map for good.
@@ -136,17 +141,20 @@ public final class TVPairingPrompter: PairingPrompter {
             let id = state.nextID
             state.nextID += 1
             var open = Open(id: id, host: host, armedAt: time + armTime, pageArmedAt: time + Self.pageArmTime)
-            // The hub announces a prompt as its task starts, and the host wakes the screen for it: the screen may have
-            // turned on for this prompt just before it opened. It then has the rest of the longer arm.
+            // The screen may have turned on just before, for a key or by itself, and over HDMI-CEC the TV lights up some
+            // seconds later: nobody sees the prompt yet, so it has the rest of the longer arm.
             if let on = state.screenOnAt {
                 open.armedAt = max(open.armedAt, on + wakeArmTime)
                 open.pageArmedAt = max(open.pageArmedAt, on + Self.pageWakeArmTime)
             }
             state.open = open
-            // In the same step, so that no re-arm comes between the prompt opening and the page hearing of it.
+            // In the same step, so that no re-arm comes between the prompt opening and the page hearing of it, and no key
+            // reaches the prompt before the host has had its say.
+            let opened = state.opened
             feed.update {
                 $0.prompt = HomePrompt(
                     id: id, host: host, name: deviceName, timeout: promptTime, pageArm: open.pageArmedAt - time)
+                opened?(id, &$0)
             }
             return id
         }
@@ -202,7 +210,7 @@ public final class TVPairingPrompter: PairingPrompter {
     /// already keeps its end. The prompt's time, and the page's countdown, go on as they were.
     ///
     /// Without an open prompt nothing changes, but the time the screen turned on is kept: a prompt that opens within
-    /// `wakeArmTime` of it has the rest of that arm, as the screen may have turned on for it.
+    /// `wakeArmTime` of it has the rest of that arm, as the TV may still be lighting up.
     public func rearm(after reveal: Reveal) {
         state.withLock { state in
             let time = now()
@@ -225,6 +233,16 @@ public final class TVPairingPrompter: PairingPrompter {
                 state.prompt?.armAgain(arm, pageArm: left)
             }
         }
+    }
+
+    /// Has `hook` told of each prompt as it opens, in the same step as the prompt goes into the home state, before any
+    /// key or page can see it. Only a prompt that opens: a request declined without one, as during its address's wait,
+    /// tells it nothing. The host marks the prompt as covered until it has looked for a player in full screen over it,
+    /// and has the screen turned on for it: whoever asks has to see it
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11). `hook` runs with the prompter and the feed
+    /// locked: it may change the state it is given and hand work on, and must never call back into either.
+    func whenOpened(_ hook: @escaping Opened) {
+        state.withLock { $0.opened = hook }
     }
 
     /// How many addresses wait, and how many withdrawals are kept: for tests that check old ones are dropped.

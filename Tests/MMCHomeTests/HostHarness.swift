@@ -210,6 +210,10 @@ final class HostHarness: Sendable {
     let fullScreen = Flag()
     /// Holds the platform's leaving full screen until the test ends it with `advance()`.
     let fullScreenExit = ManualSleeper()
+    /// While set, the platform's look for a player in full screen waits until the test ends it with
+    /// `fullScreenLook.advance()`, as a Mac's busy main thread would hold it.
+    let holdsFullScreenLook = Flag()
+    let fullScreenLook = ManualSleeper()
 
     /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices. `jellyfin` is
     /// the Jellyfin server the host starts with, as kept. `prompt` is the TV prompter's arm times and clock.
@@ -265,7 +269,10 @@ final class HostHarness: Sendable {
                     return checks.value
                 },
                 jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } },
-                isFullScreen: { [fullScreen] in fullScreen.value },
+                isFullScreen: { [fullScreen, holdsFullScreenLook, fullScreenLook] in
+                    if holdsFullScreenLook.value { try? await fullScreenLook.sleep(for: .zero) }
+                    return fullScreen.value
+                },
                 leaveFullScreen: { [fullScreen, fullScreenExit] in
                     log.update { $0.append(.leaveFullScreen) }
                     try? await fullScreenExit.sleep(for: .zero)

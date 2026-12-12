@@ -159,7 +159,8 @@ public struct HomeState: Sendable, Equatable {
     public var handoff: String?
     /// A surface's player in full screen covers the overlay while the platform takes it out of full screen: on macOS
     /// WebKit shows it in a window of its own, above the MMC's. Until then a pairing prompt cannot be seen, and the
-    /// router lets no key but Home reach it. The pages do not get it either.
+    /// router lets no key but Home reach it. A new prompt counts as covered from the step it opens in until the host
+    /// has looked for such a player, which is at once unless the host is busy. The pages do not get it either.
     public var overlayCovered = false
     /// The pointer over the surface in front, while pointer mode is on; the overlay draws it.
     public var pointer: HomePointer?

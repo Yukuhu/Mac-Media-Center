@@ -349,6 +349,35 @@ import Testing
         #expect(tv.promptsShown == shownBefore + 2)
     }
 
+    /// The host takes a player out of full screen and wakes the screen for a prompt that opens, and for nothing else
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11).
+    @Test func theHostHearsOfEachPromptAsItOpensInTheSameStepAndOfNoRequestDeclinedAtOnce() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        let heard = Watched<[Int]>([])
+        // What it changes goes out with the prompt: here it opens the keyboard, which the pages see.
+        tv.prompter.whenOpened { id, state in
+            heard.update { $0.append(state.prompt?.id == id ? id : -1) }
+            state.keyboard = HomeKeyboard(label: nil, secret: false)
+        }
+        let states = Watched<[JSONTree]>([])
+        let subscription = tv.feed.subscribe { message in
+            guard let tree = try? JSONTree.parse(message), tree["type"] == "state" else { return }
+            states.update { $0.append(tree) }
+        }
+        defer { subscription.cancel() }
+        let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
+        let id = try tv.id(of: try await tv.waitForPrompt())
+        #expect(heard.value == [id])
+        let opened = try #require(states.value.first { $0["prompt"] != .null })
+        #expect(opened["keyboard"]?["secret"] == .bool(false))
+        tv.prompter.answer(id: id, accept: false)
+        #expect(await asking.value == .decline)
+        try await tv.waitForNoPrompt()
+        // Within the address's wait: declined at once, with no prompt, and the host hears of nothing.
+        #expect(await decision(of: Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }) == .decline)
+        #expect(heard.value == [id])
+    }
+
     @Test func anAcceptedAddressMayAskAgainAtOnce() async throws {
         let tv = PromptHarness()
         for _ in 0..<2 {
