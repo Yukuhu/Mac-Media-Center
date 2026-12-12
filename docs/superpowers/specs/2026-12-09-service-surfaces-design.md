@@ -148,6 +148,13 @@ handled this way: over a player in full screen they stay behind it.
   recently (§9.2 leaves the number to the builder: a web view that plays video can take several hundred MB). A
   surface's web content process that ends reloads that surface's page.
 - **Leaving a surface pauses its media**, so nothing plays behind the home screen. Coming back does not restart it.
+- **Leaving a surface takes its player out of full screen first [designer's call, pending the owner, 2026-12-12]**,
+  as Back does: on macOS WebKit shows a player in full screen in a window of its own, which would otherwise stay above
+  the MMC's window, holding the hidden page, and show a black or frozen picture over the home screen while the keys go
+  to a page nobody sees. WebKit puts the page back a moment later, and the surface counts as in full screen until it
+  has: a pairing prompt that opens meanwhile still takes it out, and waits for it
+  ([pairing prompt](2026-12-09-pairing-prompt-design.md), P11). This needs WebKit's real full screen, so it is checked
+  by hand on a Mac, below.
 - **Data [designer's call]:**
   - each service keeps its own persistent website data store, so sign-ins survive restarts and services share no
     cookies;
@@ -203,6 +210,9 @@ A website tile's `open` line and the hub's `openLink` line print as before.
 3. Signing in with a keyboard attached survives a restart.
 4. A link sent from Home Control opens in the right service.
 5. Whether Prime Video and DAZN play at all in WKWebView is Phase 0's question (§21); note what happens.
+6. A YouTube video in full screen, then Home: the home screen shows at once, not a black or frozen picture, and the
+   remote moves its focus; OK on YouTube again shows the video paused, out of full screen. The same with a link from
+   Home Control that opens another service, and with Steam handed over to and quit.
 
 ## Decisions made here [designer's call]
 
@@ -218,6 +228,7 @@ A website tile's `open` line and the hub's `openLink` line print as before.
 | V8 | A Safari-style user agent from the installed Safari's version |
 | V9 | No helper scripts until the terms-of-use review (D18) |
 | V10 | A pairing prompt takes a player out of full screen, which on macOS covers the overlay **[designer's call, pending the owner, 2026-12-12]** |
+| V11 | Leaving a surface takes its player out of full screen first, so that WebKit's window does not stay over the home screen **[designer's call, pending the owner, 2026-12-12]** |
 
 ## Open questions for the owner
 
