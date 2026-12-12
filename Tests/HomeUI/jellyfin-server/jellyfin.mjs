@@ -301,6 +301,16 @@ export function watchSession(page) {
   };
 }
 
+/**
+ * Leaves the page after a test, for `test.afterEach`. Jellyfin 12.4's server ends itself when a web socket closes
+ * without its closing handshake ("Unhandled Exception", WebSocketException then ObjectDisposedException), as Playwright
+ * closing a page with jellyfin-web in it can leave jellyfin-web's socket; every later test then finds no server.
+ * Leaving the page first closes the socket as a browser does on leaving a page, handshake and all.
+ */
+export async function leaveJellyfin({ page }) {
+  await page.goto('about:blank').catch(() => {});
+}
+
 /** The client the MMC's sign-in names: jellyfin-web's own (`JellyfinDevice.client`). */
 export const MMC_CLIENT = 'Jellyfin Web';
 

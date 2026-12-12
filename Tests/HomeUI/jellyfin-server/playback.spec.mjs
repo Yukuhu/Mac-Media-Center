@@ -4,10 +4,20 @@
 // autoplay, which the Mac's surfaces allow (`mediaTypesRequiringUserActionForPlayback = []`); its session is checked
 // in sign-in.spec.mjs.
 import { expect, test } from '@playwright/test';
-import { JellyfinApp, TEST_ITEM, newDeviceId, openSignedIn, surfaceScript, watchSession } from './jellyfin.mjs';
+import {
+  JellyfinApp,
+  TEST_ITEM,
+  leaveJellyfin,
+  newDeviceId,
+  openSignedIn,
+  surfaceScript,
+  watchSession,
+} from './jellyfin.mjs';
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'WebKit here blocks autoplay');
 test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } });
+
+test.afterEach(leaveJellyfin);
 
 test('Home Control’s PlayNow plays in jellyfin-web from where it says, the script hears it, Pause pauses', async ({
   page,

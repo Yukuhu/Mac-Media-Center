@@ -39,6 +39,15 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
      (`mediaTypesRequiringUserActionForPlayback = []`).
 4. jellyfin-web's own requests rename the device to the browser's name ("Safari" on a Mac), whatever name the
    sign-in gave. The device id stays.
+5. **Found later, in CI** (2026-12-12), both Jellyfin's own:
+   - jellyfin-web 12.4 drops a playback report made while another is on its way: `reportPlaybackProgress` in
+     jellyfin-apiclient 1.11.0 merges it into the one on its way and deletes it unsent once that one is answered. A
+     `Pause` that lands just after a progress report then never reaches the server, which says the clip plays until
+     jellyfin-web's next report. Home Control hears the Mac's own playback script, so what it shows is right; only the
+     server's view lags.
+   - Jellyfin 12.4's server ends itself ("Unhandled Exception", a WebSocketException) when a web socket closes
+     without its closing handshake, as a page closed by a test harness can leave it. Not seen from a browser leaving
+     a page, which closes its sockets properly.
 
 ## One session [designer's call]
 
@@ -90,7 +99,11 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
     - in WebKit and Chromium, jellyfin-web signed in by the surface's scripts with the MMC's credentials is **one**
       session, which Home Control's user can control; with part 2's client name, that check fails;
     - in Chromium, with autoplay allowed as the Mac allows it: Home Control's `PlayNow` with a start position plays
-      the clip from there; the playback script reports it, and nothing for a made-up event; `Pause` pauses it;
+      the clip from there; the playback script reports it, and nothing for a made-up event; `Pause` pauses it, sent
+      once jellyfin-web has no progress report on its way, so that its pause report is not dropped (item 5);
+    - every test leaves its page before it ends, so that jellyfin-web's socket closes with its handshake and the
+      server stays up (item 5); a wait on jellyfin-web's session or the server's play state that runs out says what
+      the page and the server told each other, and whether the page still holds its sign-in;
     - mmc-sim, signed in, prints the keep-alive, and `surfacePlaying` brings Jellyfin back to the front.
   - Swift, in CI's Linux job: Jellyfin keeps the MMC's device under jellyfin-web's client.
 - **Swift, with the stub Jellyfin API:**
