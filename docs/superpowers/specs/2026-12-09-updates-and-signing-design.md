@@ -93,7 +93,7 @@ says why:
 **A refused release is remembered [designer's call]:** the app keeps the version of a release that fails one of these
 four checks in its defaults (`updateRefusedVersion`). That release, and any older one, is then skipped without being
 downloaded, at every later check and after a restart. A newer release is checked as usual. The log says why once, when
-the release is refused, and says once per launch that it is skipped.
+the release is refused; each later launch says once, at its first check, that the release is skipped.
 
 Only a fault of the release itself is remembered. These are failures, not refusals: nothing is kept, and the next
 check tries again **[designer's call]**:
@@ -136,7 +136,7 @@ release.
   the running app's designated requirement is read; an app signed ad hoc does not satisfy another's requirement; an
   archive that holds more than the app is refused and remembered, and one that `ditto` cannot unpack is not; an
   updater made while the screen is off may install at once, one made while it is on only once it turns off, and
-  neither while something plays.
+  neither while something plays; a network error is logged by its code, without the link it failed on.
 - **CI's macOS job** makes a throwaway signing identity in a temporary keychain, builds the app with it, and checks
   that the signature names that identity's certificate.
 
@@ -147,8 +147,9 @@ release.
 2. `scripts/release.sh` publishes a release; an older build installed in `/Applications` finds it, downloads it,
    and installs it the next time the screen turns off; it comes back with the screen off and Home Control connected.
 3. A release with a wrong signature, or an app signed ad hoc, is skipped, and the log says why.
-4. After 3, neither the next day's check nor a restart downloads that release again, and the log says once per launch
-   that it is skipped. A newer release with a good signature is then downloaded and installed.
+4. After 3, the next day's check downloads nothing and logs nothing more of that release. After a restart, its first
+   check downloads nothing either, and the log says once that the release is skipped. A newer release with a good
+   signature is then downloaded and installed.
 5. An app opened while the screen is off, as an update leaves it, installs a newer release at its first check, a
    minute after it starts, with the screen still off.
 
