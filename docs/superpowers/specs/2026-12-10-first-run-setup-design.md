@@ -145,13 +145,15 @@ Only an instance that launchd started is watched. So:
   (the keyboard and mouse are still attached), and goes on unwatched until the next login. Without start at login, the
   app unregisters the agent if it was registered.
 - **At Finish in launchd's own instance** (Settings' "Run setup again"): with start at login chosen, the app registers
-  the agent and keeps running, and the log says it already is launchd's instance. It hands over only when another
-  instance runs: launchd does not restart a clean exit, so quitting would leave the TV without the app
+  the agent and keeps running, and the log says it already is launchd's instance. Only an instance that launchd did not
+  start hands over: launchd does not restart a clean exit, so quitting would leave the TV without the app
   **[designer's call]**. What unregistering the agent does to the instance launchd runs is not known yet (check 9
   below).
-- **The scripts that outlive the app,** an update's install and the restart's relaunch, survive its exit under launchd.
-  When a job exits, launchd kills what is left in its process group, unless the plist sets `AbandonProcessGroup`.
-  Foundation's `Process` starts each script in a process group of its own, so the agent does not set it **[builder]**.
+- **The scripts that outlive the app,** an update's install and the restart's relaunch. When a job exits, launchd kills
+  what is left in its process group, unless the plist sets `AbandonProcessGroup`. The agent does not set it, because
+  Foundation's `Process` starts each script in a process group of its own **[builder]**. That was measured on Linux,
+  and swift-corelibs-foundation's change that made it so (`faef552`) says it matches Darwin. Check 8 below confirms it
+  on a Mac.
 - `scripts/build-app.sh` puts the agent's plist into the bundle, and `plutil -lint` checks it.
 
 ## mmc-sim
