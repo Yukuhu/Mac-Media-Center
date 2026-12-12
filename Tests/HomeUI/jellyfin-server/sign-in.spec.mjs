@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../browser/fixtures.mjs';
 import { pairAndConnect } from '../browser/home-control.mjs';
-import { JellyfinApp, MMC_CLIENT, SERVER_URL, newDeviceId, quickConnect, sameId } from './jellyfin.mjs';
+import { JellyfinApp, MMC_CLIENT, SERVER_URL, newDeviceId, quickConnect, sameId, watchSession } from './jellyfin.mjs';
 
 const JELLYFIN = ['control.v1', 'jellyfin.v1'];
 
@@ -131,6 +131,7 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   const homeControl = await JellyfinApp.signIn();
   // The id written as JellyfinWeb.setupScript(deviceId:) writes it.
   await page.addInitScript({ content: resource('setup.js').replace('/* MMC_DEVICE_ID */ null', `"${deviceId}"`) });
+  const watch = watchSession(page);
   await page.goto(`${SERVER_URL}/web/`);
   // Not signed in: jellyfin-web asks who is signing in.
   await expect(page).toHaveURL(/#\/(login|selectserver)/, { timeout: 15_000 });
@@ -160,7 +161,7 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). jellyfin-web reports its capabilities once it has
   // checked its sign-in with the server, a moment after it shows Home.
   const controllable = [expect.objectContaining({ client: 'Jellyfin Web', supportsRemoteControl: true })];
-  await expect.poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 }).toEqual(controllable);
+  expect(await watch.controllable(homeControl, deviceId)).toEqual(controllable);
 
   // Still signed in after another load, as after the Mac app starts again. The load waited for that check above:
   // jellyfin-web drops its token when the check fails, and a load that cuts it short fails it. A reload keeps the

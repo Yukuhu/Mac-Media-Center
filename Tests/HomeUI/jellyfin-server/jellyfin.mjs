@@ -143,6 +143,28 @@ export class JellyfinApp {
       .map((session) => ({ id: session.Id, client: session.Client }));
   }
 
+  /**
+   * Every session of the device `deviceId` as the server keeps it, with what decides whether this app's user may
+   * control it: for a test's message when it waited in vain.
+   */
+  async sessionsInFull(deviceId) {
+    const answer = await send('GET', 'Sessions', { header: this.header });
+    return answer
+      .filter((session) => session.DeviceId === deviceId)
+      .map((session) => ({
+        id: session.Id,
+        client: session.Client,
+        device: session.DeviceName,
+        version: session.ApplicationVersion,
+        userId: session.UserId,
+        isActive: session.IsActive,
+        lastActivity: session.LastActivityDate,
+        supportsRemoteControl: session.SupportsRemoteControl,
+        supportsMediaControl: session.Capabilities?.SupportsMediaControl,
+        playableMediaTypes: session.PlayableMediaTypes,
+      }));
+  }
+
   /** Makes another user, as the administrator does; returns its name and password. */
   async newUser() {
     const name = `guest-${crypto.randomBytes(4).toString('hex')}`;
@@ -150,6 +172,52 @@ export class JellyfinApp {
     await send('POST', 'Users/New', { body: { Name: name, Password: password }, header: this.header });
     return { name, password };
   }
+}
+
+
+/**
+ * Watches `page` from now on for what makes jellyfin-web's session one Home Control can control: its capability
+ * reports to the server and their answers, its web sockets opening and closing, and errors on the page. Start it
+ * before jellyfin-web loads. `controllable(approver, deviceId)` then waits until the device has one session
+ * `approver`'s user may control, as Home Control finds the MMC's, and returns the sessions; when it waits in vain, its
+ * error says what the page did and what the server keeps for the device.
+ */
+export function watchSession(page) {
+  const started = Date.now();
+  const events = [];
+  const note = (what) => events.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${what}`);
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/Sessions/Capabilities')) note(`${request.method()} ${path}`);
+  });
+  page.on('response', (response) => {
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith('/Sessions/Capabilities')) note(`${path} answered ${response.status()}`);
+  });
+  page.on('websocket', (socket) => {
+    const path = new URL(socket.url()).pathname;
+    note(`web socket ${path} opened`);
+    socket.on('close', () => note(`web socket ${path} closed`));
+    socket.on('socketerror', (error) => note(`web socket ${path} failed: ${error}`));
+  });
+  page.on('pageerror', (error) => note(`page error: ${error.message}`));
+  return {
+    async controllable(approver, deviceId, { timeout = 10_000 } = {}) {
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const sessions = await approver.controllableSessions(deviceId);
+        if (sessions.length > 0) return sessions;
+        if (Date.now() >= deadline) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      const kept = await approver.sessionsInFull(deviceId);
+      throw new Error(
+        `No session of the device that Home Control may control after ${timeout / 1000} s.\n` +
+          `The page, since the watch began:\n  ${events.join('\n  ') || '(nothing)'}\n` +
+          `The server's sessions of the device:\n  ${JSON.stringify(kept, null, 2).replaceAll('\n', '\n  ')}`,
+      );
+    },
+  };
 }
 
 /** The client the MMC's sign-in names: jellyfin-web's own (`JellyfinDevice.client`). */

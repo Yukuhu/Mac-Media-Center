@@ -4,7 +4,7 @@
 // autoplay, which the Mac's surfaces allow (`mediaTypesRequiringUserActionForPlayback = []`); its session is checked
 // in sign-in.spec.mjs.
 import { expect, test } from '@playwright/test';
-import { JellyfinApp, TEST_ITEM, newDeviceId, openSignedIn, surfaceScript } from './jellyfin.mjs';
+import { JellyfinApp, TEST_ITEM, newDeviceId, openSignedIn, surfaceScript, watchSession } from './jellyfin.mjs';
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'WebKit here blocks autoplay');
 test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } });
@@ -21,13 +21,13 @@ test('Home Control’s PlayNow plays in jellyfin-web from where it says, the scr
     window.webkit = { messageHandlers: { mmcPlayback: { postMessage: (message) => window.posted.push(message) } } };
   });
   await page.addInitScript({ content: surfaceScript('playback.js') });
+  const watch = watchSession(page);
   await openSignedIn(page, { deviceId, approver: homeControl });
   await expect(page).toHaveURL(/#\/home/, { timeout: 15_000 });
 
-  await expect
-    .poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 })
-    .toEqual([expect.objectContaining({ supportsRemoteControl: true })]);
-  const [session] = await homeControl.controllableSessions(deviceId);
+  const sessions = await watch.controllable(homeControl, deviceId);
+  expect(sessions).toEqual([expect.objectContaining({ supportsRemoteControl: true })]);
+  const [session] = sessions;
   expect(await page.evaluate(() => window.posted)).toEqual([]);
 
   await homeControl.play(session.id, TEST_ITEM, { startSeconds: 5 });
