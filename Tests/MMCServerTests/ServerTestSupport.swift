@@ -395,6 +395,33 @@ func freePort() async throws -> Int {
     throw NoPort()
 }
 
+/// Probe only: `freePort()` that opens no socket on the port; a port something listens on is skipped.
+func freePortByConnecting() async throws -> Int {
+    let range = TestPorts.range
+    for _ in 0..<64 where !range.isEmpty {
+        let port = range.lowerBound + TestPorts.handedOut.add(1, ordering: .relaxed).oldValue % range.count
+        guard await !someoneListens(on: port) else { continue }
+        return port
+    }
+    throw NoPort()
+}
+
+/// Whether a connection to 127.0.0.1:`port` is accepted; false only when it is refused.
+func someoneListens(on port: Int) async -> Bool {
+    do {
+        let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .connectTimeout(.seconds(2))
+            .connect(to: try SocketAddress(ipAddress: "127.0.0.1", port: port)).get()
+        try? await channel.close()
+        return true
+    } catch let error as IOError where error.errnoCode == ECONNREFUSED {
+        return false
+    } catch {
+        print("PORTPROBE someoneListens(on: \(port)) failed with \(type(of: error)): \(error)")
+        return true
+    }
+}
+
 /// The `type` of a JSON message; nil when `text` is nil or not a JSON object with a string `type`.
 func messageType(_ text: String?) -> String? {
     guard let text,

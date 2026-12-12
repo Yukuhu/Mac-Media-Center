@@ -311,6 +311,93 @@ struct PortProbeTests {
         }
     }
 
+    enum RealPath: String, CaseIterable, Sendable {
+        /// `freePort()` as it is, then `ControlServer.start()`; no spawning thread.
+        case bindingProbeQuiet
+        /// The same beside a thread spawning `/usr/bin/true` through `Process`.
+        case bindingProbe
+        /// The candidate fix: a `freePort()` that only connects, then `ControlServer.start()`, beside the spawner.
+        case connectingProbe
+        /// A holder runs 30 ms on a port from the connecting `freePort()`, stops, then a server binds the port.
+        case handover
+    }
+
+    /// The real path, four loops at once for 8 s: how often does the server's bind find its port taken?
+    @Test(arguments: RealPath.allCases)
+    func theRealPath(_ path: RealPath) async throws {
+        try await withIdentity { identity in
+            let stop = Flag()
+            let spawned = Counter()
+            let spawnerDone = Flag()
+            if path == .bindingProbeQuiet {
+                spawnerDone.value.store(true, ordering: .relaxed)
+            } else {
+                Thread {
+                    while !stop.value.load(ordering: .relaxed) {
+                        if let process = try? Raw.spawn("/usr/bin/true", []) {
+                            process.waitUntilExit()
+                            spawned.value.add(1, ordering: .relaxed)
+                        }
+                    }
+                    spawnerDone.value.store(true, ordering: .relaxed)
+                }.start()
+            }
+            let clock = ContinuousClock()
+            let start = clock.now
+            let tallies = try await withThrowingTaskGroup(of: [Int].self) { group in
+                for _ in 0..<4 {
+                    group.addTask {
+                        var rounds = 0
+                        var taken = 0
+                        var holderTaken = 0
+                        var leftover = 0
+                        while clock.now - start < .seconds(8) {
+                            rounds += 1
+                            let port =
+                                switch path {
+                                case .bindingProbeQuiet, .bindingProbe: try await freePort()
+                                case .connectingProbe, .handover: try await freePortByConnecting()
+                                }
+                            if path == .handover {
+                                let holder = ControlServer(
+                                    host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+                                do {
+                                    _ = try await holder.start()
+                                } catch {
+                                    holderTaken += 1
+                                    continue
+                                }
+                                try await Task.sleep(for: .milliseconds(30))
+                                try await holder.stop()
+                                if !Raw.descriptors(boundTo: port).isEmpty { leftover += 1 }
+                            }
+                            let server = ControlServer(
+                                host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+                            do {
+                                _ = try await server.start()
+                            } catch let error as IOError where error.errnoCode == EADDRINUSE {
+                                taken += 1
+                            }
+                            try await server.stop()
+                        }
+                        return [rounds, taken, holderTaken, leftover]
+                    }
+                }
+                var sum = [0, 0, 0, 0]
+                for try await tally in group {
+                    for index in sum.indices { sum[index] += tally[index] }
+                }
+                return sum
+            }
+            stop.value.store(true, ordering: .relaxed)
+            while !spawnerDone.value.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(10)) }
+            log(
+                "R \(path.rawValue): \(tallies[0]) rounds, \(spawned.value.load(ordering: .relaxed)) children, "
+                    + "\(tallies[1]) server binds failed with EADDRINUSE, \(tallies[2]) holder binds failed, "
+                    + "\(tallies[3]) times this process still held the port after stop()")
+        }
+    }
+
     /// B and a control: bind, close and bind again for 3 s, while another thread spawns `/usr/bin/true` (or not).
     /// Counts the binds that failed; the longest a failed one took to succeed says how long the port was held.
     @Test(arguments: [(false, true), (true, true), (true, false)])
