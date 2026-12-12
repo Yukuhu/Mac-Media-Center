@@ -377,22 +377,74 @@ private func firstEphemeralPort() -> Int? {
 }
 
 /// A port on 127.0.0.1 for a test that needs to know its port before it binds, or to hand it from one listener to the
-/// next. It was free a moment ago, no other call returns it, and it lies below the ports the system picks on its own.
-/// So no other test's bind to port 0 or connection can take it meanwhile, as they could take a port from a bind to
-/// port 0 that was released again.
+/// next. Nothing listened on it a moment ago, no other call returns it, and it lies below the ports the system picks on
+/// its own. So no other test's bind to port 0 or connection can take it meanwhile, as they could take a port from a
+/// bind to port 0 that was released again.
+///
+/// It checks the port with a connection, never a bind. While a process is being spawned, by any test, the new process
+/// holds the sockets this one has open for a moment: on CI's macOS runners for up to about 40 ms. A listener this
+/// function opened and closed again could still be held then, and the test's own bind would find the port taken
+/// (`FreePortSpawnTests`).
 func freePort() async throws -> Int {
     let range = TestPorts.range
     for _ in 0..<64 where !range.isEmpty {
         let port = range.lowerBound + TestPorts.handedOut.add(1, ordering: .relaxed).oldValue % range.count
-        // Skips a port that something else on this machine bound on purpose.
-        guard
-            let listener = try? await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-                .bind(host: "127.0.0.1", port: port).get()
-        else { continue }
-        try await listener.close()
+        // Skips a port that something else on this machine listens on.
+        guard await !acceptsConnections(port) else { continue }
         return port
     }
     throw NoPort()
+}
+
+/// Whether something listens on 127.0.0.1:`port`. Only a refused connection says no: a port that cannot be checked
+/// counts as taken.
+private func acceptsConnections(_ port: Int) async -> Bool {
+    do {
+        let connection = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .connectTimeout(.seconds(2))
+            .connect(to: try SocketAddress(ipAddress: "127.0.0.1", port: port)).get()
+        try? await connection.close()
+        return true
+    } catch let error as IOError where error.errnoCode == ECONNREFUSED {
+        return false
+    } catch {
+        return true
+    }
+}
+
+/// Starts `server` on the port that another server of the test has just let go of with `stop()`; returns the bound
+/// port. The stop must have let go of it in this process: no descriptor of the process is bound to the port any more.
+/// Another process may still hold the port for a moment: while a process is being spawned, by any test, the new process
+/// holds the sockets this one has open, on CI's macOS runners for up to about 40 ms (`FreePortSpawnTests`). So the
+/// start is tried again while the port is taken, for at most 5 s.
+func startOnReleasedPort(_ server: ControlServer, sourceLocation: SourceLocation = #_sourceLocation) async throws -> Int
+{
+    let held = descriptors(boundTo: server.port)
+    #expect(
+        held.isEmpty, "this process still has descriptors \(held) bound to port \(server.port)",
+        sourceLocation: sourceLocation)
+    return try await server.start(retryingFor: .seconds(5), every: .milliseconds(10))
+}
+
+/// This process's sockets whose own address has `port`: listeners, and connections accepted on it. Looks at the
+/// first 65536 descriptors, which hold every one a test opens.
+func descriptors(boundTo port: Int) -> [Int32] {
+    (0..<min(getdtablesize(), 1 << 16)).filter { fd in
+        var address = sockaddr_storage()
+        var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        let named = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard named == 0 else { return false }
+        let boundPort: UInt16? = withUnsafePointer(to: address) { storage in
+            switch Int32(storage.pointee.ss_family) {
+            case AF_INET: storage.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_port }
+            case AF_INET6: storage.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_port }
+            default: nil
+            }
+        }
+        return boundPort.map { Int(UInt16(bigEndian: $0)) } == port
+    }
 }
 
 /// The `type` of a JSON message; nil when `text` is nil or not a JSON object with a string `type`.
