@@ -125,8 +125,9 @@ final class ArtworkServer: Sendable {
         let served = Watched<[String: Served]>([:])
         let listener = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
-            // Small, so that the kernel holds little of a body the fetcher does not read.
-            .childChannelOption(.socketOption(.so_sndbuf), value: 64 << 10)
+            // Small, so that the kernel holds little of a body the fetcher does not read. A literal: the option's
+            // value is an Int on Linux and an Int32 on macOS.
+            .childChannelOption(.socketOption(.so_sndbuf), value: 65_536)
             .childChannelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
                     try channel.pipeline.syncOperations.addHandler(Handler(answers: answers, served: served))
