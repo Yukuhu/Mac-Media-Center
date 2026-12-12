@@ -120,7 +120,10 @@ document.addEventListener('keydown', (event) => {
   // Keys pressed in the setup do not count as the first key: the home screen is behind it.
   if (model.state.setup) return setupKey(command, ok);
   if (command === 'home') {
-    touched = true;
+    // Home counts only on the home screen, where it moves the rows' focus to the start. On a layer it closes the
+    // layers and no more: a layer opens only after a key that counted, so it is no first key unless the Mac was
+    // paired meanwhile, and then the rows' focus is on the start already.
+    if (onHomeScreen()) touched = true;
     return goHome();
   }
   if (dialog) return dialogKey(command, ok);

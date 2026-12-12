@@ -120,6 +120,25 @@ test('a pairing makes the focus follow the start again, after OK on the pairing 
   control.drop();
 });
 
+test('Home that closes the pairing help after a pairing is no first key', async ({ home, sim, page }) => {
+  await home.pauseClock();
+  await home.expectFocus('pair');
+  await home.press('Enter');
+  await expect(home.panel).toBeVisible();
+  const control = await pairAndConnect(sim, FEED);
+  await home.expectLink('connected');
+  // Home closes the help. The rows' focus followed the start underneath, so Home moves it nowhere, and counts for
+  // nothing: the rows did not act on it.
+  await home.press('Home');
+  await expect(home.panel).toBeHidden();
+  await home.expectFocus('app:jellyfin');
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  await expect(home.heroTitle).toHaveText('The Long Way Home');
+  control.drop();
+});
+
 test('after a pairing, an arrow before Home Control’s rows is the first key again', async ({ home, sim, page }) => {
   await home.press('ArrowDown', 'ArrowRight', 'ArrowRight');
   await home.expectFocus('app:prime');

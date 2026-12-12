@@ -224,10 +224,11 @@ sees the same events as from a keyboard. **[builder]** writes the NSEvent side i
     goes to the start as it is then, the Apps row's first tile, even for someone moving along the Apps row at that
     moment. Keys on a layer do not count (Settings, its unpair dialog, a panel such as the pairing help, the tile
     menu): while one is open, the rows' focus follows the start underneath, unseen, and shows there once the layer
-    closes. Home counts, from a layer too, since it moves the rows' focus to the start. The pairing help does not close
-    by itself when the pairing completes; Back or OK closes it, as before. The TV's pairing prompt is in the overlay,
-    which takes the keys while it is open ([the input router](2026-12-09-input-router-design.md), R3), so the OK that
-    allows a pairing never reaches the home page.
+    closes. Home counts on the home screen, as before; on a layer it is no first key either: there it only closes the
+    layers, as the rows' focus is on the start already. The pairing help does not close by itself when the pairing
+    completes; Back or OK closes it, as before. The TV's pairing prompt is in the overlay, which takes the keys while
+    it is open ([the input router](2026-12-09-input-router-design.md), R3), so the OK that allows a pairing never
+    reaches the home page.
 - **OK** on a tile the host opens sends `open`; on Settings it opens the placeholder panel; on the pairing card it
   opens the pairing help panel. A panel takes the focus (its one button, "Back"); OK on that button or Back closes the
   panel and focus returns to the item that opened it. Home closes it too, and moves focus to the start, as below.
