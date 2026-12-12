@@ -1,0 +1,208 @@
+import Foundation
+import NIOCore
+import NIOPosix
+import Testing
+
+@testable import MMCHome
+
+/// The fetcher against a server on loopback (docs/superpowers/specs/2026-12-10-home-feed-design.md, decision F5): the
+/// limits hold while an image downloads, so what is refused is never read whole. The checks count the bytes the
+/// server's socket took, never the time.
+@Suite struct ArtworkFetcherTests {
+    /// A body bigger than `maxBytes` that says so in its head is refused at the head: the server gets to write only
+    /// what the sockets take before the fetcher hangs up, less than the largest image served. Read on to `maxBytes`,
+    /// it would be more.
+    @Test func anImageThatSaysItIsTooLargeIsRefusedAtItsHead() async throws {
+        let size = 5 << 20
+        let answers: [String: ArtworkServer.Answer] = [
+            "/large.png": .init(headers: ["Content-Type: image/png", "Content-Length: \(size)"], size: size)
+        ]
+        try await withArtworkServer(answers) { server in
+            #expect(await URLSessionArtworkFetcher().image(at: server.url("/large.png")) == nil)
+            let written = try await server.whenOver("/large.png")
+            #expect(written < ArtworkPolicy.maxBytes, "the server wrote \(written) bytes of the body")
+        }
+    }
+
+    /// A body that gives no length and goes on is cut off once it passes `maxBytes`. The server gets to write a little
+    /// more than that, what the transport read before the cancel reached it, and not the 32 MiB it has. (Up to 1.2 MiB
+    /// more was seen on a loaded Linux machine, where FoundationNetworking reads on while its delegate catches up.)
+    @Test func anImageThatGoesOnPastTheLimitIsCutOffThere() async throws {
+        let answers: [String: ArtworkServer.Answer] = [
+            "/endless.png": .init(headers: ["Content-Type: image/png"], start: tinyPNG, size: 32 << 20)
+        ]
+        try await withArtworkServer(answers) { server in
+            #expect(await URLSessionArtworkFetcher().image(at: server.url("/endless.png")) == nil)
+            let written = try await server.whenOver("/endless.png")
+            #expect(written >= ArtworkPolicy.maxBytes)
+            #expect(written <= 2 * ArtworkPolicy.maxBytes, "the server wrote \(written) bytes of the body")
+        }
+    }
+
+    @Test func aWebPageIsNoImageAndASmallPictureIs() async throws {
+        let page = Array("<!doctype html><title>Not a picture</title>".utf8)
+        let answers: [String: ArtworkServer.Answer] = [
+            "/page.html": .init(
+                headers: ["Content-Type: text/html; charset=utf-8", "Content-Length: \(page.count)"], start: page,
+                size: page.count),
+            "/poster.png": .init(
+                headers: ["Content-Type: image/png", "Content-Length: \(tinyPNG.count)"], start: tinyPNG,
+                size: tinyPNG.count),
+        ]
+        try await withArtworkServer(answers) { server in
+            let fetcher = URLSessionArtworkFetcher()
+            #expect(await fetcher.image(at: server.url("/page.html")) == nil)
+            #expect(
+                await fetcher.image(at: server.url("/poster.png"))
+                    == ArtworkImage(data: Data(tinyPNG), contentType: "image/png"))
+        }
+    }
+}
+
+/// Runs `body` with an artwork server answering `answers`, and closes it afterwards.
+func withArtworkServer(
+    _ answers: [String: ArtworkServer.Answer], _ body: (ArtworkServer) async throws -> Void
+) async throws {
+    let server = try await ArtworkServer.start(answers)
+    do {
+        try await body(server)
+    } catch {
+        await server.close()
+        throw error
+    }
+    await server.close()
+}
+
+/// A PNG of one pixel.
+private let tinyPNG: [UInt8] = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00,
+    0x0C, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x50, 0x48, 0x58, 0x00, 0x00, 0x01, 0xC4, 0x01, 0x21, 0x62,
+    0x5F, 0x8A, 0xFD, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]
+
+/// A server on loopback that stands in for a Jellyfin server's pictures. It writes a body in chunks, each once the
+/// socket took the one before, through a small send buffer, and counts what the socket took: so a test sees how much
+/// of a body the fetcher let come, however fast or slow that was. Each answer ends by closing its connection.
+final class ArtworkServer: Sendable {
+    /// What the server answers for a path: a 200 with `headers`, and a body of `size` bytes that starts with `start`
+    /// and goes on with zeros.
+    struct Answer: Sendable {
+        var headers: [String]
+        var start: [UInt8] = []
+        var size: Int
+    }
+
+    /// What the server did for a path.
+    struct Served: Sendable {
+        /// The bytes of the body the socket took.
+        var written = 0
+        /// Whether the connection is closed.
+        var over = false
+    }
+
+    let served: Watched<[String: Served]>
+    let port: Int
+    private let listener: any Channel
+
+    static func start(_ answers: [String: Answer]) async throws -> ArtworkServer {
+        let served = Watched<[String: Served]>([:])
+        let listener = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
+            // Small, so that the kernel holds little of a body the fetcher does not read.
+            .childChannelOption(.socketOption(.so_sndbuf), value: 64 << 10)
+            .childChannelInitializer { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.addHandler(Handler(answers: answers, served: served))
+                }
+            }
+            .bind(host: "127.0.0.1", port: 0).get()
+        return ArtworkServer(listener: listener, served: served)
+    }
+
+    private init(listener: any Channel, served: Watched<[String: Served]>) {
+        self.listener = listener
+        self.served = served
+        port = listener.localAddress?.port ?? 0
+    }
+
+    func url(_ path: String) -> URL {
+        URL(string: "http://127.0.0.1:\(port)\(path)")!
+    }
+
+    /// The bytes of `path`'s body the socket took, once its connection is closed; at most 5 s.
+    func whenOver(_ path: String) async throws -> Int {
+        try await served.wait(for: "\(path)'s connection to close") { $0[path]?.over == true }
+        return served.value[path]?.written ?? 0
+    }
+
+    func close() async {
+        try? await listener.close()
+    }
+
+    private final class Handler: ChannelInboundHandler {
+        typealias InboundIn = ByteBuffer
+        typealias OutboundOut = ByteBuffer
+
+        private static let chunk = 64 << 10
+
+        private let answers: [String: Answer]
+        private let served: Watched<[String: Served]>
+        private var request: [UInt8] = []
+        private var path: String?
+        private var sent = 0
+
+        init(answers: [String: Answer], served: Watched<[String: Served]>) {
+            self.answers = answers
+            self.served = served
+        }
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            guard path == nil else { return }
+            var buffer = unwrapInboundIn(data)
+            request += buffer.readBytes(length: buffer.readableBytes) ?? []
+            guard request.firstRange(of: Array("\r\n\r\n".utf8)) != nil else { return }
+            let line = String(decoding: request.prefix { $0 != UInt8(ascii: "\r") }, as: UTF8.self)
+            let path = String(line.split(separator: " ").dropFirst().first ?? "")
+            self.path = path
+            served.update { $0[path] = Served() }
+            guard let answer = answers[path] else {
+                let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                context.writeAndFlush(wrapOutboundOut(context.channel.allocator.buffer(string: head)), promise: nil)
+                context.close(promise: nil)
+                return
+            }
+            let head = (["HTTP/1.1 200 OK"] + answer.headers + ["Connection: close"]).joined(separator: "\r\n")
+            context.write(wrapOutboundOut(context.channel.allocator.buffer(string: head + "\r\n\r\n")), promise: nil)
+            writeBody(answer, path: path, context: context)
+        }
+
+        /// Writes the next chunk of the body once the socket took the one before, and closes after the last.
+        private func writeBody(_ answer: Answer, path: String, context: ChannelHandlerContext) {
+            guard sent < answer.size else {
+                context.close(promise: nil)
+                return
+            }
+            let size = min(Self.chunk, answer.size - sent)
+            var buffer = context.channel.allocator.buffer(capacity: size)
+            let start = answer.start.dropFirst(sent).prefix(size)
+            buffer.writeBytes(start)
+            buffer.writeRepeatingByte(0, count: size - start.count)
+            context.writeAndFlush(wrapOutboundOut(buffer)).assumeIsolated().whenComplete { result in
+                guard case .success = result else { return context.close(promise: nil) }
+                self.sent += size
+                self.served.update { $0[path]?.written += size }
+                self.writeBody(answer, path: path, context: context)
+            }
+        }
+
+        func channelInactive(context: ChannelHandlerContext) {
+            guard let path else { return }
+            served.update { $0[path]?.over = true }
+        }
+
+        func errorCaught(context: ChannelHandlerContext, error: any Error) {
+            context.close(promise: nil)
+        }
+    }
+}
