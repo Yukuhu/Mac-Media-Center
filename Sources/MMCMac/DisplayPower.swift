@@ -10,14 +10,21 @@ import MMCHome
 @MainActor
 public final class DisplayPower {
     private let sleepDisplay: @MainActor () -> Void
+    private let isDisplayAsleep: @MainActor () -> Bool
     private var systemAssertion: IOPMAssertionID?
     private var displayAssertion: IOPMAssertionID?
     private var activityAssertion = IOPMAssertionID(0)
     private var observers: [any NSObjectProtocol] = []
 
-    /// - Parameter sleepDisplay: puts the display to sleep now; tests pass their own.
-    public init(sleepDisplay: @escaping @MainActor () -> Void = DisplayPower.sleepDisplayNow) {
+    /// - Parameters:
+    ///   - sleepDisplay: puts the display to sleep now; tests pass their own.
+    ///   - isDisplayAsleep: whether the display sleeps now; tests pass their own.
+    public init(
+        sleepDisplay: @escaping @MainActor () -> Void = DisplayPower.sleepDisplayNow,
+        isDisplayAsleep: @escaping @MainActor () -> Bool = DisplayPower.displayIsAsleep
+    ) {
         self.sleepDisplay = sleepDisplay
+        self.isDisplayAsleep = isDisplayAsleep
     }
 
     /// Whether the Mac is kept from sleeping, for as long as the app runs.
@@ -26,21 +33,28 @@ public final class DisplayPower {
     var holdsDisplayAwake: Bool { displayAssertion != nil }
 
     /// Takes the assertions, and tells `changed` when the display sleeps (`true`) or wakes (`false`), until `stop`.
+    /// The display's assertion is held while the display is on, however it turned on or off: an app that starts with
+    /// the display asleep, as an update's new app can, takes it only once the display wakes.
     public func start(changed: @escaping @MainActor @Sendable (_ asleep: Bool) -> Void) {
         if systemAssertion == nil {
             systemAssertion = Self.takeAssertion(
                 kIOPMAssertionTypePreventUserIdleSystemSleep, "Mac Media Center stays reachable for Home Control")
         }
-        holdDisplay(true)
+        holdDisplay(!isDisplayAsleep())
         removeObservers()
         let center = NSWorkspace.shared.notificationCenter
         let changes: [(Notification.Name, Bool)] = [
             (NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false),
         ]
         for (name, asleep) in changes {
-            let observer = center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                // Delivered on the main queue.
-                MainActor.assumeIsolated { changed(asleep) }
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                // Delivered on the main queue. A display woken by the Mac's own keyboard or mouse, or anything else
+                // macOS reports, is held as one POWER woke: macOS's own display sleep must not turn it off before the
+                // idle time in Settings.
+                MainActor.assumeIsolated {
+                    self?.holdDisplay(!asleep)
+                    changed(asleep)
+                }
             }
             observers.append(observer)
         }
@@ -83,6 +97,11 @@ public final class DisplayPower {
         } catch {
             Log.host.error("the display could not be put to sleep: pmset did not start")
         }
+    }
+
+    /// Whether the main display sleeps now.
+    public static func displayIsAsleep() -> Bool {
+        CGDisplayIsAsleep(CGMainDisplayID()) != 0
     }
 
     private func removeObservers() {

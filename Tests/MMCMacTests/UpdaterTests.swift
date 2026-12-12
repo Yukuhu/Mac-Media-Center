@@ -5,11 +5,60 @@ import Testing
 @testable import MMCMac
 
 /// The updater's Mac side (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md). CI publishes no
-/// release: what can run here is reading the settings, unpacking an archive, and checking code signatures.
+/// release: what can run here is reading the settings, unpacking an archive, checking code signatures, and when an
+/// update may install.
 @Suite @MainActor struct UpdaterTests {
     @Test func aBuildWithoutUpdateSettingsHasNoUpdater() {
         // The test process's bundle, as every development build's, carries none.
         #expect(Updater(bundle: .main, playing: { false }) == nil)
+    }
+
+    /// An app that starts with the screen off, as an update's new app does, may install the next update at a check,
+    /// without the screen turning on and off again first.
+    @Test func anUpdaterMadeWhileTheScreenIsOffMayInstallAtOnce() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-updater-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = folder.appendingPathComponent(Updater.appName)
+        try FileManager.default.createDirectory(
+            at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        let info: [String: Any] = [
+            "CFBundleIdentifier": "io.github.mac-media-center.tests", "CFBundleShortVersionString": "0.1.0",
+            UpdateSettings.repositoryKey: "owner/name",
+            UpdateSettings.publicKeyKey: UpdateSigning.makeKeyPair().publicKey,
+        ]
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try plist.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        let bundle = try #require(Bundle(url: app))
+
+        // Each updater is made outside #require: the macro would pass its closure on as a value that is not
+        // Sendable.
+        let madeOff = Updater(bundle: bundle, screenOff: true, playing: { false })
+        let startedOff = try #require(madeOff)
+        let mayInstallAtOnce = await startedOff.mayInstall()
+        #expect(mayInstallAtOnce)
+        // Started with the screen on, it waits for the screen to turn off.
+        let madeOn = Updater(bundle: bundle, playing: { false })
+        let startedOn = try #require(madeOn)
+        let mayInstallWhileOn = await startedOn.mayInstall()
+        #expect(!mayInstallWhileOn)
+        await startedOn.screenChanged(off: true)
+        let mayInstallOnceOff = await startedOn.mayInstall()
+        #expect(mayInstallOnceOff)
+        // Something playing holds it back, the screen off or not.
+        let madeBusy = Updater(bundle: bundle, screenOff: true, playing: { true })
+        let busy = try #require(madeBusy)
+        let mayInstallWhilePlaying = await busy.mayInstall()
+        #expect(!mayInstallWhilePlaying)
+    }
+
+    /// A download's link carries a signed query, which the log never holds.
+    @Test func aNetworkErrorIsLoggedByItsCodeWithoutItsLink() {
+        let link = "https://example.com/Mac-Media-Center-0.2.0.zip?sig=secret"
+        let error = URLError(.timedOut, userInfo: [NSURLErrorFailingURLStringErrorKey: link])
+        let logged = Updater.logged(error)
+        #expect(logged == "network error \(URLError.Code.timedOut.rawValue)")
+        #expect(!logged.contains("secret"))
+        #expect(Updater.logged(UpdateRefused.unpacking) == "the archive could not be unpacked")
     }
 
     @Test func anAppSatisfiesItsOwnDesignatedRequirementAndNotAnothersApp() {
@@ -42,8 +91,21 @@ import Testing
         do {
             _ = try Updater.unpack(two, into: folder.appendingPathComponent("two"))
             Issue.record("an archive with more than the app was unpacked")
-        } catch is UpdateRefused {
-            // Refused, as it should be.
+        } catch let refused as UpdateRefused {
+            // Refused for what the release is: remembered, and not downloaded again.
+            #expect(refused == .notOneApp)
+            #expect(refused.isRemembered)
+        }
+
+        // Not an archive at all: what ditto cannot unpack, as on a full disk, is tried again at the next check.
+        let garbage = folder.appendingPathComponent("garbage.zip")
+        try Data("not an archive".utf8).write(to: garbage)
+        do {
+            _ = try Updater.unpack(garbage, into: folder.appendingPathComponent("garbage"))
+            Issue.record("something that is not an archive was unpacked")
+        } catch let refused as UpdateRefused {
+            #expect(refused == .unpacking)
+            #expect(!refused.isRemembered)
         }
     }
 
