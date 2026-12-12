@@ -131,7 +131,9 @@ release.
     while a download that is not whole and an archive that cannot be unpacked are not; a download is whole only when
     it answered 200 with the size the release gives; a release that is not newer than the refused one is skipped; the
     refused version is kept in the defaults, and anything else kept there is ignored;
-  - `mmc-release`: keygen, sign and verify.
+  - `mmc-release`, its commands run in the test process: `keygen` writes the key file and will not replace it;
+    `public-key` prints the file's public half; `verify` passes for what `sign` printed, written next to the archive
+    as its `.sig`, and exits with status 1 for a changed archive or another key's signature.
 - **Swift, on CI's macOS job:** the update settings are read from a bundle's `Info.plist`, and none means no updater;
   the running app's designated requirement is read; an app signed ad hoc does not satisfy another's requirement; an
   archive that holds more than the app is refused and remembered, and one that `ditto` cannot unpack is not; an
