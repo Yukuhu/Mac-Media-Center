@@ -86,3 +86,35 @@ test('the version is decided by scripts/ci/plan-version.sh, from the action and 
   const mode = statSync(new URL('../ci/plan-version.sh', import.meta.url)).mode;
   assert.ok(mode & 0o100, 'scripts/ci/plan-version.sh is not executable');
 });
+
+test('a release is signed by scripts/ci/sign-release.sh, which every run rehearses, and by nothing else', () => {
+  const jobs = jobSteps(workflow);
+  const release = jobs.get('sign').find((step) => step.name === 'Sign and package the release');
+  assert.match(release.run, /^scripts\/ci\/sign-release\.sh "\$RUNNER_TEMP\/unsigned" "\$RUNNER_TEMP\/release"$/m);
+  // The secrets come in through the environment, never written into the script.
+  assert.ok(!release.run.includes('${{'), release.run);
+  for (const line of [
+    'P12: ${{ secrets.MMC_SIGNING_IDENTITY_P12 }}',
+    'MMC_P12_PASSWORD: ${{ secrets.MMC_SIGNING_IDENTITY_PASSWORD }}',
+    'UPDATE_KEY: ${{ secrets.MMC_UPDATE_KEY }}',
+    'PUBLIC_KEY: ${{ vars.MMC_UPDATE_PUBLIC_KEY }}',
+    'VERSION: ${{ needs.version.outputs.version }}',
+  ]) {
+    assert.ok(release.env.split('\n').includes(line), `the release's signing step lacks ${line}`);
+  }
+  // The rehearsal runs the same script on every run, before a release needs it, and cannot hang the job.
+  const rehearsal = jobs.get('macos').find((step) => step.name === 'Rehearse a release with a throwaway identity');
+  assert.match(rehearsal.run, /\bscripts\/ci\/sign-release\.sh "\$work\/unsigned"/);
+  assert.ok(!rehearsal.run.includes('${{'), rehearsal.run);
+  assert.ok(rehearsal['timeout-minutes'], 'the rehearsal has no time limit');
+  // A step that signed or packaged the app itself would rehearse something other than what a release runs.
+  for (const [job, steps] of jobs) {
+    for (const step of steps) {
+      assert.doesNotMatch(step.run ?? '', /scripts\/(sign-app|package-release)\.sh|\bMMC_SIGNING_IDENTITY=/,
+        `${job}: ${step.name ?? step.run}`);
+    }
+  }
+  // The steps run it directly, so it must be executable.
+  const mode = statSync(new URL('../ci/sign-release.sh', import.meta.url)).mode;
+  assert.ok(mode & 0o100, 'scripts/ci/sign-release.sh is not executable');
+});

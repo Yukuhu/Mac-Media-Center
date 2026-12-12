@@ -442,7 +442,7 @@ jobs:
           test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$APP/Contents/Info.plist")" = true
           plutil -extract NSLocalNetworkUsageDescription raw "$APP/Contents/Info.plist"
 
-      # The app as built, before the rehearsal signs a copy: "Sign the release" signs this one.
+      # The app as built, before the rehearsal builds its own in its place: "Sign the release" signs this one.
       - name: Keep the app for signing
         if: needs.version.outputs.release == 'true'
         run: |
@@ -459,15 +459,17 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      # A release's path (docs/superpowers/specs/2026-12-10-ci-and-releases-design.md), with a throwaway identity and
-      # a throwaway update key: the identity is made as a .p12 and imported as the release imports its own, the app
-      # is built with the key and signed with the identity, packaged and checked. A second identity of the same name
-      # is refused.
+      # A release's signing (docs/superpowers/specs/2026-12-10-ci-and-releases-design.md), by the release's own script,
+      # with a throwaway identity and update key given to it as the release's secrets are: the identity is made as a
+      # .p12, and an app is built with the key's public half and kept as the release's is. A second identity of the
+      # same name is refused, and so is another update key.
       - name: Rehearse a release with a throwaway identity
         timeout-minutes: 10
         run: |
           work="$RUNNER_TEMP/rehearsal"
-          mkdir -p "$work"
+          # The throwaway .p12 and keys go with the step.
+          trap 'rm -rf "$work"' EXIT
+          mkdir -p "$work/unsigned"
           tool="$(swift build --configuration release --show-bin-path)/mmc-release"
           made="$work/made.keychain-db"
           made_password="$(openssl rand -hex 16)"
@@ -480,23 +482,43 @@ jobs:
           if MMC_IDENTITY_NAME="MMC CI Signing" scripts/make-signing-identity.sh "$made"; then exit 1; fi
           security delete-keychain "$made"
 
-          keychain="$work/signing.keychain-db"
-          sha1="$(MMC_P12_PASSWORD="$p12_password" MMC_KEYCHAIN_PASSWORD="$(openssl rand -hex 16)" \
-            scripts/ci/import-signing-identity.sh "$keychain" "$work/identity.p12" | tail -1)"
+          # The app as "Build the app" builds it, with the key's public half, and kept as "Keep the app for signing"
+          # keeps it.
           public_key="$("$tool" keygen --key-file "$work/update-key")"
-          MMC_VERSION=0.0.1 MMC_SIGNING_IDENTITY="$sha1" MMC_SIGNING_KEYCHAIN="$keychain" \
-            MMC_UPDATE_REPOSITORY=example/Mac-Media-Center MMC_UPDATE_PUBLIC_KEY="$public_key" scripts/build-app.sh
-          codesign --display --requirements - "$APP" 2>/dev/null | grep -E "certificate (leaf|root) = H"
+          MMC_VERSION=0.0.1 MMC_UPDATE_REPOSITORY=example/Mac-Media-Center MMC_UPDATE_PUBLIC_KEY="$public_key" \
+            scripts/build-app.sh
           test "$(plutil -extract MMCUpdateRepository raw "$APP/Contents/Info.plist")" = example/Mac-Media-Center
-          archive="$(MMC_RELEASE_TOOL="$tool" scripts/package-release.sh "$APP" "$work/update-key" "$work/release" |
-            tail -1)"
+          ditto -c -k --keepParent "$APP" "$work/unsigned/app.zip"
+          cp "$tool" "$work/unsigned/"
+
+          # The release's script, with the secrets in the environment: <key file> <public key> <folder>.
+          sign_release() {
+            P12="$(base64 -i "$work/identity.p12")" MMC_P12_PASSWORD="$p12_password" UPDATE_KEY="$(cat "$1")" \
+              PUBLIC_KEY="$2" VERSION=0.0.1 scripts/ci/sign-release.sh "$work/unsigned" "$3"
+          }
+          archive="$(sign_release "$work/update-key" "$public_key" "$work/release" | tail -1)"
           test "$archive" = "$work/release/Mac-Media-Center-0.0.1.zip"
           test -s "$archive.sig"
-          # A key that the app does not carry is refused.
-          "$tool" keygen --key-file "$work/other-key" >/dev/null
-          if MMC_RELEASE_TOOL="$tool" scripts/package-release.sh "$APP" "$work/other-key" "$work/other"; then exit 1; fi
-          # The runner is discarded after the job, its trust settings with it.
-          security delete-keychain "$keychain"
+          # Another update key is refused: one whose public half is not PUBLIC_KEY, before the identity is imported,
+          # and one whose public half is, but that the app does not carry, once the app is signed. A refusal's output
+          # is printed as text, so that its error annotation does not mark a passing run.
+          refused() {
+            if sign_release "$1" "$2" "$work/other" >"$work/refused.log" 2>&1; then
+              echo "::error::scripts/ci/sign-release.sh took another update key."
+              return 1
+            fi
+            sed 's/^/refused: /' "$work/refused.log"
+            grep -q "$3" "$work/refused.log"
+          }
+          other_public_key="$("$tool" keygen --key-file "$work/other-key")"
+          refused "$work/other-key" "$public_key" "public half is not PUBLIC_KEY"
+          refused "$work/other-key" "$other_public_key" "carries another update key"
+          # Whatever happened, the script left nothing behind: neither its folder, with the keychain and the secrets,
+          # nor the keychain in the search list. The trust settings its imports added go with the runner, after the job.
+          if compgen -G "$RUNNER_TEMP/sign-release.*" || security list-keychains -d user | grep -F sign-release.; then
+            echo "::error::scripts/ci/sign-release.sh left its keychain or its folder behind."
+            exit 1
+          fi
 
       # The debug build has its own cache.
       - name: Leave the debug build out of the release build cache
@@ -784,6 +806,8 @@ jobs:
           name: unsigned-app
           path: ${{ runner.temp }}/unsigned
 
+      # The script every pull request rehearses: the secrets come in through the environment only, and neither the
+      # key nor the identity outlives it.
       - name: Sign and package the release
         env:
           P12: ${{ secrets.MMC_SIGNING_IDENTITY_P12 }}
@@ -791,29 +815,7 @@ jobs:
           UPDATE_KEY: ${{ secrets.MMC_UPDATE_KEY }}
           PUBLIC_KEY: ${{ vars.MMC_UPDATE_PUBLIC_KEY }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          umask 077
-          secrets="$RUNNER_TEMP/secrets"
-          keychain="$RUNNER_TEMP/release.keychain-db"
-          # Whatever happens, neither the key nor the identity outlives this step.
-          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$secrets"' EXIT
-          mkdir -p "$secrets"
-          printf '%s' "$P12" | base64 --decode > "$secrets/identity.p12"
-          printf '%s\n' "$UPDATE_KEY" > "$secrets/update-key"
-          tool="$RUNNER_TEMP/unsigned/mmc-release"
-          chmod +x "$tool"
-          if [[ "$("$tool" public-key --key-file "$secrets/update-key")" != "$PUBLIC_KEY" ]]; then
-            echo "::error::MMC_UPDATE_KEY's public half is not MMC_UPDATE_PUBLIC_KEY: installed apps would refuse it."
-            exit 1
-          fi
-          ditto -x -k "$RUNNER_TEMP/unsigned/app.zip" "$RUNNER_TEMP/app"
-          app="$RUNNER_TEMP/app/Mac Media Center.app"
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
-          sha1="$(MMC_KEYCHAIN_PASSWORD="$(openssl rand -hex 16)" \
-            scripts/ci/import-signing-identity.sh "$keychain" "$secrets/identity.p12" | tail -1)"
-          MMC_SIGNING_IDENTITY="$sha1" MMC_SIGNING_KEYCHAIN="$keychain" scripts/sign-app.sh "$app"
-          MMC_RELEASE_TOOL="$tool" scripts/package-release.sh "$app" "$secrets/update-key" "$RUNNER_TEMP/release"
+        run: scripts/ci/sign-release.sh "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/release"
 
       - name: Upload the release's files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
