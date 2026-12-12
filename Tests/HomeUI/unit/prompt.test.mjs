@@ -112,8 +112,8 @@ test('the arrows, Back and Home work at once', () => {
 
 test('a held OK that began before the prompt took OK never answers it; a new press does', () => {
   const prompt = openPrompt(asked, T0);
-  // A long OK as the host's router may send it, and a held key's first press, both too soon.
-  expectIgnored(prompt, 'okLong', T0 + 500);
+  // A held key's first press, too soon. (Home Control's long OK never reaches the prompt: the host's router drops it,
+  // InputRouterTests' aLongOKNeverAnswersThePairingPrompt.)
   expectIgnored(prompt, 'ok', T0 + 500);
   // Its repeats, before and after the prompt takes OK.
   for (const now of [T0 + 900, ARMED, ARMED + 2_000]) expectIgnored(prompt, 'ok', now, true);

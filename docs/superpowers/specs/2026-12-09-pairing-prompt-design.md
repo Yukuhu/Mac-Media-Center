@@ -110,15 +110,21 @@ Everything is additive; the bridge's version stays 1.
     Control sent a name, "It will call this Mac “Living Room Mac”.".
   - A countdown reads "Closes in 45 s", redrawn each second.
   - The buttons are **Allow** and **Don't allow**. **Focus starts on Allow [designer's call]**, because the pairing
-    help and §9.3 say "press OK". Left and right move between the buttons. OK answers, and a held OK answers once.
-    Back and Home answer Don't allow.
+    help and §9.3 say "press OK". Left and right move between the buttons. OK answers, and a key held down answers
+    once. Back and Home answer Don't allow.
   - **For its first second OK does nothing [designer's call, pending the owner, 2026-12-11]**, on either button, a
     long press included: any device on the network can raise a prompt, and an OK the viewer pressed for something
     else as it appeared must not pair a stranger. Left, right, Back and Home work at once. The second (`ARM_MS` in
     `prompt.js`) starts when the page first sees a prompt's `id`; a state push or the countdown's redraw for the same
     `id` does not start it again, and a new `id` does. Until then the buttons are dimmed, the focus ring with them; no
-    text says so. A held OK answers only at its first press, so one held from within the second never answers when
-    the second ends.
+    text says so. A key held down answers only at its first press, so one held from within the second never answers
+    when the second ends.
+  - **A long press of OK never answers [designer's call, pending the owner, 2026-12-11].** Home Control sends a hold
+    (`startLong`) only once the finger has been down a while, about half a second on its touchpad, and nothing when it
+    goes down. Sent on as an OK, a hold that began late in the prompt's first second would reach the page after it, as
+    a press the page cannot tell from a new one. While the state has a `prompt`, the input router therefore drops a
+    long OK, before and after the second alike; a short OK still answers. The game controller's X, a long OK, does
+    nothing on the prompt either.
   - After an answer, keys do nothing until the prompt is gone, for at most a second
     **[designer's call, pending the owner, 2026-12-11]**: the host closes the prompt as soon as it takes an answer, so
     a prompt still open after a second kept the answer out (an Allow the host found too early, see the prompter). The
@@ -157,6 +163,8 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     it again, one 10 minutes after the last starting none, an Allow forgetting them, another address unaffected, and
     the waits and withdrawals that are over dropped; the arm time: an Allow before it ignored and the prompt still
     open, one at its end taken, Don't allow taken at once;
+  - **the router:** a long OK with a prompt open, alone, above the keyboard or with a surface in front, delivered
+    nowhere; a short OK and a long MENU still reaching the overlay;
   - **the host:** an Allow before the arm time neither reported nor taken;
   - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
   - **the feed:** one-shot messages reach the subscribers and are not kept;
@@ -166,14 +174,16 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     hub's events.
 - **Node:** the overlay's prompt model (focus, answer once, countdown text) and string parity; the arm time: OK on
   either button ignored before the second and taken at it, the arrows, Back and Home at once, state pushes every
-  500 ms for the same id not starting it again, a new id starting its own, a long or held OK from within it never
-  answering, and an answer the host kept out freeing the keys a second later.
+  500 ms for the same id not starting it again, a new id starting its own, a held OK from within it never answering,
+  and an answer the host kept out freeing the keys a second later.
 - **Playwright, WebKit:** a minimal Home Control stand-in in the test tools, a wss client that pins `mmc-sim`'s
   certificate fingerprint as Home Control does, sends `hello` without a key and reads the answers. The specs cover:
   - Allow → `paired` with a 64-hex key (never printed), the toast, then the toast gone after 4 s on the fake clock;
   - Don't allow and Back → `rejected {declined}`, Back within the first second;
   - OK in the first second on either button, and an OK held through it, answering nothing, and the buttons dimmed
     until then; then OK → `paired`;
+  - a long OK through `mmc-sim`'s input router after the first second answering nothing; then a short one →
+    `paired`;
   - with `--prompt-arm 60`, an Allow `mmc-sim` keeps out → the ring back a second later, and Don't allow still
     declines;
   - the rate limit → a second request declined with no prompt;
@@ -200,6 +210,7 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 | P6 | The hub reports a failed pairing as `pairingFailed`, shown as a toast |
 | P7 | `--pairing tv` needs `--ui-port`; `accept` stays the default |
 | P8 | A new prompt takes no OK for 1 s on the page and no Allow for 0.5 s on the host; its buttons are dimmed meanwhile, and an answer the host keeps out frees the keys a second later **[designer's call, pending the owner, 2026-12-11]** |
+| P9 | A long press of OK never answers the prompt: the input router drops it while a prompt is open, as Home Control's hold arrives too late to tell when it began **[designer's call, pending the owner, 2026-12-11]** |
 
 ## Open questions for the owner
 

@@ -138,7 +138,8 @@ import Testing
         let router = RouterHarness()
         router.press("DPAD_CENTER", .short)
         router.press("MENU", .startLong)
-        // With the setup, or anything open in the overlay, a long OK stays one OK.
+        // With the setup, or the keyboard open in the overlay, a long OK stays one OK (on the pairing prompt it does
+        // nothing: aLongOKNeverAnswersThePairingPrompt).
         router.feed.update { $0.setup = .start }
         router.press("DPAD_CENTER", .startLong)
         router.feed.update {
@@ -253,13 +254,38 @@ import Testing
         router.press("DPAD_CENTER", .startLong)
         router.press("DPAD_CENTER", .endLong)
         router.press("DPAD_CENTER", .short)
-        // With the overlay open it is the overlay's OK.
+        // With the keyboard open it is the overlay's OK.
         router.feed.update { $0.keyboard = HomeKeyboard(label: nil, secret: false) }
         router.press("DPAD_CENTER", .startLong)
         #expect(
             router.deliveries == [
                 .page(.home, key: "Accept", isRepeat: false), .service(.pointerToggle, isRepeat: false),
                 .service(.ok, isRepeat: false), .page(.overlay, key: "Enter", isRepeat: false),
+            ])
+        #expect(router.sleeper.pending.isEmpty)
+    }
+
+    @Test func aLongOKNeverAnswersThePairingPrompt() {
+        let router = RouterHarness()
+        router.feed.update { $0.prompt = HomePrompt(id: 1, host: "10.0.0.7", name: nil, timeout: .seconds(60)) }
+        // Home Control sends a hold only once the finger has been down a while: as an OK, one that began in the
+        // prompt's first second would reach the page after it, as a press the page cannot tell from a new one.
+        router.press("DPAD_CENTER", .startLong)
+        router.press("DPAD_CENTER", .endLong)
+        // The same with the keyboard open behind the prompt, or a surface in front of the home screen.
+        router.feed.update { $0.keyboard = HomeKeyboard(label: nil, secret: false) }
+        router.press("DPAD_CENTER", .startLong)
+        router.feed.update {
+            $0.keyboard = nil
+            $0.service = "youtube"
+        }
+        router.press("DPAD_CENTER", .startLong)
+        // A short OK still answers it, and a long MENU is still one MENU for it to ignore.
+        router.press("DPAD_CENTER", .short)
+        router.press("MENU", .startLong)
+        #expect(
+            router.deliveries == [
+                .page(.overlay, key: "Enter", isRepeat: false), .page(.overlay, key: "ContextMenu", isRepeat: false),
             ])
         #expect(router.sleeper.pending.isEmpty)
     }

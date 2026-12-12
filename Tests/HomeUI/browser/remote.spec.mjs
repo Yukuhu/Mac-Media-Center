@@ -103,6 +103,31 @@ test.describe('with the TV answering prompts', () => {
     await homeControl.next('paired');
     await expect(overlay.prompt).toBeHidden();
   });
+
+  test('a long OK never answers the pairing prompt, not even after its first second', async ({ overlay, sim }) => {
+    const homeControl = await connectHomeControl(sim);
+    homeControl.send(HELLO_PAIRING);
+    await expect(overlay.prompt).toBeVisible();
+    // Home Control sends a hold once the finger has been down a while: one that began in the prompt's first second
+    // comes after it.
+    await overlay.armPrompt();
+    await expect(overlay.prompt).not.toHaveClass(/is-arming/);
+    sim.key('DPAD_CENTER', 'startLong');
+    sim.key('DPAD_CENTER', 'endLong');
+    // The router's keys reach the page in order: once the arrow has moved the focus, the long OK came to nothing.
+    sim.key('DPAD_RIGHT');
+    await expect(overlay.promptFocused).toHaveText('Don’t allow');
+    await expect(overlay.prompt).toBeVisible();
+    sim.key('DPAD_LEFT');
+    await expect(overlay.promptFocused).toHaveText('Allow');
+    sim.key('DPAD_CENTER');
+    await homeControl.next('paired');
+    await expect(overlay.prompt).toBeHidden();
+    await sim.event((event) => event.event === 'paired', 'paired line');
+    expect(sim.events.filter((event) => event.event === 'promptAnswer')).toEqual([
+      { event: 'promptAnswer', answer: 'accept' },
+    ]);
+  });
 });
 
 test('over a service, a long press of OK shows the pointer, the arrows move it and Back hides it', async ({

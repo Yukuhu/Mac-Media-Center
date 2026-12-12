@@ -181,9 +181,15 @@ public final class InputRouter: Sendable {
         stop()
         guard var command = RemoteCommand(remoteKey: key.key) else { return }
         // Over a surface, a long press of OK turns pointer mode on or off, and one of MENU opens the keyboard. On the
-        // home page a long OK is the page's to tell from OK; anywhere else each is one OK or one MENU.
+        // home page a long OK is the page's to tell from OK; on the pairing prompt it does nothing; anywhere else each
+        // is one OK or one MENU.
         if key.press == .startLong, command == .ok || command == .menu {
             let now = currentState()
+            // Home Control sends a hold only once the finger has been down a while, so as an OK one that began in the
+            // prompt's first second, when OK does nothing, would reach the page after it, as a press the page cannot
+            // tell from a new one, and could pair a stranger
+            // (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md).
+            if command == .ok, now.prompt != nil { return }
             if Self.surfaceTakesKeys(in: now) {
                 command = command == .ok ? .pointerToggle : .keyboard
             } else if command == .ok, Self.homePageTakesKeys(in: now) {

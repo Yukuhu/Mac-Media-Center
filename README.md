@@ -372,7 +372,7 @@ print as `•`, never as themselves.
 overlay: "Allow Home Control?", with the address that asks, the name Home Control will use for this Mac and a
 countdown from `--prompt-timeout`. OK on Allow pairs; Don't allow, Back or Home declines; an unanswered prompt times
 out. For its first second OK does nothing, and its buttons are dimmed, so that an OK meant for something else cannot
-pair; `mmc-sim` itself takes no Allow for `--prompt-arm`. An address that was declined, or that let its prompt time
+pair; `mmc-sim` itself takes no Allow for `--prompt-arm`. A long press of OK never answers it. An address that was declined, or that let its prompt time
 out, is declined without a prompt for 30 seconds. The answer prints `{"event":"promptAnswer","answer":"accept"}` before
 the hub's own lines, and the overlay shows a short toast when the pairing worked or failed.
 

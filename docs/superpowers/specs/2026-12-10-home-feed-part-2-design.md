@@ -100,8 +100,9 @@ part 1 changes, and a Home Control that never sends these answers is still serve
   - A long press of OK opens the menu only on the home screen, with nothing open above it. In Settings, a panel, the
     dialog and the setup it stays one OK. The input router cannot see the page's layers, so where the home page takes
     the keys it sends a long OK as a key of its own (`Accept`), which the page takes as the menu on a tile that has
-    one, and as OK anywhere else. Over a surface it still toggles pointer mode; with the setup or the overlay open it
-    stays OK.
+    one, and as OK anywhere else. Over a surface it still toggles pointer mode; with the setup, the keyboard or the
+    Jellyfin sign-in open it stays OK; on the pairing prompt it does nothing (the
+    [pairing prompt](2026-12-09-pairing-prompt-design.md)).
 - **Strings** in English and German.
 
 ## mmc-sim
@@ -126,7 +127,7 @@ part 1 changes, and a Home Control that never sends these answers is still serve
   - the warm start shows kept rows while connected until the snapshot or 15 s, never while unreachable, and unpairing
     deletes the file; a broken file is ignored.
 - **Router:** a long OK on the home screen is MENU; over a surface it still toggles pointer mode; with the setup or the
-  overlay open it stays OK.
+  keyboard open it stays OK.
 - **Node:** the hero's lines for each route; which tiles have a menu and its entries; the menu's keys.
 - **Browser, WebKit and Chromium:** the hero's line after a preview; the menu's play from the start; open in Safari
   from the menu; the refresh after `surfacePlaying` and HOME; kept rows after mmc-sim starts again; screenshots of the

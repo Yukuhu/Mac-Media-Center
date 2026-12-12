@@ -85,6 +85,9 @@ Home Control sends `startLong` when a key is held and `endLong` when it is let g
 - `endLong` without a `startLong` does nothing.
 - A non-repeating command acts once at `startLong`. A held OK therefore activates once, as with a keyboard; Phase 3's
   long-press menu can later read the hold here.
+- While the pairing prompt is open, a held OK does nothing at all **[designer's call, pending the owner, 2026-12-11]**:
+  the hold arrives after the press began, so it could answer a prompt that appeared just before it. See the
+  [pairing prompt](2026-12-09-pairing-prompt-design.md).
 
 ## Keys to the pages
 
