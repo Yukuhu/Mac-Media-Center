@@ -160,7 +160,8 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     ignored; the timeout; a withdrawn prompt returning at once and leaving the state; the rate limit, on a clock the
     test moves; withdrawals: a first one starting no wait, a second within 10 minutes (and one withdrawn before its
     prompt shows) declining the next request without a prompt until 30 s have passed, a third after the wait starting
-    it again, one 10 minutes after the last starting none, an Allow forgetting them, another address unaffected, and
+    it again, a second held open longer than the wait making the address wait 30 s from the withdrawal, not from
+    when its prompt showed, one 10 minutes after the last starting none, an Allow forgetting them, another address unaffected, and
     the waits and withdrawals that are over dropped; the arm time: an Allow before it ignored and the prompt still
     open, one at its end taken, Don't allow taken at once, and a later prompt's arm time measured from its own
     `approve`, long after the prompter started and another prompt ended;

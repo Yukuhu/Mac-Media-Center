@@ -203,6 +203,27 @@ import Testing
         #expect(tv.promptsShown == shownAfterTheWait)
     }
 
+    @Test func aWithdrawalsWaitRunsFromWhenItComesNotFromWhenThePromptShowed() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        try await tv.askAndWithdraw("10.0.0.7")
+        // Held open longer than the wait and withdrawn before its time runs out, as a device could do every time: a
+        // wait counted from when the prompt showed would be over already, and the device could ask again at once.
+        let heldOpen = TVPairingPrompter.defaultCooldown + .seconds(10)
+        #expect(heldOpen < .seconds(60))
+        try await tv.askAndWithdraw("10.0.0.7", openFor: heldOpen)
+
+        let shownBefore = tv.promptsShown
+        #expect(await decision(of: tv.ask("10.0.0.7")) == .decline)
+        #expect(tv.promptsShown == shownBefore)
+        tv.advance(by: TVPairingPrompter.defaultCooldown - .milliseconds(1))
+        #expect(await decision(of: tv.ask("10.0.0.7")) == .decline)
+        #expect(tv.promptsShown == shownBefore)
+        // The whole wait has passed since the withdrawal.
+        tv.advance(by: .milliseconds(1))
+        #expect(try await tv.askAndAllow("10.0.0.7") == .accept)
+        #expect(tv.promptsShown == shownBefore + 1)
+    }
+
     @Test func aWithdrawalTenMinutesAfterTheLastStartsNoWait() async throws {
         let tv = PromptHarness(sleeper: ManualSleeper())
         try await tv.askAndWithdraw("10.0.0.7")
