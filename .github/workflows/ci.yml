@@ -337,6 +337,13 @@ jobs:
           config: playwright.jellyfin.config.mjs
           suite: jellyfin-${{ matrix.probe }}
 
+      # PROBE, not to merge: the test server's own log, in the job's output.
+      - name: Print the Jellyfin server's log
+        if: failure()
+        run: |
+          tail -n 300 "$RUNNER_TEMP/jellyfin/server.log" || true
+          for f in "$RUNNER_TEMP"/jellyfin/log/*; do echo "== $f"; grep -v -E 'KeepAlive' "$f" | tail -n 300; done || true
+
       # PROBE, not to merge: the test server's own log, for the controllable-session flake.
       - name: Upload the Jellyfin server's log
         if: failure()
