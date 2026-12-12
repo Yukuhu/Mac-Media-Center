@@ -81,9 +81,18 @@ public final class Updater {
 
     // MARK: Checking
 
-    /// Looks for a newer release, and stages it if it passes every check. A release refused for what it is is
-    /// remembered, and skipped until a newer one appears; any other failure is logged, and the next check tries again.
+    /// Looks for a newer release, then installs the update staged if the screen is off and nothing plays, whatever the
+    /// release turned out to be: an update staged earlier still installs at a check that found nothing new, or failed.
+    /// Not once the updater stopped, as the app quits.
     func check() async {
+        await lookForUpdate()
+        guard !Task.isCancelled else { return }
+        await installIfIdle()
+    }
+
+    /// Stages a newer release if it passes every check. A release refused for what it is is remembered, and skipped
+    /// until a newer one appears; any other failure is logged, and the next check tries again.
+    private func lookForUpdate() async {
         let candidate: UpdateCandidate
         do {
             guard let latest = try await latestCandidate() else { return }
@@ -97,20 +106,19 @@ public final class Updater {
         let refusedLast = RefusedRelease.version(in: defaults)
         switch UpdateStep(candidate: candidate.version, staged: staged?.version, refused: refusedLast) {
         case .keepStaged:
-            return await installIfIdle()
+            return
         case .skip:
             if skipLogged != candidate.version {
                 skipLogged = candidate.version
                 Log.app.info("update \(version, privacy: .public) was refused: skipped until a newer release")
             }
-            return await installIfIdle()
+            return
         case .stage:
             break
         }
         do {
             staged = try await stage(candidate)
             Log.app.info("update \(version, privacy: .public) is ready")
-            await installIfIdle()
         } catch let refused as UpdateRefused where refused.isRemembered {
             RefusedRelease.remember(candidate.version, in: defaults)
             skipLogged = candidate.version
