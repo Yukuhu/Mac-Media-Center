@@ -18,7 +18,8 @@ portable Swift, shared with the Mac app, and tested on Linux end to end.
 ## Goals
 
 - §9.4's command vocabulary, and Home Control's 22 `RemoteKey`s mapped onto it.
-- Long presses: a held arrow repeats like a held keyboard key; a held OK acts once.
+- Long presses: a held arrow repeats like a held keyboard key; a held OK acts once, and on the pairing prompt not at
+  all.
 - Routing:
   - to the overlay while it has a prompt or the keyboard open, else to the home page;
   - Home to both, so that it always ends on the home screen;
