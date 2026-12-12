@@ -67,6 +67,24 @@ test('a prompt opens with Allow focused, unanswered, and takes OK 1 s later', ()
   assert.equal(isArmed(prompt, ARMED), true);
 });
 
+test('a new prompt’s first arm is as long as the host says, ARM_MS only for a host that says nothing', () => {
+  // A prompt that opens just after the screen turned on has the rest of the host's longer arm (P10).
+  const read = (fields) => readState({ type: 'state', prompt: { ...asked, ...fields } }).prompt;
+  const longer = promptFor(null, read({ arm: 0, armMs: 4_000 }), T0);
+  assert.equal(longer.arm, 0);
+  assert.equal(longer.armMs, 4_000);
+  for (const now of [T0, ARMED, T0 + 3_999]) expectIgnored(longer, 'ok', now);
+  assert.equal(msToNextDraw(longer, T0 + 3_500), 500);
+  assert.equal(promptKey(longer, 'ok', T0 + 4_000).answer, 'accept');
+  // The host's usual first arm is ARM_MS's second; without one the page takes its own.
+  for (const fields of [{ arm: 0, armMs: 1_000 }, {}]) {
+    const usual = promptFor(null, read(fields), T0);
+    assert.equal(usual.armMs, ARM_MS, JSON.stringify(fields));
+    expectIgnored(usual, 'ok', ARMED - 1);
+    assert.equal(promptKey(usual, 'ok', ARMED).answer, 'accept');
+  }
+});
+
 test('left and right move between the buttons; OK answers once', () => {
   let { prompt, answer } = promptKey(openPrompt(asked, T0), 'right', ARMED);
   assert.equal(prompt.focused, 'deny');
