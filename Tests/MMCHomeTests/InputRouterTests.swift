@@ -205,6 +205,25 @@ import Testing
             ])
     }
 
+    @Test func aPairingPromptBehindAnotherAppIsReachedByHomeAlone() {
+        // docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P10: nobody sees the prompt, so no key may answer
+        // it but Home, which declines it as the home screen comes back.
+        let router = RouterHarness()
+        router.feed.update {
+            $0.handoff = "steam"
+            $0.prompt = HomePrompt(id: 1, host: "10.0.0.7", name: nil, timeout: .seconds(60))
+        }
+        for key in ["DPAD_CENTER", "DPAD_LEFT", "DPAD_RIGHT", "BACK", "MENU", "PLAY_PAUSE"] { router.press(key, .short) }
+        router.press("DPAD_RIGHT", .startLong)
+        router.press("DPAD_RIGHT", .endLong)
+        #expect(router.deliveries.isEmpty)
+        router.press("HOME", .short)
+        #expect(
+            router.deliveries == [
+                .page(.overlay, key: "Home", isRepeat: false), .leaveService, .page(.home, key: "Home", isRepeat: false),
+            ])
+    }
+
     @Test func aServiceInFrontGetsThePageCommandsAndHomeLeavesIt() {
         let router = RouterHarness()
         router.feed.update { $0.service = "youtube" }

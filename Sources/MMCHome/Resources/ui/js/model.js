@@ -1,4 +1,5 @@
 import { LANGUAGES } from './i18n.js';
+import { ARM_MS } from './prompt.js';
 import { OPTIONAL_BUTTONS, REQUIRED_BUTTONS, STEPS } from './setup.js';
 
 /** How long Home Control may be gone before the home screen says so (design §10: about 10–15 s). */
@@ -11,6 +12,8 @@ const IDLE_CHOICES = new Set([0, 15, 30, 60, 120]);
 const FINGERPRINT = /^[0-9a-fA-F]{64}$/;
 /** The host cuts a field's label to this many characters; the page does too. */
 const MAX_LABEL = 64;
+/** The longest arm the page takes from the host; a longer one is a mistake, read as the first arm's. */
+const MAX_ARM_MS = 60_000;
 /** The local sources a key can come from (KeySource in Swift, without Home Control). */
 const KEY_SOURCES = Object.freeze(['keyboard', 'controller', 'mediaKeys']);
 /** Where a service may play (ServiceEngine in Swift). */
@@ -271,10 +274,14 @@ function readPointer(pointer) {
   return Object.freeze({ x: pointer.x, y: pointer.y });
 }
 
-/** The open pairing prompt, or null. Its name, from Home Control, is cut as the host cuts it. */
+/**
+ * The open pairing prompt, or null. Its name, from Home Control, is cut as the host cuts it. `arm` counts the times the
+ * host started its arm again, as nobody could see it until then, and `armMs` is how long the page then takes no OK
+ * for; an older host sends neither, and a prompt without them has its first arm, of `ARM_MS`.
+ */
 function readPrompt(prompt) {
   if (prompt === null || typeof prompt !== 'object' || Array.isArray(prompt)) return null;
-  const { id, host, name, timeout } = prompt;
+  const { id, host, name, timeout, arm, armMs } = prompt;
   if (!Number.isInteger(id) || id < 1 || typeof host !== 'string' || host === '') return null;
   if (!Number.isInteger(timeout) || timeout < 1) return null;
   return Object.freeze({
@@ -282,6 +289,8 @@ function readPrompt(prompt) {
     host,
     name: typeof name === 'string' && name !== '' ? name.slice(0, MAX_LABEL) : null,
     timeout,
+    arm: Number.isSafeInteger(arm) && arm >= 0 ? arm : 0,
+    armMs: Number.isSafeInteger(armMs) && armMs > 0 && armMs <= MAX_ARM_MS ? armMs : ARM_MS,
   });
 }
 

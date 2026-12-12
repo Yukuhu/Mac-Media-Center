@@ -264,8 +264,8 @@ public final class InputRouter: Sendable {
             return
         }
         let state = currentState()
-        // Another app is in front: the MMC cannot send it a key, and nothing may move on the hidden pages. Home takes
-        // the screen back.
+        // Another app is in front: the MMC cannot send it a key, and nothing may move on the hidden pages, nor answer a
+        // pairing prompt nobody sees. Home takes the screen back, and declines such a prompt.
         if state.handoff != nil, command != .home { return }
         if command != .home, Self.surfaceTakesKeys(in: state) {
             deliver(.service(command, isRepeat: isRepeat))

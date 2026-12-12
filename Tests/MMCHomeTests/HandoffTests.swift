@@ -82,6 +82,55 @@ import Testing
         }
     }
 
+    /// The ways the MMC comes back to the front with a pairing prompt open.
+    enum WayBack: String, CaseIterable, Sendable {
+        /// Steam quits, or the MMC is brought to the front some other way.
+        case platform
+        /// HOME through the router. With a page, the overlay's Home declines the prompt first; the page here is the
+        /// test, which does nothing.
+        case home
+        /// A link from Home Control opens its surface.
+        case link
+    }
+
+    /// docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P10.
+    @Test(arguments: WayBack.allCases)
+    func aPromptThatWaitedBehindTheAppTakesNoAllowForItsArmOnceTheMMCIsBack(_ way: WayBack) async throws {
+        let clock = TestClock()
+        let timing = PromptTiming(armTime: .milliseconds(500), wakeArmTime: .milliseconds(4500), now: clock.now)
+        try await withHost(pairedKey: true, prompt: timing) { host in
+            let control = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
+            try await openSteam(host)
+            let (_, id) = try await host.askToPair(from: "10.0.0.8")
+            // Behind Steam for a while: its first arm is long over, though nobody saw it.
+            clock.advance(by: .seconds(20))
+            #expect(host.host.feed.state.prompt?.arm == 0)
+            switch way {
+            case .platform:
+                host.host.handoffEnded()
+                // Once: nothing is handed over any more.
+                host.host.handoffEnded()
+            case .home:
+                host.press("HOME")
+            case .link:
+                let video = "https://www.youtube.com/watch?v=abc"
+                await host.host.hub.received(#"{"type":"openLink","uri":"\#(video)"}"#, from: control.id)
+            }
+            try await host.waitForState("the arm started again") { $0["prompt"]?["arm"] == 1 }
+            #expect(host.host.feed.state.handoff == nil)
+            #expect(host.host.feed.state.prompt?.armMs == 1_000)
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(499))
+            #expect(try await !host.allow(id))
+            #expect(host.host.feed.state.prompt?.id == id)
+            #expect(host.host.feed.state.prompt?.arm == 1)
+            clock.advance(by: .milliseconds(1))
+            #expect(try await host.allow(id))
+            try await host.waitForState("the prompt gone") { $0["prompt"] == .null }
+        }
+    }
+
     @Test func powerStillTurnsTheScreenOffDuringAHandoffAndOnLeavesTheIdleTimeStopped() async throws {
         try await withHost { host in
             try await openSteam(host)

@@ -76,7 +76,7 @@ import Testing
     }
 
     @Test func anAllowSoonerThanThePromptsArmTimeIsNeitherReportedNorTaken() async throws {
-        try await withHost(promptArmTime: .seconds(60)) { host in
+        try await withHost(prompt: PromptTiming(armTime: .seconds(60))) { host in
             let connection = await host.connect(from: "10.0.0.7")
             await host.host.hub.received(helloPairing, from: connection.id)
             try await host.waitForState("the prompt") { $0["prompt"]?["id"] != nil }

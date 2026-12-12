@@ -430,7 +430,7 @@ private struct StateMessage: Encodable {
     private struct Prompt: Encodable {
         let prompt: HomePrompt
 
-        private enum CodingKeys: String, CodingKey { case id, host, name, timeout }
+        private enum CodingKeys: String, CodingKey { case id, host, name, timeout, arm, armMs }
 
         func encode(to encoder: any Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
@@ -442,6 +442,8 @@ private struct StateMessage: Encodable {
                 try container.encodeNil(forKey: .name)
             }
             try container.encode(prompt.timeout, forKey: .timeout)
+            try container.encode(prompt.arm, forKey: .arm)
+            try container.encode(prompt.armMs, forKey: .armMs)
         }
     }
 

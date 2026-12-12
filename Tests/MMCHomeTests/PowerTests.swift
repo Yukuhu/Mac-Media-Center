@@ -162,4 +162,85 @@ import Testing
             try await host.waitForState("the prompt") { $0["prompt"].map { $0 != .null } ?? false }
         }
     }
+
+    // A pairing prompt nobody could see while the screen was off takes no Allow for 4.5 s once it turns on, and the page
+    // no OK for 5 s: the TV lights up some seconds after the display wakes
+    // (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P10).
+
+    /// The prompter's arms as they ship, on a clock the test moves.
+    private static func shippedArms(_ clock: TestClock) -> PromptTiming {
+        PromptTiming(
+            armTime: TVPairingPrompter.defaultArmTime, wakeArmTime: TVPairingPrompter.defaultWakeArmTime, now: clock.now)
+    }
+
+    @Test func aPromptThatTurnedTheScreenOnTakesNoAllowForFourAndAHalfSeconds() async throws {
+        let clock = TestClock()
+        try await withHost(prompt: Self.shippedArms(clock)) { host in
+            clock.advance(by: .seconds(100))
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            let (_, id) = try await host.askToPair(from: "10.0.0.7")
+            try await host.wait(for: "the display awake") { $0.contains(.display(.wake)) }
+            // The screen turns on just before the prompt opens or just after it: either way the page hears of the
+            // longer arm.
+            try await host.waitForState("the longer arm") { $0["prompt"]?["armMs"] == 5_000 }
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(4_499))
+            #expect(try await !host.allow(id))
+            #expect(host.host.feed.state.prompt?.id == id)
+            clock.advance(by: .milliseconds(1))
+            #expect(try await host.allow(id))
+            try await host.waitForState("the prompt gone") { $0["prompt"] == .null }
+        }
+    }
+
+    @Test func anOKThatTurnsTheScreenOnReachesNoPromptAndStartsItsLongerArm() async throws {
+        let clock = TestClock()
+        try await withHost(prompt: Self.shippedArms(clock)) { host in
+            let (_, id) = try await host.askToPair(from: "10.0.0.7")
+            #expect(host.host.feed.state.prompt?.arm == 0)
+            clock.advance(by: .seconds(20))
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            // Off, the prompt's arm does not start again: only being seen again starts it.
+            #expect(host.host.feed.state.prompt?.arm == 0)
+            // Someone presses OK on Home Control to turn the TV on, long after the prompt came: the key only wakes it.
+            let before = host.records.count
+            host.press("DPAD_CENTER")
+            try await host.wait(for: "the display awake") { $0.dropFirst(before).contains(.display(.wake)) }
+            #expect(!host.records.dropFirst(before).contains { if case .key = $0 { true } else { false } })
+            #expect(host.host.feed.state.prompt?.arm == 1)
+            #expect(host.host.feed.state.prompt?.armMs == 5_000)
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(4_499))
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(1))
+            #expect(try await host.allow(id))
+        }
+    }
+
+    @Test func theDisplayWakingByItselfStartsAnOpenPromptsLongerArm() async throws {
+        let clock = TestClock()
+        try await withHost(prompt: Self.shippedArms(clock)) { host in
+            let (_, id) = try await host.askToPair(from: "10.0.0.7")
+            clock.advance(by: .seconds(20))
+            host.host.displayChanged(asleep: true)
+            try await host.wait(for: "the screen off") { $0.contains(.power(on: false)) }
+            #expect(host.host.feed.state.prompt?.arm == 0)
+            host.host.displayChanged(asleep: false)
+            try await host.wait(for: "the screen on") { $0.contains(.power(on: true)) }
+            #expect(host.host.feed.state.prompt?.arm == 1)
+            #expect(host.host.feed.state.prompt?.armMs == 5_000)
+            // The screen on already, waking it again changes nothing.
+            host.host.displayChanged(asleep: false)
+            host.press("WAKEUP")
+            try await host.wait(for: "WAKEUP") { $0.contains(.event(.command(.wake))) }
+            #expect(host.host.feed.state.prompt?.arm == 1)
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(4_499))
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(1))
+            #expect(try await host.allow(id))
+        }
+    }
 }

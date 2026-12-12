@@ -368,10 +368,9 @@ public final class HomeHost: Sendable {
                     surface.yield(.key(command, isRepeat: isRepeat))
                 case .leaveService:
                     // At once, so that the next key goes to the home screen; Home Control is told in order.
-                    feed.update {
+                    Self.takeScreenBack(feed: feed, prompter: prompter) {
                         $0.service = nil
                         $0.pointer = nil
-                        $0.handoff = nil
                     }
                     surface.yield(.leave)
                 }
@@ -385,7 +384,8 @@ public final class HomeHost: Sendable {
 
     /// Takes one key from Home Control or the Mac's own keyboard, and starts the idle time again. While the screen is
     /// off, a key that is not native turns it on and does nothing else, as a TV box in standby does: nothing happens
-    /// on a page nobody sees. POWER, WAKEUP and the volume keys do what they always do.
+    /// on a page nobody sees, a pairing prompt's included, whose arm starts again as the screen turns on
+    /// (`screenTurnsOn`). POWER, WAKEUP and the volume keys do what they always do.
     ///
     /// While the first-run setup tests the remote, and no pairing prompt waits for an answer, the Mac's own keys only
     /// light the buttons they press, and OK on a complete test goes on; Home Control's keys do nothing.
@@ -440,8 +440,22 @@ public final class HomeHost: Sendable {
     /// if nothing was handed over.
     public func handoffEnded() {
         guard feed.state.handoff != nil else { return }
-        feed.update { $0.handoff = nil }
+        Self.takeScreenBack(feed: feed, prompter: prompter) { _ in }
         surfaceSink.yield(.leave)
+    }
+
+    /// Ends the handoff, if there is one, with the rest of `change`: every change that brings the MMC back to the front
+    /// from an app handed over to goes through here. A pairing prompt that waited behind that app could not be seen,
+    /// so its arm starts again first, before the router lets any key but Home reach it
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P10). Static, for the router's closure.
+    private static func takeScreenBack(
+        feed: HomeStateFeed, prompter: TVPairingPrompter?, _ change: (inout HomeState) -> Void
+    ) {
+        if feed.state.handoff != nil { prompter?.rearm(after: .handoffEnded) }
+        feed.update { state in
+            change(&state)
+            state.handoff = nil
+        }
     }
 
     /// The platform's word that the display went to sleep or woke for a reason of its own (the Mac's keyboard or
@@ -633,11 +647,10 @@ public final class HomeHost: Sendable {
         }
         // Another surface, or a new page in this one: pointer mode starts off, and the keyboard is closed. A link that
         // comes during a handoff takes the screen back.
-        feed.update {
+        Self.takeScreenBack(feed: feed, prompter: prompter) {
             $0.service = id
             $0.pointer = nil
             $0.keyboard = nil
-            $0.handoff = nil
         }
         restartIdle()
         // Another service's now playing is not this one's; the same service keeps it until its page is read again.
@@ -663,10 +676,9 @@ public final class HomeHost: Sendable {
             return visit
         }
         if let visited, visited.played { await refreshRows(of: visited.service) }
-        feed.update {
+        Self.takeScreenBack(feed: feed, prompter: prompter) {
             $0.service = nil
             $0.pointer = nil
-            $0.handoff = nil
         }
         restartIdle()
         let screen = screen.withLock { $0 }
@@ -753,9 +765,14 @@ public final class HomeHost: Sendable {
         case .playbackStarted(let surface):
             await playbackStarted(in: surface)
         case .displayChanged(let asleep):
-            let changed = screenOn.withLock { on in
-                defer { on = !asleep }
-                return on == asleep
+            let changed: Bool
+            if asleep {
+                changed = screenOn.withLock { on in
+                    defer { on = false }
+                    return on
+                }
+            } else {
+                changed = screenTurnsOn()
             }
             guard changed else { return }
             if asleep {
@@ -783,14 +800,21 @@ public final class HomeHost: Sendable {
 
     /// On wakes the display, then tells Home Control.
     private func turnOn() async {
-        let wasOn = screenOn.withLock { on in
-            defer { on = true }
-            return on
-        }
-        guard !wasOn else { return }
+        guard screenTurnsOn() else { return }
         await platform.display(.wake)
         await reported.report { $0.powerOn = true }
         restartIdle()
+    }
+
+    /// The screen turns on, as the host sees it; false if it was on. Only the power task changes `screenOn`. A pairing
+    /// prompt open meanwhile could not be seen, and over HDMI-CEC the TV lights up some seconds after the display
+    /// wakes: its longer arm starts first, before `key` lets any key reach it
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P10).
+    private func screenTurnsOn() -> Bool {
+        guard !screenOn.withLock({ $0 }) else { return false }
+        prompter?.rearm(after: .screenOn)
+        screenOn.withLock { $0 = true }
+        return true
     }
 
     /// Steps the output's volume, or says that the Mac cannot; the overlay shows the result for a moment.
@@ -992,7 +1016,8 @@ public final class HomeHost: Sendable {
             guard let prompter else { return }
             // An Allow sooner than the prompt's arm time is no answer: not reported, and the prompter ignores it. Asked
             // before the report, which comes before the hub's own events; the clock only moves on, so an Allow that
-            // passes here passes in `answer` too.
+            // passes here passes in `answer` too, unless the prompt's arm starts again in between (the screen turning
+            // on, or a handoff ending, at that moment): the prompt then stays open, as for an Allow sent too early.
             if accept && prompter.isArming(id) { return }
             platform.report(.promptAnswer(accept: accept))
             prompter.answer(id: id, accept: accept)

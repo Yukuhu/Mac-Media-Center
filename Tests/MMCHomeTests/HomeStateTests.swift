@@ -102,13 +102,20 @@ import Testing
         state.prompt = HomePrompt(id: 3, host: "10.0.0.7", name: "Living Room Mac", timeout: .seconds(60))
         #expect(
             try JSONTree.parse(HomeBridge.message(for: state))["prompt"] == [
-                "id": 3, "host": "10.0.0.7", "name": "Living Room Mac", "timeout": 60,
+                "id": 3, "host": "10.0.0.7", "name": "Living Room Mac", "timeout": 60, "arm": 0, "armMs": 1_000,
             ])
         state.prompt = HomePrompt(id: 4, host: "::1", name: nil, timeout: .milliseconds(1500))
         #expect(
             try JSONTree.parse(HomeBridge.message(for: state))["prompt"] == [
-                "id": 4, "host": "::1", "name": nil, "timeout": 2,
+                "id": 4, "host": "::1", "name": nil, "timeout": 2, "arm": 0, "armMs": 1_000,
             ])
+        // Started again, it says which start it is and the page's arm for it, in whole milliseconds rounded up.
+        state.prompt?.armAgain(2, pageArm: .microseconds(4_000_001))
+        #expect(
+            try JSONTree.parse(HomeBridge.message(for: state))["prompt"] == [
+                "id": 4, "host": "::1", "name": nil, "timeout": 2, "arm": 2, "armMs": 4_001,
+            ])
+        #expect(HomePrompt(id: 1, host: "h", name: nil, timeout: .seconds(1), pageArm: .seconds(5)).armMs == 5_000)
         // The name comes from whoever typed it in Home Control: a long one is cut, and an empty one is no name.
         #expect(HomePrompt(id: 1, host: "h", name: String(repeating: "x", count: 500), timeout: .seconds(1)).name?.count == 64)
         #expect(HomePrompt(id: 1, host: "h", name: "", timeout: .seconds(1)).name == nil)

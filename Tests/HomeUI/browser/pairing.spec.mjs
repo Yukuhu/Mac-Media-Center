@@ -233,6 +233,33 @@ test.describe('with an arm time on the TV longer than the page’s', () => {
   });
 });
 
+test.describe('with the screen off', () => {
+  // mmc-sim's own longer arm is off: the test moves the page's clock on faster than mmc-sim's runs.
+  test.use({ simArgs: [...TV, '--prompt-wake-arm', '0'] });
+
+  test('a prompt that turns the screen on takes no OK for 5 s', async ({ overlay, sim }) => {
+    sim.key('POWER');
+    await sim.event((event) => event.event === 'display' && event.action === 'sleep', 'display sleep line');
+    await overlay.pauseClock();
+    const homeControl = await connectHomeControl(sim);
+    homeControl.send(HELLO_PAIRING);
+    await sim.event((event) => event.event === 'display' && event.action === 'wake', 'display wake line');
+    await expect(overlay.prompt).toBeVisible();
+    // A state push from after the wake: once the page has it, it has every state before it, the longer arm's too.
+    await overlay.open({ label: 'Search' });
+    await expect(overlay.prompt).toHaveClass(/is-arming/);
+    // The TV lights up some seconds after the Mac wakes the display: OK does nothing for 5 s, where it would after 1.
+    await overlay.run(4_000);
+    await overlay.page.keyboard.press('Enter');
+    await expect(overlay.prompt).toHaveClass(/is-arming/);
+    await overlay.run(1_000);
+    await expect(overlay.prompt).not.toHaveClass(/is-arming/);
+    await overlay.page.keyboard.press('Enter');
+    await homeControl.next('paired');
+    expect(answers(sim)).toEqual(['accept']);
+  });
+});
+
 test.describe('in German', () => {
   test.use({ simArgs: [...TV, '--language', 'de'] });
 
