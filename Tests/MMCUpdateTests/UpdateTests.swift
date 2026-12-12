@@ -54,6 +54,18 @@ import Testing
         #expect(candidate.version.description == "0.2.0")
         #expect(candidate.archive.absoluteString == "https://example.com/a.zip")
         #expect(candidate.signature.absoluteString == "https://example.com/a.zip.sig")
+        #expect(candidate.archiveSize == 12345)
+        #expect(candidate.signatureSize == 89)
+    }
+
+    /// A download that is not whole failed, and is tried again; it says nothing of the release.
+    @Test func aDownloadIsWholeWhenItAnswered200WithTheReleasesSize() {
+        #expect(UpdateCandidate.isWhole(status: 200, size: 12345, expected: 12345))
+        #expect(!UpdateCandidate.isWhole(status: 200, size: 12344, expected: 12345))
+        #expect(!UpdateCandidate.isWhole(status: 200, size: 0, expected: 12345))
+        #expect(!UpdateCandidate.isWhole(status: 404, size: 12345, expected: 12345))
+        #expect(!UpdateCandidate.isWhole(status: 503, size: 9, expected: 12345))
+        #expect(!UpdateCandidate.isWhole(status: nil, size: 12345, expected: 12345))
     }
 
     @Test func onlyANewerReadyReleaseWithBothAssetsIsACandidate() {
@@ -78,6 +90,52 @@ import Testing
         #expect(UpdateCandidate(release: release(size: UpdateCandidate.maxArchiveSize + 1), current: current) == nil)
         #expect(UpdateCandidate(release: release(size: 0), current: current) == nil)
         #expect(UpdateCandidate(release: release(scheme: "http"), current: current) == nil)
+    }
+}
+
+/// A release refused for what it is is remembered, and skipped until a newer one appears.
+@Suite struct RefusedReleaseTests {
+    private let refused = AppVersion(major: 0, minor: 3, patch: 0)
+
+    @Test func onlyWhatTheReleaseItselfIsIsRemembered() {
+        let remembered: [UpdateRefused] = [
+            .signature, .notOneApp, .bundle("its version is not the release's"), .codeSignature,
+        ]
+        for refusal in remembered {
+            #expect(refusal.isRemembered, "\(refusal)")
+        }
+        // A download cut short or answered with an error, and an archive a full disk could not take, are tried again.
+        for failure: UpdateRefused in [.incomplete("the archive"), .incomplete("the archive's signature"), .unpacking] {
+            #expect(!failure.isRemembered, "\(failure)")
+        }
+        // The log says why.
+        let problem = "its version is not the release's"
+        #expect(UpdateRefused.bundle(problem).description == problem)
+        #expect(UpdateRefused.signature.description == "the archive's signature does not check out")
+    }
+
+    @Test func theRefusedReleaseAndAnyOlderAreSkippedUntilANewerOneAppears() {
+        #expect(RefusedRelease.skips(refused, refused: refused))
+        #expect(RefusedRelease.skips(AppVersion(major: 0, minor: 2, patch: 9), refused: refused))
+        #expect(!RefusedRelease.skips(AppVersion(major: 0, minor: 3, patch: 1), refused: refused))
+        #expect(!RefusedRelease.skips(AppVersion(major: 1, minor: 0, patch: 0), refused: refused))
+        // Nothing refused: nothing skipped.
+        #expect(!RefusedRelease.skips(refused, refused: nil))
+    }
+
+    @Test func theRefusedVersionIsKeptInTheDefaults() throws {
+        let suite = "mmc-update-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(RefusedRelease.version(in: defaults) == nil)
+        RefusedRelease.remember(refused, in: defaults)
+        #expect(RefusedRelease.version(in: defaults) == refused)
+        #expect(defaults.string(forKey: RefusedRelease.defaultsKey) == "0.3.0")
+        // What another version or a hand-edit left is not a version.
+        defaults.set("latest", forKey: RefusedRelease.defaultsKey)
+        #expect(RefusedRelease.version(in: defaults) == nil)
+        defaults.set(3, forKey: RefusedRelease.defaultsKey)
+        #expect(RefusedRelease.version(in: defaults) == nil)
     }
 }
 

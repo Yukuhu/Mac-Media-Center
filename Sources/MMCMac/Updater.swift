@@ -23,14 +23,22 @@ public final class Updater {
     private let current: AppVersion
     private let identifier: String
     private let running: URL
+    /// Where the release refused last is kept, so that a restart does not download it again.
+    private let defaults: UserDefaults
     private let playing: @MainActor () async -> Bool
     private var checking: Task<Void, Never>?
     private var staged: Staged?
     private var screenOff = false
+    /// The refused release this launch has logged as skipped: the log says so once per launch, not at every check.
+    private var skipLogged: AppVersion?
 
     /// Nil without update settings, a version or a bundle identifier in `bundle`.
-    /// - Parameter playing: whether media plays in the surface in front.
-    public init?(bundle: Bundle = .main, playing: @escaping @MainActor () async -> Bool) {
+    /// - Parameters:
+    ///   - defaults: where the release refused last is kept.
+    ///   - playing: whether media plays in the surface in front.
+    public init?(
+        bundle: Bundle = .main, defaults: UserDefaults = .standard, playing: @escaping @MainActor () async -> Bool
+    ) {
         guard let info = bundle.infoDictionary, let settings = UpdateSettings(info: info),
             let version = (info["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init),
             let identifier = bundle.bundleIdentifier
@@ -39,6 +47,7 @@ public final class Updater {
         current = version
         self.identifier = identifier
         running = bundle.bundleURL
+        self.defaults = defaults
         self.playing = playing
     }
 
@@ -67,15 +76,36 @@ public final class Updater {
 
     // MARK: Checking
 
-    /// Looks for a newer release, and stages it if it passes every check. Failures are logged; the next check tries
-    /// again.
+    /// Looks for a newer release, and stages it if it passes every check. A release refused for what it is is
+    /// remembered, and skipped until a newer one appears; any other failure is logged, and the next check tries again.
     func check() async {
+        let candidate: UpdateCandidate
         do {
-            guard let candidate = try await latestCandidate() else { return }
-            if let staged, staged.version >= candidate.version { return await installIfIdle() }
+            guard let latest = try await latestCandidate() else { return }
+            candidate = latest
+        } catch {
+            Log.app.error("update check failed: \(String(describing: error), privacy: .public)")
+            return
+        }
+        if let staged, staged.version >= candidate.version { return await installIfIdle() }
+        let version = candidate.version.description
+        if RefusedRelease.skips(candidate.version, refused: RefusedRelease.version(in: defaults)) {
+            if skipLogged != candidate.version {
+                skipLogged = candidate.version
+                Log.app.info("update \(version, privacy: .public) was refused: skipped until a newer release")
+            }
+            return await installIfIdle()
+        }
+        do {
             staged = try await stage(candidate)
-            Log.app.info("update \(candidate.version.description, privacy: .public) is ready")
+            Log.app.info("update \(version, privacy: .public) is ready")
             await installIfIdle()
+        } catch let refused as UpdateRefused where refused.isRemembered {
+            RefusedRelease.remember(candidate.version, in: defaults)
+            skipLogged = candidate.version
+            let reason = refused.description
+            Log.app.error(
+                "update \(version, privacy: .public) refused, skipped until a newer one: \(reason, privacy: .public)")
         } catch {
             Log.app.error("update check failed: \(String(describing: error), privacy: .public)")
         }
@@ -95,14 +125,24 @@ public final class Updater {
     /// Downloads the candidate, checks it, and unpacks it next to the running app, on the same volume, so that
     /// installing is two renames.
     private func stage(_ candidate: UpdateCandidate) async throws -> Staged {
-        let (archive, _) = try await URLSession.shared.download(from: candidate.archive)
+        let (archive, archiveResponse) = try await URLSession.shared.download(from: candidate.archive)
         defer { try? FileManager.default.removeItem(at: archive) }
-        let (signature, _) = try await URLSession.shared.data(from: candidate.signature)
-        // 1. The archive is the owner's: its signature checks out with the key this app carries.
+        let (signature, signatureResponse) = try await URLSession.shared.data(from: candidate.signature)
         let archiveData = try Data(contentsOf: archive)
+        // Both downloads are whole, or they failed and the next check tries again: an error page or a download cut
+        // short says nothing of the release.
+        guard UpdateCandidate.isWhole(
+            status: (archiveResponse as? HTTPURLResponse)?.statusCode, size: archiveData.count,
+            expected: candidate.archiveSize)
+        else { throw UpdateRefused.incomplete("the archive") }
+        guard UpdateCandidate.isWhole(
+            status: (signatureResponse as? HTTPURLResponse)?.statusCode, size: signature.count,
+            expected: candidate.signatureSize)
+        else { throw UpdateRefused.incomplete("the archive's signature") }
+        // 1. The archive is the owner's: its signature checks out with the key this app carries.
         guard UpdateSigning.isValid(signature: String(decoding: signature, as: UTF8.self), of: archiveData,
             publicKey: settings.publicKey)
-        else { throw UpdateRefused(reason: "the archive's signature does not check out") }
+        else { throw UpdateRefused.signature }
         // 2. It holds one app.
         let folder = running.deletingLastPathComponent().appendingPathComponent(".Mac Media Center update")
         try? FileManager.default.removeItem(at: folder)
@@ -112,11 +152,9 @@ public final class Updater {
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any] ?? [:]
         let problem = UpdateBundleCheck.problem(
             newInfo: info, runningIdentifier: identifier, version: candidate.version)
-        if let problem { throw UpdateRefused(reason: problem) }
+        if let problem { throw UpdateRefused.bundle(problem) }
         // 4. The same identity signed it.
-        guard Self.satisfies(app, requirementOf: running) else {
-            throw UpdateRefused(reason: "its code signature is not this app's identity's")
-        }
+        guard Self.satisfies(app, requirementOf: running) else { throw UpdateRefused.codeSignature }
         return Staged(version: candidate.version, app: app)
     }
 
@@ -127,9 +165,9 @@ public final class Updater {
         ditto.arguments = ["-x", "-k", archive.path, folder.path]
         try ditto.run()
         ditto.waitUntilExit()
-        guard ditto.terminationStatus == 0 else { throw UpdateRefused(reason: "the archive could not be unpacked") }
+        guard ditto.terminationStatus == 0 else { throw UpdateRefused.unpacking }
         let items = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        guard items == [appName] else { throw UpdateRefused(reason: "the archive does not hold exactly one app") }
+        guard items == [appName] else { throw UpdateRefused.notOneApp }
         return folder.appendingPathComponent(appName)
     }
 
@@ -168,10 +206,4 @@ public final class Updater {
         self.staged = nil
         NSApp.terminate(nil)
     }
-}
-
-/// Why an update was not installed.
-struct UpdateRefused: Error, CustomStringConvertible {
-    let reason: String
-    var description: String { "update refused: \(reason)" }
 }

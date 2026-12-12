@@ -42,8 +42,21 @@ import Testing
         do {
             _ = try Updater.unpack(two, into: folder.appendingPathComponent("two"))
             Issue.record("an archive with more than the app was unpacked")
-        } catch is UpdateRefused {
-            // Refused, as it should be.
+        } catch let refused as UpdateRefused {
+            // Refused for what the release is: remembered, and not downloaded again.
+            #expect(refused == .notOneApp)
+            #expect(refused.isRemembered)
+        }
+
+        // Not an archive at all: what ditto cannot unpack, as on a full disk, is tried again at the next check.
+        let garbage = folder.appendingPathComponent("garbage.zip")
+        try Data("not an archive".utf8).write(to: garbage)
+        do {
+            _ = try Updater.unpack(garbage, into: folder.appendingPathComponent("garbage"))
+            Issue.record("something that is not an archive was unpacked")
+        } catch let refused as UpdateRefused {
+            #expect(refused == .unpacking)
+            #expect(!refused.isRemembered)
         }
     }
 
