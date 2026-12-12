@@ -116,8 +116,14 @@ and opens it. The new app starts with the screen off, as the old one left it. It
 it starts, and tells the updater as well as the host, so that its next update installs at a check without the screen
 turning on first **[builder]**.
 
-**When it cannot install** (the app's folder is not writable, say), it logs why and tries again at the next check;
-it never asks for a password, which a TV cannot answer.
+**When it cannot stage an update or start its script** (the app's folder is not writable, say), it logs why and tries
+again at the next check; it never asks for a password, which a TV cannot answer.
+
+**An install that fails [builder]:** before it quits, the app keeps the version it installs in its defaults
+(`updateInstallingVersion`). The app that starts next clears it. If that app is older, the script put the old app back:
+it logs that the update did not install, and does not install at its first check, a minute later with the screen
+still off. It tries again once the screen turns on or off, or at the next day's check, so that an install that keeps
+failing costs a restart a day, not one a minute.
 
 **What it costs:** one request to GitHub's API a day (well under its limit for an address), and the archive once per
 release.
@@ -131,6 +137,7 @@ release.
     signature or key refused;
   - the install script, run for real on Linux with stand-ins for the two apps: it swaps them, opens the new one, and
     puts the old one back when a move fails;
+  - an install that failed: an app older than the version kept finds it once, and the updated app finds nothing;
   - when to install: only with the screen off and nothing playing;
   - a refused release: the signature, one app, identifier and version, and code signature refusals are remembered,
     while a download that is not whole and an archive that cannot be unpacked are not; a download is whole only when
@@ -164,6 +171,9 @@ release.
    signature is then downloaded and installed.
 5. An app opened while the screen is off, as an update leaves it, installs a newer release at its first check, a
    minute after it starts, with the screen still off.
+6. With the installed app locked (`chflags uchg`), so that the script cannot move it: the old app comes back, its log
+   says that the update did not install, and it does not quit again at its first check while the screen stays off.
+   Turning the screen on and off tries once more. `chflags nouchg` afterwards.
 
 ## Decisions made here [designer's call]
 

@@ -88,3 +88,37 @@ import Testing
         #expect(try String(contentsOf: stage.opened, encoding: .utf8) == stage.current.path)
     }
 }
+
+/// An install that failed puts the old app back, which starts with the screen still off: it finds the update it tried
+/// to install, newer than itself, and knows the install failed.
+@Suite struct InstallAttemptTests {
+    private let tried = AppVersion(major: 0, minor: 3, patch: 0)
+
+    @Test func anAppOlderThanTheUpdateItInstalledFindsTheInstallFailedOnce() throws {
+        let suite = "mmc-install-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let old = AppVersion(major: 0, minor: 2, patch: 0)
+        #expect(InstallAttempt.failed(current: old, in: defaults) == nil)
+
+        InstallAttempt.remember(tried, in: defaults)
+        #expect(defaults.string(forKey: InstallAttempt.defaultsKey) == "0.3.0")
+        #expect(InstallAttempt.failed(current: old, in: defaults) == tried)
+        // Found once: the next start finds nothing.
+        #expect(InstallAttempt.failed(current: old, in: defaults) == nil)
+        #expect(defaults.object(forKey: InstallAttempt.defaultsKey) == nil)
+    }
+
+    @Test func theUpdatedAppFindsNoFailure() throws {
+        let suite = "mmc-install-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        InstallAttempt.remember(tried, in: defaults)
+        #expect(InstallAttempt.failed(current: tried, in: defaults) == nil)
+        #expect(defaults.object(forKey: InstallAttempt.defaultsKey) == nil)
+        // What another version or a hand-edit left is not a version.
+        defaults.set("latest", forKey: InstallAttempt.defaultsKey)
+        #expect(InstallAttempt.failed(current: AppVersion(major: 0, minor: 1, patch: 0), in: defaults) == nil)
+        #expect(defaults.object(forKey: InstallAttempt.defaultsKey) == nil)
+    }
+}

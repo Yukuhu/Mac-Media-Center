@@ -23,7 +23,8 @@ public final class Updater {
     private let current: AppVersion
     private let identifier: String
     private let running: URL
-    /// Where the release refused last is kept, so that a restart does not download it again.
+    /// Where the release refused last is kept, so that a restart does not download it again, and the update being
+    /// installed, so that the app that starts next knows whether it was.
     private let defaults: UserDefaults
     private let playing: @MainActor () async -> Bool
     private var checking: Task<Void, Never>?
@@ -33,10 +34,14 @@ public final class Updater {
     private var installing = false
     /// The refused release this launch has logged as skipped: the log says so once per launch, not at every check.
     private var skipLogged: AppVersion?
+    /// This app is the old one, put back after an install failed: it does not install at its first check, with the
+    /// screen still off, but once the screen turns on or off, or at the next day's check. An install that keeps
+    /// failing then costs a restart a day, not one a minute.
+    private var installHeld = false
 
     /// Nil without update settings, a version or a bundle identifier in `bundle`.
     /// - Parameters:
-    ///   - defaults: where the release refused last is kept.
+    ///   - defaults: where the release refused last is kept, and the update being installed.
     ///   - screenOff: whether the screen is off as the app starts, as an update's new app starts.
     ///   - playing: whether media plays in the surface in front.
     public init?(
@@ -54,6 +59,11 @@ public final class Updater {
         self.defaults = defaults
         self.screenOff = screenOff
         self.playing = playing
+        if let failed = InstallAttempt.failed(current: version, in: defaults) {
+            installHeld = true
+            let tried = failed.description
+            Log.app.error("update \(tried, privacy: .public) did not install: the old app came back")
+        }
     }
 
     public func start() {
@@ -76,6 +86,7 @@ public final class Updater {
     /// The screen turned off or on; an update waiting for it installs once it is off and nothing plays.
     public func screenChanged(off: Bool) async {
         screenOff = off
+        installHeld = false
         await installIfIdle()
     }
 
@@ -87,6 +98,10 @@ public final class Updater {
     func check() async {
         await lookForUpdate()
         guard !Task.isCancelled else { return }
+        guard !installHeld else {
+            installHeld = false
+            return
+        }
         await installIfIdle()
     }
 
@@ -238,6 +253,8 @@ public final class Updater {
             installing = false
             return
         }
+        // The app that starts next finds the version tried: if it is older, the install failed.
+        InstallAttempt.remember(staged.version, in: defaults)
         Log.app.info("installing update \(staged.version.description, privacy: .public): quitting")
         self.staged = nil
         NSApp.terminate(nil)
