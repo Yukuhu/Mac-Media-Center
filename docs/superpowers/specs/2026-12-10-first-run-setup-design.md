@@ -150,7 +150,7 @@ Only an instance that launchd started is watched. So:
 - **At Finish in launchd's own instance** (Settings' "Run setup again"): with start at login chosen, the agent is
   enabled already, so the app keeps running, and the log says it already is launchd's instance. Only an instance that
   launchd did not start hands over: launchd does not restart a clean exit, so quitting would leave the TV without the
-  app **[designer's call]**. What unregistering the agent does to the instance launchd runs is not known yet (check 9
+  app **[owner, 2026-12-12]**. What unregistering the agent does to the instance launchd runs is not known yet (check 9
   below).
 - **The scripts that outlive the app,** an update's install and the restart's relaunch. When a job exits, launchd kills
   what is left in its process group, unless the plist sets `AbandonProcessGroup`. The agent does not set it, because

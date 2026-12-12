@@ -90,7 +90,7 @@ says why:
 3. Its bundle identifier is the running app's, and its version is the release's, and newer.
 4. Its code signature satisfies the running app's designated requirement: the same identity signed it.
 
-**A refused release is remembered [designer's call]:** the app keeps the version of a release that fails one of these
+**A refused release is remembered [owner, 2026-12-12]:** the app keeps the version of a release that fails one of these
 four checks in its defaults (`updateRefusedVersion`). That release, and any older one, is then skipped without being
 downloaded, at every later check and after a restart. A newer release is checked as usual. The log says why once, when
 the release is refused; each later launch says once, at its first check, that the release is skipped.
@@ -98,7 +98,7 @@ the release is refused; each later launch says once, at its first check, that th
 A refusal is meant to be a fault of the release itself. One case is not told apart: check 4 also fails when the
 running app's own code signature cannot be read, as when the app was moved while it runs, and that release is then
 remembered too, until a newer one appears **[builder]**. These are failures, not refusals: nothing is kept, and the
-next check tries again **[designer's call]**:
+next check tries again **[owner, 2026-12-12]**:
 
 - a download that fails, that answers with an HTTP status other than 200, or that is not the size GitHub's release
   gives, for the archive or its signature; the sizes are compared before the signature is checked;
@@ -121,7 +121,7 @@ turning on first **[builder]**.
 **When it cannot stage an update or start its script** (the app's folder is not writable, say), it logs why and tries
 again at the next check; it never asks for a password, which a TV cannot answer.
 
-**An install that fails [builder]:** before it quits, the app keeps the version it installs in its defaults
+**An install that fails [owner, 2026-12-12]:** before it quits, the app keeps the version it installs in its defaults
 (`updateInstallingVersion`). The app that starts next clears it. If that app is older, the script put the old app back:
 it logs that the update did not install, and does not install at its first check, a minute later with the screen
 still off. It tries again once the screen turns on or off, or at the next day's check, so that an install that keeps
@@ -188,7 +188,7 @@ release.
 | U5 | Install only while the screen is off and nothing plays; never ask for a password |
 | U6 | Check a minute after start and once a day; follow GitHub's latest release only |
 | U7 | The release repository and the public key are written into the bundle at release time, never committed |
-| U8 | A release refused by one of the four checks is remembered by version and skipped until a newer one; a failed download, an archive that cannot be unpacked or a folder that cannot be emptied or made is tried again at the next check |
+| U8 | A release refused by one of the four checks is remembered by version and skipped until a newer one; a failed download, an archive that cannot be unpacked or a folder that cannot be emptied or made is tried again at the next check **[owner, 2026-12-12]** |
 
 ## Open questions for the owner
 
