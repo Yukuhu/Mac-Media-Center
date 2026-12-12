@@ -95,6 +95,10 @@ The host keeps whether the screen is on. It starts on.
   against idle display sleep, so that the idle time in Settings is the one that counts. It lets go of it while the
   screen is off. It holds an assertion against idle system sleep for as long as it runs, so the Mac stays reachable
   (§9.7, "Prevent automatic sleeping when the display is off").
+- **The display's assertion follows the display, however it turns on or off [builder]:** by POWER, WAKEUP or the idle
+  time, by the Mac's own keyboard or mouse, or by the TV. The Mac app takes it again as the display wakes, and lets go
+  of it as the display sleeps. An app that starts with the display asleep, as an update's new app can, holds only the
+  system's assertion until the display wakes.
 
 ## Volume [designer's call]
 
@@ -136,8 +140,10 @@ The host keeps whether the screen is on. It starts on.
 - **Node:** the overlay reads the volume message and ignores a malformed one.
 - **Playwright, WebKit:** VOLUME_UP from Home Control shows the level on the overlay; with `--fixed-volume` the
   indicator says the TV sets the volume; the indicator goes after 2 seconds.
-- **Swift, on CI's macOS job:** the power assertions are taken and let go; the output volume reads as nothing or as a
-  level from 0 to 1; a fresh surface plays nothing. Putting the display to sleep is never run on CI.
+- **Swift, on CI's macOS job:** the power assertions are taken and let go; the display's assertion is taken again as
+  the display wakes by itself and let go as it sleeps, with the notifications posted as macOS posts them; an app that
+  starts with the display asleep holds only the system's; the output volume reads as nothing or as a level from 0 to
+  1; a fresh surface plays nothing. Putting the display to sleep is never run on CI.
 
 ## Checked by hand on a Mac
 
@@ -151,6 +157,11 @@ The host keeps whether the screen is on. It starts on.
 5. On USB or Bluetooth speakers the volume keys change the volume and the indicator shows it; on HDMI the indicator
    says the TV sets the volume.
 6. Neither the screen saver nor macOS's own display sleep starts while the screen is on.
+7. With macOS's own display sleep set shorter than the idle time in Settings (2 minutes against 15, say), turn the
+   screen off with POWER and on again with the Mac's own keyboard or mouse: the screen stays on past macOS's 2
+   minutes, until the 15. The same once the screen is on again after an update installed while it was off.
+   `pmset -g assertions` lists Mac Media Center's PreventUserIdleDisplaySleep while the screen is on, and not while it
+   is off.
 
 ## Decisions made here [designer's call]
 
