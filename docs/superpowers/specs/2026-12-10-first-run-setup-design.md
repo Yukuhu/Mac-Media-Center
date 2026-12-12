@@ -144,6 +144,14 @@ Only an instance that launchd started is watched. So:
   with the setup finished. If the registration needs approval, the app opens System Settings › General › Login Items
   (the keyboard and mouse are still attached), and goes on unwatched until the next login. Without start at login, the
   app unregisters the agent if it was registered.
+- **At Finish in launchd's own instance** (Settings' "Run setup again"): with start at login chosen, the app registers
+  the agent and keeps running, and the log says it already is launchd's instance. It hands over only when another
+  instance runs: launchd does not restart a clean exit, so quitting would leave the TV without the app
+  **[designer's call]**. What unregistering the agent does to the instance launchd runs is not known yet (check 9
+  below).
+- **The scripts that outlive the app,** an update's install and the restart's relaunch, survive its exit under launchd.
+  When a job exits, launchd kills what is left in its process group, unless the plist sets `AbandonProcessGroup`.
+  Foundation's `Process` starts each script in a process group of its own, so the agent does not set it **[builder]**.
 - `scripts/build-app.sh` puts the agent's plist into the bundle, and `plutil -lint` checks it.
 
 ## mmc-sim
@@ -178,7 +186,8 @@ Only an instance that launchd started is watched. So:
   local keys, Back, the remote test refusing OK until complete, pairing during setup, German, and "Run setup again".
 - **MMCMacTests (macOS):**
   - the agent's plist in a built app;
-  - the handover's decision (whose instance, which status);
+  - the handover's decision (whose instance, which status), at launch and at the setup's end, where launchd's own
+    instance keeps running;
   - the port retry's bound;
   - the checks running against the real Mac without failing.
 
@@ -193,6 +202,15 @@ Only an instance that launchd started is watched. So:
    not. After logging out and in, it starts.
 5. Opening the app from Finder while the agent is enabled hands over to launchd without a second window.
 6. Settings › Run setup again works, and Finish without start at login removes the agent.
+7. Under launchd (after 4), Settings › Run setup again, then Finish with start at login: the app keeps running, and the
+   log says it already is launchd's instance.
+8. Under launchd, an update installs and the app comes back, as launchd's instance again
+   (`launchctl print gui/$(id -u)/io.github.mac-media-center.app.agent` shows its process). The same for Settings'
+   restart while the pairings cannot be read. If the app does not come back, launchd killed the script with the app,
+   and the agent needs `AbandonProcessGroup`.
+9. Under launchd, Settings › Run setup again, then Finish without start at login. Look for whether the app quits or is
+   stopped as the agent is unregistered, and whether anything opens it again. Until this is known, turning start at
+   login off may leave the TV without the app until it is opened by hand.
 
 ## Decisions made here [designer's call]
 
