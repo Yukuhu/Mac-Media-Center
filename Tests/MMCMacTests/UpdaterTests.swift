@@ -69,6 +69,30 @@ import Testing
         #expect(!Updater.satisfies(URL(fileURLWithPath: "/nothing/here.app"), requirementOf: calculator))
     }
 
+    /// A release signed ad hoc, as a development build is, is refused: it carries Calculator's bundle identifier here,
+    /// so that only the signature tells the two apps apart.
+    @Test func anAppSignedAdHocSatisfiesOnlyItsOwnRequirement() throws {
+        let calculator = URL(fileURLWithPath: "/System/Applications/Calculator.app")
+        let identifier = try #require(Bundle(url: calculator)?.bundleIdentifier)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-adhoc-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = folder.appendingPathComponent("Ad Hoc.app")
+        let macOS = app.appendingPathComponent("Contents/MacOS")
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleExecutable": "adhoc", "CFBundleIdentifier": identifier]
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try plist.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        try FileManager.default.copyItem(
+            at: URL(fileURLWithPath: "/usr/bin/true"), to: macOS.appendingPathComponent("adhoc"))
+        // Signed last: anything written into the bundle afterwards would break its signature.
+        try codesign(["--force", "--sign", "-", app.path])
+
+        // Its own first: an app left unsigned would pass the two refusals below as well.
+        #expect(Updater.satisfies(app, requirementOf: app))
+        #expect(!Updater.satisfies(app, requirementOf: calculator))
+        #expect(!Updater.satisfies(calculator, requirementOf: app))
+    }
+
     @Test func anArchiveMustHoldExactlyTheOneApp() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-update-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -116,5 +140,21 @@ import Testing
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
+    }
+
+    /// Runs codesign as `Updater.unpack` runs ditto, but waits 30 s at most, and stops the test unless it signed.
+    private func codesign(_ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        process.arguments = arguments
+        try process.run()
+        let deadline = Date().addingTimeInterval(30)
+        while process.isRunning, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        let ended = !process.isRunning
+        if !ended { process.terminate() }
+        try #require(ended, "codesign did not end within 30 s")
+        try #require(process.terminationStatus == 0)
     }
 }
