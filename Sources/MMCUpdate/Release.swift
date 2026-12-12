@@ -116,9 +116,10 @@ public enum UpdateRefused: Error, Sendable, Equatable, CustomStringConvertible {
     /// The new app's code signature does not satisfy the running app's designated requirement.
     case codeSignature
 
-    /// Whether the refusal is the release's own, so that it is remembered and the release skipped until a newer one
-    /// appears. A download that is not whole, or an archive this Mac could not unpack, is tried again at the next
-    /// check, as is any other error: the network's, GitHub's, or the update folder's.
+    /// Whether the refusal is taken for the release's own, so that it is remembered and the release skipped until a
+    /// newer one appears: a code signature refusal is, even when the running app's own signature could not be read. A
+    /// download that is not whole, or an archive this Mac could not unpack, is tried again at the next check, as is
+    /// any other error: the network's, GitHub's, or the update folder's.
     public var isRemembered: Bool {
         switch self {
         case .signature, .notOneApp, .bundle, .codeSignature: true

@@ -105,8 +105,8 @@ public final class Updater {
         await installIfIdle()
     }
 
-    /// Stages a newer release if it passes every check. A release refused for what it is is remembered, and skipped
-    /// until a newer one appears; any other failure is logged, and the next check tries again.
+    /// Stages a newer release if it passes every check. A release refused by one of the four checks is remembered, and
+    /// skipped until a newer one appears; any other failure is logged, and the next check tries again.
     private func lookForUpdate() async {
         let candidate: UpdateCandidate
         do {
@@ -184,7 +184,8 @@ public final class Updater {
         // be, so that nothing installs a refused, half-unpacked or missing app in its place.
         staged = nil
         try? FileManager.default.removeItem(at: folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Made anew, or a folder error: what is left of a folder that could not be emptied is not the release's.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let app = try Self.unpack(archive, into: folder)
         // 3. It is this app, at the release's version.
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any] ?? [:]

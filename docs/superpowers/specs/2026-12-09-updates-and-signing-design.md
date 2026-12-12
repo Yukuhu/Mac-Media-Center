@@ -95,13 +95,15 @@ four checks in its defaults (`updateRefusedVersion`). That release, and any olde
 downloaded, at every later check and after a restart. A newer release is checked as usual. The log says why once, when
 the release is refused; each later launch says once, at its first check, that the release is skipped.
 
-Only a fault of the release itself is remembered. These are failures, not refusals: nothing is kept, and the next
-check tries again **[designer's call]**:
+A refusal is meant to be a fault of the release itself. One case is not told apart: check 4 also fails when the
+running app's own code signature cannot be read, as when the app was moved while it runs, and that release is then
+remembered too, until a newer one appears **[builder]**. These are failures, not refusals: nothing is kept, and the
+next check tries again **[designer's call]**:
 
 - a download that fails, that answers with an HTTP status other than 200, or that is not the size GitHub's release
   gives, for the archive or its signature; the sizes are compared before the signature is checked;
 - an archive that `ditto` cannot unpack, which a full disk on the Mac can cause;
-- the update's folder next to the app, when it cannot be made.
+- the update's folder next to the app, when it cannot be emptied or made.
 
 **A newer release replaces a staged one [builder]:** an update still waiting for the screen to turn off is dropped
 as a newer release is unpacked into its folder, before the newer one's last checks. If the newer one is then refused
@@ -186,7 +188,7 @@ release.
 | U5 | Install only while the screen is off and nothing plays; never ask for a password |
 | U6 | Check a minute after start and once a day; follow GitHub's latest release only |
 | U7 | The release repository and the public key are written into the bundle at release time, never committed |
-| U8 | A release refused by one of the four checks is remembered by version and skipped until a newer one; a failed download, an archive that cannot be unpacked or a folder that cannot be made is tried again at the next check |
+| U8 | A release refused by one of the four checks is remembered by version and skipped until a newer one; a failed download, an archive that cannot be unpacked or a folder that cannot be emptied or made is tried again at the next check |
 
 ## Open questions for the owner
 
