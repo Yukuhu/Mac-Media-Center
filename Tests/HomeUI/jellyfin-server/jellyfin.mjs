@@ -188,8 +188,14 @@ export class JellyfinApp {
 export function watchSession(page) {
   const started = Date.now();
   const events = [];
+  // Every line without a token: jellyfin-web puts its token in the socket's and the media's addresses (api_key), which
+  // the browser repeats in its console errors.
+  const redacted = (what) =>
+    String(what)
+      .replace(/([?&](?:api_key|ApiKey)=)[^&'"\s]+/gi, '$1…')
+      .replace(/(Token=")[^"]*"/g, '$1…"');
   const note = (what) => {
-    if (events.length < 400) events.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${what}`);
+    if (events.length < 400) events.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${redacted(what)}`);
   };
   // jellyfin-web's calls to the server, not its own files under /web/.
   const api = (path) => !path.startsWith('/web/') && path !== '/web';
@@ -202,11 +208,18 @@ export function watchSession(page) {
       return '';
     }
   };
-  // Whether a request carries a token, as jellyfin-web sends it, without the token.
+  // Whether a request carries a token, as jellyfin-web sends it, in a header or, for media, in its address: never the
+  // token itself.
   const signed = (request) => {
     const headers = request.headers();
     const authorization = `${headers.authorization ?? ''} ${headers['x-emby-authorization'] ?? ''}`;
-    return /Token="[^"]+"/.test(authorization) || Boolean(headers['x-emby-token'] || headers['x-mediabrowser-token']);
+    const query = new URL(request.url()).searchParams;
+    return (
+      /Token="[^"]+"/.test(authorization) ||
+      Boolean(headers['x-emby-token'] || headers['x-mediabrowser-token']) ||
+      query.has('api_key') ||
+      query.has('ApiKey')
+    );
   };
   const progress = { sent: 0, answered: 0 };
   page.on('request', (request) => {
@@ -269,11 +282,12 @@ export function watchSession(page) {
   const report = async () =>
     `The page, since the watch began:\n  ${events.join('\n  ') || '(nothing)'}\n` +
     `jellyfin-web's stored sign-ins now: ${await stored()}`;
+  const explained = async (error) => {
+    error.message = `${error.message}\n${await report()}`;
+    return error;
+  };
   return {
-    async explained(error) {
-      error.message = `${error.message}\n${await report()}`;
-      return error;
-    },
+    explained,
     /**
      * Waits until jellyfin-web has had a playback progress report answered and has none on its way. jellyfin-web 12.4
      * merges a report made while another is on its way into that one, and so drops it: a pause then never reaches the
@@ -281,8 +295,15 @@ export function watchSession(page) {
      */
     async noProgressReportOnItsWay({ timeout = 10_000 } = {}) {
       await expect
-        .poll(() => progress.answered >= 1 && progress.answered === progress.sent, { timeout })
-        .toBe(true);
+        .poll(() => progress.answered >= 1 && progress.answered === progress.sent, {
+          timeout,
+          message: 'a progress report answered and none on its way',
+        })
+        .toBe(true)
+        .catch(async (error) => {
+          error.message = `${error.message}\nProgress reports: ${progress.sent} sent, ${progress.answered} answered`;
+          throw await explained(error);
+        });
     },
     async controllable(approver, deviceId, { timeout = 10_000 } = {}) {
       const deadline = Date.now() + timeout;
@@ -302,10 +323,10 @@ export function watchSession(page) {
 }
 
 /**
- * Leaves the page after a test, for `test.afterEach`. Jellyfin 12.4's server ends itself when a web socket closes
- * without its closing handshake ("Unhandled Exception", WebSocketException then ObjectDisposedException), as Playwright
- * closing a page with jellyfin-web in it can leave jellyfin-web's socket; every later test then finds no server.
- * Leaving the page first closes the socket as a browser does on leaving a page, handshake and all.
+ * Leaves the page after a test, for `test.afterEach`. Once in eight CI jobs, Jellyfin 12.4's server ended itself
+ * ("Unhandled Exception", a WebSocketException for a socket closed without its closing handshake, then an
+ * ObjectDisposedException) as Playwright closed a page holding jellyfin-web's socket, and every later test found no
+ * server. Leaving the page first closes the socket as a browser does on leaving a page, handshake and all.
  */
 export async function leaveJellyfin({ page }) {
   await page.goto('about:blank').catch(() => {});
