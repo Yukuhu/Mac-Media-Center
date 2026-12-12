@@ -2,6 +2,7 @@
 // JELLYFIN_TEST_USER, JELLYFIN_TEST_PASSWORD and JELLYFIN_TEST_ITEM, and what Home Control and other Jellyfin apps do
 // on it: sign in as the user, approve a Quick Connect code, list the devices signed in, play to a session.
 import crypto from 'node:crypto';
+import { expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
 const URL_ = process.env.JELLYFIN_TEST_URL;
@@ -187,8 +188,11 @@ export class JellyfinApp {
 export function watchSession(page) {
   const started = Date.now();
   const events = [];
-  const note = (what) => events.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${what}`);
-  const watched = (path) => path.startsWith('/Sessions/Capabilities') || path.startsWith('/Sessions/Playing');
+  const note = (what) => {
+    if (events.length < 400) events.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${what}`);
+  };
+  // jellyfin-web's calls to the server, not its own files under /web/.
+  const api = (path) => !path.startsWith('/web/') && path !== '/web';
   // What a playback report says, as jellyfin-web sends it: its event and whether the player is paused.
   const playback = (request) => {
     try {
@@ -198,37 +202,87 @@ export function watchSession(page) {
       return '';
     }
   };
+  // Whether a request carries a token, as jellyfin-web sends it, without the token.
+  const signed = (request) => {
+    const headers = request.headers();
+    const authorization = `${headers.authorization ?? ''} ${headers['x-emby-authorization'] ?? ''}`;
+    return /Token="[^"]+"/.test(authorization) || Boolean(headers['x-emby-token'] || headers['x-mediabrowser-token']);
+  };
+  const progress = { sent: 0, answered: 0 };
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (!watched(path)) return;
-    note(`${request.method()} ${path}${path.startsWith('/Sessions/Playing') ? playback(request) : ''}`);
+    if (!api(path)) return;
+    if (path === '/Sessions/Playing/Progress') progress.sent += 1;
+    const body = path.startsWith('/Sessions/Playing') ? playback(request) : '';
+    note(`${request.method()} ${path}${signed(request) ? '' : ' (no token)'}${body}`);
   });
   page.on('response', (response) => {
     const path = new URL(response.url()).pathname;
-    if (watched(path)) note(`${path} answered ${response.status()}`);
+    if (!api(path)) return;
+    if (path === '/Sessions/Playing/Progress') progress.answered += 1;
+    note(`${path} answered ${response.status()}`);
+  });
+  page.on('requestfailed', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/Sessions/Playing/Progress') progress.answered += 1;
+    if (api(path)) note(`${path} failed: ${request.failure()?.errorText}`);
+  });
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) note(`at ${new URL(frame.url()).pathname}${new URL(frame.url()).hash}`);
+  });
+  page.on('console', (message) => {
+    if (!['error', 'warning'].includes(message.type())) return;
+    note(`console ${message.type()}: ${message.text().slice(0, 160)}`);
   });
   page.on('websocket', (socket) => {
     const path = new URL(socket.url()).pathname;
     note(`web socket ${path} opened`);
-    socket.on('framereceived', ({ payload }) => {
+    const told = (direction) => ({ payload }) => {
       try {
         const message = JSON.parse(String(payload));
         if (!/KeepAlive/.test(message.MessageType)) {
-          note(`server sent ${message.MessageType} ${JSON.stringify(message.Data ?? null).slice(0, 120)}`);
+          note(`${direction} ${message.MessageType} ${JSON.stringify(message.Data ?? null).slice(0, 120)}`);
         }
       } catch {
         // Not JSON: nothing jellyfin-web acts on.
       }
-    });
+    };
+    socket.on('framereceived', told('server sent'));
+    socket.on('framesent', told('page sent'));
     socket.on('close', () => note(`web socket ${path} closed`));
     socket.on('socketerror', (error) => note(`web socket ${path} failed: ${error}`));
   });
   page.on('pageerror', (error) => note(`page error: ${error.message}`));
-  const report = () => `The page, since the watch began:\n  ${events.join('\n  ') || '(nothing)'}`;
+  // Whether jellyfin-web's stored sign-ins still hold a token for a server: never the token itself.
+  const stored = () =>
+    page
+      .evaluate(() => {
+        try {
+          const saved = JSON.parse(window.localStorage.getItem('jellyfin_credentials') ?? 'null');
+          const servers = Array.isArray(saved?.Servers) ? saved.Servers : [];
+          return `${servers.length} server(s), ${servers.filter((server) => server?.AccessToken).length} with a token`;
+        } catch (error) {
+          return `unreadable: ${error}`;
+        }
+      })
+      .catch((error) => `not read: ${error.message}`);
+  const report = async () =>
+    `The page, since the watch began:\n  ${events.join('\n  ') || '(nothing)'}\n` +
+    `jellyfin-web's stored sign-ins now: ${await stored()}`;
   return {
-    explained(error) {
-      error.message = `${error.message}\n${report()}`;
+    async explained(error) {
+      error.message = `${error.message}\n${await report()}`;
       return error;
+    },
+    /**
+     * Waits until jellyfin-web has had a playback progress report answered and has none on its way. jellyfin-web 12.4
+     * merges a report made while another is on its way into that one, and so drops it: a pause then never reaches the
+     * server. Its next report comes 10 s after the last, so a step taken now has that long without one.
+     */
+    async noProgressReportOnItsWay({ timeout = 10_000 } = {}) {
+      await expect
+        .poll(() => progress.answered >= 1 && progress.answered === progress.sent, { timeout })
+        .toBe(true);
     },
     async controllable(approver, deviceId, { timeout = 10_000 } = {}) {
       const deadline = Date.now() + timeout;
@@ -240,7 +294,7 @@ export function watchSession(page) {
       }
       const kept = await approver.sessionsInFull(deviceId);
       throw new Error(
-        `No session of the device that Home Control may control after ${timeout / 1000} s.\n${report()}\n` +
+        `No session of the device that Home Control may control after ${timeout / 1000} s.\n${await report()}\n` +
           `The server's sessions of the device:\n  ${JSON.stringify(kept, null, 2).replaceAll('\n', '\n  ')}`,
       );
     },
