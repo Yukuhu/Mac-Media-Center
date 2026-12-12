@@ -53,6 +53,11 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
   - at once when the hub cancels it because Home Control gave up. The hub then ignores the answer.
 
   In every case the prompt leaves the state.
+- **The host hears of each prompt that opens [designer's call, pending the owner, 2026-12-12]** (P13): the host
+  installs a hook (`whenOpened`), which `approve` calls in the same step as it puts the prompt into the state, before
+  any key or page can see it, and for nothing else. The hub announces every request without a key (`promptShown`) as
+  it starts the prompter's task, before the prompter decides, so the announcement cannot tell a prompt from a request
+  declined at once. What the host does for a prompt that opens is under P11 below.
 - **`answer(id:accept:)`** takes the page's answer. An answer to any other `id` (a prompt already over) is ignored.
 - **Arm time [owner, 2026-12-12]:** an Allow that comes less than `armTime` after
   `approve` put the prompt into the state is no answer: the prompt stays open, no wait starts, and the prompt still
@@ -79,8 +84,9 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
   shortens an arm that runs: a handoff that ends a second after the screen turned on leaves the longer arm to its end,
   and `armMs` is what is left of it. The prompt's time and the page's countdown go on as they were. Without an open
   prompt nothing changes, and a prompt whose answer came already keeps it. One thing is kept even then: when the screen
-  turned on. A prompt that opens less than `wakeArmTime` later has the rest of the longer arm, because the hub
-  announces a prompt as its task starts, and the screen may turn on for it just before the prompt is open.
+  turned on. A prompt that opens less than `wakeArmTime` later has the rest of the longer arm, because the screen may
+  have turned on just before, for a key or by itself, and the TV may still be lighting up. A prompt that turns the
+  screen on itself opens first, and the screen's turning on starts its longer arm (P13).
 
   The host calls it where the prompt becomes visible, before any key can reach it: once the screen is off, every key
   only turns it on, and the arm starts again before the screen counts as on; during a handoff the router lets only Home
@@ -96,11 +102,20 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
   until then. Meanwhile the router lets no key but Home reach the prompt, as during a handoff, and Home declines it.
   Then the prompt's arm starts again (`.fullScreenEnded`), and only then does the router let keys reach it. A
   stranger's prompt therefore ends the viewer's full screen, as it wakes a screen that was off: whoever asks has to see
-  it. The hub may announce a prompt before it is open: one that opens while the player leaves full screen is covered
-  too, and one that opens after shows at once, with its own arm. Without a player in full screen nothing changes.
+  it. Only a prompt that opens does either (P13): a request the prompter declines at once, as during its address's
+  30 s wait, shows nothing, and leaves both a player in full screen and a screen that is off as they were. Without a
+  player in full screen nothing else changes.
   Not covered: a player that goes full screen while a prompt is open. The remote's keys and clicks go to the prompt
   then, not to the player, and WebKit takes full screen only from a key or a click, so only the Mac's own mouse or
   keyboard could do it.
+- **Out of reach until the host has looked [designer's call, pending the owner, 2026-12-12]** (P13): the host learns of
+  a prompt from the prompter's hook, in the same step as the prompt opens, and sets `overlayCovered` in that step; its
+  power task then asks the platform whether a player is in full screen. So no key but Home reaches a new prompt before
+  the host knows whether one covers it. It knows at once unless its power task is busy (a volume key, or an earlier
+  prompt's player still leaving full screen). With no player in full screen the prompt is then in reach, before the
+  screen has woken if it was off (while it is off, keys only turn it on), with its arm as it was; with one, the screen
+  turns on, the player leaves full screen and the arm starts again, as above. A look for a prompt that has gone since
+  leaves a newer prompt covered until the host has looked for that one.
 - **The Mac's screens change [designer's call, pending the owner, 2026-12-12]** (P12): a TV that drops its link while
   off, switched off and on with its own remote, comes back to the Mac only as a change of its screens
   (`NSApplication.didChangeScreenParametersNotification`), while the host counts the screen as on all along. So the
@@ -231,7 +246,8 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     prompt that opens just after the screen turned on taking the rest of the longer arm, and one after it the usual;
     a re-arm never shortening the arm that runs; the `arm` moving on each re-arm and on no other change of the state,
     and the prompt's time and countdown as they were; no change without an open prompt; a player leaving full screen
-    starting the usual arm;
+    starting the usual arm; the host hearing of each prompt as it opens, in the same step, and of no request declined
+    at once;
   - **the router:** a long OK with a prompt open, alone, above the keyboard or with a surface in front, delivered
     nowhere; a short OK and a long MENU still reaching the overlay; with a prompt behind an app handed over to, every
     key but Home delivered nowhere, and Home to the overlay first; the same with a prompt under a player in full
@@ -241,7 +257,9 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), one open as the
     display woke by itself, and one open as the screens changed, each taking no Allow for 4.5 s; a prompt under a player
     in full screen taking the player out, reached by no key until it is, then taking no Allow for 0.5 s; one with no
-    player in full screen leaving the players and its arm as they were;
+    player in full screen leaving the players and its arm as they were; a new prompt reached by no key but Home until
+    the host has looked for a player in full screen, a newer one staying so after the host's look for one gone since;
+    a request declined at once within its address's wait leaving a player in full screen, and the screen off (P13);
   - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
   - **the feed:** one-shot messages reach the subscribers and are not kept;
   - **the hub:** `pairingFailed` on a store failure;
@@ -299,6 +317,7 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 | P10 | A prompt nobody could see arms again when it can be: when a handoff ends, for 1 s on the page and 0.5 s on the host; when the screen turns on, for 5 s and 4.5 s, as the TV lights up some seconds after the display wakes. A prompt that opens within 4.5 s of the screen turning on has the rest of that arm, and a re-arm never shortens one that runs **[designer's call, pending the owner, 2026-12-12]** |
 | P11 | A prompt that opens while a surface's player is in full screen, which on macOS covers the overlay, takes the player out of full screen; until it is out, no key but Home reaches the prompt, and then the prompt arms again as after a handoff **[designer's call, pending the owner, 2026-12-12]** |
 | P12 | When the Mac's screens change, as when a TV that drops its link while off is turned on with its own remote, an open prompt arms again as when the screen turns on; a TV that keeps its link shows the Mac nothing, and is not covered **[designer's call, pending the owner, 2026-12-12]** |
+| P13 | Only a prompt that opens on the TV wakes the screen and takes a player out of full screen: a request declined without one, as during its address's wait, does neither. A new prompt takes no key but Home from the step it opens in until the host has looked for a player in full screen over it **[designer's call, pending the owner, 2026-12-12]** |
 
 ## Open questions for the owner
 

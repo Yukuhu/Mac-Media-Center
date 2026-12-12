@@ -381,9 +381,9 @@ takes no Allow for `--prompt-arm`. A prompt nobody could see arms again once the
 comes back from Steam (`--prompt-arm` in `mmc-sim`), and for 5 seconds once the screen turned on, the prompt's own wake
 included (`--prompt-wake-arm`, 4.5 seconds, in `mmc-sim`). A long press of OK never answers it. An address that was
 declined, that let its prompt time out, or that withdrew a prompt within 10 minutes of withdrawing another (by closing
-its connection while prompting) is declined without a prompt for 30 seconds. The answer prints
-`{"event":"promptAnswer","answer":"accept"}` before the hub's own lines, and the overlay shows a short toast when the
-pairing worked or failed.
+its connection while prompting) is declined without a prompt for 30 seconds, and the TV does nothing for it: the screen
+stays off, and a player in full screen stays so. The answer prints `{"event":"promptAnswer","answer":"accept"}` before
+the hub's own lines, and the overlay shows a short toast when the pairing worked or failed.
 
 **Pairings that cannot be read:** with or without `--pairing tv`, a pairings file that exists but cannot be read
 (make `pairings.json` in the data directory a folder to try it) turns every paired Home Control away until the app

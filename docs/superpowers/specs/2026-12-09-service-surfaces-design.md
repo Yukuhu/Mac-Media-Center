@@ -122,7 +122,8 @@ Per-service rules (§11.2) can refine this once helper scripts are allowed.
 On macOS WebKit shows a player in full screen in a window of its own, above the MMC's window, the overlay included. A
 pairing prompt that opens then takes the player out of full screen, as Back would, so that it can be seen; until the
 player is out, no key but Home reaches the prompt, and then the prompt arms again
-([pairing prompt](2026-12-09-pairing-prompt-design.md), P11). The on-screen keyboard and the volume indicator are not
+([pairing prompt](2026-12-09-pairing-prompt-design.md), P11). A request declined without a prompt, as during its
+address's wait, leaves the player in full screen (P13). The on-screen keyboard and the volume indicator are not
 handled this way: over a player in full screen they stay behind it.
 
 ### Opening

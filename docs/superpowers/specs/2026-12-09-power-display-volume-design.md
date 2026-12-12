@@ -64,6 +64,11 @@ The host keeps whether the screen is on. It starts on.
 - **The platform tells the host** when the display sleeps or wakes for any other reason, and the host tells Home
   Control. Only a change is reported.
 - **A pairing prompt turns the screen on [designer's call]:** whoever adds the Mac in Home Control has to see it.
+  **Only a prompt that opens on the TV does [designer's call, pending the owner, 2026-12-12]:** the prompter tells the
+  host as it opens one, not the hub's announcement of the request, so a request it declines at once, as during its
+  address's 30 s wait, shows nothing and leaves the screen off. So does pairing in `mmc-sim` answered by its simulated
+  user (`--pairing accept` and the like), which shows no prompt on the TV
+  ([pairing prompt](2026-12-09-pairing-prompt-design.md), P13).
 - **A pairing prompt arms again once the screen is on [designer's call, pending the owner, 2026-12-12]:** with the
   screen off nobody sees a prompt, and over HDMI-CEC the TV lights up some seconds after the Mac wakes the display,
   which the Mac cannot see. So when the screen turns on with a prompt open (by its own wake, by any key, or by the
@@ -122,7 +127,8 @@ The host keeps whether the screen is on. It starts on.
   - a display change from the platform is reported to Home Control once;
   - the idle time turns the screen off, a key starts the count again, a playing video defers it, "never" never does,
     and a new idle time restarts it;
-  - a pairing prompt turns the screen on;
+  - a pairing prompt turns the screen on, and a request declined without one, within its address's wait, leaves it
+    off;
   - a prompt that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), one open as
     the display woke by itself, and one open as the screens changed take no Allow for 4.5 s;
   - the volume steps: up, down, clamping at 0 and 1, unmuting, mute, and an output the Mac cannot change;
@@ -160,6 +166,7 @@ The host keeps whether the screen is on. It starts on.
 | W8 | In-page volume waits for the terms-of-use review (D18) |
 | W9 | A pairing prompt open as the screen turns on takes no OK for 5 s, and no Allow on the host for 4.5 s **[designer's call, pending the owner, 2026-12-12]** |
 | W10 | So does one open as the Mac's screens change, as when a TV that drops its link while off is turned on with its own remote **[designer's call, pending the owner, 2026-12-12]** |
+| W11 | Only a prompt that opens on the TV turns the screen on: a request declined without one, as during its address's wait, leaves it off **[designer's call, pending the owner, 2026-12-12]** |
 
 ## Open questions for the owner
 
