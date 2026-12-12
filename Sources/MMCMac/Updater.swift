@@ -29,6 +29,8 @@ public final class Updater {
     private var checking: Task<Void, Never>?
     private var staged: Staged?
     private var screenOff = false
+    /// An installer was started: no second one starts while the app quits.
+    private var installing = false
     /// The refused release this launch has logged as skipped: the log says so once per launch, not at every check.
     private var skipLogged: AppVersion?
 
@@ -202,13 +204,20 @@ public final class Updater {
 
     // MARK: Installing
 
-    /// Whether an update may install now: the screen is off and nothing plays.
+    /// Whether an update may install now: the screen is off and nothing plays. What plays is asked first, and the
+    /// screen read once it answered, as it is then.
     func mayInstall() async -> Bool {
-        UpdateTiming.mayInstall(screenOn: !screenOff, playing: await playing())
+        let plays = await playing()
+        return UpdateTiming.mayInstall(screenOn: !screenOff, playing: plays)
     }
 
     private func installIfIdle() async {
-        guard let staged, await mayInstall() else { return }
+        guard staged != nil, !installing else { return }
+        // Read again once what plays answered: meanwhile a check may have dropped the update, or a second call, as the
+        // display's sleep reports the screen off a second time, may have started its installer. From here to quitting
+        // nothing waits, so no other call comes between.
+        guard await mayInstall(), !installing, let staged else { return }
+        installing = true
         let backup = running.deletingLastPathComponent().appendingPathComponent(".Mac Media Center.app.old")
         try? FileManager.default.removeItem(at: backup)
         let script = Process()
@@ -220,6 +229,7 @@ public final class Updater {
             try script.run()
         } catch {
             Log.app.error("update \(staged.version.description, privacy: .public) could not start its installer")
+            installing = false
             return
         }
         Log.app.info("installing update \(staged.version.description, privacy: .public): quitting")
