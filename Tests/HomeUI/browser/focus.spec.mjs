@@ -1,5 +1,6 @@
 // Focus never moves by itself once a key was pressed: not with time, and not when the state changes around the focused
-// item. Until the first key it follows the start, which start-focus.spec.mjs covers.
+// item. Until the first key, and after a pairing until the next, it follows the start, which start-focus.spec.mjs
+// covers.
 import { expect, test } from './fixtures.mjs';
 
 test('focus stays put while time passes', async ({ home }) => {
@@ -14,11 +15,12 @@ test('focus stays put while time passes', async ({ home }) => {
 });
 
 test('focus stays on its item while the state changes around it', async ({ home }) => {
-  await home.press('ArrowDown', 'ArrowRight', 'ArrowRight');
+  // Paired first: a pairing makes the focus follow the start again until the next key (start-focus.spec.mjs).
+  await home.change({ command: 'home', paired: true, homeControl: 'connected' });
+  await expect(home.pairCard).toBeHidden();
+  await home.press('ArrowRight', 'ArrowRight');
   await home.expectFocus('app:prime');
   const changes = [
-    // Pairing removes the row above; focus stays on the same tile.
-    [{ command: 'home', paired: true, homeControl: 'connected' }, (h) => expect(h.pairCard).toBeHidden()],
     [
       { command: 'state', power: 'on', nowPlaying: { title: 'Big Buck Bunny', state: 'playing' } },
       (h) => expect(h.nowPlaying).toHaveText('Big Buck Bunny'),

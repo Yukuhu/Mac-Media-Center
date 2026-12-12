@@ -1,6 +1,7 @@
 // The focus at the start (docs/superpowers/specs/2026-12-09-home-screen-design.md, "Until the first key, focus follows
 // the start"): until the household presses a key the rows act on, the focus goes to the start whenever the rows change,
 // so Home Control's rows arriving after the page's first state take it. After that first key, it never moves by itself.
+// A pairing makes it follow the start again, until the next such key; an outage does not.
 import { GRACE_MS, expect, launchSim, test } from './fixtures.mjs';
 import { FEED, feedImages, longRows, snapshot, withRows } from './feed-data.mjs';
 import { connectHomeControl, helloPaired, pairAndConnect } from './home-control.mjs';
@@ -79,19 +80,120 @@ test('Home counts as the first key', async ({ home, sim, page }) => {
   control.drop();
 });
 
-test('OK counts as the first key, as on the pairing card before pairing', async ({ home, sim, page }) => {
-  // OK on the pairing card opens its help; Back closes it.
-  await home.expectFocus('pair');
+test('OK counts as the first key', async ({ home, sim, page }) => {
+  const control = await pairAndConnect(sim, FEED);
+  await expect(home.pairCard).toBeHidden();
+  // Jellyfin's tile, with no server from Home Control, opens the panel that says where to set it up.
+  await home.expectFocus('app:jellyfin');
   await home.press('Enter');
   await expect(home.panel).toBeVisible();
   await home.press('Escape');
-  const control = await pairAndConnect(sim, FEED);
-  await expect(home.pairCard).toBeHidden();
-  const first = await home.tiles.first().getAttribute('data-item');
+  await expect(home.panel).toBeHidden();
   control.send(snapshot(server, await page.evaluate(() => Date.now())));
   await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
-  await home.expectFocus(first);
+  await home.expectFocus('app:jellyfin');
   control.drop();
+});
+
+test('a pairing makes the focus follow the start again, after OK on the pairing card to read its help', async ({
+  home,
+  sim,
+  page,
+}) => {
+  // Paused, so that the hero can only have followed at once, not after its rest.
+  await home.pauseClock();
+  // OK on the pairing card, a first key, opens its help; the phone pairs while it is open.
+  await home.expectFocus('pair');
+  await home.press('Enter');
+  await expect(home.panel).toBeVisible();
+  const control = await pairAndConnect(sim, FEED);
+  await home.expectLink('connected');
+  // The help does not close by itself. OK on its Back button closes it, and is no first key.
+  await expect(home.panel).toBeVisible();
+  await home.press('Enter');
+  await expect(home.panel).toBeHidden();
+  await home.expectFocus('app:jellyfin');
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  await expect(home.heroTitle).toHaveText('The Long Way Home');
+  control.drop();
+});
+
+test('after a pairing, an arrow before Home Control’s rows is the first key again', async ({ home, sim, page }) => {
+  await home.press('ArrowDown', 'ArrowRight', 'ArrowRight');
+  await home.expectFocus('app:prime');
+  const control = await pairAndConnect(sim, FEED);
+  await expect(home.pairCard).toBeHidden();
+  // The pairing took the focus to the start, the Apps row's first tile for now.
+  await home.expectFocus('app:jellyfin');
+  await home.press('ArrowRight');
+  await home.expectFocus('app:youtube');
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  await home.expectFocus('app:youtube');
+  control.drop();
+});
+
+test('someone moving through the Apps row when the phone pairs: Home Control’s rows take the focus', async ({
+  home,
+  sim,
+  page,
+}) => {
+  await home.pauseClock();
+  await home.press('ArrowDown', 'ArrowRight', 'ArrowRight');
+  await home.expectFocus('app:prime');
+  const control = await withRows(home, sim, server);
+  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  await expect(home.heroTitle).toHaveText('The Long Way Home');
+  control.drop();
+});
+
+test('someone in Settings when the phone pairs: the focus follows the start under it, unseen', async ({
+  home,
+  sim,
+  page,
+}) => {
+  await home.pauseClock();
+  await home.openSettings();
+  await home.expectSettingsFocus('pair-help');
+  const control = await pairAndConnect(sim, FEED);
+  await home.expectSettingsFocus('unpair');
+  // Keys in Settings and its unpair dialog before Home Control's rows are no first key.
+  await home.press('Enter');
+  await expect(home.dialog).toBeVisible();
+  await home.press('Enter');
+  await expect(home.dialog).toBeHidden();
+  await home.press('ArrowRight');
+  await home.expectSettingsFocus('run-setup');
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  // Under Settings no ring shows, but the hero behind it shows where the focus is.
+  await expect(home.settings).toBeVisible();
+  await expect(home.focused).toHaveCount(0);
+  await expect(home.heroTitle).toHaveText('The Long Way Home');
+  // Back closes Settings, and is no first key either.
+  await home.press('Escape');
+  await expect(home.settings).toBeHidden();
+  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  expect(sim.events.filter((event) => event.event === 'unpaired')).toEqual([]);
+  control.drop();
+});
+
+test('unpairing and pairing again makes the focus follow the start again', async ({ home, sim, page }) => {
+  const control = await withRows(home, sim, server);
+  await home.press('ArrowDown');
+  const live = page.locator('[data-row="feed:live.today"] [data-item]').first();
+  await home.expectFocus(await live.getAttribute('data-item'));
+  control.drop();
+  sim.send({ command: 'unpair' });
+  await sim.event((event) => event.event === 'unpaired', 'unpaired line');
+  await expect(home.pairCard).toBeVisible();
+  // Unpairing itself starts nothing: the focus does not go to the pairing card.
+  await home.expectFocus('app:jellyfin');
+  const again = await withRows(home, sim, server);
+  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  again.drop();
 });
 
 test('MENU counts as the first key, even on a tile without a menu', async ({ home, sim, page }) => {
@@ -189,6 +291,45 @@ test('after the app starts again, the kept rows take the focus before any key', 
     await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
     const first = await firstTile(page).getAttribute('data-item');
     await expect(page.locator('#rows .is-focused')).toHaveAttribute('data-item', first);
+    back.drop();
+  } finally {
+    await page.close();
+    await again.quit();
+  }
+});
+
+test('a page that starts paired is not set back by Home Control coming: a key before its rows holds', async ({
+  sim,
+  browser,
+}) => {
+  const control = await pairAndConnect(sim, FEED);
+  control.send(snapshot(server, Date.now()));
+  await sim.event((event) => event.event === 'feed', 'feed line');
+  control.drop();
+  await sim.quit();
+
+  const again = await launchSim(sim.dataDir);
+  const page = await browser.newPage();
+  try {
+    await page.goto(again.url);
+    await expect(page.locator('body[data-ready]')).toBeAttached();
+    // Paired from the page's first state, and Home Control not back yet: an arrow on the Apps row is the first key.
+    const focused = page.locator('#rows .is-focused');
+    await expect(focused).toHaveAttribute('data-item', 'app:jellyfin');
+    await page.keyboard.press('ArrowRight');
+    await expect(focused).toHaveAttribute('data-item', 'app:youtube');
+    const back = await connectHomeControl(again);
+    back.send({ ...helloPaired(control.clientKey), features: FEED });
+    await back.next('welcome');
+    // The kept rows, then Home Control's snapshot with a tile more, leave the focus where the key put it.
+    await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+    await expect(focused).toHaveAttribute('data-item', 'app:youtube');
+    const fresh = snapshot(server, Date.now(), { version: 2 });
+    const [resume, ...rest] = fresh.rails;
+    back.send({ ...fresh, rails: [{ ...resume, items: [...resume.items, ADDED] }, ...rest] });
+    await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(3);
+    await expect(focused).toHaveCount(1);
+    await expect(focused).toHaveAttribute('data-item', 'app:youtube');
     back.drop();
   } finally {
     await page.close();

@@ -57,11 +57,13 @@ const NOTICES = { unreachable: 'unreachable', storeFailed: 'storeFailed' };
 
 const view = createView(document);
 let model = createModel();
-/** The focus engine's focus on the home screen; it stays put while a layer is open above it. */
+/** The focus engine's focus on the home screen; keys on a layer open above it never move it. */
 let focus = null;
 /**
- * Whether the household has pressed a key the home screen's rows act on since the page loaded. Until then the focus
- * follows the start as the rows change; after it, focus never moves by itself (H6 as amended on 2026-12-11).
+ * Whether the household has pressed a key the home screen's rows act on since the page loaded, or since the Mac was
+ * last paired. Until then the focus follows the start as the rows change; after it, focus never moves by itself (H6 as
+ * amended on 2026-12-11). A pairing sets it back, so that the home screen opens on Home Control's top row once its rows
+ * arrive, whatever was pressed before; an outage does not.
  */
 let touched = false;
 /**
@@ -101,6 +103,8 @@ const bridge = connectBridge((message) => {
   }
   const state = readState(message);
   if (state === null) return;
+  // Paired just now, from a state that said unpaired (not the page's first state): the focus follows the start again.
+  if (model.state?.paired === false && state.paired) touched = false;
   model = receive(model, state, Date.now());
   refresh();
 });
@@ -297,7 +301,10 @@ function openSettings() {
   draw();
 }
 
-/** Closes Settings, if open, and tells the host the home screen is back. Focus on the home screen never moved. */
+/**
+ * Closes Settings, if open, and tells the host the home screen is back. Keys in Settings never moved the home screen's
+ * focus; a pairing meanwhile may have (`touched`).
+ */
 function closeSettings() {
   if (settings === null) return;
   settings = null;
