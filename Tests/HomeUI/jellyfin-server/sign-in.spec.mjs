@@ -5,7 +5,16 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../browser/fixtures.mjs';
 import { pairAndConnect } from '../browser/home-control.mjs';
-import { JellyfinApp, MMC_CLIENT, SERVER_URL, newDeviceId, quickConnect, sameId, watchSession } from './jellyfin.mjs';
+import {
+  JellyfinApp,
+  MMC_CLIENT,
+  SERVER_URL,
+  leaveJellyfin,
+  newDeviceId,
+  quickConnect,
+  sameId,
+  watchSession,
+} from './jellyfin.mjs';
 
 const JELLYFIN = ['control.v1', 'jellyfin.v1'];
 
@@ -19,6 +28,8 @@ async function homeControlNamingServer(sim, app) {
 
 const signInStep = (step) => (event) => event.event === 'jellyfinSignIn' && event.step === step;
 const signedIn = (event) => event.event === 'jellyfinSignedIn';
+
+test.afterEach(leaveJellyfin);
 
 test('Home Control approves the code on the TV, and the MMC signs in to Jellyfin as its user', async ({
   overlay,
