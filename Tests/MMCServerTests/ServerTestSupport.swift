@@ -395,6 +395,38 @@ func freePort() async throws -> Int {
     throw NoPort()
 }
 
+/// Starts `server` on the port that another server of the test has just let go of with `stop()`; returns the bound
+/// port. The stop must have let go of it in this process: no descriptor of the process is bound to the port any more.
+func startOnReleasedPort(_ server: ControlServer, sourceLocation: SourceLocation = #_sourceLocation) async throws -> Int
+{
+    let held = descriptors(boundTo: server.port)
+    #expect(
+        held.isEmpty, "this process still has descriptors \(held) bound to port \(server.port)",
+        sourceLocation: sourceLocation)
+    return try await server.start()
+}
+
+/// This process's sockets whose own address has `port`: listeners, and connections accepted on it. Looks at the
+/// first 65536 descriptors, which hold every one a test opens.
+func descriptors(boundTo port: Int) -> [Int32] {
+    (0..<min(getdtablesize(), 1 << 16)).filter { fd in
+        var address = sockaddr_storage()
+        var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        let named = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard named == 0 else { return false }
+        let boundPort: UInt16? = withUnsafePointer(to: address) { storage in
+            switch Int32(storage.pointee.ss_family) {
+            case AF_INET: storage.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_port }
+            case AF_INET6: storage.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_port }
+            default: nil
+            }
+        }
+        return boundPort.map { Int(UInt16(bigEndian: $0)) } == port
+    }
+}
+
 /// The `type` of a JSON message; nil when `text` is nil or not a JSON object with a string `type`.
 func messageType(_ text: String?) -> String? {
     guard let text,
