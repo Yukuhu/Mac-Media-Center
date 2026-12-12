@@ -187,11 +187,25 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   grace. The layout checks and screenshots cover three looks with rows, and now measure only what shows inside the
   rows' view, and a feed tile's ring round its picture.
 - The artwork fetcher is a URLSession delegate, which sees the head before the body and each part of the body as it
-  comes. On Linux (`mmc-sim`), FoundationNetworking reads on while the delegate catches up: on a loaded machine the
-  loopback test saw up to 1.2 MiB more written past 4 MiB before the cancel landed, so the test allows 8 MiB of a
-  32 MiB body; what is kept stops at 4 MiB. FoundationNetworking also holds the 10 s only as the longest wait for more
-  bytes: a server that keeps sending a little keeps its fetch, and its turn, as long as it sends. Apple's URLSession
-  documents the 10 s as a limit on the whole fetch.
+  comes; what it keeps stops at 4 MiB. How much more the transport reads before the cut-off lands is not up to the
+  fetcher:
+  - Apple's URLSession reads in step with its delegate. On a macOS CI runner, 4.1 to 4.4 MiB of an endless 32 MiB body
+    were written, the rest past 4 MiB in the kernel's buffers.
+  - FoundationNetworking (Linux, so `mmc-sim`) hands the delegate each 16 KiB as an operation on the delegate queue and
+    reads on without waiting for it; it never pauses a transfer. A delegate queue made by URLSession runs each of its
+    operations on the shared dispatch pool, so while other work fills that pool the delegate falls further behind with
+    every MiB: on a Linux CI runner, once 2.1, 3.5, 5.2 and 5.4 MiB behind at its first to fourth MiB. With
+    `MMCHomeTests` running beside it on 4 CPUs, 14.8 to 24.4 MiB of the body were written; on a Linux CI runner 4.1 to
+    14.5 MiB in 20 runs, and run 49023729079 failed on 8.9 MiB, past the 8 MiB the test allowed. So the fetcher's
+    delegate queue runs on a serial dispatch queue that only artwork fetchers use: 4.1 to 4.5 MiB measured the same way
+    locally, and 4.1 to 4.4 MiB in 20 runs on a Linux CI runner.
+  - The cancel, which reaches the transfer after two turns of a work queue that every session in the process shares,
+    let at most 0.3 MiB more through on the Linux CI runner, and the kernel's buffers held at most 0.13 MiB.
+
+  Nothing in FoundationNetworking bounds how far it reads ahead, so the test writes no free-running body: its server
+  writes the byte past 4 MiB, then holds the connection, and the fetcher must hang up on that byte. FoundationNetworking
+  also holds the 10 s only as the longest wait for more bytes: a server that keeps sending a little keeps its fetch, and
+  its turn, as long as it sends. Apple's URLSession documents the 10 s as a limit on the whole fetch.
 
 ## Out of scope
 

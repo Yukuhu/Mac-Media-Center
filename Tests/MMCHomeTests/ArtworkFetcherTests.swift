@@ -24,18 +24,26 @@ import Testing
         }
     }
 
-    /// A body that gives no length and goes on is cut off once it passes `maxBytes`. The server gets to write a little
-    /// more than that, what the transport read before the cancel reached it, and not the 32 MiB it has. (Up to 1.2 MiB
-    /// more was seen on a loaded Linux machine, where FoundationNetworking reads on while its delegate catches up.)
+    /// A body that gives no length and goes on is cut off once it passes `maxBytes`. The server writes `maxBytes` bytes
+    /// of its 32 MiB and one more, then holds the connection and writes nothing more, so only the fetcher can end it:
+    /// it hangs up on that byte, or it waits for more and the server sees no hang-up. A server that wrote on would not
+    /// do: the transport reads ahead of the fetcher by however far the fetcher's turns lag, not by any fixed amount.
     @Test func anImageThatGoesOnPastTheLimitIsCutOffThere() async throws {
+        // A fetcher that waited for more would end the connection itself at its own timeout, counted from the last
+        // byte; that must come after the wait for the hang-up (at most 5 s) has run out.
+        try #require(ArtworkPolicy.timeout > .seconds(5))
         let answers: [String: ArtworkServer.Answer] = [
-            "/endless.png": .init(headers: ["Content-Type: image/png"], start: tinyPNG, size: 32 << 20)
+            "/endless.png": .init(
+                headers: ["Content-Type: image/png"], start: tinyPNG, size: 32 << 20,
+                holdAfter: ArtworkPolicy.maxBytes + 1)
         ]
         try await withArtworkServer(answers) { server in
-            #expect(await URLSessionArtworkFetcher().image(at: server.url("/endless.png")) == nil)
+            let url = server.url("/endless.png")
+            let image = Task { await URLSessionArtworkFetcher().image(at: url) }
+            try await server.whenWritten(ArtworkPolicy.maxBytes + 1, of: "/endless.png")
             let written = try await server.whenOver("/endless.png")
-            #expect(written >= ArtworkPolicy.maxBytes)
-            #expect(written <= 2 * ArtworkPolicy.maxBytes, "the server wrote \(written) bytes of the body")
+            #expect(written == ArtworkPolicy.maxBytes + 1)
+            #expect(await image.value == nil)
         }
     }
 
@@ -99,14 +107,17 @@ private let tinyPNG: [UInt8] = [
 
 /// A server on loopback that stands in for a Jellyfin server's pictures. It writes a body in chunks, each once the
 /// socket took the one before, through a small send buffer, and counts what the socket took: so a test sees how much
-/// of a body the fetcher let come, however fast or slow that was. Each answer ends by closing its connection.
+/// of a body the fetcher let come, however fast or slow that was. Each answer ends by closing its connection, unless it
+/// holds it (`Answer.holdAfter`).
 final class ArtworkServer: Sendable {
     /// What the server answers for a path: a 200 with `headers`, and a body of `size` bytes that starts with `start`
-    /// and goes on with zeros.
+    /// and goes on with zeros. With `holdAfter`, the server writes only that many bytes of the body, then holds the
+    /// connection open and writes nothing more: only the client ends it.
     struct Answer: Sendable {
         var headers: [String]
         var start: [UInt8] = []
         var size: Int
+        var holdAfter: Int?
     }
 
     /// What the server did for a path.
@@ -145,6 +156,19 @@ final class ArtworkServer: Sendable {
 
     func url(_ path: String) -> URL {
         URL(string: "http://127.0.0.1:\(port)\(path)")!
+    }
+
+    /// Returns once the socket took `count` bytes of `path`'s body, or its connection is closed: at most 5 s for each
+    /// MiB, so a slow transfer is waited for as long as it moves. (The 4 MiB of a test took up to 6.3 s on macOS CI.)
+    func whenWritten(_ count: Int, of path: String) async throws {
+        var reached = 0
+        while reached < count {
+            let target = min(reached + (1 << 20), count)
+            try await served.wait(for: "\(target) bytes of \(path)'s body") { served in
+                (served[path]?.written ?? 0) >= target || served[path]?.over == true
+            }
+            reached = target
+        }
     }
 
     /// The bytes of `path`'s body the socket took, once its connection is closed; at most 5 s.
@@ -194,13 +218,16 @@ final class ArtworkServer: Sendable {
             writeBody(answer, path: path, context: context)
         }
 
-        /// Writes the next chunk of the body once the socket took the one before, and closes after the last.
+        /// Writes the next chunk of the body once the socket took the one before, and closes after the last; holds the
+        /// connection once `holdAfter` bytes are written.
         private func writeBody(_ answer: Answer, path: String, context: ChannelHandlerContext) {
             guard sent < answer.size else {
                 context.close(promise: nil)
                 return
             }
-            let size = min(Self.chunk, answer.size - sent)
+            let end = min(answer.size, answer.holdAfter ?? answer.size)
+            guard sent < end else { return }
+            let size = min(Self.chunk, end - sent)
             var buffer = context.channel.allocator.buffer(capacity: size)
             let start = answer.start.dropFirst(sent).prefix(size)
             buffer.writeBytes(start)
