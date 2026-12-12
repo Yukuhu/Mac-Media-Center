@@ -157,8 +157,10 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
   - the artwork proxy serves only the feed's images, only images, and only small ones;
   - against a loopback server, the fetcher refuses a body too large by its head at the head, and cuts off one that goes
-    on past 4 MiB, counted in the bytes the server got to write; with a stand-in fetcher, 6 fetches at a time, one
-    fetch per link that one request going away does not end, and the kept images' 64 MiB.
+    on past 4 MiB, counted in the bytes the server got to write; it fetches whole, byte for byte, an image of exactly
+    4 MiB that gives no length and comes in many pieces; with a stand-in fetcher, 6 fetches at a time, the waiting
+    ones started in the order asked for, one fetch per link that one request going away does not end, and the kept
+    images' 64 MiB.
 - **Node:** reading rows into the page's model; the hero's lines; the live badge; focus across rows that change.
 - **Browser, with mmc-sim and a Home Control stand-in, in WebKit and Chromium:**
   - rows render above the Apps row;
