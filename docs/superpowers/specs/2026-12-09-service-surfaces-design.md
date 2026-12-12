@@ -117,6 +117,14 @@ its top level"):
 
 Per-service rules (§11.2) can refine this once helper scripts are allowed.
 
+### Full screen and the overlay [designer's call, pending the owner, 2026-12-12]
+
+On macOS WebKit shows a player in full screen in a window of its own, above the MMC's window, the overlay included. A
+pairing prompt that opens then takes the player out of full screen, as Back would, so that it can be seen; until the
+player is out, no key but Home reaches the prompt, and then the prompt arms again
+([pairing prompt](2026-12-09-pairing-prompt-design.md), P11). The on-screen keyboard and the volume indicator are not
+handled this way: over a player in full screen they stay behind it.
+
 ### Opening
 
 - **A tile:**
@@ -208,6 +216,7 @@ A website tile's `open` line and the hub's `openLink` line print as before.
 | V7 | Each service has its own persistent data store, by a UUID kept in the user defaults; `web`'s is not persistent |
 | V8 | A Safari-style user agent from the installed Safari's version |
 | V9 | No helper scripts until the terms-of-use review (D18) |
+| V10 | A pairing prompt takes a player out of full screen, which on macOS covers the overlay **[designer's call, pending the owner, 2026-12-12]** |
 
 ## Open questions for the owner
 

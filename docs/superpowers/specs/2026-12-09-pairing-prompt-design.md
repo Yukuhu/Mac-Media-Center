@@ -67,12 +67,14 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
   it, and an OK pressed to quit Steam's game or to turn the TV on would then answer it. So **`rearm(after:)`** starts
   the open prompt's arm again, measured on the prompter's `now`:
   - **`.handoffEnded`**, when the MMC is in front again: the usual arm, `armTime` here and a second on the page;
-  - **`.screenOn`**, when the screen turns on, the prompt's own wake and a display that wakes by itself included: a
-    longer arm, `wakeArmTime` here, 4.5 s by default (`TVPairingPrompter.defaultWakeArmTime`), and **5 s on the page
-    [designer's call, pending the owner, 2026-12-12]**. Over HDMI-CEC the TV lights up some seconds after the Mac
-    wakes the display, and the Mac cannot know when.
+  - **`.fullScreenEnded`**, when a surface's player has left full screen (P11): the usual arm, as after a handoff;
+  - **`.screenOn`**, when the screen turns on, the prompt's own wake and a display that wakes by itself included, and
+    when the Mac's screens change (P12): a longer arm, `wakeArmTime` here, 4.5 s by default
+    (`TVPairingPrompter.defaultWakeArmTime`), and **5 s on the page [designer's call, pending the owner,
+    2026-12-12]**. Over HDMI-CEC the TV lights up some seconds after the Mac wakes the display, and the Mac cannot know
+    when.
 
-  The host's arm stays half a second shorter than the page's in both cases, for the same reason as the first. In the
+  The host's arm stays half a second shorter than the page's in each case, for the same reason as the first. In the
   same step the state's `prompt` gets the next `arm` and the page's `armMs` for it (the bridge, below). A re-arm never
   shortens an arm that runs: a handoff that ends a second after the screen turned on leaves the longer arm to its end,
   and `armMs` is what is left of it. The prompt's time and the page's countdown go on as they were. Without an open
@@ -85,6 +87,27 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
   through, which declines the prompt, and every change that ends a handoff (the platform's word, Home through the
   router, a surface or the home screen coming to the front) goes through one function, which starts the arm again
   before the handoff ends.
+- **A prompt under a player in full screen [designer's call, pending the owner, 2026-12-12]** (P11): on macOS WebKit
+  shows a surface's player in full screen in a window of its own, above the MMC's window and the overlay in it. A
+  prompt that opens then cannot be seen, yet it takes every key, and the player, which no longer gets them, makes the
+  viewer press OK again. So when a prompt opens with a player in full screen (the platform's `isFullScreen`), the host
+  asks the platform to take it out (`leaveFullScreen`, as Back does, which returns once WebKit has put the page back,
+  or after 3 s at most), and the state's `overlayCovered`, which the pages do not get, says the overlay is covered
+  until then. Meanwhile the router lets no key but Home reach the prompt, as during a handoff, and Home declines it.
+  Then the prompt's arm starts again (`.fullScreenEnded`), and only then does the router let keys reach it. A
+  stranger's prompt therefore ends the viewer's full screen, as it wakes a screen that was off: whoever asks has to see
+  it. The hub may announce a prompt before it is open: one that opens while the player leaves full screen is covered
+  too, and one that opens after shows at once, with its own arm. Without a player in full screen nothing changes.
+  Not covered: a player that goes full screen while a prompt is open. The remote's keys and clicks go to the prompt
+  then, not to the player, and WebKit takes full screen only from a key or a click, so only the Mac's own mouse or
+  keyboard could do it.
+- **The Mac's screens change [designer's call, pending the owner, 2026-12-12]** (P12): a TV that drops its link while
+  off, switched off and on with its own remote, comes back to the Mac only as a change of its screens
+  (`NSApplication.didChangeScreenParametersNotification`), while the host counts the screen as on all along. So the
+  host's `screensChanged()` starts an open prompt's longer arm, as when the screen turns on. Any change of the screens
+  does, since a mode change also blanks the picture for a moment: one that hid nothing only holds OK back for 5 s, and
+  never shortens an arm that runs. A TV that keeps its link while off shows the Mac nothing: a prompt that opens while
+  it is off has its arm over, unseen, when the TV is turned on with its own remote, and the Mac cannot tell.
 - **Rate limit [designer's call]:** after a prompt from an address is declined or times out, another request from that
   address within 30 s is declined at once, without a prompt. An accepted prompt starts no wait. With the hub's rule of
   one open prompt at a time, this keeps a device on the network from covering the TV with prompts.
@@ -207,14 +230,18 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     after the screen turned on, each for its own time, on the prompter's clock, with the state's `arm` and `armMs`; a
     prompt that opens just after the screen turned on taking the rest of the longer arm, and one after it the usual;
     a re-arm never shortening the arm that runs; the `arm` moving on each re-arm and on no other change of the state,
-    and the prompt's time and countdown as they were; no change without an open prompt;
+    and the prompt's time and countdown as they were; no change without an open prompt; a player leaving full screen
+    starting the usual arm;
   - **the router:** a long OK with a prompt open, alone, above the keyboard or with a surface in front, delivered
     nowhere; a short OK and a long MENU still reaching the overlay; with a prompt behind an app handed over to, every
-    key but Home delivered nowhere, and Home to the overlay first;
+    key but Home delivered nowhere, and Home to the overlay first; the same with a prompt under a player in full
+    screen, whose keys reach the player before the prompt opens and the prompt once it is uncovered;
   - **the host:** an Allow before the arm time neither reported nor taken; a prompt that waited behind Steam taking no
     Allow for 0.5 s once the MMC is back, by the platform's word, by Home and by a link from Home Control; a prompt
-    that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), and one open as the
-    display woke by itself, each taking no Allow for 4.5 s;
+    that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), one open as the
+    display woke by itself, and one open as the screens changed, each taking no Allow for 4.5 s; a prompt under a player
+    in full screen taking the player out, reached by no key until it is, then taking no Allow for 0.5 s; one with no
+    player in full screen leaving the players and its arm as they were;
   - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
   - **the feed:** one-shot messages reach the subscribers and are not kept;
   - **the hub:** `pairingFailed` on a store failure;
@@ -228,6 +255,9 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
   for its `armMs` and keeping the countdown and the focus, a prompt without an arm read as the first, an answer sent
   before a new arm still holding the keys, and a new prompt's first arm as long as its `armMs`, `ARM_MS` only without
   one.
+- **Not in the browser:** `mmc-sim` has no player and no screens to change, so the full-screen and screens-change
+  cases are tested in Swift only; the Mac app's own part (WebKit's full screen, the screens' notification) is to be
+  checked by hand on a Mac.
 - **Playwright, WebKit:** a minimal Home Control stand-in in the test tools, a wss client that pins `mmc-sim`'s
   certificate fingerprint as Home Control does, sends `hello` without a key and reads the answers. The specs cover:
   - Allow → `paired` with a 64-hex key (never printed), the toast, then the toast gone after 4 s on the fake clock;
@@ -267,6 +297,8 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 | P8 | A new prompt takes no OK for 1 s on the page and no Allow for 0.5 s on the host; its buttons are dimmed meanwhile, and an answer the host keeps out frees the keys a second later **[owner, 2026-12-12]** |
 | P9 | A long press of OK never answers the prompt: the input router drops it while a prompt is open, as Home Control's hold arrives too late to tell when it began **[owner, 2026-12-12]** |
 | P10 | A prompt nobody could see arms again when it can be: when a handoff ends, for 1 s on the page and 0.5 s on the host; when the screen turns on, for 5 s and 4.5 s, as the TV lights up some seconds after the display wakes. A prompt that opens within 4.5 s of the screen turning on has the rest of that arm, and a re-arm never shortens one that runs **[designer's call, pending the owner, 2026-12-12]** |
+| P11 | A prompt that opens while a surface's player is in full screen, which on macOS covers the overlay, takes the player out of full screen; until it is out, no key but Home reaches the prompt, and then the prompt arms again as after a handoff **[designer's call, pending the owner, 2026-12-12]** |
+| P12 | When the Mac's screens change, as when a TV that drops its link while off is turned on with its own remote, an open prompt arms again as when the screen turns on; a TV that keeps its link shows the Mac nothing, and is not covered **[designer's call, pending the owner, 2026-12-12]** |
 
 ## Open questions for the owner
 
