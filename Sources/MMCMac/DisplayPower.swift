@@ -48,9 +48,9 @@ public final class DisplayPower {
         ]
         for (name, asleep) in changes {
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                // Delivered on the main queue. A display woken by the Mac's own keyboard or mouse, or by the TV, is
-                // held as one POWER woke: macOS's own display sleep must not turn it off before the idle time in
-                // Settings.
+                // Delivered on the main queue. A display woken by the Mac's own keyboard or mouse, or anything else
+                // macOS reports, is held as one POWER woke: macOS's own display sleep must not turn it off before the
+                // idle time in Settings.
                 MainActor.assumeIsolated {
                     self?.holdDisplay(!asleep)
                     changed(asleep)

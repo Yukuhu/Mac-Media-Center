@@ -27,7 +27,7 @@ import WebKit
         #expect(!power.holdsDisplayAwake)
     }
 
-    /// The display woken another way than by POWER (the Mac's own keyboard or mouse, the TV) is held again, so that
+    /// The display woken another way than by POWER (the Mac's own keyboard or mouse, say) is held again, so that
     /// macOS's own display sleep does not turn it off before the idle time in Settings. The notifications are posted
     /// here, as macOS posts them.
     @Test func theDisplaysOwnWakeHoldsItAgainAndItsSleepLetsGo() async throws {

@@ -96,9 +96,10 @@ The host keeps whether the screen is on. It starts on.
   screen is off. It holds an assertion against idle system sleep for as long as it runs, so the Mac stays reachable
   (§9.7, "Prevent automatic sleeping when the display is off").
 - **The display's assertion follows the display, however it turns on or off [builder]:** by POWER, WAKEUP or the idle
-  time, by the Mac's own keyboard or mouse, or by the TV. The Mac app takes it again as the display wakes, and lets go
-  of it as the display sleeps. An app that starts with the display asleep, as an update's new app can, holds only the
-  system's assertion until the display wakes.
+  time, by the Mac's own keyboard or mouse, or by anything else macOS reports as the display sleeping or waking.
+  Whether a TV can wake the Mac's display over HDMI-CEC is not known (Phase 0 item 6). The Mac app takes the assertion
+  again as the display wakes, and lets go of it as the display sleeps. An app that starts with the display asleep, as
+  an update's new app can, holds only the system's assertion until the display wakes.
 
 ## Volume [designer's call]
 
