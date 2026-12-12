@@ -332,6 +332,17 @@ jobs:
           config: playwright.jellyfin.config.mjs
           suite: jellyfin
 
+      # PROBE, not to merge: the test server's own log, for the controllable-session flake.
+      - name: Upload the Jellyfin server's log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jellyfin-server-log
+          path: |
+            ${{ runner.temp }}/jellyfin/server.log
+            ${{ runner.temp }}/jellyfin/log/
+          retention-days: 3
+
   macos:
     name: Build and test on macOS
     # The package with the Mac app and its tests, then the app itself. One job, so one macOS runner: GitHub's macOS
