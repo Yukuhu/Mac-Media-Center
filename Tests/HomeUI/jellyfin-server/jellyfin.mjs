@@ -176,32 +176,60 @@ export class JellyfinApp {
 
 
 /**
- * Watches `page` from now on for what makes jellyfin-web's session one Home Control can control: its capability
- * reports to the server and their answers, its web sockets opening and closing, and errors on the page. Start it
- * before jellyfin-web loads. `controllable(approver, deviceId)` then waits until the device has one session
+ * Watches `page` from now on for what jellyfin-web tells the server and the server tells it: its capability reports and
+ * playback reports (`/Sessions/Playing`, with their event and whether paused) and their answers, its web sockets
+ * opening and closing and the messages the server sends on them (keep-alives left out), and errors on the page. Start
+ * it before jellyfin-web loads. `controllable(approver, deviceId)` then waits until the device has one session
  * `approver`'s user may control, as Home Control finds the MMC's, and returns the sessions; when it waits in vain, its
- * error says what the page did and what the server keeps for the device.
+ * error says what the page did and what the server keeps for the device. `explained(error)` adds what was watched to
+ * another test's error.
  */
 export function watchSession(page) {
   const started = Date.now();
   const events = [];
   const note = (what) => events.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${what}`);
+  const watched = (path) => path.startsWith('/Sessions/Capabilities') || path.startsWith('/Sessions/Playing');
+  // What a playback report says, as jellyfin-web sends it: its event and whether the player is paused.
+  const playback = (request) => {
+    try {
+      const body = JSON.parse(request.postData() ?? '{}');
+      return ` ${JSON.stringify({ event: body.EventName, paused: body.IsPaused, at: body.PositionTicks })}`;
+    } catch {
+      return '';
+    }
+  };
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith('/Sessions/Capabilities')) note(`${request.method()} ${path}`);
+    if (!watched(path)) return;
+    note(`${request.method()} ${path}${path.startsWith('/Sessions/Playing') ? playback(request) : ''}`);
   });
   page.on('response', (response) => {
     const path = new URL(response.url()).pathname;
-    if (path.startsWith('/Sessions/Capabilities')) note(`${path} answered ${response.status()}`);
+    if (watched(path)) note(`${path} answered ${response.status()}`);
   });
   page.on('websocket', (socket) => {
     const path = new URL(socket.url()).pathname;
     note(`web socket ${path} opened`);
+    socket.on('framereceived', ({ payload }) => {
+      try {
+        const message = JSON.parse(String(payload));
+        if (!/KeepAlive/.test(message.MessageType)) {
+          note(`server sent ${message.MessageType} ${JSON.stringify(message.Data ?? null).slice(0, 120)}`);
+        }
+      } catch {
+        // Not JSON: nothing jellyfin-web acts on.
+      }
+    });
     socket.on('close', () => note(`web socket ${path} closed`));
     socket.on('socketerror', (error) => note(`web socket ${path} failed: ${error}`));
   });
   page.on('pageerror', (error) => note(`page error: ${error.message}`));
+  const report = () => `The page, since the watch began:\n  ${events.join('\n  ') || '(nothing)'}`;
   return {
+    explained(error) {
+      error.message = `${error.message}\n${report()}`;
+      return error;
+    },
     async controllable(approver, deviceId, { timeout = 10_000 } = {}) {
       const deadline = Date.now() + timeout;
       for (;;) {
@@ -212,8 +240,7 @@ export function watchSession(page) {
       }
       const kept = await approver.sessionsInFull(deviceId);
       throw new Error(
-        `No session of the device that Home Control may control after ${timeout / 1000} s.\n` +
-          `The page, since the watch began:\n  ${events.join('\n  ') || '(nothing)'}\n` +
+        `No session of the device that Home Control may control after ${timeout / 1000} s.\n${report()}\n` +
           `The server's sessions of the device:\n  ${JSON.stringify(kept, null, 2).replaceAll('\n', '\n  ')}`,
       );
     },
