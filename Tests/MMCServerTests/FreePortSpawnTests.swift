@@ -6,11 +6,11 @@ import Testing
 @testable import MMCServer
 
 /// The checks that the tests' ports stay theirs beside process spawns. While a spawn is under way, the new process
-/// holds every socket of this one until its `exec` closes them: on macOS for up to tens of milliseconds, on Linux for a
-/// few. On macOS every test target runs in one process, so the update and relaunch tests' spawns come while the server
-/// tests open and close listeners. These checks spawn processes as fast as they can, which would make the other tests'
-/// port handovers fail now and then, so they run only with `MMC_FREE_PORT_SPAWNS` set: CI runs them in a step of their
-/// own, after the tests.
+/// holds the sockets this one has open for a moment, as measured on CI's runners: on macOS for up to about 40 ms, on
+/// Linux for a few. On macOS every test target runs in one process, so the update and relaunch tests' spawns come
+/// while the server tests open and close listeners. These checks spawn processes as fast as they can, which would make
+/// the other tests' port handovers fail now and then, so they run only with `MMC_FREE_PORT_SPAWNS` set: CI runs them
+/// in a step of their own, after the tests.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["MMC_FREE_PORT_SPAWNS"] != nil))
 struct FreePortSpawnTests {
     /// A port from `freePort()` is free when the test binds it. A `freePort()` that bound the port to check it, and

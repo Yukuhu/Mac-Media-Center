@@ -382,8 +382,8 @@ private func firstEphemeralPort() -> Int? {
 /// bind to port 0 that was released again.
 ///
 /// It checks the port with a connection, never a bind. While a process is being spawned, by any test, the new process
-/// holds every socket of this one until its `exec` closes them: on macOS for up to tens of milliseconds. A listener
-/// this function opened and closed again could still be held then, and the test's own bind would find the port taken
+/// holds the sockets this one has open for a moment: on CI's macOS runners for up to about 40 ms. A listener this
+/// function opened and closed again could still be held then, and the test's own bind would find the port taken
 /// (`FreePortSpawnTests`).
 func freePort() async throws -> Int {
     let range = TestPorts.range
@@ -415,8 +415,8 @@ private func acceptsConnections(_ port: Int) async -> Bool {
 /// Starts `server` on the port that another server of the test has just let go of with `stop()`; returns the bound
 /// port. The stop must have let go of it in this process: no descriptor of the process is bound to the port any more.
 /// Another process may still hold the port for a moment: while a process is being spawned, by any test, the new process
-/// holds every socket of this one until its `exec` closes them (`FreePortSpawnTests`). So the start is tried again
-/// while the port is taken, for at most 5 s.
+/// holds the sockets this one has open, on CI's macOS runners for up to about 40 ms (`FreePortSpawnTests`). So the
+/// start is tried again while the port is taken, for at most 5 s.
 func startOnReleasedPort(_ server: ControlServer, sourceLocation: SourceLocation = #_sourceLocation) async throws -> Int
 {
     let held = descriptors(boundTo: server.port)
