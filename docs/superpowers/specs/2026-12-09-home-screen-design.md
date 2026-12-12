@@ -216,7 +216,7 @@ sees the same events as from a keyboard. **[builder]** writes the NSEvent side i
   of Home Control's top row once its rows arrive, not on the Apps row the page showed before them. An outage does not
   start this again: once the household has pressed a key, Home Control's rows coming back after an outage leave the
   focus where it is, as the owner approved.
-  - **A pairing starts it again. [designer's call, pending the owner, 2026-12-11]** When the state goes from unpaired
+  - **A pairing starts it again. [owner, 2026-12-12]** When the state goes from unpaired
     to paired, the focus follows the start again until the next key the rows act on, whatever was pressed before (OK
     on the pairing card, to read its help, is one). The page's first state is no such change, so a page that loads or
     reloads paired follows the start only until its first key. So a first pairing, and a pairing again after
@@ -234,7 +234,7 @@ sees the same events as from a keyboard. **[builder]** writes the NSEvent side i
 - **OK** on a tile the host opens sends `open`; on Settings it opens the placeholder panel; on the pairing card it
   opens the pairing help panel. A panel takes the focus (its one button, "Back"); OK on that button or Back closes the
   panel and focus returns to the item that opened it, unless the Mac was paired while the panel was open: then it is
-  on the start, which it followed underneath (as above, **[designer's call, pending the owner, 2026-12-11]**). Home
+  on the start, which it followed underneath (as above, **[owner, 2026-12-12]**). Home
   closes it too, and moves focus to the start, as below.
 - **Home** always returns to the home screen (§9.4): it closes any panel. On the home screen it moves focus to the
   start, the first item of the top row: a press of Home always ends in the same place. **[designer's call]**, listed
@@ -386,7 +386,7 @@ sign-in (Phase 2); any macOS code; changes to Home Control or to protocol v1.
 | H3 | The bridge sends the whole state as one `state` message; the page sends `ready` and `open` |
 | H4 | The page never gets links or keys: native code owns the registry and opens tiles by id |
 | H5 | The clock and the 12 s grace live in the page |
-| H6 | Rows remember their last item; no wrap-around; focus moves without a key only when its item disappears, or, until the first key, to follow the start; a pairing starts that again until the next key **[designer's call, pending the owner, 2026-12-11]**; an outage does not (owner, 2026-12-11) |
+| H6 | Rows remember their last item; no wrap-around; focus moves without a key only when its item disappears, or, until the first key, to follow the start; a pairing starts that again until the next key **[owner, 2026-12-12]**; an outage does not (owner, 2026-12-11) |
 | H7 | Home on the home screen moves focus to the start |
 | H8 | Generic glyphs instead of service logos |
 | H9 | 5 % safe margins, a 120×67.5 rem canvas, 24 px minimum type at 1080p |

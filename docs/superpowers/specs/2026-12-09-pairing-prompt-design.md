@@ -54,7 +54,7 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
 
   In every case the prompt leaves the state.
 - **`answer(id:accept:)`** takes the page's answer. An answer to any other `id` (a prompt already over) is ignored.
-- **Arm time [designer's call, pending the owner, 2026-12-11]:** an Allow that comes less than `armTime` after
+- **Arm time [owner, 2026-12-12]:** an Allow that comes less than `armTime` after
   `approve` put the prompt into the state is no answer: the prompt stays open, no wait starts, and the prompt still
   waits for its answer. Don't allow is taken at any time. `armTime` is an init parameter, 500 ms by default
   (`TVPairingPrompter.defaultArmTime`), measured on the prompter's `now`. It is shorter than the page's second on
@@ -64,7 +64,7 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
 - **Rate limit [designer's call]:** after a prompt from an address is declined or times out, another request from that
   address within 30 s is declined at once, without a prompt. An accepted prompt starts no wait. With the hub's rule of
   one open prompt at a time, this keeps a device on the network from covering the TV with prompts.
-- **Withdrawn prompts [designer's call, pending the owner, 2026-12-11]:** the hub withdraws a prompt when the
+- **Withdrawn prompts [owner, 2026-12-12]:** the hub withdraws a prompt when the
   connection that asked closes while it is open, so without a rule for it one address could ask, close and ask again
   at once, forever. A withdrawn prompt therefore starts the same 30 s wait when the same address already had a prompt
   withdrawn within the last 10 minutes. The first withdrawal starts no wait, so that someone who cancels in Home
@@ -112,21 +112,21 @@ Everything is additive; the bridge's version stays 1.
   - The buttons are **Allow** and **Don't allow**. **Focus starts on Allow [designer's call]**, because the pairing
     help and §9.3 say "press OK". Left and right move between the buttons. OK answers, and a key held down answers
     once. Back and Home answer Don't allow.
-  - **For its first second OK does nothing [designer's call, pending the owner, 2026-12-11]**, on either button, a
+  - **For its first second OK does nothing [owner, 2026-12-12]**, on either button, a
     long press included: any device on the network can raise a prompt, and an OK the viewer pressed for something
     else as it appeared must not pair a stranger. Left, right, Back and Home work at once. The second (`ARM_MS` in
     `prompt.js`) starts when the page first sees a prompt's `id`; a state push or the countdown's redraw for the same
     `id` does not start it again, and a new `id` does. Until then the buttons are dimmed, the focus ring with them; no
     text says so. A key held down answers only at its first press, so one held from within the second never answers
     when the second ends.
-  - **A long press of OK never answers [designer's call, pending the owner, 2026-12-11].** Home Control sends a hold
+  - **A long press of OK never answers [owner, 2026-12-12].** Home Control sends a hold
     (`startLong`) only once the finger has been down a while, about half a second on its touchpad, and nothing when it
     goes down. Sent on as an OK, a hold that began late in the prompt's first second would reach the page after it, as
     a press the page cannot tell from a new one. While the state has a `prompt`, the input router therefore drops a
     long OK, before and after the second alike; a short OK still answers. The game controller's X, a long OK, does
     nothing on the prompt either.
   - After an answer, keys do nothing until the prompt is gone, for at most a second
-    **[designer's call, pending the owner, 2026-12-11]**: the host closes the prompt as soon as it takes an answer, so
+    **[owner, 2026-12-12]**: the host closes the prompt as soon as it takes an answer, so
     a prompt still open after a second kept the answer out (an Allow the host found too early, see the prompter). The
     ring then comes back and the keys work again, rather than leave the prompt dead until it times out.
 - **Keys:** while a prompt is open it takes every key. An open keyboard stays as it was, behind it, and gets the keys
@@ -207,17 +207,17 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 | P1 | The prompt lives in the overlay, above every surface and above the keyboard, and takes every key while open |
 | P2 | Focus starts on Allow, so that OK allows, as the pairing help says |
 | P3 | Back and Home answer Don't allow |
-| P4 | After a declined or timed-out prompt, the same address is declined without a prompt for 30 s; after a withdrawn one too, when the address had another withdrawn within the last 10 minutes **[designer's call, pending the owner, 2026-12-11]** |
+| P4 | After a declined or timed-out prompt, the same address is declined without a prompt for 30 s; after a withdrawn one too, when the address had another withdrawn within the last 10 minutes **[owner, 2026-12-12]** |
 | P5 | Toasts are one-shot messages, not state, so a page loaded later shows none |
 | P6 | The hub reports a failed pairing as `pairingFailed`, shown as a toast |
 | P7 | `--pairing tv` needs `--ui-port`; `accept` stays the default |
-| P8 | A new prompt takes no OK for 1 s on the page and no Allow for 0.5 s on the host; its buttons are dimmed meanwhile, and an answer the host keeps out frees the keys a second later **[designer's call, pending the owner, 2026-12-11]** |
-| P9 | A long press of OK never answers the prompt: the input router drops it while a prompt is open, as Home Control's hold arrives too late to tell when it began **[designer's call, pending the owner, 2026-12-11]** |
+| P8 | A new prompt takes no OK for 1 s on the page and no Allow for 0.5 s on the host; its buttons are dimmed meanwhile, and an answer the host keeps out frees the keys a second later **[owner, 2026-12-12]** |
+| P9 | A long press of OK never answers the prompt: the input router drops it while a prompt is open, as Home Control's hold arrives too late to tell when it began **[owner, 2026-12-12]** |
 
 ## Open questions for the owner
 
-1. **Focus on Allow.** OK allows, as the pairing help says. The safer default would be Don't allow, at the cost of one
-   more key press. Keep Allow?
+1. **Focus on Allow.** Answered [owner, 2026-12-12]: focus stays on Allow, so that OK allows as the pairing help says,
+   and the prompt takes no OK in its first second (P8) and no long OK at all (P9).
 2. **The rate limit.** 30 s per address after a decline, a timeout, or a second withdrawal within 10 minutes. A device
    that changes its address is not stopped by it. Longer, or a limit for all addresses together?
 3. **The prompt's time.** 60 s by default, with a visible countdown. Is a minute right for finding the remote?

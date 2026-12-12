@@ -140,7 +140,7 @@ and no links. Everything new is additive, so the bridge's version stays 1.
   itself.
 - **Back** closes the topmost layer: the dialog, then the pairing help, then Settings, after which focus is back on the
   Settings tile, unless the Mac was paired while Settings was open: then it is on the start, which it followed
-  underneath (the home screen's H6, **[designer's call, pending the owner, 2026-12-11]**). **Home** closes every layer
+  underneath (the home screen's H6, **[owner, 2026-12-12]**). **Home** closes every layer
   and moves focus to the start of the home screen.
 - The page sends `screen: settings` when Settings opens and `screen: home` when it closes, by Back or Home.
 

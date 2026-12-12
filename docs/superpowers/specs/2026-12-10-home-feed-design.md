@@ -80,15 +80,15 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - only `image/jpeg`, `image/png`, `image/webp` or `image/gif`, at most 4 MiB, within 10 s;
   - these limits hold while the image downloads, not after: an answer whose head rules it out (not a 200, not one of
     these types, or a `Content-Length` over 4 MiB) is cancelled at its head, and a body that passes 4 MiB is cancelled
-    there, so a refused image is never read whole [designer's call, pending the owner, 2026-12-11];
+    there, so a refused image is never read whole [designer's call, 2026-12-11];
   - at most 6 fetches at a time; the others wait their turn, in the order they were asked for [designer's call,
-    pending the owner, 2026-12-11];
+    2026-12-11];
   - one fetch for a link, however many requests ask for it while it runs. A request that goes away (WebKit stopping it
     on the Mac) gets nothing, and the fetch goes on for the others, and for the cache when there are none; a fetch
-    still waiting its turn when nobody waits for it any more is dropped [designer's call, pending the owner,
+    still waiting its turn when nobody waits for it any more is dropped [designer's call,
     2026-12-11];
   - kept in memory, the most recently used: at most 200, and at most 64 MiB together, the least recently used going
-    first [designer's call, pending the owner, 2026-12-11];
+    first [designer's call, 2026-12-11];
   - a token the feed does not hold is a 404.
 
   So a Jellyfin server on plain `http` shows its posters inside a page that cannot load `http` itself: one on the local
@@ -129,7 +129,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **Focus** follows H6: up and down between rows, left and right within one, each row remembering its tile. When rows
   change, focus stays on the same tile if it is still there, else the same position, as H6 says. Until the first key
   after the page loads, focus follows the start instead, so the rows arriving put it on their first tile (H6 as
-  amended on 2026-12-11); after a pairing too, until the next key [designer's call, pending the owner, 2026-12-11].
+  amended on 2026-12-11); after a pairing too, until the next key [owner, 2026-12-12].
 - **Unreachable:** after the page's 12 s grace, the rows go, and only the Apps row stays with the note. Within the
   grace, and once Home Control is back until its snapshot, the kept rows show.
 - **Toasts**, on the overlay:
