@@ -54,7 +54,11 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
   5. **check the user:** the user Jellyfin signed in must be Home Control's (`jellyfin.userId`); another user's token
      is dropped, never stored;
   6. hand the credentials to the platform, which signs jellyfin-web in (the Mac: writes them into the page's storage
-     and loads `<server>/web/` again);
+     and loads `<server>/web/` again). The page written to still runs jellyfin-web, which read `jellyfin_credentials`
+     when it started and writes its copy back whole, as its first connection ends, for one: a copy without the token.
+     So the script that writes the sign-in also stops that page from writing or removing `jellyfin_credentials` until
+     it is replaced (J13). Without that, a sign-in made while jellyfin-web was still starting was lost now and then:
+     the page came back signed out, the Mac found no sign-in and made another;
   7. remember the sign-in (server and user; never the token), and send Home Control `jellyfinClient {deviceId,
      userId}`.
 - **Home Control's answer:** an `ok` changes nothing (the polling sees the approval). A failure keeps the code on the
@@ -155,3 +159,4 @@ sign-in.
 | J10 | The code shows on the TV, so that it can be approved elsewhere when Home Control cannot |
 | J11 | The token is never kept by the MMC: jellyfin-web keeps it, as it would after a typed sign-in |
 | J12 | CI runs the official Jellyfin build, pinned by checksum, on loopback |
+| J13 | The page signed in keeps no copy of its own: from the sign-in until it is loaded again, it writes and removes no `jellyfin_credentials` but the MMC's |
