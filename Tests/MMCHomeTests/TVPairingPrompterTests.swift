@@ -158,8 +158,8 @@ import Testing
     }
 
     @Test func aPromptThatOpensJustAfterTheScreenTurnedOnTakesTheRestOfTheLongerArm() async throws {
-        // The hub announces a prompt as its task starts, and the host wakes the screen for it: the screen can turn on
-        // before the prompt is open.
+        // The screen may turn on just before a prompt opens, for a key or by itself, and the TV may still be lighting
+        // up: a prompt that opens within the longer arm has the rest of it (P10).
         let tv = PromptHarness(sleeper: ManualSleeper())
         tv.advance(by: .seconds(100))
         let before = tv.feed.state
