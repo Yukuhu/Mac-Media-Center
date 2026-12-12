@@ -61,6 +61,30 @@ keyboard is where the prompt belongs (§9.2), and it can be built and tested on 
   purpose: the page shows the prompt a little after the host puts it into the state, so an Allow the page took is
   never too early here. The check is for a page that answers sooner. `isArming(id)` tells the host's message handler
   the same, so that an Allow kept out is not reported as an answer either (no `promptAnswer` line in `mmc-sim`).
+- **Arm again once the prompt can be seen [designer's call, pending the owner, 2026-12-12]** (P10): the arm time
+  protects only while someone can see the prompt. A prompt that opens behind an app handed over to
+  ([Steam](2026-12-09-steam-handoff-design.md)), or while the screen is off, has its arm over long before anyone sees
+  it, and an OK pressed to quit Steam's game or to turn the TV on would then answer it. So **`rearm(after:)`** starts
+  the open prompt's arm again, measured on the prompter's `now`:
+  - **`.handoffEnded`**, when the MMC is in front again: the usual arm, `armTime` here and a second on the page;
+  - **`.screenOn`**, when the screen turns on, the prompt's own wake and a display that wakes by itself included: a
+    longer arm, `wakeArmTime` here, 4.5 s by default (`TVPairingPrompter.defaultWakeArmTime`), and **5 s on the page
+    [designer's call, pending the owner, 2026-12-12]**. Over HDMI-CEC the TV lights up some seconds after the Mac
+    wakes the display, and the Mac cannot know when.
+
+  The host's arm stays half a second shorter than the page's in both cases, for the same reason as the first. In the
+  same step the state's `prompt` gets the next `arm` and the page's `armMs` for it (the bridge, below). A re-arm never
+  shortens an arm that runs: a handoff that ends a second after the screen turned on leaves the longer arm to its end,
+  and `armMs` is what is left of it. The prompt's time and the page's countdown go on as they were. Without an open
+  prompt nothing changes, and a prompt whose answer came already keeps it. One thing is kept even then: when the screen
+  turned on. A prompt that opens less than `wakeArmTime` later has the rest of the longer arm, because the hub
+  announces a prompt as its task starts, and the screen may turn on for it just before the prompt is open.
+
+  The host calls it where the prompt becomes visible, before any key can reach it: once the screen is off, every key
+  only turns it on, and the arm starts again before the screen counts as on; during a handoff the router lets only Home
+  through, which declines the prompt, and every change that ends a handoff (the platform's word, Home through the
+  router, a surface or the home screen coming to the front) goes through one function, which starts the arm again
+  before the handoff ends.
 - **Rate limit [designer's call]:** after a prompt from an address is declined or times out, another request from that
   address within 30 s is declined at once, without a prompt. An accepted prompt starts no wait. With the hub's rule of
   one open prompt at a time, this keeps a device on the network from covering the TV with prompts.
@@ -90,9 +114,14 @@ Everything is additive; the bridge's version stays 1.
 
 ### Host → page
 
-- `state` gains **`prompt`**: `null`, or `{"id": 3, "host": "10.0.0.7", "name": "Living Room Mac" | null, "timeout": 60}`.
+- `state` gains **`prompt`**: `null`, or
+  `{"id": 3, "host": "10.0.0.7", "name": "Living Room Mac" | null, "timeout": 60, "arm": 0, "armMs": 1000}`.
   `name` is the `deviceName` from Home Control's `hello` (the name it will show for this Mac), cut to 64 characters.
-  `timeout` is the prompt's whole time in seconds; the page counts down from when it first sees that `id`.
+  `timeout` is the prompt's whole time in seconds; the page counts down from when it first sees that `id`. `arm`
+  counts the times the prompt's arm started again (P10), 0 at first, and `armMs` is how long the page takes no OK for
+  from when it sees that `arm`. The page reads a missing or broken `arm` as 0, and a missing or broken `armMs` as its
+  own second, so an older host's prompt arms once, as before. A broken `armMs` is one that is not a whole number from
+  1 to 60 000 **[designer's call, pending the owner, 2026-12-12]**.
 - A new one-shot message, **`{"type": "toast", "toast": "paired"}`** or `"pairingFailed"`, sent to the pages that are
   open when it happens and never kept in the state, so a page loaded later does not show an old toast. The host sends
   `paired` on the hub's `paired` event and `pairingFailed` on its new `pairingFailed` event.
@@ -112,13 +141,18 @@ Everything is additive; the bridge's version stays 1.
   - The buttons are **Allow** and **Don't allow**. **Focus starts on Allow [designer's call]**, because the pairing
     help and §9.3 say "press OK". Left and right move between the buttons. OK answers, and a key held down answers
     once. Back and Home answer Don't allow.
-  - **For its first second OK does nothing [owner, 2026-12-12]**, on either button, a
-    long press included: any device on the network can raise a prompt, and an OK the viewer pressed for something
-    else as it appeared must not pair a stranger. Left, right, Back and Home work at once. The second (`ARM_MS` in
-    `prompt.js`) starts when the page first sees a prompt's `id`; a state push or the countdown's redraw for the same
-    `id` does not start it again, and a new `id` does. Until then the buttons are dimmed, the focus ring with them; no
-    text says so. A key held down answers only at its first press, so one held from within the second never answers
-    when the second ends.
+  - **For its first second OK does nothing [owner, 2026-12-12]**, on either button, a long press included: any device on
+    the network can raise a prompt, and an OK the viewer pressed for something else as it appeared must not pair a
+    stranger. Left, right, Back and Home work at once. The second (`ARM_MS` in `prompt.js`) starts when the page first
+    sees a prompt's `id`; a state push or the countdown's redraw for the same `id` and `arm` does not start it again,
+    and a new `id` does (a new `arm` starts the arm again: below). Until then the buttons are dimmed, the focus ring
+    with them; no text says so. A key held down answers only at its first press, so one held from within the second
+    never answers when the second ends.
+  - **A new `arm` for the same `id` starts the arm again [designer's call, pending the owner, 2026-12-12]**, as a new
+    `id` does, but for `armMs` (P10): the buttons are dimmed and OK does nothing until then, from when the page sees
+    it. The countdown, the focus and the prompt stay as they were. An answer the page sent just before keeps the keys
+    as any answer does: the host takes a Don't allow, and closes the prompt; an Allow it kept out frees the keys a
+    second later, and OK then waits for the new arm's end.
   - **A long press of OK never answers [owner, 2026-12-12].** Home Control sends a hold
     (`startLong`) only once the finger has been down a while, about half a second on its touchpad, and nothing when it
     goes down. Sent on as an OK, a hold that began late in the prompt's first second would reach the page after it, as
@@ -140,10 +174,12 @@ Everything is additive; the bridge's version stays 1.
 - **`--pairing tv`** answers prompts on the TV: the hub's prompter is `TVPairingPrompter`, with `--prompt-timeout` as
   its time. It needs `--ui-port`; without it `mmc-sim` refuses to start. `accept`, `decline` and `ignore` are
   unchanged, and `accept` stays the default, so the end-to-end script works as before.
-- **`--prompt-arm <seconds>`** is the prompter's arm time (0 to 3600; the prompter's 0.5 by default). The browser
-  tests move the page's clock on faster than `mmc-sim`'s runs, so an Allow after the page's faked second can reach
-  `mmc-sim` within its half second: the tests that allow give `--prompt-arm 0`, and one gives a minute, to see the page
-  recover from an Allow the host kept out.
+- **`--prompt-arm <seconds>`** is the prompter's arm time (0 to 3600; the prompter's 0.5 by default), for a new prompt
+  and for one that shows again after a handoff. The browser tests move the page's clock on faster than `mmc-sim`'s
+  runs, so an Allow after the page's faked second can reach `mmc-sim` within its half second: the tests that allow give
+  `--prompt-arm 0`, and one gives a minute, to see the page recover from an Allow the host kept out.
+- **`--prompt-wake-arm <seconds>`** is the prompter's arm once the screen turned on (0 to 3600; 4.5 by default). The
+  test of a prompt that turns the screen on gives 0, for the same reason.
 - **Lines:**
   - a page's answer prints `{"event":"promptAnswer","answer":"accept"}`, then the hub's `paired` follows;
   - the hub's new event prints `{"event":"pairingFailed","host":…}`.
@@ -164,20 +200,30 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     when its prompt showed, one 10 minutes after the last starting none, an Allow forgetting them, another address unaffected, and
     the waits and withdrawals that are over dropped; the arm time: an Allow before it ignored and the prompt still
     open, one at its end taken, Don't allow taken at once, and a later prompt's arm time measured from its own
-    `approve`, long after the prompter started and another prompt ended;
+    `approve`, long after the prompter started and another prompt ended; the arm again (P10): after a handoff and
+    after the screen turned on, each for its own time, on the prompter's clock, with the state's `arm` and `armMs`; a
+    prompt that opens just after the screen turned on taking the rest of the longer arm, and one after it the usual;
+    a re-arm never shortening the arm that runs; the `arm` moving on each re-arm and on no other change of the state,
+    and the prompt's time and countdown as they were; no change without an open prompt;
   - **the router:** a long OK with a prompt open, alone, above the keyboard or with a surface in front, delivered
-    nowhere; a short OK and a long MENU still reaching the overlay;
-  - **the host:** an Allow before the arm time neither reported nor taken;
+    nowhere; a short OK and a long MENU still reaching the overlay; with a prompt behind an app handed over to, every
+    key but Home delivered nowhere, and Home to the overlay first;
+  - **the host:** an Allow before the arm time neither reported nor taken; a prompt that waited behind Steam taking no
+    Allow for 0.5 s once the MMC is back, by the platform's word, by Home and by a link from Home Control; a prompt
+    that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), and one open as the
+    display woke by itself, each taking no Allow for 4.5 s;
   - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
   - **the feed:** one-shot messages reach the subscribers and are not kept;
   - **the hub:** `pairingFailed` on a store failure;
-  - **`mmc-sim`:** `--pairing tv` and its check; with a real hub and a recorded connection, a `hello` without a key
-    prompts on the TV, the page's Allow sends `paired`, and Don't allow sends `rejected {declined}`; toasts on the
-    hub's events.
+  - **`mmc-sim`:** `--pairing tv` and its check; `--prompt-wake-arm` and its bounds; with a real hub and a recorded
+    connection, a `hello` without a key prompts on the TV, the page's Allow sends `paired`, and Don't allow sends
+    `rejected {declined}`; toasts on the hub's events.
 - **Node:** the overlay's prompt model (focus, answer once, countdown text) and string parity; the arm time: OK on
   either button ignored before the second and taken at it, the arrows, Back and Home at once, state pushes every
   500 ms for the same id not starting it again, a new id starting its own, a held OK from within it never answering,
-  and an answer the host kept out freeing the keys a second later.
+  and an answer the host kept out freeing the keys a second later; a new arm for the same id starting the arm again
+  for its `armMs` and keeping the countdown and the focus, a prompt without an arm read as the first, and an answer
+  sent before a new arm still holding the keys.
 - **Playwright, WebKit:** a minimal Home Control stand-in in the test tools, a wss client that pins `mmc-sim`'s
   certificate fingerprint as Home Control does, sends `hello` without a key and reads the answers. The specs cover:
   - Allow → `paired` with a 64-hex key (never printed), the toast, then the toast gone after 4 s on the fake clock;
@@ -188,6 +234,9 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     `paired`;
   - with `--prompt-arm 60`, an Allow `mmc-sim` keeps out → the ring back a second later, and Don't allow still
     declines;
+  - with the screen off, a prompt that turns it on → no OK for 5 s, then OK → `paired`;
+  - a prompt behind Steam, its first second over → no OK for a second once `handoffEnded` brings the home screen back,
+    then OK → `paired` (in the handoff spec);
   - the rate limit → a second request declined with no prompt;
   - a short `--prompt-timeout` → `rejected {timedOut}` and the prompt gone;
   - the client closing → the prompt withdrawn;
@@ -211,8 +260,9 @@ First-run setup, a prompt on the home page, other toasts, and any change to prot
 | P5 | Toasts are one-shot messages, not state, so a page loaded later shows none |
 | P6 | The hub reports a failed pairing as `pairingFailed`, shown as a toast |
 | P7 | `--pairing tv` needs `--ui-port`; `accept` stays the default |
-| P8 | A new prompt takes no OK for 1 s on the page and no Allow for 0.5 s on the host; its buttons are dimmed meanwhile, and an answer the host keeps out frees the keys a second later **[owner, 2026-12-12]** |
+| P8 | A new prompt takes no OK for 1 s on the page and no Allow for 0.5 s on the host; its buttons are dimmed meanwhile, and an answer the host keeps out frees the keys a second later **[owner, 2026-12-12]**. So does a prompt that can be seen again (P10) |
 | P9 | A long press of OK never answers the prompt: the input router drops it while a prompt is open, as Home Control's hold arrives too late to tell when it began **[owner, 2026-12-12]** |
+| P10 | A prompt nobody could see arms again when it can be: when a handoff ends, for 1 s on the page and 0.5 s on the host; when the screen turns on, for 5 s and 4.5 s, as the TV lights up some seconds after the display wakes. A prompt that opens within 4.5 s of the screen turning on has the rest of that arm, and a re-arm never shortens one that runs **[designer's call, pending the owner, 2026-12-12]** |
 
 ## Open questions for the owner
 

@@ -64,6 +64,13 @@ The host keeps whether the screen is on. It starts on.
 - **The platform tells the host** when the display sleeps or wakes for any other reason, and the host tells Home
   Control. Only a change is reported.
 - **A pairing prompt turns the screen on [designer's call]:** whoever adds the Mac in Home Control has to see it.
+- **A pairing prompt arms again once the screen is on [designer's call, pending the owner, 2026-12-12]:** with the
+  screen off nobody sees a prompt, and over HDMI-CEC the TV lights up some seconds after the Mac wakes the display,
+  which the Mac cannot see. So when the screen turns on with a prompt open (by its own wake, by any key, or by the
+  display waking by itself), the prompt takes no OK for 5 s on the page and no Allow for 4.5 s on the host
+  ([pairing prompt](2026-12-09-pairing-prompt-design.md), P10). The arm starts before the host counts the screen as
+  on, so the key that turned it on, and every key after it, finds the prompt armed: an OK pressed to turn the TV on
+  never pairs a stranger.
 
 ## Idle [designer's call]
 
@@ -111,6 +118,8 @@ The host keeps whether the screen is on. It starts on.
   - the idle time turns the screen off, a key starts the count again, a playing video defers it, "never" never does,
     and a new idle time restarts it;
   - a pairing prompt turns the screen on;
+  - a prompt that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), and one
+    open as the display woke by itself take no Allow for 4.5 s;
   - the volume steps: up, down, clamping at 0 and 1, unmuting, mute, and an output the Mac cannot change;
   - `mmc-sim`'s display and volume lines.
 - **Node:** the overlay reads the volume message and ignores a malformed one.
@@ -144,6 +153,7 @@ The host keeps whether the screen is on. It starts on.
 | W6 | A pairing prompt turns the screen on |
 | W7 | The volume keys act on the Mac's output in steps of 1/16, with an indicator; on HDMI the indicator says the TV sets the volume |
 | W8 | In-page volume waits for the terms-of-use review (D18) |
+| W9 | A pairing prompt open as the screen turns on takes no OK for 5 s, and no Allow on the host for 4.5 s **[designer's call, pending the owner, 2026-12-12]** |
 
 ## Open questions for the owner
 
