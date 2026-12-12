@@ -414,13 +414,16 @@ private func acceptsConnections(_ port: Int) async -> Bool {
 
 /// Starts `server` on the port that another server of the test has just let go of with `stop()`; returns the bound
 /// port. The stop must have let go of it in this process: no descriptor of the process is bound to the port any more.
+/// Another process may still hold the port for a moment: while a process is being spawned, by any test, the new process
+/// holds every socket of this one until its `exec` closes them (`FreePortSpawnTests`). So the start is tried again
+/// while the port is taken, for at most 5 s.
 func startOnReleasedPort(_ server: ControlServer, sourceLocation: SourceLocation = #_sourceLocation) async throws -> Int
 {
     let held = descriptors(boundTo: server.port)
     #expect(
         held.isEmpty, "this process still has descriptors \(held) bound to port \(server.port)",
         sourceLocation: sourceLocation)
-    return try await server.start()
+    return try await server.start(retryingFor: .seconds(5), every: .milliseconds(10))
 }
 
 /// This process's sockets whose own address has `port`: listeners, and connections accepted on it. Looks at the
