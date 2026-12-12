@@ -223,15 +223,19 @@ sees the same events as from a keyboard. **[builder]** writes the NSEvent side i
     unpairing, open the home screen on Home Control's top row once its rows arrive. At the pairing itself the focus
     goes to the start as it is then, the Apps row's first tile, even for someone moving along the Apps row at that
     moment. Keys on a layer do not count (Settings, its unpair dialog, a panel such as the pairing help, the tile
-    menu): while one is open, the rows' focus follows the start underneath, unseen, and shows there once the layer
-    closes. Home counts on the home screen, as before; on a layer it is no first key either: there it only closes the
-    layers, as the rows' focus is on the start already. The pairing help does not close by itself when the pairing
-    completes; Back or OK closes it, as before. The TV's pairing prompt is in the overlay, which takes the keys while
-    it is open ([the input router](2026-12-09-input-router-design.md), R3), so the OK that allows a pairing never
-    reaches the home page.
+    menu): while one is open, the rows' focus follows the start underneath, without the ring, which shows there once
+    the layer closes. Settings and a panel cover the home screen, and the dialog opens over Settings, so there none of
+    this is seen; the tile menu only dims the home screen, so under it the rows keep the start in view and the hero
+    shows it at once. Home counts on the home screen, as before; on a layer it is no first key either: there it only
+    closes the layers, as the rows' focus is on the start already. The pairing help does not close by itself when the
+    pairing completes; Back or OK closes it, as before. The TV's pairing prompt is in the overlay, which takes the keys
+    while it is open ([the input router](2026-12-09-input-router-design.md), R3), so the OK that allows a pairing
+    never reaches the home page.
 - **OK** on a tile the host opens sends `open`; on Settings it opens the placeholder panel; on the pairing card it
   opens the pairing help panel. A panel takes the focus (its one button, "Back"); OK on that button or Back closes the
-  panel and focus returns to the item that opened it. Home closes it too, and moves focus to the start, as below.
+  panel and focus returns to the item that opened it, unless the Mac was paired while the panel was open: then it is
+  on the start, which it followed underneath (as above, **[designer's call, pending the owner, 2026-12-11]**). Home
+  closes it too, and moves focus to the start, as below.
 - **Home** always returns to the home screen (§9.4): it closes any panel. On the home screen it moves focus to the
   start, the first item of the top row: a press of Home always ends in the same place. **[designer's call]**, listed
   as an open question.
@@ -382,7 +386,7 @@ sign-in (Phase 2); any macOS code; changes to Home Control or to protocol v1.
 | H3 | The bridge sends the whole state as one `state` message; the page sends `ready` and `open` |
 | H4 | The page never gets links or keys: native code owns the registry and opens tiles by id |
 | H5 | The clock and the 12 s grace live in the page |
-| H6 | Rows remember their last item; no wrap-around; focus moves without a key only when its item disappears, or, until the first key, to follow the start; a pairing starts that again until the next key, an outage does not **[designer's call, pending the owner, 2026-12-11]** |
+| H6 | Rows remember their last item; no wrap-around; focus moves without a key only when its item disappears, or, until the first key, to follow the start; a pairing starts that again until the next key **[designer's call, pending the owner, 2026-12-11]**; an outage does not (owner, 2026-12-11) |
 | H7 | Home on the home screen moves focus to the start |
 | H8 | Generic glyphs instead of service logos |
 | H9 | 5 % safe margins, a 120×67.5 rem canvas, 24 px minimum type at 1080p |
