@@ -144,8 +144,9 @@ private let png = ArtworkImage(data: Data([0x89, 0x50, 0x4E, 0x47]), contentType
         }
     }
 
-    /// Decision F5: at most six fetches run at a time, and the others wait their turn.
-    @Test func atMostSixFetchesRunAtOnce() async throws {
+    /// Decision F5: at most six fetches run at a time, and the others wait their turn, in the order they were asked
+    /// for.
+    @Test func atMostSixFetchesRunAtOnceAndTheOthersTakeTheirTurnsInOrder() async throws {
         let urls = Dictionary(uniqueKeysWithValues: (1...8).map { ("a\($0)x", "http://jf.local/\($0).png") })
         let asked = Watched(0)
         let held = HeldArtwork(png)
@@ -154,15 +155,24 @@ private let png = ArtworkImage(data: Data([0x89, 0x50, 0x4E, 0x47]), contentType
                 asked.update { $0 += 1 }
                 return urls[token]
             }, fetcher: held)
-        let callers = urls.keys.map { token in Task { await artwork.image(for: token) } }
-        // Each caller names its link to the actor in the same turn that starts its fetch or queues it.
-        try await asked.wait(for: "eight callers") { $0 == 8 }
+        var callers = (1...6).map { n in Task { await artwork.image(for: "a\(n)x") } }
         try await held.state.wait(for: "six fetches") { $0.started.count == 6 }
+        // Each caller names its link to the actor in the same turn that queues its fetch: the seventh is queued before
+        // the eighth asks.
+        callers.append(Task { await artwork.image(for: "a7x") })
+        try await asked.wait(for: "the seventh caller") { $0 == 7 }
+        #expect(await artwork.fetchCounts == (running: 6, waiting: 1))
+        callers.append(Task { await artwork.image(for: "a8x") })
+        try await asked.wait(for: "the eighth caller") { $0 == 8 }
         #expect(await artwork.fetchCounts == (running: 6, waiting: 2))
-        // One ends, and the next takes its turn.
+        // One ends, and the first asked for of those waiting takes its turn; another ends, and the second does.
         held.release(held.state.value.started[0])
         try await held.state.wait(for: "a seventh fetch") { $0.started.count == 7 }
+        #expect(held.state.value.started[6] == "http://jf.local/7.png")
         #expect(await artwork.fetchCounts == (running: 6, waiting: 1))
+        held.release(held.state.value.started[1])
+        try await held.state.wait(for: "an eighth fetch") { $0.started.count == 8 }
+        #expect(held.state.value.started[7] == "http://jf.local/8.png")
         for link in urls.values { held.release(link) }
         for caller in callers { #expect(await caller.value == png) }
         #expect(held.state.value.most == 6)
