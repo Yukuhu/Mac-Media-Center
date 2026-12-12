@@ -69,6 +69,7 @@ struct FreePortSpawnTests {
                 }
             }
             let spawned = spawner.spawned
+            print("\(tallies.taken) of \(tallies.rounds) binds found their port taken, beside \(spawned) spawns")
             #expect(spawned > 0, "no process was spawned")
             #expect(
                 tallies.taken == 0,
