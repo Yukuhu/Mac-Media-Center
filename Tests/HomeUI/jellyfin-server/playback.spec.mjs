@@ -25,6 +25,10 @@ test('Home Control’s PlayNow plays in jellyfin-web from where it says, the scr
   await openSignedIn(page, { deviceId, approver: homeControl });
   await expect(page).toHaveURL(/#\/home/, { timeout: 15_000 });
 
+  // A wait on what the server says ends, when it fails, with what the page and the server told each other.
+  const explained = (waiting) => waiting.catch((error) => {
+    throw watch.explained(error);
+  });
   const sessions = await watch.controllable(homeControl, deviceId);
   expect(sessions).toEqual([expect.objectContaining({ supportsRemoteControl: true })]);
   const [session] = sessions;
@@ -38,7 +42,7 @@ test('Home Control’s PlayNow plays in jellyfin-web from where it says, the scr
       return video !== null && !video.paused && video.currentTime >= 5;
     }), { timeout: 15_000 })
     .toBe(true);
-  await expect.poll(() => homeControl.playing(session.id)).toEqual({ item: TEST_ITEM, paused: false });
+  await explained(expect.poll(() => homeControl.playing(session.id)).toEqual({ item: TEST_ITEM, paused: false }));
   const posted = await page.evaluate(() => window.posted);
   expect(posted.length).toBeGreaterThan(0);
   expect(new Set(posted)).toEqual(new Set(['playing']));
@@ -53,5 +57,5 @@ test('Home Control’s PlayNow plays in jellyfin-web from where it says, the scr
 
   await homeControl.pause(session.id);
   await expect.poll(() => page.evaluate(() => document.querySelector('video').paused)).toBe(true);
-  await expect.poll(() => homeControl.playing(session.id)).toEqual({ item: TEST_ITEM, paused: true });
+  await explained(expect.poll(() => homeControl.playing(session.id)).toEqual({ item: TEST_ITEM, paused: true }));
 });
