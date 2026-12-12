@@ -10,7 +10,7 @@ import WebKit
 @Suite(.serialized) @MainActor struct PowerTests {
     @Test func thePowerAssertionsAreTakenAndLetGo() {
         let slept = Count()
-        let power = DisplayPower(sleepDisplay: { slept.value += 1 })
+        let power = DisplayPower(sleepDisplay: { slept.value += 1 }, isDisplayAsleep: { false })
         power.start { _ in }
         #expect(power.holdsSystemAwake)
         #expect(power.holdsDisplayAwake)
@@ -25,6 +25,45 @@ import WebKit
         power.stop()
         #expect(!power.holdsSystemAwake)
         #expect(!power.holdsDisplayAwake)
+    }
+
+    /// The display woken another way than by POWER (the Mac's own keyboard or mouse, say) is held again, so that
+    /// macOS's own display sleep does not turn it off before the idle time in Settings. The notifications are posted
+    /// here, as macOS posts them.
+    @Test func theDisplaysOwnWakeHoldsItAgainAndItsSleepLetsGo() async throws {
+        let changes = Changes()
+        let power = DisplayPower(sleepDisplay: {}, isDisplayAsleep: { false })
+        power.start { changes.seen($0) }
+        defer { power.stop() }
+        power.perform(.sleep)
+        #expect(!power.holdsDisplayAwake)
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try await within5s("the wake") { await changes.waitFor(1) }
+        #expect(changes.asleep == [false])
+        #expect(power.holdsDisplayAwake)
+
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        try await within5s("the sleep") { await changes.waitFor(2) }
+        #expect(changes.asleep == [false, true])
+        #expect(!power.holdsDisplayAwake)
+        #expect(power.holdsSystemAwake)
+    }
+
+    /// An update's new app can start while the display sleeps: the Mac is kept awake, the display's own sleep is not
+    /// held off until it wakes.
+    @Test func startingWithTheDisplayAsleepHoldsOnlyTheSystem() async throws {
+        let changes = Changes()
+        let power = DisplayPower(sleepDisplay: {}, isDisplayAsleep: { true })
+        power.start { changes.seen($0) }
+        defer { power.stop() }
+        #expect(power.holdsSystemAwake)
+        #expect(!power.holdsDisplayAwake)
+
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try await within5s("the wake") { await changes.waitFor(1) }
+        #expect(power.holdsDisplayAwake)
     }
 
     @Test func theOutputsVolumeReadsAsNothingOrAsALevel() {
@@ -47,4 +86,24 @@ import WebKit
 @MainActor
 private final class Count {
     var value = 0
+}
+
+/// What `DisplayPower.start` reported, in order; `waitFor(n)` returns once there are `n`.
+@MainActor
+private final class Changes {
+    private(set) var asleep: [Bool] = []
+    private var waiter: (count: Int, done: CheckedContinuation<Void, Never>)?
+
+    func seen(_ change: Bool) {
+        asleep.append(change)
+        if let waiter, asleep.count >= waiter.count {
+            self.waiter = nil
+            waiter.done.resume()
+        }
+    }
+
+    func waitFor(_ count: Int) async {
+        if asleep.count >= count { return }
+        await withCheckedContinuation { waiter = (count, $0) }
+    }
 }

@@ -72,6 +72,10 @@ MMC's, so the MMC hands the screen over and has to take it back.
 - **Cooperative activation:** since macOS 14 an app cannot be sure to take the front from another (§6.3, T3-F22).
   Hiding Steam first leaves the MMC next in line. Whether that is enough is Phase 0 item 4; if it fails, the log says
   so.
+- **The log of a refused take-back [builder]:** after asking to come to the front, the MMC waits up to 2 s to be the
+  active app. If it is not, the log says that the MMC did not come to the front from the app handed over to, named by
+  its bundle identifier (`com.valvesoftware.steam`), never by a title, or as "the app handed over to" when macOS named
+  no app for the link. A new handoff within those 2 s stops the wait: the MMC is meant to be behind then.
 - **When the screen comes back by itself:** Steam quitting, or the MMC brought to the front some other way, also
   returns: the platform tells the host, which shows the home screen and reports it.
 
@@ -114,7 +118,11 @@ MMC's, so the MMC hands the screen over and has to take it back.
 - **Swift, on CI's macOS job:**
   - the Home hotkey registers and goes away;
   - a controller made in software, while Steam is in front, returns only when its Home button is held for a second,
-    and its other controls do nothing.
+    and its other controls do nothing;
+  - a take-back's check, with the test saying whether the MMC is active and which app was handed over to: it finds
+    the MMC in front at the third look and logs nothing; when the MMC never comes within the wait, the line it logs
+    names that app by its bundle identifier, or says "the app handed over to" when there is none; a new handoff, to an
+    app that is not installed, stops it, and nothing is logged.
 
 ## Checked by hand on a Mac
 
@@ -124,6 +132,8 @@ MMC's, so the MMC hands the screen over and has to take it back.
 4. A keyboard-class remote's Home key brings it back; elsewhere, the Home key does what it did.
 5. Quitting Steam brings the home screen back.
 6. An hour of play with the controller: the screen stays on.
+7. Where HOME leaves Steam in front (item 3 fails), the app's log says, about 2 s later, that the MMC did not come to
+   the front from `com.valvesoftware.steam`. Where the home screen comes back, it says nothing of it.
 
 ## Decisions made here [designer's call]
 

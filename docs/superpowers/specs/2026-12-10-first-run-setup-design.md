@@ -141,9 +141,22 @@ Only an instance that launchd started is watched. So:
 - **The port.** An instance that finds port 47800 (protocol v1's) taken tries again for up to 10 s before it reports
   the port as taken. The instance handing over may still hold it.
 - **At Finish:** with start at login chosen, the app registers the agent and hands over: launchd's instance starts
-  with the setup finished. If the registration needs approval, the app opens System Settings › General › Login Items
-  (the keyboard and mouse are still attached), and goes on unwatched until the next login. Without start at login, the
-  app unregisters the agent if it was registered.
+  with the setup finished. An agent enabled already is not registered again: Apple documents that registering an
+  agent registered already fails (`kSMErrorAlreadyRegistered`) **[builder]**. If launchd does not start the agent, the
+  log says so and the app goes on unwatched, as at launch. If the registration needs approval, also when registering
+  failed because the app was switched off in Login Items, the app opens System Settings › General › Login Items (the
+  keyboard and mouse are still attached), and goes on unwatched until the next login. Without start at login, the app
+  unregisters the agent if it was registered.
+- **At Finish in launchd's own instance** (Settings' "Run setup again"): with start at login chosen, the agent is
+  enabled already, so the app keeps running, and the log says it already is launchd's instance. Only an instance that
+  launchd did not start hands over: launchd does not restart a clean exit, so quitting would leave the TV without the
+  app **[owner, 2026-12-12]**. What unregistering the agent does to the instance launchd runs is not known yet (check 9
+  below).
+- **The scripts that outlive the app,** an update's install and the restart's relaunch. When a job exits, launchd kills
+  what is left in its process group, unless the plist sets `AbandonProcessGroup`. The agent does not set it, because
+  Foundation's `Process` starts each script in a process group of its own **[builder]**. That was measured on Linux,
+  and swift-corelibs-foundation's change that made it so (`faef552`) says it matches Darwin. Check 8 below confirms it
+  on a Mac.
 - `scripts/build-app.sh` puts the agent's plist into the bundle, and `plutil -lint` checks it.
 
 ## mmc-sim
@@ -178,7 +191,10 @@ Only an instance that launchd started is watched. So:
   local keys, Back, the remote test refusing OK until complete, pairing during setup, German, and "Run setup again".
 - **MMCMacTests (macOS):**
   - the agent's plist in a built app;
-  - the handover's decision (whose instance, which status);
+  - the handover's decision at launch (whose instance, which status);
+  - the decision at the setup's end, once the agent is registered: another instance hands over, launchd's own keeps
+    running, an agent that needs approval opens Login Items, and one not registered runs unwatched. What `apply`
+    then does with it, registering and asking launchd, is checked by hand (4 to 7 below);
   - the port retry's bound;
   - the checks running against the real Mac without failing.
 
@@ -193,6 +209,15 @@ Only an instance that launchd started is watched. So:
    not. After logging out and in, it starts.
 5. Opening the app from Finder while the agent is enabled hands over to launchd without a second window.
 6. Settings › Run setup again works, and Finish without start at login removes the agent.
+7. Under launchd (after 4), Settings › Run setup again, then Finish with start at login: the app keeps running, and the
+   log says it already is launchd's instance.
+8. Under launchd, an update installs and the app comes back, as launchd's instance again
+   (`launchctl print gui/$(id -u)/io.github.mac-media-center.app.agent` shows its process). The same for Settings'
+   restart while the pairings cannot be read. If the app does not come back, launchd killed the script with the app,
+   and the agent needs `AbandonProcessGroup`.
+9. Under launchd, Settings › Run setup again, then Finish without start at login. Look for whether the app quits or is
+   stopped as the agent is unregistered, and whether anything opens it again. Until this is known, turning start at
+   login off may leave the TV without the app until it is opened by hand.
 
 ## Decisions made here [designer's call]
 

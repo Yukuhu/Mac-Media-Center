@@ -90,14 +90,42 @@ says why:
 3. Its bundle identifier is the running app's, and its version is the release's, and newer.
 4. Its code signature satisfies the running app's designated requirement: the same identity signed it.
 
-**Installing [designer's call]:** only while the screen is off and nothing plays, so that nobody sees the restart:
-when POWER or the idle time turns the screen off, or at a check while it is off. The app hands a small script the
-new app's path and its own process id, and quits. The script waits for it to end, moves the running app aside,
-moves the new one in its place, opens it, and removes the old one. If a move fails, it puts the old app back and opens
-it. The new app starts with the screen off, as the old one left it.
+**A refused release is remembered [owner, 2026-12-12]:** the app keeps the version of a release that fails one of these
+four checks in its defaults (`updateRefusedVersion`). That release, and any older one, is then skipped without being
+downloaded, at every later check and after a restart. A newer release is checked as usual. The log says why once, when
+the release is refused; each later launch says once, at its first check, that the release is skipped.
 
-**When it cannot install** (the app's folder is not writable, say), it logs why and tries again at the next check;
-it never asks for a password, which a TV cannot answer.
+A refusal is meant to be a fault of the release itself. One case is not told apart: check 4 also fails when the
+running app's own code signature cannot be read, as when the app was moved while it runs, and that release is then
+remembered too, until a newer one appears **[builder]**. These are failures, not refusals: nothing is kept, and the
+next check tries again **[owner, 2026-12-12]**:
+
+- a download that fails, that answers with an HTTP status other than 200, or that is not the size GitHub's release
+  gives, for the archive or its signature; the sizes are compared before the signature is checked;
+- an archive that `ditto` cannot unpack, which a full disk on the Mac can cause;
+- the update's folder next to the app, when it cannot be emptied or made.
+
+**A newer release replaces a staged one [builder]:** an update still waiting for the screen to turn off is dropped
+as a newer release is unpacked into its folder, before the newer one's last checks. If the newer one is then refused
+or fails, nothing is staged, and nothing installs until a check stages a release that passes every check.
+
+**Installing [designer's call]:** only while the screen is off and nothing plays, so that nobody sees the restart:
+when POWER or the idle time turns the screen off, or at a check while it is off, whatever the check found: an update
+staged earlier installs even when the check failed or skipped a newer release **[builder]**. The app hands a small
+script the new app's path and its own process id, and quits. The script waits for it to end, moves the running app
+aside, moves the new one in its place, opens it, and removes the old one. If a move fails, it puts the old app back
+and opens it. The new app starts with the screen off, as the old one left it. It reads whether the display sleeps as
+it starts, and tells the updater as well as the host, so that its next update installs at a check without the screen
+turning on first **[builder]**.
+
+**When it cannot stage an update or start its script** (the app's folder is not writable, say), it logs why and tries
+again at the next check; it never asks for a password, which a TV cannot answer.
+
+**An install that fails [owner, 2026-12-12]:** before it quits, the app keeps the version it installs in its defaults
+(`updateInstallingVersion`). The app that starts next clears it. If that app is older, the script put the old app back:
+it logs that the update did not install, and does not install at its first check, a minute later with the screen
+still off. It tries again once the screen turns on or off, or at the next day's check, so that an install that keeps
+failing costs a restart a day, not one a minute.
 
 **What it costs:** one request to GitHub's API a day (well under its limit for an address), and the archive once per
 release.
@@ -111,10 +139,25 @@ release.
     signature or key refused;
   - the install script, run for real on Linux with stand-ins for the two apps: it swaps them, opens the new one, and
     puts the old one back when a move fails;
+  - an install that failed: an app older than the version kept finds it once, and the updated app finds nothing;
   - when to install: only with the screen off and nothing playing;
-  - `mmc-release`: keygen, sign and verify.
+  - a refused release: the signature, one app, identifier and version, and code signature refusals are remembered,
+    while a download that is not whole and an archive that cannot be unpacked are not; a download is whole only when
+    it answered 200 with the size the release gives; both downloads are found whole before the signature is checked,
+    so a download cut short with a bad signature is not whole rather than refused; a check stages only a release newer
+    than the update staged and the one refused, keeps the staged one otherwise, and skips the refused one and older;
+    the refused version is kept in the defaults, and anything else kept there is ignored;
+  - `mmc-release`, its commands run in the test process: `keygen` writes the key file and will not replace it;
+    `public-key` prints the file's public half; `verify` passes for what `sign` printed, written next to the archive
+    as its `.sig`, and exits with status 1 for a changed archive or another key's signature.
 - **Swift, on CI's macOS job:** the update settings are read from a bundle's `Info.plist`, and none means no updater;
-  the running app's designated requirement is read; an app signed ad hoc does not satisfy another's requirement.
+  the running app's designated requirement is read; an app signed ad hoc does not satisfy another's requirement; an
+  archive that holds more than the app is refused and remembered, and one that `ditto` cannot unpack is not; an
+  updater made while the screen is off may install at once, one made while it is on only once it turns off, and
+  neither while something plays; a network error is logged by its code, without the link it failed on.
+- **Not tested:** no test runs a whole check, as it asks GitHub. That a refused release is kept in the defaults and
+  skipped is checked by hand (3 and 4 below), as is the app telling the updater that the screen is off as it starts
+  (5). That a check's network errors are logged through `Updater.logged` is not checked.
 - **CI's macOS job** makes a throwaway signing identity in a temporary keychain, builds the app with it, and checks
   that the signature names that identity's certificate.
 
@@ -125,6 +168,14 @@ release.
 2. `scripts/release.sh` publishes a release; an older build installed in `/Applications` finds it, downloads it,
    and installs it the next time the screen turns off; it comes back with the screen off and Home Control connected.
 3. A release with a wrong signature, or an app signed ad hoc, is skipped, and the log says why.
+4. After 3, the next day's check downloads nothing and logs nothing more of that release. After a restart, its first
+   check downloads nothing either, and the log says once that the release is skipped. A newer release with a good
+   signature is then downloaded and installed.
+5. An app opened while the screen is off, as an update leaves it, installs a newer release at its first check, a
+   minute after it starts, with the screen still off.
+6. With the installed app locked (`chflags uchg`), so that the script cannot move it: the old app comes back, its log
+   says that the update did not install, and it does not quit again at its first check while the screen stays off.
+   Turning the screen on and off tries once more. `chflags nouchg` afterwards.
 
 ## Decisions made here [designer's call]
 
@@ -137,6 +188,7 @@ release.
 | U5 | Install only while the screen is off and nothing plays; never ask for a password |
 | U6 | Check a minute after start and once a day; follow GitHub's latest release only |
 | U7 | The release repository and the public key are written into the bundle at release time, never committed |
+| U8 | A release refused by one of the four checks is remembered by version and skipped until a newer one; a failed download, an archive that cannot be unpacked or a folder that cannot be emptied or made is tried again at the next check **[owner, 2026-12-12]** |
 
 ## Open questions for the owner
 

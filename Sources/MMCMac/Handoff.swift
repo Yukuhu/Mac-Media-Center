@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MMCProtocol
 
 /// The other side of a handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md): it opens an app's link,
 /// with a named app such as Safari (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md) or with
@@ -8,12 +9,32 @@ import Foundation
 @MainActor
 final class Handoff {
     private let ended: @MainActor () -> Void
+    private let isActive: @MainActor () -> Bool
+    private let frontWait: Duration
     /// The app handed over to, once its link opened.
     private(set) var app: String?
     private var observers: [any NSObjectProtocol] = []
+    /// After `takeBack`: what it logged when the MMC did not come to the front within `frontWait`; nil when the MMC
+    /// came, or the wait stopped.
+    private(set) var frontCheck: Task<String?, Never>?
 
-    init(ended: @escaping @MainActor () -> Void) {
+    /// - Parameters:
+    ///   - isActive: whether the MMC is the active app; tests pass their own.
+    ///   - frontWait: how long `takeBack` waits for the MMC to be the active app before it logs that it is not.
+    ///   - app: the app handed over to, as `begin` finds it; tests pass their own.
+    init(
+        ended: @escaping @MainActor () -> Void, isActive: @escaping @MainActor () -> Bool = Handoff.mmcIsActive,
+        frontWait: Duration = .seconds(2), app: String? = nil
+    ) {
         self.ended = ended
+        self.isActive = isActive
+        self.frontWait = frontWait
+        self.app = app
+    }
+
+    /// Whether the MMC is the active app now.
+    static func mmcIsActive() -> Bool {
+        NSApp.isActive
     }
 
     /// The installed app with this bundle identifier, if there is one.
@@ -78,8 +99,10 @@ final class Handoff {
     }
 
     /// Takes the screen back: hides the app handed over to, so that the MMC is next in line, and asks to come to the
-    /// front. Since macOS 14 activation is cooperative, so this may not be enough (Phase 0 item 4).
+    /// front. Since macOS 14 activation is cooperative, so this may not be enough (Phase 0 item 4): when the MMC is not
+    /// the active app within `frontWait`, the log says so.
     func takeBack() {
+        let handedTo = app
         if let app {
             for running in NSRunningApplication.runningApplications(withBundleIdentifier: app) {
                 running.hide()
@@ -87,9 +110,31 @@ final class Handoff {
         }
         finish()
         NSApp.activate()
+        frontCheck = Task { [weak self] in
+            guard let inFront = await self?.comesToFront(), !inFront, !Task.isCancelled else { return nil }
+            let message = Handoff.notInFront(handedTo: handedTo)
+            Log.app.error("\(message, privacy: .public)")
+            return message
+        }
     }
 
-    /// Stops watching.
+    /// What the log says when the MMC did not come to the front from `app`: its bundle identifier, never a title.
+    static func notInFront(handedTo app: String?) -> String {
+        "the MMC did not come to the front from \(app ?? "the app handed over to")"
+    }
+
+    /// Whether the MMC is the active app now or within `frontWait`, looked at every 50 ms; false once cancelled.
+    private func comesToFront() async -> Bool {
+        let step = Duration.milliseconds(50)
+        var waited = Duration.zero
+        while !isActive() {
+            guard waited < frontWait, (try? await cancellableSleep(for: step)) != nil else { return false }
+            waited += step
+        }
+        return true
+    }
+
+    /// Stops watching, and waiting for the MMC to come to the front.
     func finish() {
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -97,5 +142,6 @@ final class Handoff {
         }
         observers = []
         app = nil
+        frontCheck?.cancel()
     }
 }

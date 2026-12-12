@@ -215,10 +215,12 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             Task { await self?.screenChanged(off: asleep) }
         }
         // An update's new app starts while the display sleeps, as the old one left it.
-        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+        let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        if displayAsleep {
             host.displayChanged(asleep: true)
         }
-        updater = Updater { [weak self] in await self?.frontIsPlaying() ?? false }
+        // The updater is told too, so that the next update installs at a check while the screen stays off.
+        updater = Updater(screenOff: displayAsleep) { [weak self] in await self?.frontIsPlaying() ?? false }
         updater?.start()
         // Now playing: the page's title and WebKit's playback state, once a second; the host tells Home Control only
         // what changed (docs/superpowers/specs/2026-12-09-now-playing-design.md).

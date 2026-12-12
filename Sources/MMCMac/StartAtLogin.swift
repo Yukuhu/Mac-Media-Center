@@ -34,8 +34,20 @@ enum StartAtLogin {
         return true
     }
 
+    /// At the setup's end with start at login chosen, once the agent is registered: what this instance does, given
+    /// the agent's `status` and `serviceName` in its environment.
+    nonisolated static func afterRegistering(status: SMAppService.Status, serviceName: String?) -> AfterRegistering {
+        if handsOver(status: status, serviceName: serviceName) { return .handOver }
+        switch status {
+        case .enabled: return .keepRunning
+        case .requiresApproval: return .needsApproval
+        default: return .notEnabled
+        }
+    }
+
     /// At the setup's end: registers the agent and hands over to it, or unregisters it. Returns whether the app is to
-    /// quit, for launchd's instance to take over.
+    /// quit, for launchd's instance to take over: never in launchd's own instance, which launchd does not restart after
+    /// a clean exit, and never when launchd would not start the agent.
     static func apply(_ on: Bool) -> Bool {
         let service = agent
         guard on else {
@@ -50,26 +62,44 @@ enum StartAtLogin {
             }
             return false
         }
-        do {
-            try service.register()
-        } catch {
-            // A development build has no agent in its bundle (.notFound), and runs as it is.
-            Log.app.error("the agent could not be registered: \(error.localizedDescription, privacy: .public)")
-            return false
+        // An agent enabled already, as in launchd's own instance, is not registered again: Apple documents that
+        // registering an agent registered already fails (kSMErrorAlreadyRegistered).
+        var registered = true
+        if service.status != .enabled {
+            do {
+                try service.register()
+            } catch {
+                // A development build has no agent in its bundle (.notFound), and runs as it is. An agent the user
+                // switched off in Login Items needs approval: its status says so below.
+                registered = false
+                let reason = error.localizedDescription
+                Log.app.error("the agent could not be registered: \(reason, privacy: .public)")
+            }
         }
-        switch service.status {
-        case .enabled:
-            // Registering loads the agent, which starts launchd's instance at once; it waits for the port.
+        let serviceName = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]
+        switch afterRegistering(status: service.status, serviceName: serviceName) {
+        case .handOver:
+            // A new registration starts launchd's instance at once, which waits for the port; otherwise kickstart
+            // starts it. If launchd takes neither, this instance keeps running, as at launch.
+            guard kickstart() else {
+                Log.app.error("launchd did not start the agent: running without the watchdog")
+                return false
+            }
             Log.app.info("opening at login, with the watchdog: handing over to launchd's instance")
-            _ = kickstart()
             return true
-        case .requiresApproval:
+        case .keepRunning:
+            // Settings' "Run setup again" in launchd's own instance: quitting would be a successful exit, which launchd
+            // does not restart, so it keeps running.
+            Log.app.info("opening at login, with the watchdog: this is already launchd's instance")
+            return false
+        case .needsApproval:
             // The keyboard and mouse are still attached at the setup's end: macOS shows where to allow it.
             Log.app.error("opening at login needs approval in System Settings › General › Login Items")
             SMAppService.openSystemSettingsLoginItems()
             return false
-        default:
-            Log.app.error("the agent is registered, but not enabled")
+        case .notEnabled:
+            // When registering failed, why is logged above.
+            if registered { Log.app.error("the agent is registered, but not enabled") }
             return false
         }
     }
@@ -97,4 +127,18 @@ enum StartAtLogin {
         }
         return launchctl.terminationStatus == 0
     }
+}
+
+/// What an instance does at the setup's end with start at login chosen, once the agent is registered
+/// (`StartAtLogin.afterRegistering`).
+enum AfterRegistering: Equatable, Sendable {
+    /// Another instance than launchd's: it asks launchd to start the agent, and quits for it.
+    case handOver
+    /// launchd's own instance: it keeps running, as launchd does not restart a clean exit.
+    case keepRunning
+    /// The agent needs approval in System Settings › General › Login Items, which opens; this instance runs
+    /// unwatched.
+    case needsApproval
+    /// The agent is not registered: this instance runs unwatched.
+    case notEnabled
 }

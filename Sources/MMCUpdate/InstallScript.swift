@@ -1,3 +1,5 @@
+import Foundation
+
 /// The script that swaps the running app for its update once the app has quit
 /// (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md). It takes everything as arguments, never as text
 /// in the script, so no path can change what it runs:
@@ -31,5 +33,25 @@ public enum InstallScript {
     /// The arguments for `/bin/sh` that run the script.
     public static func arguments(pid: Int32, current: String, new: String, backup: String, opener: String) -> [String] {
         ["-c", text, "install", String(pid), current, new, backup, opener]
+    }
+}
+
+/// The update the app last started to install, kept in its defaults while the script runs. The app that starts next
+/// finds it: an app older than it is the old one, put back after the install failed.
+public enum InstallAttempt {
+    public static let defaultsKey = "updateInstallingVersion"
+
+    /// Keeps `version` as the update being installed.
+    public static func remember(_ version: AppVersion, in defaults: UserDefaults) {
+        defaults.set(version.description, forKey: defaultsKey)
+    }
+
+    /// The update whose install failed, as an app of version `current` starts: the one kept, if it is newer than
+    /// `current`. What is kept is cleared, so that a failure is found once.
+    public static func failed(current: AppVersion, in defaults: UserDefaults) -> AppVersion? {
+        let kept = (defaults.object(forKey: defaultsKey) as? String).flatMap { AppVersion($0) }
+        defaults.removeObject(forKey: defaultsKey)
+        guard let kept, kept > current else { return nil }
+        return kept
     }
 }
