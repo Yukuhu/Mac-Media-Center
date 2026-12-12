@@ -14,19 +14,22 @@ final class Handoff {
     /// The app handed over to, once its link opened.
     private(set) var app: String?
     private var observers: [any NSObjectProtocol] = []
-    /// After `takeBack`: whether the MMC came to the front within `frontWait`. It logs when it did not.
-    private(set) var frontCheck: Task<Bool, Never>?
+    /// After `takeBack`: what it logged when the MMC did not come to the front within `frontWait`; nil when the MMC
+    /// came, or the wait stopped.
+    private(set) var frontCheck: Task<String?, Never>?
 
     /// - Parameters:
     ///   - isActive: whether the MMC is the active app; tests pass their own.
     ///   - frontWait: how long `takeBack` waits for the MMC to be the active app before it logs that it is not.
+    ///   - app: the app handed over to, as `begin` finds it; tests pass their own.
     init(
         ended: @escaping @MainActor () -> Void, isActive: @escaping @MainActor () -> Bool = Handoff.mmcIsActive,
-        frontWait: Duration = .seconds(2)
+        frontWait: Duration = .seconds(2), app: String? = nil
     ) {
         self.ended = ended
         self.isActive = isActive
         self.frontWait = frontWait
+        self.app = app
     }
 
     /// Whether the MMC is the active app now.
@@ -108,12 +111,10 @@ final class Handoff {
         finish()
         NSApp.activate()
         frontCheck = Task { [weak self] in
-            guard let inFront = await self?.comesToFront() else { return false }
-            if !inFront, !Task.isCancelled {
-                let message = Handoff.notInFront(handedTo: handedTo)
-                Log.app.error("\(message, privacy: .public)")
-            }
-            return inFront
+            guard let inFront = await self?.comesToFront(), !inFront, !Task.isCancelled else { return nil }
+            let message = Handoff.notInFront(handedTo: handedTo)
+            Log.app.error("\(message, privacy: .public)")
+            return message
         }
     }
 

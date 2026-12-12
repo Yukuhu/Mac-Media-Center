@@ -74,8 +74,8 @@ MMC's, so the MMC hands the screen over and has to take it back.
   so.
 - **The log of a refused take-back [builder]:** after asking to come to the front, the MMC waits up to 2 s to be the
   active app. If it is not, the log says that the MMC did not come to the front from the app handed over to, named by
-  its bundle identifier (`com.valvesoftware.steam`), never by a title. A new handoff within those 2 s stops the wait:
-  the MMC is meant to be behind then.
+  its bundle identifier (`com.valvesoftware.steam`), never by a title, or as "the app handed over to" when macOS named
+  no app for the link. A new handoff within those 2 s stops the wait: the MMC is meant to be behind then.
 - **When the screen comes back by itself:** Steam quitting, or the MMC brought to the front some other way, also
   returns: the platform tells the host, which shows the home screen and reports it.
 
@@ -119,9 +119,10 @@ MMC's, so the MMC hands the screen over and has to take it back.
   - the Home hotkey registers and goes away;
   - a controller made in software, while Steam is in front, returns only when its Home button is held for a second,
     and its other controls do nothing;
-  - a take-back's check, with the test saying whether the MMC is active: it finds the MMC in front at the third look,
-    and not in front when it never comes within the wait; a new handoff stops it; its log line names the app by its
-    bundle identifier.
+  - a take-back's check, with the test saying whether the MMC is active and which app was handed over to: it finds
+    the MMC in front at the third look and logs nothing; when the MMC never comes within the wait, the line it logs
+    names that app by its bundle identifier, or says "the app handed over to" when there is none; a new handoff, to an
+    app that is not installed, stops it, and nothing is logged.
 
 ## Checked by hand on a Mac
 

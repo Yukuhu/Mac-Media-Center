@@ -39,21 +39,27 @@ import Testing
     /// activation does not count.
     @Test func aTakeBackLogsTheMMCNotComingToTheFront() async throws {
         _ = NSApplication.shared
-        let refused = Handoff(ended: {}, isActive: { false }, frontWait: .milliseconds(100))
+        // Handed over to Steam: the take-back stops watching it, and still names it.
+        let refused = Handoff(
+            ended: {}, isActive: { false }, frontWait: .milliseconds(100), app: "com.valvesoftware.steam")
         refused.takeBack()
         let refusedCheck = try #require(refused.frontCheck)
-        let cameToFront = try await within5s("the refused take-back's check") { await refusedCheck.value }
-        #expect(!cameToFront)
-        let logged = Handoff.notInFront(handedTo: "com.valvesoftware.steam")
+        let logged = try await within5s("the refused take-back's check") { await refusedCheck.value }
         #expect(logged == "the MMC did not come to the front from com.valvesoftware.steam")
+        // An app it could not name.
+        let unnamed = Handoff(ended: {}, isActive: { false }, frontWait: .milliseconds(100))
+        unnamed.takeBack()
+        let unnamedCheck = try #require(unnamed.frontCheck)
+        let loggedUnnamed = try await within5s("the unnamed take-back's check") { await unnamedCheck.value }
+        #expect(loggedUnnamed == "the MMC did not come to the front from the app handed over to")
 
         // In front at the third look: nothing is logged.
         let looks = Looks()
         let late = Handoff(ended: {}, isActive: { looks.look() >= 3 }, frontWait: .seconds(2))
         late.takeBack()
         let lateCheck = try #require(late.frontCheck)
-        let cameLate = try await within5s("the take-back's check") { await lateCheck.value }
-        #expect(cameLate)
+        let loggedLate = try await within5s("the take-back's check") { await lateCheck.value }
+        #expect(loggedLate == nil)
         #expect(looks.count == 3)
     }
 
@@ -64,10 +70,11 @@ import Testing
         let handoff = Handoff(ended: {}, isActive: { false }, frontWait: .seconds(60))
         handoff.takeBack()
         let check = try #require(handoff.frontCheck)
-        handoff.finish()
+        // To an app that is not installed: it opens nothing, and still stops the check first.
+        handoff.begin(link: "https://www.netflix.com/", app: "io.github.mac-media-center.no-such-app")
         #expect(check.isCancelled)
-        let cameToFront = try await within5s("the stopped check") { await check.value }
-        #expect(!cameToFront)
+        let logged = try await within5s("the stopped check") { await check.value }
+        #expect(logged == nil)
     }
 
     @Test func duringAHandoffOnlyAHeldHomeButtonCounts() async throws {
