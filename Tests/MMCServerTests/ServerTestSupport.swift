@@ -377,22 +377,39 @@ private func firstEphemeralPort() -> Int? {
 }
 
 /// A port on 127.0.0.1 for a test that needs to know its port before it binds, or to hand it from one listener to the
-/// next. It was free a moment ago, no other call returns it, and it lies below the ports the system picks on its own.
-/// So no other test's bind to port 0 or connection can take it meanwhile, as they could take a port from a bind to
-/// port 0 that was released again.
+/// next. Nothing listened on it a moment ago, no other call returns it, and it lies below the ports the system picks on
+/// its own. So no other test's bind to port 0 or connection can take it meanwhile, as they could take a port from a
+/// bind to port 0 that was released again.
+///
+/// It checks the port with a connection, never a bind. While a process is being spawned, by any test, the new process
+/// holds every socket of this one until its `exec` closes them: on macOS for up to tens of milliseconds. A listener
+/// this function opened and closed again could still be held then, and the test's own bind would find the port taken
+/// (`FreePortSpawnTests`).
 func freePort() async throws -> Int {
     let range = TestPorts.range
     for _ in 0..<64 where !range.isEmpty {
         let port = range.lowerBound + TestPorts.handedOut.add(1, ordering: .relaxed).oldValue % range.count
-        // Skips a port that something else on this machine bound on purpose.
-        guard
-            let listener = try? await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-                .bind(host: "127.0.0.1", port: port).get()
-        else { continue }
-        try await listener.close()
+        // Skips a port that something else on this machine listens on.
+        guard await !acceptsConnections(port) else { continue }
         return port
     }
     throw NoPort()
+}
+
+/// Whether something listens on 127.0.0.1:`port`. Only a refused connection says no: a port that cannot be checked
+/// counts as taken.
+private func acceptsConnections(_ port: Int) async -> Bool {
+    do {
+        let connection = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .connectTimeout(.seconds(2))
+            .connect(to: try SocketAddress(ipAddress: "127.0.0.1", port: port)).get()
+        try? await connection.close()
+        return true
+    } catch let error as IOError where error.errnoCode == ECONNREFUSED {
+        return false
+    } catch {
+        return true
+    }
 }
 
 /// Starts `server` on the port that another server of the test has just let go of with `stop()`; returns the bound
