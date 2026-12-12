@@ -52,6 +52,30 @@ import Testing
         try await tv.waitForNoPrompt()
     }
 
+    @Test func eachPromptsArmTimeRunsFromItsOwnApprove() async throws {
+        let tv = PromptHarness(sleeper: ManualSleeper())
+        // Long after the prompter started, a first prompt, withdrawn after a while: a first withdrawal starts no wait.
+        tv.advance(by: .seconds(10))
+        try await tv.askAndWithdraw("10.0.0.7", openFor: .seconds(5))
+        tv.advance(by: .seconds(10))
+        // The next prompt takes no Allow for its own arm time, whatever the prompter's start or the first prompt's.
+        let asking = tv.ask("10.0.0.7")
+        let id = try tv.id(of: try await tv.waitForPrompt())
+        #expect(tv.promptsShown == 2)
+        #expect(tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        tv.advance(by: TVPairingPrompter.defaultArmTime - .milliseconds(1))
+        #expect(tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        #expect(tv.feed.state.prompt?.id == id)
+        // From the moment its arm time is over, an Allow is taken.
+        tv.advance(by: .milliseconds(1))
+        #expect(!tv.prompter.isArming(id))
+        tv.prompter.answer(id: id, accept: true)
+        #expect(await decision(of: asking) == .accept)
+        try await tv.waitForNoPrompt()
+    }
+
     @Test func aDontAllowIsTakenAtOnce() async throws {
         let tv = PromptHarness(sleeper: ManualSleeper())
         let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }

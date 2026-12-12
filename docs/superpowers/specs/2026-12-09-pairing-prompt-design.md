@@ -162,7 +162,8 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     prompt shows) declining the next request without a prompt until 30 s have passed, a third after the wait starting
     it again, one 10 minutes after the last starting none, an Allow forgetting them, another address unaffected, and
     the waits and withdrawals that are over dropped; the arm time: an Allow before it ignored and the prompt still
-    open, one at its end taken, Don't allow taken at once;
+    open, one at its end taken, Don't allow taken at once, and a later prompt's arm time measured from its own
+    `approve`, long after the prompter started and another prompt ended;
   - **the router:** a long OK with a prompt open, alone, above the keyboard or with a surface in front, delivered
     nowhere; a short OK and a long MENU still reaching the overlay;
   - **the host:** an Allow before the arm time neither reported nor taken;
