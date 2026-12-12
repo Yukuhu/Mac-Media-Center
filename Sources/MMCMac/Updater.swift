@@ -157,6 +157,9 @@ public final class Updater {
         else { throw UpdateRefused.signature }
         // 2. It holds one app.
         let folder = running.deletingLastPathComponent().appendingPathComponent(".Mac Media Center update")
+        // The folder holds the update staged so far, if any: from here it is gone, whatever this release turns out to
+        // be, so that nothing installs a refused, half-unpacked or missing app in its place.
+        staged = nil
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let app = try Self.unpack(archive, into: folder)

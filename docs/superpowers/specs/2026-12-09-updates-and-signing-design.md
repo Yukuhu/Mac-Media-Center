@@ -103,6 +103,10 @@ check tries again **[designer's call]**:
 - an archive that `ditto` cannot unpack, which a full disk on the Mac can cause;
 - the update's folder next to the app, when it cannot be made.
 
+**A newer release replaces a staged one [builder]:** an update still waiting for the screen to turn off is dropped
+as a newer release is unpacked into its folder, before the newer one's last checks. If the newer one is then refused
+or fails, nothing is staged, and nothing installs until a check stages a release that passes every check.
+
 **Installing [designer's call]:** only while the screen is off and nothing plays, so that nobody sees the restart:
 when POWER or the idle time turns the screen off, or at a check while it is off. The app hands a small script the
 new app's path and its own process id, and quits. The script waits for it to end, moves the running app aside,
