@@ -125,11 +125,13 @@ private let png = ArtworkImage(data: Data([0x89, 0x50, 0x4E, 0x47]), contentType
 
 @Suite struct HomeArtworkTests {
     /// The head of an answer settles it before its body is read (decision F5): a status, a type or a length that rules
-    /// it out stops the download there.
+    /// it out stops the download there. The length is held to the same rule as the body as it comes, `fits`.
     @Test func anAnswersHeadIsJudgedBeforeItsBody() {
         #expect(ArtworkPolicy.servedType(status: 200, contentType: "image/png", length: 1_000) == "image/png")
         #expect(ArtworkPolicy.servedType(status: 200, contentType: "Image/WEBP; q=1", length: nil) == "image/webp")
         let largest = ArtworkPolicy.maxBytes
+        #expect(ArtworkPolicy.fits(largest))
+        #expect(!ArtworkPolicy.fits(largest + 1))
         #expect(ArtworkPolicy.servedType(status: 200, contentType: "image/gif", length: largest) == "image/gif")
         for refused in [
             ArtworkPolicy.servedType(status: 206, contentType: "image/png", length: nil),

@@ -38,11 +38,17 @@ public enum ArtworkPolicy {
     /// How many fetches run at a time; the others wait their turn.
     public static let fetchesAtOnce = 6
 
+    /// Whether an image of `count` bytes is small enough to serve: at most `maxBytes`. The head's length, the bytes the
+    /// fetcher has as the body comes, and the image it ends with are all held to this.
+    public static func fits(_ count: Int) -> Bool {
+        count <= maxBytes
+    }
+
     /// The type to serve an answer as, from its head alone, or nil when the head rules it out: only a 200, of a type
-    /// served, that says it has at most `maxBytes` (`length`) or does not say. The type is taken without its parameters
-    /// and in lower case. The fetcher asks this before it reads the body, so a body refused here is never downloaded.
+    /// served, that says it `fits` (`length`) or does not say. The type is taken without its parameters and in lower
+    /// case. The fetcher asks this before it reads the body, so a body refused here is never downloaded.
     public static func servedType(status: Int, contentType: String?, length: Int?) -> String? {
-        guard status == 200, let contentType, (length ?? 0) <= maxBytes else { return nil }
+        guard status == 200, let contentType, fits(length ?? 0) else { return nil }
         let type = contentType.split(separator: ";", maxSplits: 1).first.map {
             $0.trimmingCharacters(in: .whitespaces).lowercased()
         }
@@ -117,11 +123,12 @@ private final class ArtworkDownloads: NSObject, URLSessionDataDelegate, Sendable
         /// Refused at its head or past `maxBytes`: its task is cancelled, and bytes still on their way are dropped.
         var refused = false
 
-        /// Keeps `more`, unless the download is refused; refuses it, and lets go of its bytes, once they would pass
-        /// `maxBytes`. Returns whether that happened just now. Changed in place, so `data` grows without copies.
+        /// Keeps `more`, unless the download is refused; refuses it, and lets go of its bytes, once they would no
+        /// longer fit (`ArtworkPolicy.fits`). Returns whether that happened just now. Changed in place, so `data` grows
+        /// without copies.
         mutating func take(_ more: Data) -> Bool {
             guard !refused else { return false }
-            guard data.count + more.count <= ArtworkPolicy.maxBytes else {
+            guard ArtworkPolicy.fits(data.count + more.count) else {
                 data = Data()
                 refused = true
                 return true

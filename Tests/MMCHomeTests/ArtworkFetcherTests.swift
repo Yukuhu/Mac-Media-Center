@@ -39,6 +39,22 @@ import Testing
         }
     }
 
+    /// An image of exactly `maxBytes` that gives no length is fetched whole: the piece that brings it to `maxBytes` is
+    /// still taken, and the many pieces it comes in are put back together in order. Its bytes run 0 to 250 over and
+    /// over, so a piece lost, doubled or out of place shows.
+    @Test func anImageOfTheLargestSizeThatGivesNoLengthIsFetchedWhole() async throws {
+        let body = (0..<ArtworkPolicy.maxBytes).map { UInt8($0 % 251) }
+        let answers: [String: ArtworkServer.Answer] = [
+            "/largest.png": .init(headers: ["Content-Type: image/png"], start: body, size: body.count)
+        ]
+        try await withArtworkServer(answers) { server in
+            let image = try #require(await URLSessionArtworkFetcher().image(at: server.url("/largest.png")))
+            #expect(image.contentType == "image/png")
+            #expect(image.data.count == body.count)
+            #expect(image.data == Data(body))
+        }
+    }
+
     @Test func aWebPageIsNoImageAndASmallPictureIs() async throws {
         let page = Array("<!doctype html><title>Not a picture</title>".utf8)
         let answers: [String: ArtworkServer.Answer] = [
