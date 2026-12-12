@@ -94,7 +94,7 @@ Any controller with the extended gamepad profile (two sticks, a D-pad, four face
 | D-pad, left stick | `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` | held: the router repeats it |
 | A (Cross) | `DPAD_CENTER` | one press |
 | B (Circle) | `BACK` | one press |
-| X (Square) | `DPAD_CENTER`, as a long press | over a service it turns pointer mode on or off; on the pairing prompt it does nothing; elsewhere it is OK |
+| X (Square) | `DPAD_CENTER`, as a long press | over a service it turns pointer mode on or off; on the home screen it opens the focused tile's menu where the tile has one (home feed part 2, F11); on the pairing prompt it does nothing; elsewhere it is OK |
 | Y (Triangle) | `MENU`, as a long press | over a service it opens the on-screen keyboard; elsewhere it is MENU |
 | Menu (≡, Options) | `MENU` | one press |
 | View (⧉, Share) | `PLAY_PAUSE` | one press |
