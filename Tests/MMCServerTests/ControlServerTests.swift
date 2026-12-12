@@ -626,7 +626,7 @@ private final class SentMessages: Sendable {
                 await #expect(throws: (any Error).self) { _ = try await server.start() }  // the port is taken
 
                 try await holder.stop()
-                #expect(try await server.start() == port)
+                #expect(try await startOnReleasedPort(server) == port)
                 let client = try await welcomedClient(port: port)
                 try await client.close()
             }
@@ -641,6 +641,7 @@ private final class SentMessages: Sendable {
             let server = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
             try await stoppingAfterwards(holder) {
                 _ = try await holder.start()
+                #expect(!descriptors(boundTo: port).isEmpty)  // what `startOnReleasedPort` expects to be empty
                 let taken = await #expect(throws: PortTaken.self) {
                     try await stoppingAfterwards(server) { _ = try await server.start() }
                 }
@@ -734,7 +735,7 @@ private final class SentMessages: Sendable {
                 try #require(await completes(started, within: .seconds(5)))
                 await #expect(throws: CancellationError.self) { try await started.get() }
                 // The port is free as soon as stop() returned.
-                #expect(try await next.start() == port)
+                #expect(try await startOnReleasedPort(next) == port)
             }
         }
     }
@@ -972,7 +973,7 @@ extension ControlServerTests {
                     try #require(await completes(allOf(stops + [started]), within: .seconds(5)))
                     for stop in stops { try await stop.get() }
                     await #expect(throws: CancellationError.self) { try await started.get() }
-                    #expect(try await next.start() == port)  // nothing of `server` holds the port
+                    #expect(try await startOnReleasedPort(next) == port)  // nothing of `server` holds the port
                     #expect(!store.heldTooLong)
                     await hub.closed(holder.id)
                     _ = try await client.closeFrame(timeout: .seconds(5))  // throws while the connection is open
