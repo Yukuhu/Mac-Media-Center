@@ -87,7 +87,8 @@ public final class Updater {
             guard let latest = try await latestCandidate() else { return }
             candidate = latest
         } catch {
-            Log.app.error("update check failed: \(String(describing: error), privacy: .public)")
+            let reason = Self.logged(error)
+            Log.app.error("update check failed: \(reason, privacy: .public)")
             return
         }
         if let staged, staged.version >= candidate.version { return await installIfIdle() }
@@ -110,8 +111,16 @@ public final class Updater {
             Log.app.error(
                 "update \(version, privacy: .public) refused, skipped until a newer one: \(reason, privacy: .public)")
         } catch {
-            Log.app.error("update check failed: \(String(describing: error), privacy: .public)")
+            let reason = Self.logged(error)
+            Log.app.error("update check failed: \(reason, privacy: .public)")
         }
+    }
+
+    /// What the log says of a failed check: a network error by its code alone, since its description holds the link it
+    /// failed on, and a download's link carries a signed query.
+    static func logged(_ error: any Error) -> String {
+        if let error = error as? URLError { return "network error \(error.code.rawValue)" }
+        return String(describing: error)
     }
 
     private func latestCandidate() async throws -> UpdateCandidate? {

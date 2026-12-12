@@ -46,6 +46,16 @@ import Testing
         #expect(!mayInstallWhilePlaying)
     }
 
+    /// A download's link carries a signed query, which the log never holds.
+    @Test func aNetworkErrorIsLoggedByItsCodeWithoutItsLink() {
+        let link = "https://example.com/Mac-Media-Center-0.2.0.zip?sig=secret"
+        let error = URLError(.timedOut, userInfo: [NSURLErrorFailingURLStringErrorKey: link])
+        let logged = Updater.logged(error)
+        #expect(logged == "network error \(URLError.Code.timedOut.rawValue)")
+        #expect(!logged.contains("secret"))
+        #expect(Updater.logged(UpdateRefused.unpacking) == "the archive could not be unpacked")
+    }
+
     @Test func anAppSatisfiesItsOwnDesignatedRequirementAndNotAnothersApp() {
         let calculator = URL(fileURLWithPath: "/System/Applications/Calculator.app")
         let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
