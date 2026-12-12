@@ -78,10 +78,22 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **Artwork through the MMC.** The page loads `art/<token>` from its own origin, so its policy stays `img-src 'self'`.
   The host maps each token to a tile's artwork URL in the current feed, fetches it, and serves it:
   - only `image/jpeg`, `image/png`, `image/webp` or `image/gif`, at most 4 MiB, within 10 s;
-  - kept in memory, the 200 most recently used;
+  - these limits hold while the image downloads, not after: an answer whose head rules it out (not a 200, not one of
+    these types, or a `Content-Length` over 4 MiB) is cancelled at its head, and a body that passes 4 MiB is cancelled
+    there, so a refused image is never read whole [designer's call, 2026-12-11];
+  - at most 6 fetches at a time; the others wait their turn, in the order they were asked for [designer's call,
+    2026-12-11];
+  - one fetch for a link, however many requests ask for it while it runs. A request that goes away (WebKit stopping it
+    on the Mac) gets nothing, and the fetch goes on for the others, and for the cache when there are none; a fetch
+    still waiting its turn when nobody waits for it any more is dropped [designer's call,
+    2026-12-11];
+  - kept in memory, the most recently used: at most 200, and at most 64 MiB together, the least recently used going
+    first [designer's call, 2026-12-11];
   - a token the feed does not hold is a 404.
 
-  So a Jellyfin server on plain `http` shows its posters inside a page that cannot load `http` itself.
+  So a Jellyfin server on plain `http` shows its posters inside a page that cannot load `http` itself: one on the local
+  network, by address, `.local` or unqualified name, the only `http` servers App Transport Security lets the Mac reach
+  (decision J6 of docs/superpowers/specs/2026-12-10-jellyfin-design.md).
 - **OK on a tile:**
   - `playableHere: no`: a toast says "Can't play on this TV" and nothing is sent;
   - otherwise the host sends `play`, and the tile shows a spinner until the answer;
@@ -117,7 +129,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **Focus** follows H6: up and down between rows, left and right within one, each row remembering its tile. When rows
   change, focus stays on the same tile if it is still there, else the same position, as H6 says. Until the first key
   after the page loads, focus follows the start instead, so the rows arriving put it on their first tile (H6 as
-  amended on 2026-12-11).
+  amended on 2026-12-11); after a pairing too, until the next key [owner, 2026-12-12].
 - **Unreachable:** after the page's 12 s grace, the rows go, and only the Apps row stays with the note. Within the
   grace, and once Home Control is back until its snapshot, the kept rows show.
 - **Toasts**, on the overlay:
@@ -143,7 +155,12 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - `feed.rail` replaces one row of the same version, and ignores others;
   - unpair clears it, and a dropped connection keeps it;
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
-  - the artwork proxy serves only the feed's images, only images, and only small ones.
+  - the artwork proxy serves only the feed's images, only images, and only small ones;
+  - against a loopback server, the fetcher refuses a body too large by its head at the head, and cuts off one that goes
+    on past 4 MiB, counted in the bytes the server got to write; it fetches whole, byte for byte, an image of exactly
+    4 MiB that gives no length and comes in many pieces; with a stand-in fetcher, 6 fetches at a time, the waiting
+    ones started in the order asked for, one fetch per link that one request going away does not end, and the kept
+    images' 64 MiB.
 - **Node:** reading rows into the page's model; the hero's lines; the live badge; focus across rows that change.
 - **Browser, with mmc-sim and a Home Control stand-in, in WebKit and Chromium:**
   - rows render above the Apps row;
@@ -169,6 +186,12 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   failures and the unplayable tile, with the overlay's toasts; a changed row keeping the focus; unreachable after the
   grace. The layout checks and screenshots cover three looks with rows, and now measure only what shows inside the
   rows' view, and a feed tile's ring round its picture.
+- The artwork fetcher is a URLSession delegate, which sees the head before the body and each part of the body as it
+  comes. On Linux (`mmc-sim`), FoundationNetworking reads on while the delegate catches up: on a loaded machine the
+  loopback test saw up to 1.2 MiB more written past 4 MiB before the cancel landed, so the test allows 8 MiB of a
+  32 MiB body; what is kept stops at 4 MiB. FoundationNetworking also holds the 10 s only as the longest wait for more
+  bytes: a server that keeps sending a little keeps its fetch, and its turn, as long as it sends. Apple's URLSession
+  documents the 10 s as a limit on the whole fetch.
 
 ## Out of scope
 
@@ -183,6 +206,6 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 | F2 | Two features, `feed.v1` and `requests.v1`; `requests.v1` starts with `play` alone |
 | F3 | A bad row or tile is dropped, never the message |
 | F4 | The page gets host-made tile ids and artwork paths on its own origin, never links or sources' ids |
-| F5 | Artwork goes through the MMC, so the page's policy stays `img-src 'self'` and `http` servers show their posters |
+| F5 | Artwork goes through the MMC, so the page's policy stays `img-src 'self'` and `http` servers on the local network (J6) show their posters; its limits hold while it downloads, 6 fetches at a time, one per link, 64 MiB kept |
 | F6 | One `play` at a time, 15 s to answer |
 | F7 | The feed is kept in memory across a dropped connection, and cleared by unpairing |

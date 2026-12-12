@@ -82,9 +82,171 @@ final class StubArtwork: ArtworkFetcher {
     }
 }
 
+/// Artwork whose every fetch waits until the test lets its link go (or 5 s). It notes the fetches started and how many
+/// ran at once, and answers nothing to a fetch whose task was cancelled, as URLSession would.
+final class HeldArtwork: ArtworkFetcher {
+    struct State: Sendable {
+        var started: [String] = []
+        var running = 0
+        var most = 0
+        var cancelled = 0
+        var released: Set<String> = []
+    }
+
+    let state = Watched(State())
+    private let image: ArtworkImage
+
+    init(_ image: ArtworkImage) {
+        self.image = image
+    }
+
+    func release(_ link: String) {
+        state.update { $0.released.insert(link) }
+    }
+
+    func image(at url: URL) async -> ArtworkImage? {
+        let link = url.absoluteString
+        state.update { state in
+            state.started.append(link)
+            state.running += 1
+            state.most = max(state.most, state.running)
+        }
+        try? await state.wait(for: "\(link) to be let go") { $0.released.contains(link) }
+        let cancelled = Task.isCancelled
+        state.update { state in
+            state.running -= 1
+            if cancelled { state.cancelled += 1 }
+        }
+        return cancelled ? nil : image
+    }
+}
+
 private let png = ArtworkImage(data: Data([0x89, 0x50, 0x4E, 0x47]), contentType: "image/png")
 
 @Suite struct HomeArtworkTests {
+    /// The head of an answer settles it before its body is read (decision F5): a status, a type or a length that rules
+    /// it out stops the download there. The length is held to the same rule as the body as it comes, `fits`.
+    @Test func anAnswersHeadIsJudgedBeforeItsBody() {
+        #expect(ArtworkPolicy.servedType(status: 200, contentType: "image/png", length: 1_000) == "image/png")
+        #expect(ArtworkPolicy.servedType(status: 200, contentType: "Image/WEBP; q=1", length: nil) == "image/webp")
+        let largest = ArtworkPolicy.maxBytes
+        #expect(ArtworkPolicy.fits(largest))
+        #expect(!ArtworkPolicy.fits(largest + 1))
+        #expect(ArtworkPolicy.servedType(status: 200, contentType: "image/gif", length: largest) == "image/gif")
+        for refused in [
+            ArtworkPolicy.servedType(status: 206, contentType: "image/png", length: nil),
+            ArtworkPolicy.servedType(status: 200, contentType: "text/html", length: 10),
+            ArtworkPolicy.servedType(status: 200, contentType: "image/svg+xml", length: 10),
+            ArtworkPolicy.servedType(status: 200, contentType: nil, length: 10),
+            ArtworkPolicy.servedType(status: 200, contentType: "image/png", length: ArtworkPolicy.maxBytes + 1),
+        ] {
+            #expect(refused == nil)
+        }
+    }
+
+    /// Decision F5: at most six fetches run at a time, and the others wait their turn, in the order they were asked
+    /// for.
+    @Test func atMostSixFetchesRunAtOnceAndTheOthersTakeTheirTurnsInOrder() async throws {
+        let urls = Dictionary(uniqueKeysWithValues: (1...8).map { ("a\($0)x", "http://jf.local/\($0).png") })
+        let asked = Watched(0)
+        let held = HeldArtwork(png)
+        let artwork = HomeArtwork(
+            urls: { token in
+                asked.update { $0 += 1 }
+                return urls[token]
+            }, fetcher: held)
+        var callers = (1...6).map { n in Task { await artwork.image(for: "a\(n)x") } }
+        try await held.state.wait(for: "six fetches") { $0.started.count == 6 }
+        // Each caller names its link to the actor in the same turn that queues its fetch: the seventh is queued before
+        // the eighth asks.
+        callers.append(Task { await artwork.image(for: "a7x") })
+        try await asked.wait(for: "the seventh caller") { $0 == 7 }
+        #expect(await artwork.fetchCounts == (running: 6, waiting: 1))
+        callers.append(Task { await artwork.image(for: "a8x") })
+        try await asked.wait(for: "the eighth caller") { $0 == 8 }
+        #expect(await artwork.fetchCounts == (running: 6, waiting: 2))
+        // One ends, and the first asked for of those waiting takes its turn; another ends, and the second does.
+        held.release(held.state.value.started[0])
+        try await held.state.wait(for: "a seventh fetch") { $0.started.count == 7 }
+        #expect(held.state.value.started[6] == "http://jf.local/7.png")
+        #expect(await artwork.fetchCounts == (running: 6, waiting: 1))
+        held.release(held.state.value.started[1])
+        try await held.state.wait(for: "an eighth fetch") { $0.started.count == 8 }
+        #expect(held.state.value.started[7] == "http://jf.local/8.png")
+        for link in urls.values { held.release(link) }
+        for caller in callers { #expect(await caller.value == png) }
+        #expect(held.state.value.most == 6)
+        #expect(held.state.value.started.sorted() == urls.values.sorted())
+        #expect(await artwork.fetchCounts == (running: 0, waiting: 0))
+    }
+
+    /// Decision F5: a link has one fetch however many ask for it. One who stops waiting gets nothing at once, and the
+    /// fetch goes on for the others, even when the one who stopped is the one who started it.
+    @Test func whoeverAsksForALinkSharesOneFetchThatNoneOfThemCancels() async throws {
+        let link = "http://jf.local/1.png"
+        let asked = Watched(0)
+        let held = HeldArtwork(png)
+        let artwork = HomeArtwork(
+            urls: { _ in
+                asked.update { $0 += 1 }
+                return link
+            }, fetcher: held)
+        let first = Task { await artwork.image(for: "a1x") }
+        try await held.state.wait(for: "the fetch") { $0.started.count == 1 }
+        let others = (0..<2).map { _ in Task { await artwork.image(for: "a1x") } }
+        try await asked.wait(for: "three callers") { $0 == 3 }
+        first.cancel()
+        #expect(await first.value == nil)
+        held.release(link)
+        for other in others { #expect(await other.value == png) }
+        #expect(held.state.value.started == [link] && held.state.value.cancelled == 0)
+        // Kept: asked again, it is not fetched again.
+        #expect(await artwork.image(for: "a1x") == png)
+        #expect(held.state.value.started == [link])
+    }
+
+    /// A fetch still waiting its turn when the last who asked for it stops waiting gives up its place: nobody wants it.
+    @Test func aWaitingFetchNobodyWantsAnyMoreIsDropped() async throws {
+        let urls = Dictionary(uniqueKeysWithValues: (1...7).map { ("a\($0)x", "http://jf.local/\($0).png") })
+        let asked = Watched(0)
+        let held = HeldArtwork(png)
+        let artwork = HomeArtwork(
+            urls: { token in
+                asked.update { $0 += 1 }
+                return urls[token]
+            }, fetcher: held)
+        let running = (1...6).map { n in Task { await artwork.image(for: "a\(n)x") } }
+        try await held.state.wait(for: "six fetches") { $0.started.count == 6 }
+        let seventh = Task { await artwork.image(for: "a7x") }
+        try await asked.wait(for: "the seventh caller") { $0 == 7 }
+        #expect(await artwork.fetchCounts == (running: 6, waiting: 1))
+        seventh.cancel()
+        #expect(await seventh.value == nil)
+        #expect(await artwork.fetchCounts == (running: 6, waiting: 0))
+        for link in urls.values { held.release(link) }
+        for caller in running { #expect(await caller.value == png) }
+        #expect(!held.state.value.started.contains("http://jf.local/7.png"))
+    }
+
+    /// Decision F5: the kept images hold at most 64 MiB together, as well as at most 200 of them; the least recently
+    /// used go first.
+    @Test func theKeptImagesHoldAtMost64MiB() async {
+        let large = ArtworkImage(data: Data(count: ArtworkPolicy.maxBytes), contentType: "image/png")
+        let urls = Dictionary(uniqueKeysWithValues: (1...17).map { ("a\($0)x", "http://jf.local/\($0).png") })
+        let stub = StubArtwork(Dictionary(uniqueKeysWithValues: urls.values.map { ($0, large) }))
+        let artwork = HomeArtwork(urls: { urls[$0] }, fetcher: stub)
+        // Sixteen of 4 MiB fit.
+        for n in 1...16 { _ = await artwork.image(for: "a\(n)x") }
+        _ = await artwork.image(for: "a1x")
+        #expect(stub.fetches.count == 16)
+        // The seventeenth pushes out the least recently used, the second.
+        _ = await artwork.image(for: "a17x")
+        _ = await artwork.image(for: "a1x")
+        #expect(stub.fetches.count == 17)
+        _ = await artwork.image(for: "a2x")
+        #expect(stub.fetches.count == 18)
+    }
+
     @Test func onlyImagesOfTheServedTypesAndSizeAreTaken() {
         let data = Data([1, 2, 3])
         #expect(ArtworkPolicy.image(status: 200, contentType: "image/jpeg", data: data)?.contentType == "image/jpeg")

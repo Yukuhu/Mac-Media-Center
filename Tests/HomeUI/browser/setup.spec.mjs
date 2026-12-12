@@ -1,7 +1,7 @@
 // The first-run setup (docs/superpowers/specs/2026-12-10-first-run-setup-design.md), on the home page with mmc-sim:
 // its steps from Welcome to Finish, the remote test driven by mmc-sim's local keys, Back, Home, the language, pairing
 // during the setup, and Settings' "Run setup again".
-import { expect, test } from './fixtures.mjs';
+import { PROMPT_ARM_MS, expect, test } from './fixtures.mjs';
 import { HELLO_PAIRING, connectHomeControl } from './home-control.mjs';
 
 /** The required buttons, as Home Control names their keys. */
@@ -170,7 +170,8 @@ test.describe('in German', () => {
 });
 
 test.describe('with pairing on the TV', () => {
-  test.use({ simArgs: ['--setup', '--pairing', 'tv'] });
+  // mmc-sim's own arm time is off: the test moves the page's past its first second faster than mmc-sim's clock runs.
+  test.use({ simArgs: ['--setup', '--pairing', 'tv', '--prompt-arm', '0'] });
 
   test('Home Control pairs during the setup, and the setup says so', async ({ home, sim, context }) => {
     const setup = setupOf(home);
@@ -185,6 +186,8 @@ test.describe('with pairing on the TV', () => {
     const homeControl = await connectHomeControl(sim);
     homeControl.send(HELLO_PAIRING);
     await expect(overlay.locator('#prompt')).toBeVisible();
+    // The home page's fixture put Playwright's clock into the whole context, this page's included.
+    await overlay.clock.runFor(PROMPT_ARM_MS);
     await overlay.keyboard.press('Enter');
     await homeControl.next('paired');
     await expect(setup.body).toContainText('Home Control is paired.');

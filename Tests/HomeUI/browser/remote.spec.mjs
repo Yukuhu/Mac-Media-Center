@@ -87,7 +87,8 @@ test('Home from Home Control closes the keyboard and returns the home page to th
 });
 
 test.describe('with the TV answering prompts', () => {
-  test.use({ simArgs: ['--pairing', 'tv'] });
+  // mmc-sim's own arm time is off: the test moves the page's past its first second faster than mmc-sim's clock runs.
+  test.use({ simArgs: ['--pairing', 'tv', '--prompt-arm', '0'] });
 
   test('the remote answers the pairing prompt', async ({ overlay, sim }) => {
     const homeControl = await connectHomeControl(sim);
@@ -96,9 +97,36 @@ test.describe('with the TV answering prompts', () => {
     sim.key('DPAD_RIGHT');
     await expect(overlay.promptFocused).toHaveText('Don’t allow');
     sim.key('DPAD_LEFT');
+    await expect(overlay.promptFocused).toHaveText('Allow');
+    await overlay.armPrompt();
     sim.key('DPAD_CENTER');
     await homeControl.next('paired');
     await expect(overlay.prompt).toBeHidden();
+  });
+
+  test('a long OK never answers the pairing prompt, not even after its first second', async ({ overlay, sim }) => {
+    const homeControl = await connectHomeControl(sim);
+    homeControl.send(HELLO_PAIRING);
+    await expect(overlay.prompt).toBeVisible();
+    // Home Control sends a hold once the finger has been down a while: one that began in the prompt's first second
+    // comes after it.
+    await overlay.armPrompt();
+    await expect(overlay.prompt).not.toHaveClass(/is-arming/);
+    sim.key('DPAD_CENTER', 'startLong');
+    sim.key('DPAD_CENTER', 'endLong');
+    // The router's keys reach the page in order: once the arrow has moved the focus, the long OK came to nothing.
+    sim.key('DPAD_RIGHT');
+    await expect(overlay.promptFocused).toHaveText('Don’t allow');
+    await expect(overlay.prompt).toBeVisible();
+    sim.key('DPAD_LEFT');
+    await expect(overlay.promptFocused).toHaveText('Allow');
+    sim.key('DPAD_CENTER');
+    await homeControl.next('paired');
+    await expect(overlay.prompt).toBeHidden();
+    await sim.event((event) => event.event === 'paired', 'paired line');
+    expect(sim.events.filter((event) => event.event === 'promptAnswer')).toEqual([
+      { event: 'promptAnswer', answer: 'accept' },
+    ]);
   });
 });
 

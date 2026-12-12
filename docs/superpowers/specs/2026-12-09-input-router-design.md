@@ -18,7 +18,8 @@ portable Swift, shared with the Mac app, and tested on Linux end to end.
 ## Goals
 
 - §9.4's command vocabulary, and Home Control's 22 `RemoteKey`s mapped onto it.
-- Long presses: a held arrow repeats like a held keyboard key; a held OK acts once.
+- Long presses: a held arrow repeats like a held keyboard key; a held OK acts once, and on the pairing prompt not at
+  all.
 - Routing:
   - to the overlay while it has a prompt or the keyboard open, else to the home page;
   - Home to both, so that it always ends on the home screen;
@@ -85,6 +86,9 @@ Home Control sends `startLong` when a key is held and `endLong` when it is let g
 - `endLong` without a `startLong` does nothing.
 - A non-repeating command acts once at `startLong`. A held OK therefore activates once, as with a keyboard; Phase 3's
   long-press menu can later read the hold here.
+- While the pairing prompt is open, a held OK does nothing at all **[owner, 2026-12-12]**:
+  the hold arrives after the press began, so it could answer a prompt that appeared just before it. See the
+  [pairing prompt](2026-12-09-pairing-prompt-design.md).
 
 ## Keys to the pages
 

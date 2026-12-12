@@ -57,13 +57,18 @@ for (const screen of SCREENS) {
 
 for (const screen of SCREENS) {
   test.describe(`pairing prompt screenshots at ${screen.name}`, () => {
-    test.use({ viewport: { width: screen.width, height: screen.height }, simArgs: ['--pairing', 'tv'] });
+    // mmc-sim's own arm time is off: the test moves the page's past its first second faster than mmc-sim's clock runs.
+    test.use({
+      viewport: { width: screen.width, height: screen.height },
+      simArgs: ['--pairing', 'tv', '--prompt-arm', '0'],
+    });
 
     test('pairing prompt', async ({ overlay, sim, page }, info) => {
       const homeControl = await connectHomeControl(sim);
       homeControl.send(HELLO_PAIRING);
       await expect(overlay.prompt).toBeVisible();
       await page.screenshot({ path: path.join(info.project.outputDir, 'screenshots', `${shotName(screen, 'pairing prompt')}.png`) });
+      await overlay.armPrompt();
       await page.keyboard.press('Enter');
       await expect(overlay.toast).toBeVisible();
       await page.screenshot({ path: path.join(info.project.outputDir, 'screenshots', `${shotName(screen, 'paired toast')}.png`) });

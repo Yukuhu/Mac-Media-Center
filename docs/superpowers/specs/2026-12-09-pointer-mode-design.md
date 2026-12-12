@@ -46,8 +46,10 @@ OK clicks there.
 ## The key [designer's call]
 
 **A long press of OK** (Home Control's `DPAD_CENTER` with `startLong`) turns pointer mode on or off, while a surface is
-in front and the overlay has nothing open. It answers the open question of the router design. Anywhere else, a long
-press of OK still acts as one OK.
+in front and the overlay has nothing open. It answers the open question of the router design. On the home screen it
+opens the focused tile's menu where the tile has one ([home feed part 2](2026-12-10-home-feed-part-2-design.md), F11);
+on the pairing prompt it does nothing ([pairing prompt](2026-12-09-pairing-prompt-design.md)); anywhere else it acts as
+one OK.
 
 The Mac's own keyboard now sends Return and keypad Enter as a short press each time, not a held one, so that Return
 never toggles pointer mode by accident. Someone at a keyboard has a mouse or a trackpad too. The arrows, Escape and

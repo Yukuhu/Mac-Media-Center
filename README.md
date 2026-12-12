@@ -225,6 +225,7 @@ swift run mmc-sim --data-dir data
 | `--name <name>` | `Mac Media Center` | The name Home Control shows for this Mac |
 | `--pairing accept\|decline\|ignore\|tv` | `accept` | How pairing prompts are answered: always the same way by the simulated user, or (`tv`) on the TV, in the home screen's overlay, which needs `--ui-port` |
 | `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out (1 to 3600) |
+| `--prompt-arm <seconds>` | `0.5` | With `--pairing tv`, how long after a prompt shows the TV takes no Allow (0 to 3600); the browser tests that move the page's clock on set `0` |
 | `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600, and shorter than `--idle-timeout`, so at most just under 3600) |
 | `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600, and longer than `--ping-interval`) |
 | `--ui-port <port>` | off | Serve the TV home screen on this port, for a browser; `0` picks a free one |
@@ -367,12 +368,14 @@ The arrows, Enter and Escape drive it as a remote would, and a real keyboard typ
 `{"event":"keyboard","insert":"a"}`, `"delete":true`, `"enter":true` or `"close":true`. A secret field's characters
 print as `•`, never as themselves.
 
-**Pairing on the TV:** with `--pairing tv`, a Home Control that asks to pair gets the TV's prompt, shown in the
-overlay: "Allow Home Control?", with the address that asks, the name Home Control will use for this Mac and a
-countdown from `--prompt-timeout`. OK on Allow pairs; Don't allow, Back or Home declines; an unanswered prompt times
-out. An address that was declined, or that let its prompt time out, is declined without a prompt for 30 seconds. The
-answer prints `{"event":"promptAnswer","answer":"accept"}` before the hub's own lines, and the overlay shows a short
-toast when the pairing worked or failed.
+**Pairing on the TV:** with `--pairing tv`, a Home Control that asks to pair gets the TV's prompt, shown in the overlay:
+"Allow Home Control?", with the address that asks, the name Home Control will use for this Mac and a countdown from
+`--prompt-timeout`. OK on Allow pairs; Don't allow, Back or Home declines; an unanswered prompt times out. For its first
+second OK does nothing, and its buttons are dimmed, so that an OK meant for something else cannot pair; `mmc-sim` itself
+takes no Allow for `--prompt-arm`. A long press of OK never answers it. An address that was declined, that let its
+prompt time out, or that withdrew a prompt within 10 minutes of withdrawing another (by closing its connection while
+prompting) is declined without a prompt for 30 seconds. The answer prints `{"event":"promptAnswer","answer":"accept"}`
+before the hub's own lines, and the overlay shows a short toast when the pairing worked or failed.
 
 **Pairings that cannot be read:** with or without `--pairing tv`, a pairings file that exists but cannot be read
 (make `pairings.json` in the data directory a folder to try it) turns every paired Home Control away until the app

@@ -271,6 +271,11 @@ body {
   margin-top: 2.5rem;
 }
 
+/* For its first second a prompt takes no OK: its buttons are dimmed, the focus ring with them. */
+.prompt.is-arming .button {
+  opacity: 0.5;
+}
+
 .button {
   padding: 1rem 2.5rem;
   font-size: 2rem;

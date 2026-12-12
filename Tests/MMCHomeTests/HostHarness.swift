@@ -186,11 +186,12 @@ final class HostHarness: Sendable {
     let idleSleeper = ManualSleeper()
 
     /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices. `jellyfin` is
-    /// the Jellyfin server the host starts with, as kept.
+    /// the Jellyfin server the host starts with, as kept. `promptArmTime` is the TV prompter's: none unless a test is
+    /// about it, so that a page's Allow is taken at once.
     init(
         store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil,
         jellyfinSignIn: JellyfinSignInSetup? = nil, artwork: (any ArtworkFetcher)? = nil,
-        playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions()
+        playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(), promptArmTime: Duration = .zero
     ) throws {
         let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -200,7 +201,7 @@ final class HostHarness: Sendable {
             start.services = registry.choices(chosen: [:])
         }
         let feed = HomeStateFeed(start)
-        let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(5))
+        let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(5), armTime: promptArmTime)
         let hub = ControlHub(name: "Test Mac", version: "0.1.0", store: store, prompter: prompter)
         let log = Watched<[Record]>([])
         self.log = log
@@ -299,11 +300,11 @@ func withHost(
     store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
     jellyfin: JellyfinServer? = nil, jellyfinSignIn: JellyfinSignInSetup? = nil,
     artwork: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(),
-    _ body: (HostHarness) async throws -> Void
+    promptArmTime: Duration = .zero, _ body: (HostHarness) async throws -> Void
 ) async throws {
     let harness = try HostHarness(
         store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin, jellyfinSignIn: jellyfinSignIn,
-        artwork: artwork, playTimeout: playTimeout, feedOptions: feedOptions)
+        artwork: artwork, playTimeout: playTimeout, feedOptions: feedOptions, promptArmTime: promptArmTime)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)

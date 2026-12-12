@@ -1,4 +1,5 @@
 import Foundation
+import MMCHome
 import MMCProtocol
 import MMCServer
 import Testing
@@ -89,6 +90,8 @@ import Testing
         (["--idle-timeout", "nan"], "--idle-timeout must be between 0.1 and 3600 seconds."),
         (["--prompt-timeout", "999999999"], "--prompt-timeout must be between 1 and 3600 seconds."),
         (["--prompt-timeout", "0"], "--prompt-timeout must be between 1 and 3600 seconds."),
+        (["--prompt-arm", "3601"], "--prompt-arm must be between 0 and 3600 seconds."),
+        (["--prompt-arm", "nan"], "--prompt-arm must be between 0 and 3600 seconds."),
         // The idle check runs only at a ping, so the idle timeout must be longer than the ping interval.
         (["--ping-interval", "90"], "--idle-timeout must be longer than --ping-interval."),
         (["--ping-interval", "2.5", "--idle-timeout", "2.5"], "--idle-timeout must be longer than --ping-interval."),
@@ -103,25 +106,29 @@ import Testing
     @Test func theHostAndTheTimesArePassedThrough() throws {
         let command = try SimCommand.parse([
             "--data-dir", "data", "--host", "0.0.0.0", "--ping-interval", "1", "--idle-timeout", "2.5",
-            "--prompt-timeout", "5",
+            "--prompt-timeout", "5", "--prompt-arm", "0.25",
         ])
         #expect(command.host == "0.0.0.0")
         #expect(command.limits == ControlServer.Limits(pingInterval: .seconds(1), idleTimeout: .milliseconds(2500)))
         #expect(command.promptTimeout == 5)
+        #expect(command.promptArmTime == .milliseconds(250))
         // Loopback and the server's standard limits unless told otherwise.
         let defaults = try SimCommand.parse(["--data-dir", "data"])
         #expect(defaults.host == "127.0.0.1")
         #expect(defaults.limits == .standard)
         #expect(defaults.promptTimeout == 60)
+        #expect(defaults.promptArmTime == TVPairingPrompter.defaultArmTime)
         // The bounds themselves are allowed, except a ping interval of 3600 s, which leaves no longer idle timeout.
         #expect(throws: Never.self) {
             try SimCommand.parse([
                 "--data-dir", "data", "--ping-interval", "0.1", "--idle-timeout", "3600", "--prompt-timeout", "1",
+                "--prompt-arm", "0",
             ])
         }
         #expect(throws: Never.self) {
             try SimCommand.parse([
                 "--data-dir", "data", "--ping-interval", "3599.9", "--idle-timeout", "3600", "--prompt-timeout", "3600",
+                "--prompt-arm", "3600",
             ])
         }
         #expect(throws: Never.self) {

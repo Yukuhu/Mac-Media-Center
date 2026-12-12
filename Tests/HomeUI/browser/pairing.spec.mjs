@@ -1,10 +1,16 @@
 // Pairing on the TV (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md): a Home Control stand-in asks over
 // wss, the overlay shows who asks, the remote answers, and Home Control hears the answer.
-import { expect, test } from './fixtures.mjs';
+import { PROMPT_ARM_MS, expect, test } from './fixtures.mjs';
 import { HELLO_PAIRING, connectHomeControl, helloPaired } from './home-control.mjs';
 import { SCREENS, inside, measure } from './looks.mjs';
 
-test.use({ simArgs: ['--pairing', 'tv'] });
+/** mmc-sim's own arm time is off: the tests move the page's past its first second faster than mmc-sim's clock runs. */
+const TV = ['--pairing', 'tv', '--prompt-arm', '0'];
+
+test.use({ simArgs: TV });
+
+/** The `promptAnswer` lines mmc-sim has printed, without their `event`. */
+const answers = (sim) => sim.events.filter((event) => event.event === 'promptAnswer').map(({ answer }) => answer);
 
 test('the TV shows who asks to pair, and OK allows', async ({ overlay, sim }) => {
   await expect(overlay.prompt).toBeHidden();
@@ -18,6 +24,7 @@ test('the TV shows who asks to pair, and OK allows', async ({ overlay, sim }) =>
   await expect(overlay.page.locator('#prompt-countdown')).toHaveText('Closes in 60 s');
   await expect(overlay.promptFocused).toHaveText('Allow');
 
+  await overlay.armPrompt();
   await overlay.page.keyboard.press('Enter');
   const paired = await homeControl.next('paired');
   expect(paired.clientKey).toMatch(/^[0-9a-f]{64}$/);
@@ -49,6 +56,7 @@ test('Don’t allow declines, and the same address must wait before it may ask a
   await expect(overlay.prompt).toBeVisible();
   await overlay.page.keyboard.press('ArrowRight');
   await expect(overlay.promptFocused).toHaveText('Don’t allow');
+  await overlay.armPrompt();
   await overlay.page.keyboard.press('Enter');
   expect((await first.next('rejected')).reasonCode).toBe('declined');
   await expect(overlay.prompt).toBeHidden();
@@ -62,10 +70,12 @@ test('Don’t allow declines, and the same address must wait before it may ask a
   await expect(overlay.toast).toBeHidden();
 });
 
-test('Back declines', async ({ overlay, sim }) => {
+test('Back declines, at once', async ({ overlay, sim }) => {
+  await overlay.pauseClock();
   const homeControl = await connectHomeControl(sim);
   homeControl.send(HELLO_PAIRING);
   await expect(overlay.prompt).toBeVisible();
+  await expect(overlay.prompt).toHaveClass(/is-arming/);
   await overlay.page.keyboard.press('Escape');
   expect((await homeControl.next('rejected')).reasonCode).toBe('declined');
   await expect(overlay.prompt).toBeHidden();
@@ -75,11 +85,46 @@ test('a held OK answers once', async ({ overlay, sim }) => {
   const homeControl = await connectHomeControl(sim);
   homeControl.send(HELLO_PAIRING);
   await expect(overlay.prompt).toBeVisible();
+  await overlay.armPrompt();
   for (let i = 0; i < 3; i += 1) await overlay.page.keyboard.down('Enter');
   await overlay.page.keyboard.up('Enter');
   await homeControl.next('paired');
   await expect(overlay.prompt).toBeHidden();
   expect(sim.events.filter((event) => event.event === 'promptAnswer')).toHaveLength(1);
+});
+
+test('a new prompt takes no OK for a second, on either button, nor from an OK held since', async ({ overlay, sim }) => {
+  await overlay.pauseClock();
+  const homeControl = await connectHomeControl(sim);
+  homeControl.send(HELLO_PAIRING);
+  await expect(overlay.prompt).toBeVisible();
+  await expect(overlay.prompt).toHaveClass(/is-arming/);
+  // The arrows work at once; OK does nothing on Don't allow, nor on Allow.
+  await overlay.page.keyboard.press('ArrowRight');
+  await expect(overlay.promptFocused).toHaveText('Don’t allow');
+  await overlay.page.keyboard.press('Enter');
+  await overlay.page.keyboard.press('ArrowLeft');
+  await expect(overlay.promptFocused).toHaveText('Allow');
+  // A state push for the same prompt, here the keyboard opening behind it, does not start the second again.
+  await overlay.run(600);
+  await overlay.open({ label: 'Search' });
+  // An OK pressed now and held past the second: its repeats answer nothing either.
+  await overlay.page.keyboard.down('Enter');
+  await overlay.run(PROMPT_ARM_MS - 600 - 1);
+  await expect(overlay.prompt).toHaveClass(/is-arming/);
+  await overlay.run(1);
+  await expect(overlay.prompt).not.toHaveClass(/is-arming/);
+  await overlay.page.keyboard.down('Enter');
+  await overlay.page.keyboard.up('Enter');
+  // Unanswered: an answer takes the ring away at once.
+  await expect(overlay.promptFocused).toHaveText('Allow');
+  await expect(overlay.prompt).toBeVisible();
+
+  await overlay.page.keyboard.press('Enter');
+  await homeControl.next('paired');
+  await expect(overlay.prompt).toBeHidden();
+  await sim.event((event) => event.event === 'paired', 'paired line');
+  expect(answers(sim)).toEqual(['accept']);
 });
 
 test('Home Control giving up withdraws the prompt', async ({ overlay, sim }) => {
@@ -88,7 +133,7 @@ test('Home Control giving up withdraws the prompt', async ({ overlay, sim }) => 
   await expect(overlay.prompt).toBeVisible();
   homeControl.drop();
   await expect(overlay.prompt).toBeHidden();
-  // A withdrawn prompt starts no wait: the next request prompts again.
+  // A first withdrawal starts no wait: the next request prompts again.
   const again = await connectHomeControl(sim);
   again.send(HELLO_PAIRING);
   await expect(overlay.prompt).toBeVisible();
@@ -103,6 +148,7 @@ test('the prompt takes the keys from an open keyboard and gives them back', asyn
   await overlay.page.keyboard.press('ArrowRight');
   await overlay.page.keyboard.press('x');
   await overlay.expectFocus('char:g');
+  await overlay.armPrompt();
   await overlay.page.keyboard.press('Enter');
   await homeControl.next('rejected');
   await expect(overlay.prompt).toBeHidden();
@@ -119,6 +165,8 @@ test('pairing on the TV takes the home screen out of “Not paired”', async ({
   const homeControl = await connectHomeControl(sim);
   homeControl.send(HELLO_PAIRING);
   await expect(overlayPage.locator('#prompt')).toBeVisible();
+  // The home page's fixture put Playwright's clock into the whole context, this page's included.
+  await overlayPage.clock.runFor(PROMPT_ARM_MS);
   await overlayPage.keyboard.press('Enter');
   await homeControl.next('paired');
   await expect(home.pairCard).toBeHidden();
@@ -147,7 +195,7 @@ test.describe('with a pairings file that cannot be read', () => {
 
 test.describe('with a short prompt time', () => {
   // Two seconds: long enough to see the prompt before it goes, even on a slow machine.
-  test.use({ simArgs: ['--pairing', 'tv', '--prompt-timeout', '2'] });
+  test.use({ simArgs: [...TV, '--prompt-timeout', '2'] });
 
   test('an unanswered prompt times out', async ({ overlay, sim }) => {
     const homeControl = await connectHomeControl(sim);
@@ -158,8 +206,35 @@ test.describe('with a short prompt time', () => {
   });
 });
 
+test.describe('with an arm time on the TV longer than the page’s', () => {
+  // mmc-sim takes no Allow for a minute: the page's own second, on its moved clock, is over long before.
+  test.use({ simArgs: ['--pairing', 'tv', '--prompt-arm', '60'] });
+
+  test('an Allow the TV kept out leaves the prompt working', async ({ overlay, sim }) => {
+    await overlay.pauseClock();
+    const homeControl = await connectHomeControl(sim);
+    homeControl.send(HELLO_PAIRING);
+    await expect(overlay.prompt).toBeVisible();
+    await overlay.armPrompt();
+    await overlay.page.keyboard.press('Enter');
+    // Answered: no ring, while the page waits for the TV to close the prompt.
+    await expect(overlay.promptFocused).toHaveCount(0);
+    // The TV kept it open: a second later the keys work again.
+    await overlay.run(1_000);
+    await expect(overlay.promptFocused).toHaveText('Allow');
+    await expect(overlay.prompt).toBeVisible();
+    await overlay.page.keyboard.press('ArrowRight');
+    await overlay.page.keyboard.press('Enter');
+    expect((await homeControl.next('rejected')).reasonCode).toBe('declined');
+    await expect(overlay.prompt).toBeHidden();
+    // The Allow was no answer: mmc-sim printed only the decline.
+    await sim.event((event) => event.event === 'promptAnswer' && event.answer === 'decline', 'the decline line');
+    expect(answers(sim)).toEqual(['decline']);
+  });
+});
+
 test.describe('in German', () => {
-  test.use({ simArgs: ['--pairing', 'tv', '--language', 'de'] });
+  test.use({ simArgs: [...TV, '--language', 'de'] });
 
   test('the prompt and the toast speak German', async ({ overlay, sim }) => {
     const homeControl = await connectHomeControl(sim);
@@ -170,6 +245,7 @@ test.describe('in German', () => {
     await expect(overlay.page.locator('#prompt-countdown')).toHaveText('Schließt in 60 s');
     await expect(overlay.page.locator('#prompt-allow')).toHaveText('Erlauben');
     await expect(overlay.page.locator('#prompt-deny')).toHaveText('Nicht erlauben');
+    await overlay.armPrompt();
     await overlay.page.keyboard.press('Enter');
     await homeControl.next('paired');
     await expect(overlay.toast).toHaveText('Home Control ist gekoppelt');
@@ -194,6 +270,7 @@ for (const screen of SCREENS) {
           expect(rings).toHaveLength(1);
           expect(rings[0].width).toBeGreaterThanOrEqual(6 * unit);
           expect(inside(rings[0], safe)).toBe(true);
+          await overlay.armPrompt();
           await page.keyboard.press('Enter');
           await homeControl.next('paired');
           await expect(overlay.toast).toBeVisible();

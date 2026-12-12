@@ -75,6 +75,27 @@ import Testing
         }
     }
 
+    @Test func anAllowSoonerThanThePromptsArmTimeIsNeitherReportedNorTaken() async throws {
+        try await withHost(promptArmTime: .seconds(60)) { host in
+            let connection = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPairing, from: connection.id)
+            try await host.waitForState("the prompt") { $0["prompt"]?["id"] != nil }
+            let id = try #require(host.host.feed.state.prompt?.id)
+            host.page(.answerPrompt(id: id, accept: true))
+            // Messages are done in order: once the next one is, the Allow before it was too.
+            host.page(.setIdleOff(minutes: 15))
+            try await host.wait(for: "the next message") { $0.contains(.event(.idleOff(minutes: 15))) }
+            #expect(!host.records.contains(.event(.promptAnswer(accept: true))))
+            #expect(host.host.feed.state.prompt?.id == id)
+            // Don't allow is taken at any time.
+            host.page(.answerPrompt(id: id, accept: false))
+            try await host.wait(for: "the answer") { $0.contains(.event(.promptAnswer(accept: false))) }
+            try await host.waitForState("the prompt gone") { $0["prompt"] == .null }
+            #expect(!host.host.feed.state.paired)
+            #expect(!host.records.contains(.event(.promptAnswer(accept: true))))
+        }
+    }
+
     @Test func theHubsEventsChangeTheStateAndShowToasts() async throws {
         try await withHost { host in
             let connection = await host.connect(from: "10.0.0.7")

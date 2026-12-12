@@ -1,7 +1,7 @@
 /**
  * The overlay page's controller. The Mac app keeps the page above every surface; it shows, top first:
  * - the pairing prompt (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md), while the host's state has
- *   `prompt`: it takes every key, and an open keyboard waits behind it;
+ *   `prompt`: it takes every key, and an open keyboard waits behind it; OK answers only once it has shown for a second;
  * - the on-screen keyboard (docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md), while the state has
  *   `keyboard`: each key goes to the host at once; Enter submits and closes, Done and Back close;
  * - toasts, one-shot `toast` messages, for a few seconds, taking no keys;
@@ -19,7 +19,17 @@ import { claims, commandFor, hostKey } from './keys.js';
 import { createKeyboard, moveFocus, pressKey, typeKey } from './keyboard.js';
 import { createKeyboardView, renderKeyboard } from './keyboard-view.js';
 import { readState } from './model.js';
-import { TOAST_MS, msToNextSecond, openPrompt, promptKey, readToast, secondsLeft, toastText } from './prompt.js';
+import {
+  TOAST_MS,
+  isAnswered,
+  isArmed,
+  msToNextDraw,
+  promptFor,
+  promptKey,
+  readToast,
+  secondsLeft,
+  toastText,
+} from './prompt.js';
 import { signInKey, signInScene } from './signin.js';
 import { VOLUME_MS, VOLUME_STEPS, litSteps, readVolume, volumeKind } from './volume.js';
 
@@ -55,9 +65,9 @@ let keyboard = null;
 let field = null;
 /** Set once the page has asked to close the keyboard, until the host's state says it is closed. */
 let closing = false;
-/** The open pairing prompt (prompt.js), and the timer that redraws its countdown. */
+/** The open pairing prompt (prompt.js), and the timer that redraws it: its countdown, and when OK starts to work. */
 let prompt = null;
-let countdownTimer = 0;
+let promptTimer = 0;
 /** The toast showing (`readToast` in prompt.js), and the timer that hides it. */
 let toast = null;
 let toastTimer = 0;
@@ -97,22 +107,18 @@ function followKeyboard(wanted) {
 }
 
 function followPrompt(asked) {
-  if (asked === null) {
-    prompt = null;
-    clearTimeout(countdownTimer);
-    return;
-  }
-  if (prompt?.id === asked.id) return;
-  // A new prompt: its countdown starts now.
-  prompt = openPrompt(asked, Date.now());
-  tickCountdown();
+  const next = promptFor(prompt, asked, Date.now());
+  if (next === prompt) return;
+  // Gone, or a new prompt, whose countdown and arm time start now.
+  prompt = next;
+  tickPrompt();
 }
 
-function tickCountdown() {
-  clearTimeout(countdownTimer);
+function tickPrompt() {
+  clearTimeout(promptTimer);
   if (prompt === null) return;
   draw();
-  countdownTimer = setTimeout(tickCountdown, msToNextSecond(prompt, Date.now()));
+  promptTimer = setTimeout(tickPrompt, msToNextDraw(prompt, Date.now()));
 }
 
 document.addEventListener('keydown', (event) => {
@@ -133,12 +139,12 @@ function signInKeyDown(signIn, command, event) {
 }
 
 function promptKeyDown(command, event) {
-  // A held OK answers once: the prompt is answered at the first press.
-  if (command === 'ok' && event.repeat) return;
-  const { prompt: next, answer } = promptKey(prompt, command);
+  // A held OK answers once, at its first press, and only if that came once the prompt took OK.
+  const { prompt: next, answer } = promptKey(prompt, command, Date.now(), event.repeat);
   prompt = next;
   if (answer !== null) bridge.send({ type: 'prompt', id: prompt.id, answer });
-  draw();
+  // Drawn now, and again when the answer lets go of the keys.
+  tickPrompt();
 }
 
 function keyboardKeyDown(command, event) {
@@ -285,14 +291,19 @@ function renderSignIn(card, language) {
 function renderPrompt(language) {
   promptView.root.hidden = prompt === null;
   if (prompt === null) return;
+  const now = Date.now();
   promptView.title.textContent = t(language, 'prompt.title');
   promptView.body.textContent = t(language, 'prompt.body', { host: prompt.host });
   promptView.name.textContent = prompt.name === null ? '' : t(language, 'prompt.name', { name: prompt.name });
   promptView.name.hidden = prompt.name === null;
-  promptView.countdown.textContent = t(language, 'prompt.countdown', { seconds: secondsLeft(prompt, Date.now()) });
+  promptView.countdown.textContent = t(language, 'prompt.countdown', { seconds: secondsLeft(prompt, now) });
   promptView.allow.textContent = t(language, 'prompt.allow');
   promptView.deny.textContent = t(language, 'prompt.deny');
-  // Once answered, the ring goes: nothing more can be chosen while the host closes the prompt.
-  promptView.allow.classList.toggle('is-focused', !prompt.answered && prompt.focused === 'allow');
-  promptView.deny.classList.toggle('is-focused', !prompt.answered && prompt.focused === 'deny');
+  // Dimmed buttons until OK works, a second after the prompt showed.
+  promptView.root.classList.toggle('is-arming', !isArmed(prompt, now));
+  // Once answered, the ring goes: nothing more can be chosen while the host closes the prompt. It comes back if the host
+  // keeps the prompt open, having taken an Allow for too early.
+  const choosing = !isAnswered(prompt, now);
+  promptView.allow.classList.toggle('is-focused', choosing && prompt.focused === 'allow');
+  promptView.deny.classList.toggle('is-focused', choosing && prompt.focused === 'deny');
 }

@@ -16,6 +16,11 @@ const SIM = process.env.MMC_SIM ?? path.join(ROOT, '.build', 'debug', 'mmc-sim')
 export const WAIT_MS = 5_000;
 /** The page's grace before it says Home Control is not reachable (model.js). */
 export const GRACE_MS = 12_000;
+/**
+ * The pairing prompt's first second, in which it takes no OK (`ARM_MS` in prompt.js). A test moves the page's clock on
+ * by it, faster than mmc-sim's own clock runs: give mmc-sim `--prompt-arm 0` where the page then allows.
+ */
+export const PROMPT_ARM_MS = 1_000;
 
 /** One mmc-sim process: its output lines as events, and `send` for its standard input. */
 class Simulator {
@@ -209,6 +214,17 @@ class Overlay {
 
   run(ms) {
     return this.page.clock.runFor(ms);
+  }
+
+  /** Stops the page's clock now; `run(ms)` then moves it on. */
+  async pauseClock() {
+    const now = await this.page.evaluate(() => Date.now());
+    await this.page.clock.pauseAt(now + 1_000);
+  }
+
+  /** Moves the page's clock past the pairing prompt's first second, so that OK answers it. */
+  armPrompt() {
+    return this.run(PROMPT_ARM_MS);
   }
 
   /** Opens the keyboard from mmc-sim, as the Mac app's input router or a helper will. */
