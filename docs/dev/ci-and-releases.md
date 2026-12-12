@@ -11,14 +11,14 @@ What runs on every pull request and every push to `main`, and how a release is m
 |---|---|
 | Find out what changed | Decides with `scripts/code-changed.sh` whether a pull request changes anything besides documentation; if not, the jobs that build and test are left out. A push to `main` runs them all. |
 | Check commit messages | On a pull request, checks with `scripts/check-commits.sh` that every commit message follows Conventional Commits. |
-| Work out the version | Works out the next version from the commits since the last `v*` tag. On a pull request it says, in the run's summary and the comment, what merging would release. |
+| Work out the version | Works out the next version from the commits since the last `v*` tag, and with `scripts/ci/plan-version.sh` whether to release it. On a pull request it says, in the run's summary and the comment, what merging would release. |
 | Build and test on Linux | `swift build --build-tests` and `swift test`, with a Jellyfin server on loopback for the tests that sign in to one; then, on their own, the checks that the tests' ports stay free while processes are spawned (`FreePortSpawnTests`). |
 | Build mmc-sim | One debug `mmc-sim` with its resources, for both browser jobs. |
 | Home screen unit tests | `node --test` on the home page's modules. |
 | Browser tests (WebKit), Browser tests (Chromium) | The Playwright tests in one engine each, against this run's `mmc-sim`. |
 | Jellyfin sign-in | The sign-in through Home Control against the official Jellyfin server on loopback (`scripts/ci/jellyfin-test-server.sh`), with this run's `mmc-sim`; jellyfin-web signed in by the surface's scripts, as one session Home Control can control, in WebKit and Chromium; and Home Control playing a clip to it, in Chromium. |
 | Build and test on macOS | The package with the Mac app, and its tests, then those port checks on their own; on a crash, the crash report and a run one test at a time, never after a failed build, when the test binary would be the build cache's, an older commit's. Then, on the same runner, the app bundle at this run's version, the Jellyfin checks, and a rehearsal of a release with a throwaway identity and update key, through the same scripts. One job, because GitHub's macOS runners can be scarce: a second macOS job for the app sometimes waited for one in vain. |
-| Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks, of the summary script, and of the workflow's steps for a failed test run. |
+| Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks, of the version plan, of the summary script, and of the workflow's steps for a failed test run and for the version. |
 | Dependency review | On a pull request, fails on a vulnerable Swift package or npm package that it adds or changes. |
 | Scan the code (actions), (javascript-typescript) | CodeQL on the workflow and the JavaScript; what it finds shows under the Security tab, and on the pull request for its lines. |
 | Summarise the run on the pull request | One comment per pull request, replaced on every run (`scripts/pr-summary`). |
@@ -43,7 +43,7 @@ with `!` after the type or scope for a breaking change. Since the last release:
 |---|---|
 | a `feat` | the minor version: 0.3.0 → 0.4.0 |
 | a `fix` or `perf`, and no `feat` | the patch version: 0.3.0 → 0.3.1 |
-| a breaking change | the minor version while below 1.0; CI refuses to reach 1.0 by accident |
+| a breaking change | the minor version while below 1.0: 0.3.2 → 0.4.0. The action works out 1.0.0, and `scripts/ci/plan-version.sh` makes it the next minor version. Reaching 1.0 is a deliberate change to that script. From 1.0 on, the major version |
 | only `docs`, `test`, `ci`, `build`, `refactor`, `chore`, `revert` | nothing |
 
 The first release is `v0.1.0`. `scripts/build-app.sh` writes the version into the app (`MMC_VERSION`, else the latest

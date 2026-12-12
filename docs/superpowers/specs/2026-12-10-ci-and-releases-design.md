@@ -83,9 +83,13 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 ## Versions [designer's call]
 
 - **From the commits**, as in Home Control: since the last `v*` tag, a `feat` raises the minor version, a `fix` or
-  `perf` the patch; a breaking change raises the minor version while the project is below 1.0, and CI refuses to
-  reach 1.0 by accident. `docs`, `test`, `ci`, `build`, `refactor` and `chore` release nothing. The first release,
-  with no tag yet, is `v0.1.0`.
+  `perf` the patch; a breaking change raises the minor version while the project is below 1.0. `docs`, `test`, `ci`,
+  `build`, `refactor` and `chore` release nothing. The first release, with no tag yet, is `v0.1.0`.
+- **Below 1.0:** the action works out 1.0.0 for a breaking change. `scripts/ci/plan-version.sh` makes that the next
+  minor version, 0.3.2 → 0.4.0, and says so in the run's summary; with no tag yet, it is 0.1.0. Reaching 1.0 is a
+  deliberate change to that script; from 1.0 on, the action's version stands. A next version that is not
+  major.minor.patch fails the job, and so does a last release that is not, when its minor version is to be raised
+  **[designer's call]**.
 - **Into the app:** `scripts/build-app.sh` takes the version from `MMC_VERSION`, else from the latest `v*` tag, else
   `0.0.0`. `MacApp.version` reads the bundle's `CFBundleShortVersionString`, as the updater already does, instead of
   a constant in the source that someone had to raise. mmc-sim keeps its own version: it is never released.
@@ -131,9 +135,11 @@ It shows a row per job, failed tests with their messages, and the version mergin
 ## Tests
 
 - `scripts/tests`: `check-commits.sh` and `code-changed.sh` against the subjects and file lists they must take and
-  refuse; and the workflow, read as text: a step that runs on a failure names the earlier step it is for
-  (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one test at a time wait on the tests,
-  not on the build **[owner, 2026-12-12]**.
+  refuse; `plan-version.sh` with nothing to release, a feat, a breaking change below 1.0 and from 1.0, no tag yet, a
+  malformed version, on a pull request and on `main`; and the workflow, read as text: a step that runs on a failure
+  names the earlier step it is for (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one
+  test at a time wait on the tests, not on the build **[owner, 2026-12-12]**; the version step runs
+  `plan-version.sh` with the action's outputs and every tag.
 - `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
   untrusted text kept as code; the comment kept under GitHub's limit.
 - The workflow itself runs on this pull request; its release path is rehearsed on it with the throwaway identity.
@@ -155,7 +161,7 @@ It shows a row per job, failed tests with their messages, and the version mergin
 | C3 | SwiftPM's build folder cached per toolchain, configuration and lockfile, saved only from `main` |
 | C4 | One mmc-sim per run, for a WebKit and a Chromium job |
 | C5 | The app built beside the macOS tests, not after them |
-| C6 | Versions from Conventional Commits; below 1.0 a breaking change raises the minor version |
+| C6 | Versions from Conventional Commits; below 1.0 a breaking change raises the minor version, in `scripts/ci/plan-version.sh` |
 | C7 | Signing in its own job in the `release` environment; publishing in another that builds nothing |
 | C8 | `scripts/release.sh` retired; `MacApp.version` read from the bundle |
 | C9 | CodeQL for the workflow and JavaScript now; Swift once CodeQL supports CI's toolchain |
