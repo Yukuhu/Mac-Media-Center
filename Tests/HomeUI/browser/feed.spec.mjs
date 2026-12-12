@@ -1,7 +1,7 @@
 // Home Control's rows on the home screen (docs/superpowers/specs/2026-12-10-home-feed-design.md): rows above the Apps
 // row, the hero for a tile, OK asking Home Control to play it, the answers, and the artwork through the MMC.
 import { GRACE_MS, expect, test } from './fixtures.mjs';
-import { feedImages, snapshot, withRows } from './feed-data.mjs';
+import { closeFeedImages, feedImages, snapshot, withRows } from './feed-data.mjs';
 
 /** The `count`-th `play` Home Control has heard, waiting at most 5 s for it. */
 async function play(control, count) {
@@ -22,8 +22,8 @@ let server;
 test.beforeEach(async () => {
   server = await feedImages();
 });
-test.afterEach(async () => {
-  await server.close();
+test.afterEach(async ({ page }) => {
+  await closeFeedImages(page, server);
 });
 
 test('Home Control’s rows show above the Apps row, and the hero follows the focus', async ({ home, sim, page }) => {

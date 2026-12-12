@@ -2,7 +2,7 @@
 // the focused tile inside the safe area): it slides to keep the focused tile in view, and keeps its tiles in view when
 // it changes while the focus is elsewhere, or when the screen's resolution changes.
 import { expect, test } from './fixtures.mjs';
-import { FEED, feedImages, longRows } from './feed-data.mjs';
+import { FEED, closeFeedImages, feedImages, longRows } from './feed-data.mjs';
 import { pairAndConnect } from './home-control.mjs';
 
 const LONG = 12;
@@ -32,9 +32,9 @@ test.beforeEach(async ({ home, sim }) => {
   await sendRows(home, control, LONG, 1);
   await home.press('Home');
 });
-test.afterEach(async () => {
+test.afterEach(async ({ page }) => {
   control.drop();
-  await server.close();
+  await closeFeedImages(page, server);
 });
 
 test('a long row slides to keep the focused tile inside it, and back', async ({ home, page }) => {

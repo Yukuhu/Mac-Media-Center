@@ -167,7 +167,16 @@ actor JellyfinSignInRunner {
         self.hooks = hooks
     }
 
-    var isRunning: Bool { task != nil }
+    /// Starts signing in to `server` unless a sign-in runs, and says whether it started one. One step on the actor:
+    /// two callers that asked whether one runs and then started one, as when the Jellyfin surface opens just as Home
+    /// Control names its server, could both start, and the second ended the first after it had taken a code that Home
+    /// Control never saw.
+    @discardableResult
+    func startUnlessRunning(_ server: JellyfinServer) -> Bool {
+        guard task == nil else { return false }
+        start(server)
+        return true
+    }
 
     /// Starts signing in to `server`, ending any sign-in that runs.
     func start(_ server: JellyfinServer) {

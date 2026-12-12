@@ -5,7 +5,16 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../browser/fixtures.mjs';
 import { pairAndConnect } from '../browser/home-control.mjs';
-import { JellyfinApp, MMC_CLIENT, SERVER_URL, newDeviceId, quickConnect, sameId } from './jellyfin.mjs';
+import {
+  JellyfinApp,
+  MMC_CLIENT,
+  SERVER_URL,
+  leaveJellyfin,
+  newDeviceId,
+  quickConnect,
+  sameId,
+  watchSession,
+} from './jellyfin.mjs';
 
 const JELLYFIN = ['control.v1', 'jellyfin.v1'];
 
@@ -19,6 +28,8 @@ async function homeControlNamingServer(sim, app) {
 
 const signInStep = (step) => (event) => event.event === 'jellyfinSignIn' && event.step === step;
 const signedIn = (event) => event.event === 'jellyfinSignedIn';
+
+test.afterEach(leaveJellyfin);
 
 test('Home Control approves the code on the TV, and the MMC signs in to Jellyfin as its user', async ({
   overlay,
@@ -131,6 +142,7 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   const homeControl = await JellyfinApp.signIn();
   // The id written as JellyfinWeb.setupScript(deviceId:) writes it.
   await page.addInitScript({ content: resource('setup.js').replace('/* MMC_DEVICE_ID */ null', `"${deviceId}"`) });
+  const watch = watchSession(page);
   await page.goto(`${SERVER_URL}/web/`);
   // Not signed in: jellyfin-web asks who is signing in.
   await expect(page).toHaveURL(/#\/(login|selectserver)/, { timeout: 15_000 });
@@ -149,6 +161,18 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
     UserId: credentials.userId,
   };
   expect(await call('sign-in.js', entry)).toBe(true);
+  // The page signed in keeps the sign-in, in the engine itself: what its jellyfin-web, started before, writes back over
+  // it or removes is dropped (J17), as only Storage.prototype's own methods can catch it. Anything else is stored.
+  const kept = await page.evaluate(() => {
+    localStorage.setItem('jellyfin_credentials', JSON.stringify({ Servers: [] }));
+    localStorage.removeItem('jellyfin_credentials');
+    localStorage.setItem('mmc-probe', '1');
+    const probe = localStorage.getItem('mmc-probe');
+    localStorage.removeItem('mmc-probe');
+    return probe;
+  });
+  expect(kept).toBe('1');
+  expect(await call('signed-in.js', homeControl.serverId, homeControl.userId)).toBe(true);
   await page.goto(`${SERVER_URL}/web/`);
 
   await expect(page).toHaveURL(/#\/home/, { timeout: 15_000 });
@@ -160,7 +184,7 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). jellyfin-web reports its capabilities once it has
   // checked its sign-in with the server, a moment after it shows Home.
   const controllable = [expect.objectContaining({ client: 'Jellyfin Web', supportsRemoteControl: true })];
-  await expect.poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 }).toEqual(controllable);
+  expect(await watch.controllable(homeControl, deviceId)).toEqual(controllable);
 
   // Still signed in after another load, as after the Mac app starts again. The load waited for that check above:
   // jellyfin-web drops its token when the check fails, and a load that cuts it short fails it. A reload keeps the
@@ -174,6 +198,6 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   expect(await call('signed-in.js', homeControl.serverId, homeControl.userId)).toBe(true);
   const device = (await homeControl.devices()).find((each) => each.id === deviceId);
   expect(sameId(device?.userId, homeControl.userId)).toBe(true);
-  await expect.poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 }).toEqual(controllable);
+  expect(await watch.controllable(homeControl, deviceId)).toEqual(controllable);
   expect(await homeControl.sessions(deviceId)).toHaveLength(1);
 });

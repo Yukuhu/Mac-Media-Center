@@ -13,20 +13,28 @@ const DEVICE = '0a1b2c3d4e5f60718293a4b5c6d7e8f9';
 /** setup.js as the MMC writes it, with its device id (JellyfinWeb.setupScript). */
 const setupWithDevice = setup.replace('/* MMC_DEVICE_ID */ null', `"${DEVICE}"`);
 
-/** A page's global object with `localStorage`; `failing` storage throws on every call, as a full or blocked one does. */
+/**
+ * A page's global object with `localStorage`; `failing` storage throws on every call, as a full or blocked one does. As
+ * in a browser, the storage's methods are its prototype's (`Storage.prototype`), one prototype per page.
+ */
 function page({ saved = {}, failing = false } = {}) {
   const items = new Map(Object.entries(saved));
-  const storage = {
-    getItem: (key) => {
+  const prototype = {
+    getItem(key) {
       if (failing) throw new Error('SecurityError');
-      return items.get(key) ?? null;
+      return items.get(String(key)) ?? null;
     },
-    setItem: (key, value) => {
+    setItem(key, value) {
       if (failing) throw new Error('QuotaExceededError');
-      items.set(key, String(value));
+      items.set(String(key), String(value));
+    },
+    removeItem(key) {
+      if (failing) throw new Error('SecurityError');
+      items.delete(String(key));
     },
   };
-  const context = vm.createContext({ localStorage: storage, JSON, Date, Array, String });
+  const storage = Object.create(prototype);
+  const context = vm.createContext({ localStorage: storage, JSON, Date, Array, String, Object, Symbol });
   context.window = context;
   return context;
 }
@@ -105,6 +113,26 @@ test('the sign-in is written as jellyfin-web keeps one, in place of the same ser
     ],
   );
   assert.equal(typeof saved.Servers[0].DateLastAccessed, 'number');
+});
+
+test('the page signed in keeps the sign-in: its jellyfin-web, which read the sign-ins before, cannot write them back', () => {
+  const context = page({ saved: { jellyfin_credentials: JSON.stringify({ Servers: [{ Id: entry.Id }] }) } });
+  // jellyfin-web's Credentials reads the sign-ins once, as the page starts, and writes its copy back whole.
+  const stale = context.localStorage.getItem('jellyfin_credentials');
+  assert.equal(call(context, 'sign-in.js', entry), true);
+  context.localStorage.setItem('jellyfin_credentials', stale);
+  context.localStorage.removeItem('jellyfin_credentials');
+  const saved = JSON.parse(context.localStorage.getItem('jellyfin_credentials'));
+  assert.deepEqual(
+    saved.Servers.map((server) => [server.Id, server.AccessToken]),
+    [[entry.Id, 'token']],
+  );
+  // Anything else the page keeps is written as before.
+  context.localStorage.setItem('layout', 'tv');
+  assert.equal(context.localStorage.getItem('layout'), 'tv');
+  // And the MMC can sign the same page in again.
+  assert.equal(call(context, 'sign-in.js', { ...entry, AccessToken: 'newer' }), true);
+  assert.equal(JSON.parse(context.localStorage.getItem('jellyfin_credentials')).Servers[0].AccessToken, 'newer');
 });
 
 test('broken or missing saved sign-ins are replaced, and full storage says so', () => {

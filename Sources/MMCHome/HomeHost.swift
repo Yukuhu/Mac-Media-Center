@@ -589,10 +589,10 @@ public final class HomeHost: Sendable {
     /// Signs in to `server` through Home Control, unless the MMC is signed in as its user already, a sign-in runs, or
     /// Home Control cannot approve codes (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md).
     private func signInIfNeeded(to server: JellyfinServer) async {
-        guard let signIn, jellyfinSignedIn.value?.matches(server) != true, await !signIn.isRunning,
-            await hub.controlSpeaksJellyfin
-        else { return }
-        await signIn.start(server)
+        guard let signIn, jellyfinSignedIn.value?.matches(server) != true, await hub.controlSpeaksJellyfin else {
+            return
+        }
+        await signIn.startUnlessRunning(server)
     }
 
     /// Home Control named its server, as it does after every welcome: signed in as its user, the MMC tells it its

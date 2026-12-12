@@ -46,6 +46,8 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
   with `jellyfin.v1`, and the MMC is not signed in as Home Control's user on Home Control's server. It is signed in
   once a sign-in succeeded for that server and user; the Mac also checks, when jellyfin-web has loaded, that the page
   still holds credentials for them, and forgets the sign-in if it does not (someone signed out in jellyfin-web).
+  One sign-in runs at a time: whether one runs is asked, and a new one started, in one step, so that the surface
+  opening just as Home Control names its server starts one, not two that each take a code (seen in CI, 2026-12-12).
 - **Steps:**
   1. initiate Quick Connect, and show the code on the TV;
   2. send Home Control `jellyfinQuickConnect {id, code}`;
@@ -54,7 +56,11 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
   5. **check the user:** the user Jellyfin signed in must be Home Control's (`jellyfin.userId`); another user's token
      is dropped, never stored;
   6. hand the credentials to the platform, which signs jellyfin-web in (the Mac: writes them into the page's storage
-     and loads `<server>/web/` again);
+     and loads `<server>/web/` again). The page written to still runs jellyfin-web, which read `jellyfin_credentials`
+     when it started and writes its copy back whole, as its first connection ends, for one: a copy without the token.
+     So the script that writes the sign-in also stops that page from writing or removing `jellyfin_credentials` until
+     it is replaced (J17). Without that, a sign-in made while jellyfin-web was still starting was lost now and then in
+     CI: the page came back signed out. On the Mac, `checkJellyfinPage` would then find no sign-in and start another;
   7. remember the sign-in (server and user; never the token), and send Home Control `jellyfinClient {deviceId,
      userId}`.
 - **Home Control's answer:** an `ok` changes nothing (the polling sees the approval). A failure keeps the code on the
@@ -155,3 +161,4 @@ sign-in.
 | J10 | The code shows on the TV, so that it can be approved elsewhere when Home Control cannot |
 | J11 | The token is never kept by the MMC: jellyfin-web keeps it, as it would after a typed sign-in |
 | J12 | CI runs the official Jellyfin build, pinned by checksum, on loopback |
+| J17 | The page signed in keeps no copy of its own: from the sign-in until it is loaded again, it writes and removes no `jellyfin_credentials` but the MMC's |
