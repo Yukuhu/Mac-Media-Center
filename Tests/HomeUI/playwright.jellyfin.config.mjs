@@ -10,6 +10,6 @@ export default defineConfig({
   // jellyfin-web loads its own bundle, larger than the home screen.
   timeout: 60_000,
   // PROBE, not to merge: the two tests that wait for jellyfin-web's session, 3 times each, on a fresh server per job.
-  repeatEach: 4,
+  repeatEach: 6,
   grep: /opens signed in as the MMC|PlayNow plays/,
 });
