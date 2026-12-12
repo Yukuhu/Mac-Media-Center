@@ -10,12 +10,14 @@ import Synchronization
 public final class TVPairingPrompter: PairingPrompter {
     public static let defaultCooldown: Duration = .seconds(30)
     /// Any device on the network can raise a prompt, and an OK the viewer pressed for something else as it appeared must
-    /// not pair a stranger. The page takes no OK for its first second already (`ARM_MS` in `prompt.js`); this is the
-    /// host's own check, for a page that answers sooner. It is shorter than the page's on purpose: the page shows the
-    /// prompt a little after the host puts it into the state, so an Allow the page took is never too soon here.
+    /// not pair a stranger. The page takes no OK for its own arm already (`pageArmTime`, which the state tells it as
+    /// `HomePrompt.armMs`); this is the host's own check, for a page that answers sooner. It is shorter than the page's
+    /// on purpose: the page shows the prompt a little after the host puts it into the state, so an Allow the page took
+    /// is never too soon here.
     public static let defaultArmTime: Duration = .milliseconds(500)
-    /// How long the page takes no OK for, from when it sees a new prompt, or the same one after a handoff ended
-    /// (`ARM_MS` in `prompt.js`). The state tells the page each arm's length (`HomePrompt.armMs`).
+    /// How long the page takes no OK for, from when it sees a new prompt, or the same one after a handoff or a player's
+    /// full screen ended. The state tells the page each arm's length (`HomePrompt.armMs`); `ARM_MS` in `prompt.js` is
+    /// the same second, for a host that tells none.
     public static let pageArmTime: Duration = .seconds(1)
     /// How long the page takes no OK for once the screen turned on with the prompt open. Over HDMI-CEC the TV lights up
     /// some seconds after the Mac wakes the display, and the Mac cannot know when: until then nobody sees the prompt,

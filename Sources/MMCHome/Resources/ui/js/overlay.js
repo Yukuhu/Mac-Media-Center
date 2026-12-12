@@ -1,8 +1,9 @@
 /**
  * The overlay page's controller. The Mac app keeps the page above every surface; it shows, top first:
  * - the pairing prompt (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md), while the host's state has
- *   `prompt`: it takes every key, and an open keyboard waits behind it; OK answers only once it has shown for a second,
- *   or, after the host started its arm again because nobody could see it, for as long as the host says;
+ *   `prompt`: it takes every key, and an open keyboard waits behind it; OK answers only once the prompt's arm is over,
+ *   as long as the host says: a second for most new prompts, longer for one that opens just after the screen turned
+ *   on, and again once a prompt nobody could see can be seen;
  * - the on-screen keyboard (docs/superpowers/specs/2026-12-09-settings-and-keyboard-design.md), while the state has
  *   `keyboard`: each key goes to the host at once; Enter submits and closes, Done and Back close;
  * - toasts, one-shot `toast` messages, for a few seconds, taking no keys;
@@ -300,8 +301,7 @@ function renderPrompt(language) {
   promptView.countdown.textContent = t(language, 'prompt.countdown', { seconds: secondsLeft(prompt, now) });
   promptView.allow.textContent = t(language, 'prompt.allow');
   promptView.deny.textContent = t(language, 'prompt.deny');
-  // Dimmed buttons until OK works, once the arm is over: a second after the prompt showed, or as long as the host says
-  // after it could not be seen.
+  // Dimmed buttons until OK works, once the arm is over: as long as the host says, a second for most new prompts.
   promptView.root.classList.toggle('is-arming', !isArmed(prompt, now));
   // Once answered, the ring goes: nothing more can be chosen while the host closes the prompt. It comes back if the host
   // keeps the prompt open, having taken an Allow for too early.

@@ -2,16 +2,18 @@
  * The pairing prompt and toasts in the overlay, pure (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md). A
  * prompt is a frozen `{id, host, name, timeout, arm, armMs, shownAt, armedAt, focused, answeredAt}`: focus starts on
  * Allow, left and right move between the buttons, OK answers once the prompt's arm is over, `armMs` after the page saw
- * its `arm` (`ARM_MS` for a new prompt), Back and Home decline at once, and an answer holds the keys while the host
- * closes the prompt.
+ * its `arm`, for a new prompt too (the host says how long; `ARM_MS` only when it does not), Back and Home decline at
+ * once, and an answer holds the keys while the host closes the prompt.
  */
 
 /**
- * How long a new prompt takes no OK, whichever button has focus. Any device on the network can raise a prompt, and an
- * OK the viewer pressed for something else, just as it appeared, must not pair a stranger. The host's own time
+ * How long a new prompt takes no OK, whichever button has focus, when the host does not say (`armMs`), as an older host
+ * does not. Any device on the network can raise a prompt, and an OK the viewer pressed for something else, just as it
+ * appeared, must not pair a stranger. A current host says how long each arm is: this second for most new prompts
+ * (`TVPairingPrompter.pageArmTime`), the rest of a longer one for a prompt that opens just after the screen turned on,
+ * and again once a prompt nobody could see can be seen (behind an app handed over to, under a player in full screen,
+ * or with the screen off; `pageArmTime` and `pageWakeArmTime`). The host's own time
  * (`TVPairingPrompter.defaultArmTime`) is shorter on purpose: the page shows a prompt a little after the host does.
- * When nobody could see a prompt (behind an app handed over to, or with the screen off), the host starts its arm again
- * once they can, and says for how long (`TVPairingPrompter.pageArmTime` and `pageWakeArmTime`).
  */
 export const ARM_MS = 1_000;
 
