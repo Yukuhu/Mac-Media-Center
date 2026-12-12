@@ -319,6 +319,11 @@ jobs:
     needs: mmc-sim
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # PROBE, not to merge: eight fresh servers.
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,14 +335,14 @@ jobs:
         with:
           browser: webkit,chromium
           config: playwright.jellyfin.config.mjs
-          suite: jellyfin
+          suite: jellyfin-${{ matrix.probe }}
 
       # PROBE, not to merge: the test server's own log, for the controllable-session flake.
       - name: Upload the Jellyfin server's log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: jellyfin-server-log
+          name: jellyfin-server-log-${{ matrix.probe }}
           path: |
             ${{ runner.temp }}/jellyfin/server.log
             ${{ runner.temp }}/jellyfin/log/

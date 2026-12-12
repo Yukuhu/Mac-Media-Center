@@ -9,6 +9,7 @@ export default defineConfig({
   testDir: './jellyfin-server',
   // jellyfin-web loads its own bundle, larger than the home screen.
   timeout: 60_000,
-  // PROBE, not to merge: every test 15 times, to catch the controllable-session flake with its diagnostics.
-  repeatEach: 15,
+  // PROBE, not to merge: the two tests that wait for jellyfin-web's session, 3 times each, on a fresh server per job.
+  repeatEach: 3,
+  grep: /opens signed in as the MMC|PlayNow plays/,
 });
