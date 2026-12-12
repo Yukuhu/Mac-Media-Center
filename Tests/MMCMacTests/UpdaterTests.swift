@@ -30,18 +30,23 @@ import Testing
         try plist.write(to: app.appendingPathComponent("Contents/Info.plist"))
         let bundle = try #require(Bundle(url: app))
 
-        let startedOff = try #require(Updater(bundle: bundle, screenOff: true, playing: { false }))
+        // Each updater is made outside #require: the macro would pass its closure on as a value that is not
+        // Sendable.
+        let madeOff = Updater(bundle: bundle, screenOff: true, playing: { false })
+        let startedOff = try #require(madeOff)
         let mayInstallAtOnce = await startedOff.mayInstall()
         #expect(mayInstallAtOnce)
         // Started with the screen on, it waits for the screen to turn off.
-        let startedOn = try #require(Updater(bundle: bundle, playing: { false }))
+        let madeOn = Updater(bundle: bundle, playing: { false })
+        let startedOn = try #require(madeOn)
         let mayInstallWhileOn = await startedOn.mayInstall()
         #expect(!mayInstallWhileOn)
         await startedOn.screenChanged(off: true)
         let mayInstallOnceOff = await startedOn.mayInstall()
         #expect(mayInstallOnceOff)
         // Something playing holds it back, the screen off or not.
-        let busy = try #require(Updater(bundle: bundle, screenOff: true, playing: { true }))
+        let madeBusy = Updater(bundle: bundle, screenOff: true, playing: { true })
+        let busy = try #require(madeBusy)
         let mayInstallWhilePlaying = await busy.mayInstall()
         #expect(!mayInstallWhilePlaying)
     }
