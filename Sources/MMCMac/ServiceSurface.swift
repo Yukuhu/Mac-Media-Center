@@ -262,6 +262,15 @@ public final class ServiceSurface: NSObject {
         }
     }
 
+    /// The surface leaves the front: a player in full screen leaves it, and what plays pauses, so that nothing plays
+    /// behind what comes next. WebKit would otherwise keep its full-screen window above the MMC's, with this page in
+    /// it, hidden: a black or frozen picture, and the keys going to a page nobody sees. It returns at once: WebKit
+    /// takes a moment to put the page back, and the surface counts as in full screen until it has.
+    public func leaveFront() {
+        if isFullScreen { webView.closeAllMediaPresentations(completionHandler: nil) }
+        pause()
+    }
+
     /// Pauses what plays, so that nothing plays behind the home screen.
     public func pause() {
         webView.pauseAllMediaPlayback(completionHandler: nil)

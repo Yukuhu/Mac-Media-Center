@@ -81,10 +81,10 @@ public final class HomeWindow {
         surfaces[id]
     }
 
-    /// Brings the home screen or a surface to the front. A surface that is no longer in front pauses; the least
-    /// recently used one closes once more than `Surfaces.maxAlive` are alive.
+    /// Brings the home screen or a surface to the front. A surface that is no longer in front leaves full screen and
+    /// pauses; the least recently used one closes once more than `Surfaces.maxAlive` are alive.
     public func show(_ front: Front) {
-        self.front?.pause()
+        self.front?.leaveFront()
         switch front {
         // By handoff, another app is in front; the home screen waits behind it.
         case .home, .handoff:
@@ -149,8 +149,9 @@ public final class HomeWindow {
         front.press(key, isRepeat: isRepeat)
     }
 
-    /// Whether a surface's player is in full screen, which covers this window, the overlay included. A surface that
-    /// left the front in full screen covers it too.
+    /// Whether a surface's player is in full screen, which covers this window, the overlay included. Every surface is
+    /// asked, not only the one in front: one that just left the front is taken out of full screen as it leaves, but
+    /// WebKit takes a moment to do so, and it covers the window until then.
     public var isCoveredByFullScreen: Bool {
         surfaces.values.contains { $0.isFullScreen }
     }
