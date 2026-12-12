@@ -200,6 +200,7 @@ jobs:
       - name: Run the tests
         run: |
           mkdir -p "$RUNNER_TEMP/junit"
+          MMC_PORT_PROBE=1 swift test --skip-build --filter PortProbeTests 2>&1 | grep -E "PORTPROBE|recorded an issue|Test run with" || true
           swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/linux.xml"
 
       # Uploaded even when tests fail, which is when the pull request's summary needs them most.
@@ -361,6 +362,7 @@ jobs:
         id: tests
         run: |
           mkdir -p "$RUNNER_TEMP/junit"
+          MMC_PORT_PROBE=1 swift test --skip-build --filter PortProbeTests 2>&1 | grep -E "PORTPROBE|recorded an issue|Test run with" || true
           swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/macos.xml"
 
       - name: Upload the test results for the pull request summary
