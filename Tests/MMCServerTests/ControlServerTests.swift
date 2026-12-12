@@ -450,21 +450,28 @@ private final class SentMessages: Sendable {
     /// socket counts against the caps meanwhile. With one slot for 127.0.0.1: A stops reading and sends a close frame,
     /// which the server answers; once the hub has heard A closed, the next connection is still refused (several
     /// tries), and it is served once A's socket is gone.
+    ///
+    /// A's socket goes when the test says: A disconnects, which ends the server's wait for A's TLS close. That wait is
+    /// 60 s, so it never runs out while the test runs. With a wait of 2 s, a test process that got no CPU for longer
+    /// than that (macOS CI) saw A's socket go before its last tries, and those were served instead of refused.
     @Test func aClosingConnectionKeepsItsSlotUntilItsSocketIsGone() async throws {
-        let limits = ControlServer.Limits(maxConnectionsPerAddress: 1, tlsShutdownTimeout: .seconds(2))
+        let limits = ControlServer.Limits(maxConnectionsPerAddress: 1, tlsShutdownTimeout: .seconds(60))
         try await withServer(limits: limits) { server in
             let a = try await welcomedClient(port: server.port)
             do {
                 try await a.stopReading()
-                try await a.sendClose(payload: [0x03, 0xE8])  // 1000; A never sends its TLS close_notify
+                try await a.sendClose(payload: [0x03, 0xE8])  // 1000; A sends no TLS close_notify yet
                 try await waitForEvent(.disconnected, from: server.hub)
 
                 for attempt in 1...5 {
                     let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
-                    #expect(await refused.waitUntilClosed(timeout: .seconds(1)), "attempt \(attempt) was not refused")
+                    // Closed at once when refused; a connection that was served stays open until the handshake
+                    // deadline, 10 s.
+                    #expect(await refused.waitUntilClosed(timeout: .seconds(5)), "attempt \(attempt) was not refused")
                     await refused.close()
                 }
 
+                await a.disconnect()
                 let next = try await connectOnceASlotIsFree(port: server.port)
                 try await expectServed(next)
                 try await next.close()
@@ -472,7 +479,6 @@ private final class SentMessages: Sendable {
                 await a.disconnect()
                 throw error
             }
-            await a.disconnect()
         }
     }
 

@@ -78,9 +78,18 @@ public protocol ArtworkFetcher: Sendable {
 /// end whatever becomes of the task that asked: `HomeArtwork` shares it among everyone who asks for its link.
 ///
 /// FoundationNetworking (Linux, so `mmc-sim`) holds the timeout only as the longest wait for more bytes, not as a limit
-/// on the whole fetch: there a server that keeps sending a little keeps its fetch going. It also reads on while the
-/// delegate catches up, so a body is cut off somewhat past `maxBytes`; what is kept stops at `maxBytes`.
+/// on the whole fetch: there a server that keeps sending a little keeps its fetch going. It also hands the delegate
+/// each piece of the body as an operation on the delegate queue and reads on without waiting for it, so a body is cut
+/// off past `maxBytes` by what it read while the delegate's turns lagged; what is kept stops at `maxBytes`. So the
+/// delegate queue runs on a serial dispatch queue that only artwork fetchers use: a queue made by URLSession runs each
+/// of its operations on the shared dispatch pool, and while other work filled that pool the transport read 10 MiB and
+/// more past the cut-off (the home feed design says what was measured).
 public final class URLSessionArtworkFetcher: ArtworkFetcher {
+    /// Where every fetcher's delegate calls run. It lives as long as the process: FoundationNetworking's
+    /// `OperationQueue` does not keep its underlying queue (`unowned(unsafe)`), and a session still calls its delegate
+    /// after the fetcher is gone, to finish its tasks and say it is invalid.
+    private static let delegateCalls = DispatchQueue(label: "URLSessionArtworkFetcher.delegate")
+
     private let session: URLSession
     private let downloads: ArtworkDownloads
 
@@ -94,7 +103,10 @@ public final class URLSessionArtworkFetcher: ArtworkFetcher {
         configuration.urlCredentialStorage = nil
         let downloads = ArtworkDownloads()
         self.downloads = downloads
-        session = URLSession(configuration: configuration, delegate: downloads, delegateQueue: nil)
+        let delegateQueue = OperationQueue()
+        delegateQueue.maxConcurrentOperationCount = 1
+        delegateQueue.underlyingQueue = Self.delegateCalls
+        session = URLSession(configuration: configuration, delegate: downloads, delegateQueue: delegateQueue)
     }
 
     deinit {
