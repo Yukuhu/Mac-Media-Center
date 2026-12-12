@@ -191,11 +191,51 @@ test('someone in Settings when the phone pairs: the focus follows the start unde
   await expect(home.settings).toBeVisible();
   await expect(home.focused).toHaveCount(0);
   await expect(home.heroTitle).toHaveText('The Long Way Home');
-  // Back closes Settings, and is no first key either.
+  // Back closes Settings: the ring shows on the start, which the focus followed underneath.
   await home.press('Escape');
   await expect(home.settings).toBeHidden();
-  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  const first = await firstTile(page).getAttribute('data-item');
+  await home.expectFocus(first);
   expect(sim.events.filter((event) => event.event === 'unpaired')).toEqual([]);
+  // Back is no first key either: Home Control's next snapshot puts a tile in front of the top row, and the focus
+  // follows the start to it.
+  const fresh = snapshot(server, await page.evaluate(() => Date.now()), { version: 2 });
+  const [resume, ...rest] = fresh.rails;
+  control.send({ ...fresh, rails: [{ ...resume, items: [ADDED, ...resume.items] }, ...rest] });
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(3);
+  const added = await firstTile(page).getAttribute('data-item');
+  expect(added).not.toBe(first);
+  await home.expectFocus(added);
+  await expect(home.heroTitle).toHaveText('Just added');
+  control.drop();
+});
+
+test('someone in a tile’s menu when the phone pairs: keys in the menu are no first key', async ({
+  home,
+  sim,
+  page,
+}) => {
+  await home.pauseClock();
+  // Netflix's tile has a menu on an unpaired page too: it can open in Safari.
+  await home.press('ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight');
+  await home.expectFocus('app:netflix');
+  await home.press('ContextMenu');
+  await expect(page.locator('#menu')).toBeVisible();
+  const control = await pairAndConnect(sim, FEED);
+  await expect(home.pairCard).toBeHidden();
+  // The menu stays open for its tile. It only dims the home screen, so the hero shows at once where the rows' focus
+  // went: the start, for now the Apps row's first tile.
+  await expect(page.locator('#menu')).toBeVisible();
+  await expect(home.heroTitle).toHaveText('Jellyfin');
+  // A move in the menu and Back out of it, before Home Control's rows, are no first key.
+  await home.press('ArrowDown', 'Escape');
+  await expect(page.locator('#menu')).toBeHidden();
+  await home.expectFocus('app:jellyfin');
+  control.send(snapshot(server, await page.evaluate(() => Date.now())));
+  await expect(page.locator('[data-row="feed:jellyfin.resume"] .feed-tile')).toHaveCount(2);
+  await home.expectFocus(await firstTile(page).getAttribute('data-item'));
+  await expect(home.heroTitle).toHaveText('The Long Way Home');
+  expect(sim.events.filter((event) => event.event === 'front')).toEqual([]);
   control.drop();
 });
 
