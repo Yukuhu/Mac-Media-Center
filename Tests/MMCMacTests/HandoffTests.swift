@@ -1,3 +1,4 @@
+import AppKit
 import GameController
 import MMCHome
 import MMCProtocol
@@ -31,6 +32,42 @@ import Testing
         handoff.begin(link: "https://www.netflix.com/", app: "io.github.mac-media-center.no-such-app")
         #expect(seen.heldCount == 1)
         #expect(handoff.app == nil)
+    }
+
+    /// Since macOS 14 the MMC may be refused the front (Phase 0 item 4): a take-back checks that it came, and logs it,
+    /// naming the app handed over to, when it did not. The test says whether the MMC is active; CI's answer to the
+    /// activation does not count.
+    @Test func aTakeBackLogsTheMMCNotComingToTheFront() async throws {
+        _ = NSApplication.shared
+        let refused = Handoff(ended: {}, isActive: { false }, frontWait: .milliseconds(100))
+        refused.takeBack()
+        let refusedCheck = try #require(refused.frontCheck)
+        let cameToFront = try await within5s("the refused take-back's check") { await refusedCheck.value }
+        #expect(!cameToFront)
+        let logged = Handoff.notInFront(handedTo: "com.valvesoftware.steam")
+        #expect(logged == "the MMC did not come to the front from com.valvesoftware.steam")
+
+        // In front at the third look: nothing is logged.
+        let looks = Looks()
+        let late = Handoff(ended: {}, isActive: { looks.look() >= 3 }, frontWait: .seconds(2))
+        late.takeBack()
+        let lateCheck = try #require(late.frontCheck)
+        let cameLate = try await within5s("the take-back's check") { await lateCheck.value }
+        #expect(cameLate)
+        #expect(looks.count == 3)
+    }
+
+    /// A new handoff stops waiting for the MMC to come to the front: the MMC is meant to be behind now.
+    @Test func aNewHandoffStopsTheTakeBacksCheck() async throws {
+        _ = NSApplication.shared
+        // Longer than the test waits: only stopping ends it in time.
+        let handoff = Handoff(ended: {}, isActive: { false }, frontWait: .seconds(60))
+        handoff.takeBack()
+        let check = try #require(handoff.frontCheck)
+        handoff.finish()
+        #expect(check.isCancelled)
+        let cameToFront = try await within5s("the stopped check") { await check.value }
+        #expect(!cameToFront)
     }
 
     @Test func duringAHandoffOnlyAHeldHomeButtonCounts() async throws {
@@ -75,6 +112,17 @@ import Testing
         controllers.handoff = false
         a(gamepad.buttonA, 1, true)
         #expect(seen.keys == [KeyCommand(key: "DPAD_CENTER", press: .short)])
+    }
+}
+
+/// How often the take-back's check asked whether the MMC is active.
+@MainActor
+private final class Looks {
+    private(set) var count = 0
+
+    func look() -> Int {
+        count += 1
+        return count
     }
 }
 
