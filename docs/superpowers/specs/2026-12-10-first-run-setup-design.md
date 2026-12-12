@@ -141,13 +141,16 @@ Only an instance that launchd started is watched. So:
 - **The port.** An instance that finds port 47800 (protocol v1's) taken tries again for up to 10 s before it reports
   the port as taken. The instance handing over may still hold it.
 - **At Finish:** with start at login chosen, the app registers the agent and hands over: launchd's instance starts
-  with the setup finished. If the registration needs approval, the app opens System Settings › General › Login Items
-  (the keyboard and mouse are still attached), and goes on unwatched until the next login. Without start at login, the
-  app unregisters the agent if it was registered.
-- **At Finish in launchd's own instance** (Settings' "Run setup again"): with start at login chosen, the app registers
-  the agent and keeps running, and the log says it already is launchd's instance. Only an instance that launchd did not
-  start hands over: launchd does not restart a clean exit, so quitting would leave the TV without the app
-  **[designer's call]**. What unregistering the agent does to the instance launchd runs is not known yet (check 9
+  with the setup finished. An agent enabled already is not registered again: Apple documents that registering an
+  agent registered already fails (`kSMErrorAlreadyRegistered`) **[builder]**. If launchd does not start the agent, the
+  log says so and the app goes on unwatched, as at launch. If the registration needs approval, also when registering
+  failed because the app was switched off in Login Items, the app opens System Settings › General › Login Items (the
+  keyboard and mouse are still attached), and goes on unwatched until the next login. Without start at login, the app
+  unregisters the agent if it was registered.
+- **At Finish in launchd's own instance** (Settings' "Run setup again"): with start at login chosen, the agent is
+  enabled already, so the app keeps running, and the log says it already is launchd's instance. Only an instance that
+  launchd did not start hands over: launchd does not restart a clean exit, so quitting would leave the TV without the
+  app **[designer's call]**. What unregistering the agent does to the instance launchd runs is not known yet (check 9
   below).
 - **The scripts that outlive the app,** an update's install and the restart's relaunch. When a job exits, launchd kills
   what is left in its process group, unless the plist sets `AbandonProcessGroup`. The agent does not set it, because
@@ -188,8 +191,10 @@ Only an instance that launchd started is watched. So:
   local keys, Back, the remote test refusing OK until complete, pairing during setup, German, and "Run setup again".
 - **MMCMacTests (macOS):**
   - the agent's plist in a built app;
-  - the handover's decision (whose instance, which status), at launch and at the setup's end, where launchd's own
-    instance keeps running;
+  - the handover's decision at launch (whose instance, which status);
+  - the decision at the setup's end, once the agent is registered: another instance hands over, launchd's own keeps
+    running, an agent that needs approval opens Login Items, and one not registered runs unwatched. What `apply`
+    then does with it, registering and asking launchd, is checked by hand (4 to 7 below);
   - the port retry's bound;
   - the checks running against the real Mac without failing.
 

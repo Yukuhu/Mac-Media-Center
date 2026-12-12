@@ -42,13 +42,25 @@ import Testing
     }
 
     /// At the setup's end, with the agent registered: another instance quits for launchd's, while launchd's own, where
-    /// Settings ran the setup again, keeps running, as launchd does not restart a clean exit.
+    /// Settings ran the setup again, keeps running, as launchd does not restart a clean exit. An agent that needs
+    /// approval opens Login Items, whichever instance runs.
     @Test func atTheSetupsEndOnlyAnInstanceLaunchdDidNotStartQuits() {
         let label = StartAtLogin.label
-        #expect(!StartAtLogin.handsOver(status: .enabled, serviceName: label))
-        #expect(!StartAtLogin.handsOver(status: .requiresApproval, serviceName: label))
-        #expect(StartAtLogin.handsOver(status: .enabled, serviceName: "application.io.github.mac-media-center.app.1.2"))
-        #expect(StartAtLogin.handsOver(status: .enabled, serviceName: nil))
+        let launchds = StartAtLogin.afterRegistering(status: .enabled, serviceName: label)
+        #expect(launchds == .keepRunning)
+        let finders = StartAtLogin.afterRegistering(
+            status: .enabled, serviceName: "application.io.github.mac-media-center.app.1.2")
+        #expect(finders == .handOver)
+        let unnamed = StartAtLogin.afterRegistering(status: .enabled, serviceName: nil)
+        #expect(unnamed == .handOver)
+        for serviceName in [label, nil] {
+            let approval = StartAtLogin.afterRegistering(status: .requiresApproval, serviceName: serviceName)
+            #expect(approval == .needsApproval)
+        }
+        for status in [SMAppService.Status.notRegistered, .notFound] {
+            let notEnabled = StartAtLogin.afterRegistering(status: status, serviceName: nil)
+            #expect(notEnabled == .notEnabled, "\(status.rawValue)")
+        }
     }
 
     /// On a real Mac the tools answer, and their output is understood: pmset's settings, the firewall's state and
