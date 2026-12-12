@@ -50,7 +50,7 @@ The display names are what the summary and the job list show.
 | Build mmc-sim | Linux | One debug mmc-sim with its resources, for both browser jobs. |
 | Home screen unit tests | Linux | `node --test` on the page's modules, with JUnit results. |
 | Browser tests (WebKit), Browser tests (Chromium) | Linux | Playwright in one browser each, against the mmc-sim of this run. |
-| Build and test on macOS | macOS | The package with the Mac app's code, and its tests; on a crash, the crash report and a run one test at a time. Never after a failed build, when the test binary would be the build cache's, an older commit's **[designer's call, pending the owner, 2026-12-12]**. |
+| Build and test on macOS | macOS | The package with the Mac app's code, and its tests; on a crash, the crash report and a run one test at a time. Never after a failed build, when the test binary would be the build cache's, an older commit's **[owner, 2026-12-12]**. |
 | Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: a throwaway identity and update key go through the same scripts as a release. On a release, uploads the app for signing. *Since folded into "Build and test on macOS", after its tests, so that a run needs one macOS runner: GitHub's macOS runners can be scarce, and the app's own job sometimes never got one.* |
 | Test the CI scripts | Linux | The tests of `check-commits.sh`, `code-changed.sh`, the summary script and the workflow's steps for a failed test run. |
 | Dependency review | Linux | Pull requests only: fails on a vulnerable dependency the pull request adds or changes (Swift packages and npm). |
@@ -133,7 +133,7 @@ It shows a row per job, failed tests with their messages, and the version mergin
 - `scripts/tests`: `check-commits.sh` and `code-changed.sh` against the subjects and file lists they must take and
   refuse; and the workflow, read as text: a step that runs on a failure names the earlier step it is for
   (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one test at a time wait on the tests,
-  not on the build **[designer's call, pending the owner, 2026-12-12]**.
+  not on the build **[owner, 2026-12-12]**.
 - `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
   untrusted text kept as code; the comment kept under GitHub's limit.
 - The workflow itself runs on this pull request; its release path is rehearsed on it with the throwaway identity.

@@ -117,7 +117,7 @@ its top level"):
 
 Per-service rules (§11.2) can refine this once helper scripts are allowed.
 
-### Full screen and the overlay [designer's call, pending the owner, 2026-12-12]
+### Full screen and the overlay [owner, 2026-12-12]
 
 On macOS WebKit shows a player in full screen in a window of its own, above the MMC's window, the overlay included. A
 pairing prompt that opens then takes the player out of full screen, as Back would, so that it can be seen; until the
@@ -148,7 +148,7 @@ handled this way: over a player in full screen they stay behind it.
   recently (§9.2 leaves the number to the builder: a web view that plays video can take several hundred MB). A
   surface's web content process that ends reloads that surface's page.
 - **Leaving a surface pauses its media**, so nothing plays behind the home screen. Coming back does not restart it.
-- **Leaving a surface takes its player out of full screen first [designer's call, pending the owner, 2026-12-12]**,
+- **Leaving a surface takes its player out of full screen first [owner, 2026-12-12]**,
   as Back does: on macOS WebKit shows a player in full screen in a window of its own, which would otherwise stay above
   the MMC's window, holding the hidden page, and show a black or frozen picture over the home screen while the keys go
   to a page nobody sees. WebKit puts the page back a moment later, and the surface counts as in full screen until it
@@ -227,8 +227,8 @@ A website tile's `open` line and the hub's `openLink` line print as before.
 | V7 | Each service has its own persistent data store, by a UUID kept in the user defaults; `web`'s is not persistent |
 | V8 | A Safari-style user agent from the installed Safari's version |
 | V9 | No helper scripts until the terms-of-use review (D18) |
-| V10 | A pairing prompt takes a player out of full screen, which on macOS covers the overlay **[designer's call, pending the owner, 2026-12-12]** |
-| V11 | Leaving a surface takes its player out of full screen first, so that WebKit's window does not stay over the home screen **[designer's call, pending the owner, 2026-12-12]** |
+| V10 | A pairing prompt takes a player out of full screen, which on macOS covers the overlay **[owner, 2026-12-12]** |
+| V11 | Leaving a surface takes its player out of full screen first, so that WebKit's window does not stay over the home screen **[owner, 2026-12-12]** |
 
 ## Open questions for the owner
 

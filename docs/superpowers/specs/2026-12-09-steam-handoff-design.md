@@ -62,7 +62,7 @@ MMC's, so the MMC hands the screen over and has to take it back.
 
 - The platform hides Steam and brings the MMC to the front, which shows the home screen; the host reports the home
   screen's `currentApp`.
-- **A pairing prompt that waited behind Steam [designer's call, pending the owner, 2026-12-12]:** nobody saw it, and
+- **A pairing prompt that waited behind Steam [owner, 2026-12-12]:** nobody saw it, and
   its first second is long over, so the next OK, such as a controller's A after quitting a game, would answer it. When
   the MMC is in front again with a prompt open, the prompt's arm starts again: it takes no OK for a second on the page
   and no Allow for half a second on the host, as a new prompt
@@ -136,7 +136,7 @@ MMC's, so the MMC hands the screen over and has to take it back.
 | H5 | The controller's Home button held for a second returns; a short press stays the game's |
 | H6 | A global hotkey on the Home key, only while handed over |
 | H7 | The other app quitting, or the MMC brought to the front, returns |
-| H8 | A pairing prompt that waited behind the other app arms again when the MMC is back **[designer's call, pending the owner, 2026-12-12]** |
+| H8 | A pairing prompt that waited behind the other app arms again when the MMC is back **[owner, 2026-12-12]** |
 
 ## Open questions for the owner
 
