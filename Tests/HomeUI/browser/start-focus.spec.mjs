@@ -3,7 +3,7 @@
 // so Home Control's rows arriving after the page's first state take it. After that first key, it never moves by itself.
 // A pairing makes it follow the start again, until the next such key; an outage does not.
 import { GRACE_MS, expect, launchSim, test } from './fixtures.mjs';
-import { FEED, feedImages, longRows, snapshot, withRows } from './feed-data.mjs';
+import { FEED, closeFeedImages, feedImages, longRows, snapshot, withRows } from './feed-data.mjs';
 import { connectHomeControl, helloPaired, pairAndConnect } from './home-control.mjs';
 
 /** The first tile of Home Control's top row in the test feed. */
@@ -42,8 +42,8 @@ let server;
 test.beforeEach(async () => {
   server = await feedImages();
 });
-test.afterEach(async () => {
-  await server.close();
+test.afterEach(async ({ page }) => {
+  await closeFeedImages(page, server);
 });
 
 test('before any key, the focus follows the start as Home Control’s rows arrive', async ({ home, sim, page }) => {

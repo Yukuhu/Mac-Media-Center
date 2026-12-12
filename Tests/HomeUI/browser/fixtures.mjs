@@ -279,7 +279,10 @@ function watchProblems(page) {
   const problems = [];
   page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error' || message.type() === 'warning') problems.push(`console: ${message.text()}`);
+    if (message.type() !== 'error' && message.type() !== 'warning') return;
+    // A resource that failed to load is named only in the message's location.
+    const where = message.location()?.url;
+    problems.push(`console: ${message.text()}${where ? ` (${where})` : ''}`);
   });
   page.on('dialog', (dialog) => {
     problems.push(`dialog: ${dialog.message()}`);

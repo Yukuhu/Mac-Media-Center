@@ -1,6 +1,6 @@
 // Previews, the tile menu, refresh on return and the warm start
 // (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
-import { FEED, feedImages, longRows, snapshot, withRows } from './feed-data.mjs';
+import { FEED, closeFeedImages, feedImages, longRows, snapshot, withRows } from './feed-data.mjs';
 import { expect, launchSim, test } from './fixtures.mjs';
 import { HELLO_PAIRING, connectHomeControl, helloPaired, pairAndConnect } from './home-control.mjs';
 
@@ -22,8 +22,8 @@ let server;
 test.beforeEach(async () => {
   server = await feedImages();
 });
-test.afterEach(async () => {
-  await server.close();
+test.afterEach(async ({ page }) => {
+  await closeFeedImages(page, server);
 });
 
 test('the hero asks how a tile plays, and says what Home Control answered', async ({ home, sim, page }) => {

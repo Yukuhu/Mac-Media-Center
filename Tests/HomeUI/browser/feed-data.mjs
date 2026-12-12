@@ -6,6 +6,17 @@ import { png, startImageServer } from './images.mjs';
 
 export const FEED = ['control.v1', 'feed.v1', 'requests.v1'];
 
+/**
+ * Closes the picture server after a test, for `test.afterEach`. The page leaves first: a picture it asked for after the
+ * server closed, as the hero's after its rest can be on a busy runner, the MMC could not fetch and answered 404, which
+ * the page logged; the home fixture, which reads the page's console after the test's own hooks, then failed the test
+ * (once in CI). Leaving the page ends its requests without a word.
+ */
+export async function closeFeedImages(page, server) {
+  await page.goto('about:blank').catch(() => {});
+  await server.close();
+}
+
 /** The pictures a Home Control's rows name, and what the MMC must not pass on as a picture. */
 export async function feedImages(options = {}) {
   return startImageServer(
