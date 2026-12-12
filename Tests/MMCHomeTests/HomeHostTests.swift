@@ -100,13 +100,6 @@ import Testing
     // prompt takes it out of full screen, is out of reach until then, and arms again once it shows
     // (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11).
 
-    /// Waits until the power task has done what came before: a volume key's command goes through it in order.
-    private func waitForThePowerTask(_ host: HostHarness) async throws {
-        let before = host.records.count
-        host.press("VOLUME_UP")
-        try await host.wait(for: "the volume key") { $0.dropFirst(before).contains(.event(.command(.volumeUp))) }
-    }
-
     private func isKey(_ record: Record) -> Bool {
         switch record {
         case .key, .serviceKey: true
@@ -136,7 +129,7 @@ import Testing
             #expect(host.host.feed.state.prompt?.arm == 0)
             // The player is out of full screen, and the prompt shows: its arm starts again, as after a handoff.
             _ = try await host.fullScreenExit.advance()
-            try await waitForThePowerTask(host)
+            try await host.waitForThePowerTask()
             #expect(!host.host.feed.state.overlayCovered)
             #expect(host.host.feed.state.prompt?.arm == 1)
             #expect(host.host.feed.state.prompt?.armMs == 1_000)
@@ -163,7 +156,7 @@ import Testing
             _ = try await host.askToPair(from: "10.0.0.7")
             let announced = Record.event(.hub(.promptShown(host: "10.0.0.7")))
             try await host.wait(for: "the prompt announced") { $0.contains(announced) }
-            try await waitForThePowerTask(host)
+            try await host.waitForThePowerTask()
             #expect(!host.records.contains(.leaveFullScreen))
             #expect(!host.host.feed.state.overlayCovered)
             #expect(host.host.feed.state.prompt?.arm == 0)

@@ -231,10 +231,12 @@ import Testing
             try await host.wait(for: "the screen on") { $0.contains(.power(on: true)) }
             #expect(host.host.feed.state.prompt?.arm == 1)
             #expect(host.host.feed.state.prompt?.armMs == 5_000)
-            // The screen on already, waking it again changes nothing.
+            // The screen on already, waking it again changes nothing. WAKEUP's event is reported as its turn starts,
+            // before the screen is turned on: the arm is read once the power task has finished that turn.
             host.host.displayChanged(asleep: false)
             host.press("WAKEUP")
-            try await host.wait(for: "WAKEUP") { $0.contains(.event(.command(.wake))) }
+            try await host.waitForThePowerTask()
+            #expect(host.records.contains(.event(.command(.wake))))
             #expect(host.host.feed.state.prompt?.arm == 1)
             #expect(try await !host.allow(id))
             clock.advance(by: .milliseconds(4_499))

@@ -298,6 +298,15 @@ final class HostHarness: Sendable {
         host.received(message)
     }
 
+    /// Waits until the power task has done all it was handed before, to the end: it takes its inputs one at a time, in
+    /// order, and a volume key's command is reported as its own turn starts. With the screen off too: a volume key
+    /// leaves it off.
+    func waitForThePowerTask() async throws {
+        let before = records.count
+        press("VOLUME_UP")
+        try await wait(for: "the volume key") { $0.dropFirst(before).contains(.event(.command(.volumeUp))) }
+    }
+
     func wait(for what: String, until done: @escaping @Sendable ([Record]) -> Bool) async throws {
         try await log.wait(for: what, until: done)
     }
