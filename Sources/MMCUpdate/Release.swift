@@ -82,6 +82,22 @@ public struct UpdateCandidate: Sendable, Equatable {
         archiveSize = archive.size
         signatureSize = signature.size
     }
+
+    /// Check 1 on the two downloads, with the HTTP status each answered: both are whole, and then the archive's
+    /// signature checks out with `publicKey`. The sizes come first: a download cut short is tried again, where a bad
+    /// signature is remembered.
+    public func checkDownloads(
+        archive: Data, archiveStatus: Int?, signature: Data, signatureStatus: Int?, publicKey: String
+    ) throws(UpdateRefused) {
+        guard Self.isWhole(status: archiveStatus, size: archive.count, expected: archiveSize) else {
+            throw .incomplete("the archive")
+        }
+        guard Self.isWhole(status: signatureStatus, size: signature.count, expected: signatureSize) else {
+            throw .incomplete("the archive's signature")
+        }
+        let text = String(decoding: signature, as: UTF8.self)
+        guard UpdateSigning.isValid(signature: text, of: archive, publicKey: publicKey) else { throw .signature }
+    }
 }
 
 /// Why the updater did not stage a release (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md).
@@ -141,5 +157,25 @@ public enum RefusedRelease {
     /// Keeps `version` in `defaults` as the one refused.
     public static func remember(_ version: AppVersion, in defaults: UserDefaults) {
         defaults.set(version.description, forKey: defaultsKey)
+    }
+}
+
+/// What a check does with the latest release, given the update staged and the release refused last.
+public enum UpdateStep: Sendable, Equatable {
+    /// The update staged is as new or newer: nothing is downloaded.
+    case keepStaged
+    /// The release refused last, or an older one: skipped without being downloaded.
+    case skip
+    /// The release is downloaded, checked, and staged.
+    case stage
+
+    public init(candidate: AppVersion, staged: AppVersion?, refused: AppVersion?) {
+        if let staged, staged >= candidate {
+            self = .keepStaged
+        } else if RefusedRelease.skips(candidate, refused: refused) {
+            self = .skip
+        } else {
+            self = .stage
+        }
     }
 }

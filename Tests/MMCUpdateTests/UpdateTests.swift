@@ -30,14 +30,14 @@ import Testing
     private func release(
         tag: String = "v0.2.0", draft: Bool = false, prerelease: Bool = false,
         names: [String] = ["Mac-Media-Center-0.2.0.zip", "Mac-Media-Center-0.2.0.zip.sig"], size: Int = 1000,
-        scheme: String = "https"
+        signatureSize: Int = 89, scheme: String = "https"
     ) -> GitHubRelease {
         GitHubRelease(
             tagName: tag, draft: draft, prerelease: prerelease,
             assets: names.map { name in
                 GitHubRelease.Asset(
                     name: name, browserDownloadURL: URL(string: "\(scheme)://example.com/download/\(name)")!,
-                    size: name.hasSuffix(".sig") ? 89 : size)
+                    size: name.hasSuffix(".sig") ? signatureSize : size)
             })
     }
 
@@ -66,6 +66,41 @@ import Testing
         #expect(!UpdateCandidate.isWhole(status: 404, size: 12345, expected: 12345))
         #expect(!UpdateCandidate.isWhole(status: 503, size: 9, expected: 12345))
         #expect(!UpdateCandidate.isWhole(status: nil, size: 12345, expected: 12345))
+    }
+
+    /// Check 1 comes after the sizes: a download cut short is tried again, not refused and remembered as a bad
+    /// signature.
+    @Test func theDownloadsAreWholeBeforeTheirSignatureIsChecked() throws {
+        let pair = UpdateSigning.makeKeyPair()
+        let archive = Data(repeating: 7, count: 1000)
+        let signature = Data(try UpdateSigning.sign(archive, privateKey: pair.privateKey).utf8)
+        let candidate = try #require(
+            UpdateCandidate(release: release(signatureSize: signature.count), current: current))
+        let forged = Data(try UpdateSigning.sign(archive, privateKey: UpdateSigning.makeKeyPair().privateKey).utf8)
+
+        func refusal(
+            archive: Data, archiveStatus: Int? = 200, signature: Data, signatureStatus: Int? = 200
+        ) -> UpdateRefused? {
+            do {
+                try candidate.checkDownloads(
+                    archive: archive, archiveStatus: archiveStatus, signature: signature,
+                    signatureStatus: signatureStatus, publicKey: pair.publicKey)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        #expect(refusal(archive: archive, signature: signature) == nil)
+        #expect(refusal(archive: archive, signature: forged) == .signature)
+        // Cut short, or an error page: not whole, whatever the signature says.
+        #expect(refusal(archive: archive.prefix(999), signature: forged) == .incomplete("the archive"))
+        #expect(refusal(archive: archive, archiveStatus: 503, signature: forged) == .incomplete("the archive"))
+        #expect(refusal(archive: archive, archiveStatus: nil, signature: signature) == .incomplete("the archive"))
+        #expect(
+            refusal(archive: archive, signature: signature.prefix(10)) == .incomplete("the archive's signature"))
+        #expect(
+            refusal(archive: archive, signature: signature, signatureStatus: 404)
+                == .incomplete("the archive's signature"))
     }
 
     @Test func onlyANewerReadyReleaseWithBothAssetsIsACandidate() {
@@ -121,6 +156,20 @@ import Testing
         #expect(!RefusedRelease.skips(AppVersion(major: 1, minor: 0, patch: 0), refused: refused))
         // Nothing refused: nothing skipped.
         #expect(!RefusedRelease.skips(refused, refused: nil))
+    }
+
+    /// What a check does with the latest release: nothing while the update staged is as new, nothing but skip it while
+    /// it is the refused one or older, and stage it otherwise.
+    @Test func aCheckStagesOnlyANewerReleaseThanTheStagedAndTheRefused() {
+        let older = AppVersion(major: 0, minor: 2, patch: 0)
+        let newer = AppVersion(major: 0, minor: 4, patch: 0)
+        #expect(UpdateStep(candidate: refused, staged: nil, refused: nil) == .stage)
+        #expect(UpdateStep(candidate: refused, staged: older, refused: older) == .stage)
+        #expect(UpdateStep(candidate: refused, staged: refused, refused: nil) == .keepStaged)
+        #expect(UpdateStep(candidate: refused, staged: newer, refused: refused) == .keepStaged)
+        #expect(UpdateStep(candidate: refused, staged: nil, refused: refused) == .skip)
+        #expect(UpdateStep(candidate: refused, staged: older, refused: newer) == .skip)
+        #expect(UpdateStep(candidate: newer, staged: older, refused: refused) == .stage)
     }
 
     @Test func theRefusedVersionIsKeptInTheDefaults() throws {

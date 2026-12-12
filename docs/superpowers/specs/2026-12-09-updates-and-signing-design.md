@@ -133,8 +133,10 @@ release.
   - when to install: only with the screen off and nothing playing;
   - a refused release: the signature, one app, identifier and version, and code signature refusals are remembered,
     while a download that is not whole and an archive that cannot be unpacked are not; a download is whole only when
-    it answered 200 with the size the release gives; a release that is not newer than the refused one is skipped; the
-    refused version is kept in the defaults, and anything else kept there is ignored;
+    it answered 200 with the size the release gives; both downloads are found whole before the signature is checked,
+    so a download cut short with a bad signature is not whole rather than refused; a check stages only a release newer
+    than the update staged and the one refused, keeps the staged one otherwise, and skips the refused one and older;
+    the refused version is kept in the defaults, and anything else kept there is ignored;
   - `mmc-release`, its commands run in the test process: `keygen` writes the key file and will not replace it;
     `public-key` prints the file's public half; `verify` passes for what `sign` printed, written next to the archive
     as its `.sig`, and exits with status 1 for a changed archive or another key's signature.
@@ -143,6 +145,9 @@ release.
   archive that holds more than the app is refused and remembered, and one that `ditto` cannot unpack is not; an
   updater made while the screen is off may install at once, one made while it is on only once it turns off, and
   neither while something plays; a network error is logged by its code, without the link it failed on.
+- **Not tested:** no test runs a whole check, as it asks GitHub. That a refused release is kept in the defaults and
+  skipped is checked by hand (3 and 4 below), as is the app telling the updater that the screen is off as it starts
+  (5). That a check's network errors are logged through `Updater.logged` is not checked.
 - **CI's macOS job** makes a throwaway signing identity in a temporary keychain, builds the app with it, and checks
   that the signature names that identity's certificate.
 

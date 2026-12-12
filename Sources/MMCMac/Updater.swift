@@ -93,14 +93,19 @@ public final class Updater {
             Log.app.error("update check failed: \(reason, privacy: .public)")
             return
         }
-        if let staged, staged.version >= candidate.version { return await installIfIdle() }
         let version = candidate.version.description
-        if RefusedRelease.skips(candidate.version, refused: RefusedRelease.version(in: defaults)) {
+        let refusedLast = RefusedRelease.version(in: defaults)
+        switch UpdateStep(candidate: candidate.version, staged: staged?.version, refused: refusedLast) {
+        case .keepStaged:
+            return await installIfIdle()
+        case .skip:
             if skipLogged != candidate.version {
                 skipLogged = candidate.version
                 Log.app.info("update \(version, privacy: .public) was refused: skipped until a newer release")
             }
             return await installIfIdle()
+        case .stage:
+            break
         }
         do {
             staged = try await stage(candidate)
@@ -144,19 +149,12 @@ public final class Updater {
         let (signature, signatureResponse) = try await URLSession.shared.data(from: candidate.signature)
         let archiveData = try Data(contentsOf: archive)
         // Both downloads are whole, or they failed and the next check tries again: an error page or a download cut
-        // short says nothing of the release.
-        guard UpdateCandidate.isWhole(
-            status: (archiveResponse as? HTTPURLResponse)?.statusCode, size: archiveData.count,
-            expected: candidate.archiveSize)
-        else { throw UpdateRefused.incomplete("the archive") }
-        guard UpdateCandidate.isWhole(
-            status: (signatureResponse as? HTTPURLResponse)?.statusCode, size: signature.count,
-            expected: candidate.signatureSize)
-        else { throw UpdateRefused.incomplete("the archive's signature") }
-        // 1. The archive is the owner's: its signature checks out with the key this app carries.
-        guard UpdateSigning.isValid(signature: String(decoding: signature, as: UTF8.self), of: archiveData,
+        // short says nothing of the release. 1. The archive is the owner's: its signature checks out with the key
+        // this app carries.
+        try candidate.checkDownloads(
+            archive: archiveData, archiveStatus: (archiveResponse as? HTTPURLResponse)?.statusCode,
+            signature: signature, signatureStatus: (signatureResponse as? HTTPURLResponse)?.statusCode,
             publicKey: settings.publicKey)
-        else { throw UpdateRefused.signature }
         // 2. It holds one app.
         let folder = running.deletingLastPathComponent().appendingPathComponent(".Mac Media Center update")
         // The folder holds the update staged so far, if any: from here it is gone, whatever this release turns out to
