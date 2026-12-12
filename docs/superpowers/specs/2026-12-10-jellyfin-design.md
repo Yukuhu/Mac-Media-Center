@@ -121,6 +121,10 @@ can be approved from any signed-in Jellyfin app.
   needs nothing. macOS asks once whether the app may use the local network; `NSLocalNetworkUsageDescription` says why.
   A surface's main frame otherwise goes only to `https` (§15): it may also stay on the origin (scheme, host and port)
   of the plain-`http` link the host had it load, and the host loads such links only on the Jellyfin server.
+  The artwork the host fetches for Home Control's rows (decision F5 of
+  docs/superpowers/specs/2026-12-10-home-feed-design.md) goes through the same App Transport Security: a poster on
+  plain `http` comes from the local network only, by address, `.local` or unqualified name, and one by a full domain
+  name is refused, as such a server is here. So the `http` servers that F5 says show their posters are these.
 
 ## mmc-sim
 
@@ -172,7 +176,7 @@ can be approved from any signed-in Jellyfin app.
 | J3 | Home Control's Jellyfin link is `mmc:jellyfin`; the MMC adds `/web/` to the server URL itself |
 | J4 | The server is kept on the Mac, so the tile works while Home Control is away |
 | J5 | No NativeShell: a two-line script sets the TV layout, and jellyfin-web keeps its own device profile and features |
-| J6 | ATS allows local networking only, for plain-`http` servers on the LAN |
+| J6 | ATS allows local networking only, for plain-`http` servers on the LAN; the same holds for their posters (F5) |
 
 ## As built
 
