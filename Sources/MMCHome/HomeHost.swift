@@ -61,6 +61,12 @@ public final class HomeHost: Sendable {
         /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the Mac writes them into the page and loads
         /// it again. The token in them is never logged or printed.
         public var jellyfinSignIn: @Sendable (JellyfinServer, JellyfinCredentials) async -> Void
+        /// Whether a surface's player is in full screen, or going into or out of it: on macOS WebKit shows it in a
+        /// window of its own, above the overlay. False wherever a player stays in the host's window.
+        public var isFullScreen: @Sendable () async -> Bool
+        /// Takes the surfaces' players out of full screen, and returns once none covers the overlay any more, or after
+        /// a few seconds at most.
+        public var leaveFullScreen: @Sendable () async -> Void
 
         public init(
             deliverKey: @escaping @Sendable (KeyTarget, String) -> Void,
@@ -73,7 +79,9 @@ public final class HomeHost: Sendable {
             pointer: @escaping @Sendable (PointerAction) -> Void,
             report: @escaping @Sendable (Event) -> Void,
             setupChecks: (@Sendable () async -> SetupChecks)? = nil,
-            jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil
+            jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil,
+            isFullScreen: (@Sendable () async -> Bool)? = nil,
+            leaveFullScreen: (@Sendable () async -> Void)? = nil
         ) {
             self.deliverKey = deliverKey
             self.display = display
@@ -87,6 +95,8 @@ public final class HomeHost: Sendable {
             // Not an async closure as the default argument: see `cancellableSleep(for:)`.
             self.setupChecks = setupChecks ?? { .unknown }
             self.jellyfinSignIn = jellyfinSignIn ?? { _, _ in }
+            self.isFullScreen = isFullScreen ?? { false }
+            self.leaveFullScreen = leaveFullScreen ?? {}
         }
     }
 
@@ -188,8 +198,10 @@ public final class HomeHost: Sendable {
     /// What changes the screen or the volume, done in order by one task, because it changes what Home Control is told.
     private enum PowerInput {
         case command(RemoteCommand)
-        /// A key while the screen is off, or a pairing prompt.
+        /// A key while the screen is off.
         case wake
+        /// The pairing prompt `id` opened on the TV, covered until the host has looked for a player in full screen.
+        case promptOpened(id: Int)
         /// The idle time of the count with this generation is up.
         case idle(generation: Int)
         case displayChanged(asleep: Bool)
@@ -353,6 +365,13 @@ public final class HomeHost: Sendable {
         (pageMessages, pageSink) = AsyncStream.makeStream()
         let (powerInputs, power) = AsyncStream<PowerInput>.makeStream()
         (self.powerInputs, powerSink) = (powerInputs, power)
+        // Only a prompt that opens: the hub announces every request without a key, the ones the prompter turns away at
+        // once included, and those must neither take a player out of full screen nor wake the screen. Covered in the
+        // same step as it opens, so that no key reaches it before the power task has looked (`reveal(prompt:)`).
+        prompter?.whenOpened { id, state in
+            state.overlayCovered = true
+            power.yield(.promptOpened(id: id))
+        }
         // Not an async closure as the default argument: see `cancellableSleep(for:)`.
         let idleSleep = idleSleep ?? { try await cancellableSleep(for: $0) }
         idle = IdleCountdown(sleep: idleSleep) { generation in power.yield(.idle(generation: generation)) }
@@ -368,10 +387,9 @@ public final class HomeHost: Sendable {
                     surface.yield(.key(command, isRepeat: isRepeat))
                 case .leaveService:
                     // At once, so that the next key goes to the home screen; Home Control is told in order.
-                    feed.update {
+                    Self.takeScreenBack(feed: feed, prompter: prompter) {
                         $0.service = nil
                         $0.pointer = nil
-                        $0.handoff = nil
                     }
                     surface.yield(.leave)
                 }
@@ -385,7 +403,8 @@ public final class HomeHost: Sendable {
 
     /// Takes one key from Home Control or the Mac's own keyboard, and starts the idle time again. While the screen is
     /// off, a key that is not native turns it on and does nothing else, as a TV box in standby does: nothing happens
-    /// on a page nobody sees. POWER, WAKEUP and the volume keys do what they always do.
+    /// on a page nobody sees, a pairing prompt's included, whose arm starts again as the screen turns on
+    /// (`screenTurnsOn`). POWER, WAKEUP and the volume keys do what they always do.
     ///
     /// While the first-run setup tests the remote, and no pairing prompt waits for an answer, the Mac's own keys only
     /// light the buttons they press, and OK on a complete test goes on; Home Control's keys do nothing.
@@ -440,14 +459,37 @@ public final class HomeHost: Sendable {
     /// if nothing was handed over.
     public func handoffEnded() {
         guard feed.state.handoff != nil else { return }
-        feed.update { $0.handoff = nil }
+        Self.takeScreenBack(feed: feed, prompter: prompter) { _ in }
         surfaceSink.yield(.leave)
+    }
+
+    /// Ends the handoff, if there is one, with the rest of `change`: every change that brings the MMC back to the front
+    /// from an app handed over to goes through here. A pairing prompt that waited behind that app could not be seen,
+    /// so its arm starts again first, before the router lets any key but Home reach it
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P10). Static, for the router's closure.
+    private static func takeScreenBack(
+        feed: HomeStateFeed, prompter: TVPairingPrompter?, _ change: (inout HomeState) -> Void
+    ) {
+        if feed.state.handoff != nil { prompter?.rearm(after: .handoffEnded) }
+        feed.update { state in
+            change(&state)
+            state.handoff = nil
+        }
     }
 
     /// The platform's word that the display went to sleep or woke for a reason of its own (the Mac's keyboard or
     /// mouse, macOS). Home Control is told if that changes the power state.
     public func displayChanged(asleep: Bool) {
         powerSink.yield(.displayChanged(asleep: asleep))
+    }
+
+    /// The platform's word that the screens changed: a display came or went, or changed its mode. A TV that drops its
+    /// link while off and was turned on again with its own remote comes back this way, while the host counts the screen
+    /// as on all along, and its picture lights up some seconds later. A pairing prompt open meanwhile could not be
+    /// seen, so its longer arm starts again, as when the screen turns on; a change that hid nothing only holds OK back
+    /// a while (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P12).
+    public func screensChanged() {
+        prompter?.rearm(after: .screenOn)
     }
 
     /// Handles the hub's events, the native commands and the pages' messages until the task running it is cancelled.
@@ -478,8 +520,6 @@ public final class HomeHost: Sendable {
         switch event {
         case .key(let key): self.key(key, from: .homeControl)
         case .disconnected: router.stop()
-        // Whoever adds the Mac in Home Control has to see the prompt.
-        case .promptShown: powerSink.yield(.wake)
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
@@ -633,11 +673,10 @@ public final class HomeHost: Sendable {
         }
         // Another surface, or a new page in this one: pointer mode starts off, and the keyboard is closed. A link that
         // comes during a handoff takes the screen back.
-        feed.update {
+        Self.takeScreenBack(feed: feed, prompter: prompter) {
             $0.service = id
             $0.pointer = nil
             $0.keyboard = nil
-            $0.handoff = nil
         }
         restartIdle()
         // Another service's now playing is not this one's; the same service keeps it until its page is read again.
@@ -663,10 +702,9 @@ public final class HomeHost: Sendable {
             return visit
         }
         if let visited, visited.played { await refreshRows(of: visited.service) }
-        feed.update {
+        Self.takeScreenBack(feed: feed, prompter: prompter) {
             $0.service = nil
             $0.pointer = nil
-            $0.handoff = nil
         }
         restartIdle()
         let screen = screen.withLock { $0 }
@@ -741,6 +779,8 @@ public final class HomeHost: Sendable {
             }
         case .wake:
             await turnOn()
+        case .promptOpened(let id):
+            await reveal(prompt: id)
         case .idle(let generation):
             // A key, or the screen turning off, since the count ended wins.
             guard idle.isCurrent(generation), screenOn.withLock({ $0 }) else { return }
@@ -753,9 +793,14 @@ public final class HomeHost: Sendable {
         case .playbackStarted(let surface):
             await playbackStarted(in: surface)
         case .displayChanged(let asleep):
-            let changed = screenOn.withLock { on in
-                defer { on = !asleep }
-                return on == asleep
+            let changed: Bool
+            if asleep {
+                changed = screenOn.withLock { on in
+                    defer { on = false }
+                    return on
+                }
+            } else {
+                changed = screenTurnsOn()
             }
             guard changed else { return }
             if asleep {
@@ -783,14 +828,49 @@ public final class HomeHost: Sendable {
 
     /// On wakes the display, then tells Home Control.
     private func turnOn() async {
-        let wasOn = screenOn.withLock { on in
-            defer { on = true }
-            return on
-        }
-        guard !wasOn else { return }
+        guard screenTurnsOn() else { return }
         await platform.display(.wake)
         await reported.report { $0.powerOn = true }
         restartIdle()
+    }
+
+    /// The screen turns on, as the host sees it; false if it was on. Only the power task changes `screenOn`. A pairing
+    /// prompt open meanwhile could not be seen, and over HDMI-CEC the TV lights up some seconds after the display
+    /// wakes: its longer arm starts first, before `key` lets any key reach it
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P10).
+    private func screenTurnsOn() -> Bool {
+        guard !screenOn.withLock({ $0 }) else { return false }
+        prompter?.rearm(after: .screenOn)
+        screenOn.withLock { $0 = true }
+        return true
+    }
+
+    /// For the pairing prompt `id`, which just opened on the TV, covered (`TVPairingPrompter.whenOpened`): whoever asks
+    /// has to see it. The screen turns on, and a surface's player in full screen, which covers the overlay as on macOS
+    /// WebKit shows it in a window of its own, is taken out of it. Until it is, the router lets no key but Home reach
+    /// the prompt, and then the prompt's arm starts again, as after a handoff: an OK pressed for the player, which
+    /// stopped taking keys when the prompt opened, must not pair a stranger
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11 and P13). With no player in full screen the
+    /// prompt is in reach as soon as the host has looked, before the screen has woken: while it is off, keys only turn
+    /// it on.
+    private func reveal(prompt id: Int) async {
+        let covered = await platform.isFullScreen()
+        if !covered { uncover(prompt: id) }
+        await turnOn()
+        guard covered else { return }
+        await platform.leaveFullScreen()
+        // Before the router lets keys through again.
+        prompter?.rearm(after: .fullScreenEnded)
+        uncover(prompt: id)
+    }
+
+    /// The prompt `id` is no longer covered. Another one that opened since stays covered until the host has looked for
+    /// it in its own turn.
+    private func uncover(prompt id: Int) {
+        feed.update { state in
+            guard state.prompt.map({ $0.id == id }) ?? true else { return }
+            state.overlayCovered = false
+        }
     }
 
     /// Steps the output's volume, or says that the Mac cannot; the overlay shows the result for a moment.
@@ -992,7 +1072,8 @@ public final class HomeHost: Sendable {
             guard let prompter else { return }
             // An Allow sooner than the prompt's arm time is no answer: not reported, and the prompter ignores it. Asked
             // before the report, which comes before the hub's own events; the clock only moves on, so an Allow that
-            // passes here passes in `answer` too.
+            // passes here passes in `answer` too, unless the prompt's arm starts again in between (the screen turning
+            // on, or a handoff ending, at that moment): the prompt then stays open, as for an Allow sent too early.
             if accept && prompter.isArming(id) { return }
             platform.report(.promptAnswer(accept: accept))
             prompter.answer(id: id, accept: accept)

@@ -86,6 +86,8 @@ enum Record: Equatable, Sendable {
     case checksRead
     /// jellyfin-web was handed these credentials.
     case jellyfinPage(JellyfinCredentials)
+    /// The platform was asked to take the players out of full screen.
+    case leaveFullScreen
 }
 
 /// What the harness's platform answers to the setup's checks.
@@ -164,6 +166,26 @@ struct FeedOptions {
     var playSent: (@Sendable (PlayRequest) async -> Void)?
 }
 
+/// The TV prompter's arm times and clock (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P8 and P10): no
+/// arm unless a test is about it, so that a page's Allow is taken at once, and the real clock unless a test moves its
+/// own.
+struct PromptTiming {
+    var armTime: Duration = .zero
+    var wakeArmTime: Duration = .zero
+    var now: (@Sendable () -> Duration)?
+}
+
+/// A clock that only the test moves, for the prompter's `now`.
+final class TestClock: Sendable {
+    private let elapsed = Watched(Duration.zero)
+
+    var now: @Sendable () -> Duration { { [elapsed] in elapsed.value } }
+
+    func advance(by duration: Duration) {
+        elapsed.update { $0 += duration }
+    }
+}
+
 /// A `HomeHost` running on a hub with an in-memory store, its platform and the pages' messages recorded.
 final class HostHarness: Sendable {
     let host: HomeHost
@@ -180,18 +202,30 @@ final class HostHarness: Sendable {
     /// Whether a video plays in the surface in front.
     let playing = Flag()
     let volume = VolumeBox()
+    /// While set, the platform's read of the output's volume waits until the test ends it with `volumeRead.advance()`:
+    /// the power task is busy with a volume key until then.
+    let holdsVolume = Flag()
+    let volumeRead = ManualSleeper()
     /// What the setup's checks find.
     let checks = ChecksBox()
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
+    /// Whether a surface's player is in full screen, covering the overlay.
+    let fullScreen = Flag()
+    /// Holds the platform's leaving full screen until the test ends it with `advance()`.
+    let fullScreenExit = ManualSleeper()
+    /// While set, the platform's look for a player in full screen waits until the test ends it with
+    /// `fullScreenLook.advance()`, as a Mac's busy main thread would hold it.
+    let holdsFullScreenLook = Flag()
+    let fullScreenLook = ManualSleeper()
 
     /// With `registry`, the host reads it instead of the shipped one, and the state offers its choices. `jellyfin` is
-    /// the Jellyfin server the host starts with, as kept. `promptArmTime` is the TV prompter's: none unless a test is
-    /// about it, so that a page's Allow is taken at once.
+    /// the Jellyfin server the host starts with, as kept. `prompt` is the TV prompter's arm times and clock.
     init(
         store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil,
         jellyfinSignIn: JellyfinSignInSetup? = nil, artwork: (any ArtworkFetcher)? = nil,
-        playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(), promptArmTime: Duration = .zero
+        playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(),
+        prompt: PromptTiming = PromptTiming()
     ) throws {
         let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -201,7 +235,8 @@ final class HostHarness: Sendable {
             start.services = registry.choices(chosen: [:])
         }
         let feed = HomeStateFeed(start)
-        let prompter = TVPairingPrompter(feed: feed, timeout: .seconds(5), armTime: promptArmTime)
+        let prompter = TVPairingPrompter(
+            feed: feed, timeout: .seconds(5), armTime: prompt.armTime, wakeArmTime: prompt.wakeArmTime, now: prompt.now)
         let hub = ControlHub(name: "Test Mac", version: "0.1.0", store: store, prompter: prompter)
         let log = Watched<[Record]>([])
         self.log = log
@@ -221,7 +256,10 @@ final class HostHarness: Sendable {
                 deliverKey: { target, message in log.update { $0.append(.key(target, message)) } },
                 display: { action in log.update { $0.append(.display(action)) } },
                 isPlaying: { [playing] in playing.value },
-                outputVolume: { [volume] in volume.value },
+                outputVolume: { [volume, holdsVolume, volumeRead] in
+                    if holdsVolume.value { try? await volumeRead.sleep(for: .zero) }
+                    return volume.value
+                },
                 setOutputVolume: { [volume] changed in
                     volume.value = changed
                     log.update { $0.append(.setVolume(changed)) }
@@ -237,7 +275,16 @@ final class HostHarness: Sendable {
                     log.update { $0.append(.checksRead) }
                     return checks.value
                 },
-                jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } }),
+                jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } },
+                isFullScreen: { [fullScreen, holdsFullScreenLook, fullScreenLook] in
+                    if holdsFullScreenLook.value { try? await fullScreenLook.sleep(for: .zero) }
+                    return fullScreen.value
+                },
+                leaveFullScreen: { [fullScreen, fullScreenExit] in
+                    log.update { $0.append(.leaveFullScreen) }
+                    try? await fullScreenExit.sleep(for: .zero)
+                    fullScreen.value = false
+                }),
             jellyfin: jellyfin, jellyfinSignedIn: jellyfinSignIn?.signedIn, jellyfinDevice: jellyfinSignIn?.device,
             jellyfinAPI: jellyfinSignIn?.api, jellyfinTiming: jellyfinSignIn?.timing ?? .standard,
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) },
@@ -265,6 +312,15 @@ final class HostHarness: Sendable {
         host.received(message)
     }
 
+    /// Waits until the power task has done all it was handed before, to the end: it takes its inputs one at a time, in
+    /// order, and a volume key's command is reported as its own turn starts. With the screen off too: a volume key
+    /// leaves it off.
+    func waitForThePowerTask() async throws {
+        let before = records.count
+        press("VOLUME_UP")
+        try await wait(for: "the volume key") { $0.dropFirst(before).contains(.event(.command(.volumeUp))) }
+    }
+
     func wait(for what: String, until done: @escaping @Sendable ([Record]) -> Bool) async throws {
         try await log.wait(for: what, until: done)
     }
@@ -285,6 +341,27 @@ final class HostHarness: Sendable {
         }
     }
 
+    /// Asks to pair from `address`, as Home Control does without a key, and returns the connection and the prompt's
+    /// id once the pages see it.
+    func askToPair(from address: String) async throws -> (Connection, Int) {
+        let connection = await connect(from: address)
+        await host.hub.received(helloPairing, from: connection.id)
+        try await waitForState("the prompt") { $0["prompt"].map { $0 != .null } ?? false }
+        return (connection, try #require(host.feed.state.prompt?.id))
+    }
+
+    /// Sends the overlay's Allow for prompt `id`, and returns whether the host took it as an answer. Page messages are
+    /// handled in order: once the one after it is, the Allow was too. That one sets the sample's language again, which
+    /// changes nothing.
+    func allow(_ id: Int) async throws -> Bool {
+        let before = records.count
+        let barrier = Record.event(.language(.de))
+        page(.answerPrompt(id: id, accept: true))
+        page(.setLanguage(.de))
+        try await wait(for: "the message after the Allow") { $0.dropFirst(before).contains(barrier) }
+        return records.dropFirst(before).contains(.event(.promptAnswer(accept: true)))
+    }
+
     func connect(from address: String) async -> Connection {
         let id = nextConnection.withLock { id in
             defer { id += 1 }
@@ -300,11 +377,11 @@ func withHost(
     store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
     jellyfin: JellyfinServer? = nil, jellyfinSignIn: JellyfinSignInSetup? = nil,
     artwork: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(),
-    promptArmTime: Duration = .zero, _ body: (HostHarness) async throws -> Void
+    prompt: PromptTiming = PromptTiming(), _ body: (HostHarness) async throws -> Void
 ) async throws {
     let harness = try HostHarness(
         store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin, jellyfinSignIn: jellyfinSignIn,
-        artwork: artwork, playTimeout: playTimeout, feedOptions: feedOptions, promptArmTime: promptArmTime)
+        artwork: artwork, playTimeout: playTimeout, feedOptions: feedOptions, prompt: prompt)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)

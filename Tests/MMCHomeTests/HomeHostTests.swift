@@ -76,7 +76,7 @@ import Testing
     }
 
     @Test func anAllowSoonerThanThePromptsArmTimeIsNeitherReportedNorTaken() async throws {
-        try await withHost(promptArmTime: .seconds(60)) { host in
+        try await withHost(prompt: PromptTiming(armTime: .seconds(60))) { host in
             let connection = await host.connect(from: "10.0.0.7")
             await host.host.hub.received(helloPairing, from: connection.id)
             try await host.waitForState("the prompt") { $0["prompt"]?["id"] != nil }
@@ -93,6 +93,184 @@ import Testing
             try await host.waitForState("the prompt gone") { $0["prompt"] == .null }
             #expect(!host.host.feed.state.paired)
             #expect(!host.records.contains(.event(.promptAnswer(accept: true))))
+        }
+    }
+
+    // A player in full screen covers the overlay, where on macOS WebKit shows it in a window of its own: a pairing
+    // prompt takes it out of full screen, is out of reach until then, and arms again once it shows
+    // (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11).
+
+    private func isKey(_ record: Record) -> Bool {
+        switch record {
+        case .key, .serviceKey: true
+        default: false
+        }
+    }
+
+    @Test func aPromptUnderAPlayerInFullScreenTakesItOutAndArmsAgainOnceItShows() async throws {
+        let clock = TestClock()
+        let timing = PromptTiming(armTime: .milliseconds(500), wakeArmTime: .milliseconds(4500), now: clock.now)
+        try await withHost(prompt: timing) { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front") {
+                $0.contains { if case .event(.front(.surface)) = $0 { true } else { false } }
+            }
+            host.fullScreen.value = true
+            let (_, id) = try await host.askToPair(from: "10.0.0.7")
+            try await host.wait(for: "the player asked out of full screen") { $0.contains(.leaveFullScreen) }
+            #expect(host.host.feed.state.overlayCovered)
+            // Leaving full screen takes longer than the prompt's first arm, and the player takes no keys meanwhile: the
+            // viewer presses OK again, for the player.
+            clock.advance(by: .seconds(2))
+            let before = host.records.count
+            for key in ["DPAD_CENTER", "DPAD_LEFT", "DPAD_CENTER", "BACK"] { host.press(key) }
+            #expect(!host.records.dropFirst(before).contains(where: isKey))
+            #expect(host.host.feed.state.prompt?.id == id)
+            #expect(host.host.feed.state.prompt?.arm == 0)
+            // The player is out of full screen, and the prompt shows: its arm starts again, as after a handoff.
+            _ = try await host.fullScreenExit.advance()
+            try await host.waitForThePowerTask()
+            #expect(!host.host.feed.state.overlayCovered)
+            #expect(host.host.feed.state.prompt?.arm == 1)
+            #expect(host.host.feed.state.prompt?.armMs == 1_000)
+            #expect(try await !host.allow(id))
+            clock.advance(by: .milliseconds(499))
+            #expect(try await !host.allow(id))
+            // The prompt takes the keys again.
+            let shown = host.records.count
+            host.press("DPAD_CENTER")
+            let enter = HomeBridge.keyMessage(to: .overlay, key: "Enter", isRepeat: false)
+            #expect(host.records.dropFirst(shown).contains(.key(.overlay, enter)))
+            clock.advance(by: .milliseconds(1))
+            #expect(try await host.allow(id))
+            try await host.waitForState("the prompt gone") { $0["prompt"] == .null }
+        }
+    }
+
+    @Test func aPromptWithNoPlayerInFullScreenLeavesThePlayersAndItsArmAsTheyAre() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front") {
+                $0.contains { if case .event(.front(.surface)) = $0 { true } else { false } }
+            }
+            _ = try await host.askToPair(from: "10.0.0.7")
+            let announced = Record.event(.hub(.promptShown(host: "10.0.0.7")))
+            try await host.wait(for: "the prompt announced") { $0.contains(announced) }
+            try await host.waitForThePowerTask()
+            #expect(!host.records.contains(.leaveFullScreen))
+            #expect(!host.host.feed.state.overlayCovered)
+            #expect(host.host.feed.state.prompt?.arm == 0)
+        }
+    }
+
+    @Test func aPromptIsOutOfReachFromWhenItOpensUntilTheHostHasLookedForAPlayerInFullScreen() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front") {
+                $0.contains { if case .event(.front(.surface)) = $0 { true } else { false } }
+            }
+            // The power task is busy with a volume key when the prompt opens: the prompt is covered from the step it
+            // opens in, not from when the power task comes to it. The platform is slow to say whether a player is in
+            // full screen too: none is.
+            host.holdsVolume.value = true
+            host.press("VOLUME_UP")
+            try await host.volumeRead.waitForPending(1)
+            #expect(!host.host.feed.state.overlayCovered)
+            host.holdsFullScreenLook.value = true
+            let (first, firstID) = try await host.askToPair(from: "10.0.0.7")
+            #expect(host.host.feed.state.overlayCovered)
+            var before = host.records.count
+            for key in ["DPAD_CENTER", "DPAD_LEFT", "BACK"] { host.press(key) }
+            #expect(!host.records.dropFirst(before).contains(where: isKey))
+            // The volume key is done, and the host looks: the prompt stays covered meanwhile.
+            host.holdsVolume.value = false
+            _ = try await host.volumeRead.advance()
+            try await host.fullScreenLook.waitForPending(1)
+            #expect(host.host.feed.state.overlayCovered)
+            before = host.records.count
+            for key in ["DPAD_CENTER", "DPAD_LEFT", "BACK"] { host.press(key) }
+            #expect(!host.records.dropFirst(before).contains(where: isKey))
+            // The page declines it, and another address asks before the host has looked for the first prompt: the
+            // second is covered from when it opens too, and the first look leaves it so.
+            host.page(.answerPrompt(id: firstID, accept: false))
+            #expect(try await first.next("rejected")["reasonCode"] == "declined")
+            let (_, secondID) = try await host.askToPair(from: "10.0.0.8")
+            _ = try await host.fullScreenLook.advance()
+            try await host.fullScreenLook.waitForPending(1)
+            #expect(host.host.feed.state.overlayCovered)
+            before = host.records.count
+            for key in ["DPAD_CENTER", "DPAD_LEFT", "BACK"] { host.press(key) }
+            #expect(!host.records.dropFirst(before).contains(where: isKey))
+            // Once the host has looked for it, the prompt takes the keys, with its arm and the player as they were.
+            _ = try await host.fullScreenLook.advance()
+            host.holdsFullScreenLook.value = false
+            try await host.waitForThePowerTask()
+            #expect(!host.host.feed.state.overlayCovered)
+            #expect(host.host.feed.state.prompt?.id == secondID)
+            #expect(host.host.feed.state.prompt?.arm == 0)
+            #expect(!host.records.contains(.leaveFullScreen))
+            before = host.records.count
+            host.press("DPAD_LEFT")
+            let left = HomeBridge.keyMessage(to: .overlay, key: "ArrowLeft", isRepeat: false)
+            #expect(host.records.dropFirst(before).contains(.key(.overlay, left)))
+        }
+    }
+
+    // A request the prompter turns away at once, as during its address's wait, opens no prompt, though the hub
+    // announces it: nobody has anything to see (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P13).
+
+    /// Asks from `address` again within its wait, and waits until the host has done all it does for it: the hub
+    /// announces the request, the host hands an event on before it reports it, and the power task is done.
+    private func askAgainWithinTheWait(_ host: HostHarness, from address: String) async throws {
+        let announced = Record.event(.hub(.promptShown(host: address)))
+        let earlier = host.records.filter { $0 == announced }.count
+        let again = await host.connect(from: address)
+        await host.host.hub.received(helloPairing, from: again.id)
+        #expect(try await again.next("rejected")["reasonCode"] == "declined")
+        try await host.wait(for: "the request announced") { $0.filter { $0 == announced }.count > earlier }
+        try await host.waitForThePowerTask()
+        #expect(host.host.feed.state.prompt == nil)
+    }
+
+    @Test func aRequestTurnedAwayWithoutAPromptLeavesThePlayerInFullScreen() async throws {
+        try await withHost { host in
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front") {
+                $0.contains { if case .event(.front(.surface)) = $0 { true } else { false } }
+            }
+            // A prompt that opens takes the player out of full screen, and the viewer declines it.
+            host.fullScreen.value = true
+            let (first, id) = try await host.askToPair(from: "10.0.0.7")
+            try await host.wait(for: "the player asked out of full screen") { $0.contains(.leaveFullScreen) }
+            _ = try await host.fullScreenExit.advance()
+            try await host.waitForThePowerTask()
+            host.page(.answerPrompt(id: id, accept: false))
+            #expect(try await first.next("rejected")["reasonCode"] == "declined")
+            // The viewer puts the player back in full screen; the same address asks again within its wait.
+            host.fullScreen.value = true
+            try await askAgainWithinTheWait(host, from: "10.0.0.7")
+            #expect(host.records.filter { $0 == .leaveFullScreen }.count == 1)
+            #expect(host.fullScreen.value)
+            #expect(!host.host.feed.state.overlayCovered)
+        }
+    }
+
+    @Test func aRequestTurnedAwayWithoutAPromptLeavesTheScreenOff() async throws {
+        try await withHost { host in
+            // A prompt that opens turns the screen on, and the viewer declines it.
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            let (first, id) = try await host.askToPair(from: "10.0.0.7")
+            try await host.wait(for: "the display awake") { $0.contains(.power(on: true)) }
+            host.page(.answerPrompt(id: id, accept: false))
+            #expect(try await first.next("rejected")["reasonCode"] == "declined")
+            // The screen is turned off again; the same address asks again within its wait.
+            host.press("POWER")
+            try await host.wait(for: "the display asleep again") { $0.filter { $0 == .display(.sleep) }.count == 2 }
+            let off = host.records.count
+            try await askAgainWithinTheWait(host, from: "10.0.0.7")
+            #expect(!host.records.dropFirst(off).contains(.display(.wake)))
+            #expect(!host.records.dropFirst(off).contains(.power(on: true)))
         }
     }
 

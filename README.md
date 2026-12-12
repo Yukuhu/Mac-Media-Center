@@ -121,7 +121,8 @@ OK on YouTube, Prime Video or DAZN opens the service full screen in its own web 
 Home Control sends opens in the service that claims it, or in a plain web view. The remote's arrows, OK and play/pause
 reach the service as keyboard keys, Back goes back inside it and leaves it at its first page, and Home returns to the
 home screen, where OK on the tile resumes the service. A keyboard attached to the Mac types into the service, to sign
-in.
+in. A pairing prompt takes a player out of full screen, which on the Mac covers the MMC's own window, and takes no OK
+for a second once it shows.
 
 **Pointer mode,** for menus built for a mouse: over a service, a long press of OK on Home Control shows a pointer. The
 arrows move it (faster while held), the page sees the mouse move under it, OK clicks there, pushing against an edge of
@@ -135,17 +136,20 @@ and shifted symbols. The keyboard cannot see the field, so it echoes dots, never
 service's name, and whether it plays or is paused, as WebKit knows it. Back on the home screen, the top bar shows it,
 paused. Position and duration need a script in the service, which waits for the terms-of-use review.
 
-**Power and volume:** POWER on Home Control turns the screen off (display sleep) and on again, and WAKEUP turns it
-on; Home Control shows the power state. While the screen is off, any other key turns it on and does nothing else. The
-screen also turns off after the idle time chosen in Settings, but never while a video plays. The Mac itself stays
-awake, so that Home Control can always reach it. The volume keys change the Mac's output volume where macOS can
-(built-in, USB or Bluetooth speakers), and the overlay shows the level for 2 seconds; on HDMI it says that the TV sets
-the volume.
+**Power and volume:** POWER on Home Control turns the screen off (display sleep) and on again, and WAKEUP turns it on;
+Home Control shows the power state. While the screen is off, any other key turns it on and does nothing else. A pairing
+prompt that turns the screen on, or is open as it turns on, takes no OK for 5 seconds: the TV lights up a few seconds
+after the Mac. So does one open as the Mac's screens change, as when a TV that drops its link while off is turned on
+with its own remote; a TV that keeps its link shows the Mac nothing. The screen also turns off after the idle time
+chosen in Settings, but never while a video plays. The Mac itself stays awake, so that Home Control can always reach it.
+The volume keys change the Mac's output volume where macOS can (built-in, USB or Bluetooth speakers), and the overlay
+shows the level for 2 seconds; on HDMI it says that the TV sets the volume.
 
 **Steam:** OK on the Steam tile (shown when Steam is installed) hands the screen to Steam Big Picture, where a game
 controller plays as it would without the MMC. Holding the controller's Home button for a second, HOME on Home Control,
 a keyboard-class remote's Home key, or Steam quitting brings the home screen back. Meanwhile Home Control's other keys
-do nothing, but POWER and the volume, and the screen does not turn itself off mid-game.
+do nothing, but POWER and the volume, and the screen does not turn itself off mid-game. A pairing prompt that comes
+meanwhile waits behind Steam, where HOME declines it; once the home screen is back, it takes no OK for a second.
 
 **Netflix** plays in the MMC's own web view, like the other services, or in Safari for 4K: Settings › Services chooses
 ([design](docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md)). In Safari, OK on the tile or a
@@ -225,7 +229,8 @@ swift run mmc-sim --data-dir data
 | `--name <name>` | `Mac Media Center` | The name Home Control shows for this Mac |
 | `--pairing accept\|decline\|ignore\|tv` | `accept` | How pairing prompts are answered: always the same way by the simulated user, or (`tv`) on the TV, in the home screen's overlay, which needs `--ui-port` |
 | `--prompt-timeout <seconds>` | `60` | How long an ignored prompt stays open before it times out (1 to 3600) |
-| `--prompt-arm <seconds>` | `0.5` | With `--pairing tv`, how long after a prompt shows the TV takes no Allow (0 to 3600); the browser tests that move the page's clock on set `0` |
+| `--prompt-arm <seconds>` | `0.5` | With `--pairing tv`, how long after a prompt shows, or shows again when an app handed over to has gone, the TV takes no Allow (0 to 3600); the browser tests that move the page's clock on set `0` |
+| `--prompt-wake-arm <seconds>` | `4.5` | With `--pairing tv`, how long after the screen turns on with a prompt open the TV takes no Allow (0 to 3600); the browser tests that move the page's clock on set `0` |
 | `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600, and shorter than `--idle-timeout`, so at most just under 3600) |
 | `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600, and longer than `--ping-interval`) |
 | `--ui-port <port>` | off | Serve the TV home screen on this port, for a browser; `0` picks a free one |
@@ -372,10 +377,13 @@ print as `•`, never as themselves.
 "Allow Home Control?", with the address that asks, the name Home Control will use for this Mac and a countdown from
 `--prompt-timeout`. OK on Allow pairs; Don't allow, Back or Home declines; an unanswered prompt times out. For its first
 second OK does nothing, and its buttons are dimmed, so that an OK meant for something else cannot pair; `mmc-sim` itself
-takes no Allow for `--prompt-arm`. A long press of OK never answers it. An address that was declined, that let its
-prompt time out, or that withdrew a prompt within 10 minutes of withdrawing another (by closing its connection while
-prompting) is declined without a prompt for 30 seconds. The answer prints `{"event":"promptAnswer","answer":"accept"}`
-before the hub's own lines, and the overlay shows a short toast when the pairing worked or failed.
+takes no Allow for `--prompt-arm`. A prompt nobody could see arms again once they can: for a second when the home screen
+comes back from Steam (`--prompt-arm` in `mmc-sim`), and for 5 seconds once the screen turned on, the prompt's own wake
+included (`--prompt-wake-arm`, 4.5 seconds, in `mmc-sim`). A long press of OK never answers it. An address that was
+declined, that let its prompt time out, or that withdrew a prompt within 10 minutes of withdrawing another (by closing
+its connection while prompting) is declined without a prompt for 30 seconds, and the TV does nothing for it: the screen
+stays off, and a player in full screen stays so. The answer prints `{"event":"promptAnswer","answer":"accept"}` before
+the hub's own lines, and the overlay shows a short toast when the pairing worked or failed.
 
 **Pairings that cannot be read:** with or without `--pairing tv`, a pairings file that exists but cannot be read
 (make `pairings.json` in the data directory a folder to try it) turns every paired Home Control away until the app

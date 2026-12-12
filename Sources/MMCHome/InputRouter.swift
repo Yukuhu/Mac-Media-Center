@@ -264,9 +264,12 @@ public final class InputRouter: Sendable {
             return
         }
         let state = currentState()
-        // Another app is in front: the MMC cannot send it a key, and nothing may move on the hidden pages. Home takes
-        // the screen back.
-        if state.handoff != nil, command != .home { return }
+        // Another app is in front: the MMC cannot send it a key, and nothing may move on the hidden pages, nor answer a
+        // pairing prompt nobody sees. Home takes the screen back, and declines such a prompt. A player in full screen
+        // covers the overlay until the platform has taken it out: a prompt under it is out of reach in the same way, as
+        // is a new one until the host has looked for such a player.
+        let promptCovered = state.overlayCovered && state.prompt != nil
+        if state.handoff != nil || promptCovered, command != .home { return }
         if command != .home, Self.surfaceTakesKeys(in: state) {
             deliver(.service(command, isRepeat: isRepeat))
             return

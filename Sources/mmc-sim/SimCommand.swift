@@ -79,10 +79,18 @@ struct SimCommand: AsyncParsableCommand {
 
     @Option(
         help: """
-            With --pairing tv, seconds after a prompt shows during which the TV takes no Allow (0 to 3600). Browser \
-            tests that move the page's clock on faster than the host's set 0.
+            With --pairing tv, seconds after a prompt shows, or shows again when an app handed over to has gone, \
+            during which the TV takes no Allow (0 to 3600). Browser tests that move the page's clock on faster than the \
+            host's set 0.
             """)
     var promptArm: Double = TVPairingPrompter.defaultArmTime / .seconds(1)
+
+    @Option(
+        help: """
+            With --pairing tv, seconds after the screen turns on with a prompt open during which the TV takes no Allow \
+            (0 to 3600). Browser tests that move the page's clock on faster than the host's set 0.
+            """)
+    var promptWakeArm: Double = TVPairingPrompter.defaultWakeArmTime / .seconds(1)
 
     @Option(
         help: """
@@ -139,6 +147,9 @@ struct SimCommand: AsyncParsableCommand {
         guard (0...3600).contains(promptArm) else {
             throw ValidationError("--prompt-arm must be between 0 and 3600 seconds.")
         }
+        guard (0...3600).contains(promptWakeArm) else {
+            throw ValidationError("--prompt-wake-arm must be between 0 and 3600 seconds.")
+        }
         guard (0.1...3600).contains(pingInterval) else {
             throw ValidationError("--ping-interval must be between 0.1 and 3600 seconds.")
         }
@@ -151,8 +162,11 @@ struct SimCommand: AsyncParsableCommand {
         }
     }
 
-    /// How long after a prompt on the TV shows an Allow is still no answer.
+    /// How long after a prompt on the TV shows, or shows again after a handoff, an Allow is still no answer.
     var promptArmTime: Duration { .seconds(promptArm) }
+
+    /// How long after the screen turns on with a prompt open an Allow is still no answer.
+    var promptWakeArmTime: Duration { .seconds(promptWakeArm) }
 
     /// The server's standard limits, with the ping interval and idle timeout these options set.
     var limits: ControlServer.Limits {
@@ -186,7 +200,9 @@ struct SimCommand: AsyncParsableCommand {
                     paired: try? store.hasPairings(), registry: registry, fingerprint: identity.fingerprint))
         let tvPrompter =
             pairing == .tv
-            ? TVPairingPrompter(feed: feed, timeout: .seconds(promptTimeout), armTime: promptArmTime) : nil
+            ? TVPairingPrompter(
+                feed: feed, timeout: .seconds(promptTimeout), armTime: promptArmTime, wakeArmTime: promptWakeArmTime)
+            : nil
         let prompter: any PairingPrompter = tvPrompter ?? SimPrompter(mode: pairing, timeout: .seconds(promptTimeout))
         let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)
         let homeHost = Self.makeHost(

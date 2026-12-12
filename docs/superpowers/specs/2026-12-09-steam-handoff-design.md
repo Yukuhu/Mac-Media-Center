@@ -41,7 +41,8 @@ MMC's, so the MMC hands the screen over and has to take it back.
 - **Netflix in Safari and Apple's TV app** (§11.4): Phase 4 and later. This phase makes handoff work for any `app`
   tile; Steam is the one there is.
 - **Pairing during handoff:** a prompt shows on the MMC's overlay, which is behind Steam, and times out; Home Control
-  can ask again once the home screen is back.
+  can ask again once the home screen is back. Meanwhile only HOME reaches it, which declines it as the screen comes
+  back. If the MMC comes back while it is still open, its arm starts again (below).
 
 ## Handing over [designer's call]
 
@@ -61,6 +62,13 @@ MMC's, so the MMC hands the screen over and has to take it back.
 
 - The platform hides Steam and brings the MMC to the front, which shows the home screen; the host reports the home
   screen's `currentApp`.
+- **A pairing prompt that waited behind Steam [owner, 2026-12-12]:** nobody saw it, and
+  its first second is long over, so the next OK, such as a controller's A after quitting a game, would answer it. When
+  the MMC is in front again with a prompt open, the prompt's arm starts again: it takes no OK for a second on the page
+  and no Allow for half a second on the host, as a new prompt
+  ([pairing prompt](2026-12-09-pairing-prompt-design.md), P10). Every way back counts (HOME, the platform's word, a
+  link or Jellyfin's playback bringing a surface to the front): the host ends a handoff in one place, which starts the
+  arm again first.
 - **Cooperative activation:** since macOS 14 an app cannot be sure to take the front from another (§6.3, T3-F22).
   Hiding Steam first leaves the MMC next in line. Whether that is enough is Phase 0 item 4; if it fails, the log says
   so.
@@ -96,10 +104,13 @@ MMC's, so the MMC hands the screen over and has to take it back.
   - during handoff: page keys are dropped, HOME returns, POWER and the volume still act;
   - the idle time stops during handoff and starts again on return;
   - the end of a handoff from the platform returns once;
+  - a pairing prompt behind the app: every key but HOME delivered nowhere, HOME to the overlay first; once the MMC is
+    back, by the platform's word, by HOME or by a link, no Allow for its arm, then an Allow taken;
   - a link from Home Control during handoff opens its surface;
   - `mmc-sim`'s line and command.
 - **Playwright, WebKit:** with Steam's tile shown, OK hands over, Home Control's arrows move nothing on the home page,
-  and HOME brings it back at its start.
+  and HOME brings it back at its start. With `--pairing tv`, a prompt that came during the handoff takes no OK for a
+  second once `handoffEnded` brings the home screen back.
 - **Swift, on CI's macOS job:**
   - the Home hotkey registers and goes away;
   - a controller made in software, while Steam is in front, returns only when its Home button is held for a second,
@@ -125,6 +136,7 @@ MMC's, so the MMC hands the screen over and has to take it back.
 | H5 | The controller's Home button held for a second returns; a short press stays the game's |
 | H6 | A global hotkey on the Home key, only while handed over |
 | H7 | The other app quitting, or the MMC brought to the front, returns |
+| H8 | A pairing prompt that waited behind the other app arms again when the MMC is back **[owner, 2026-12-12]** |
 
 ## Open questions for the owner
 

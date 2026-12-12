@@ -57,7 +57,8 @@ public final class ServiceSurface: NSObject {
             configuration.userContentController.addUserScript(
                 WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        // Players go full screen inside the window, as in Safari.
+        // Players may go full screen, as in Safari. On macOS WebKit shows full screen in a window of its own, above the
+        // MMC's and the overlay in it: a pairing prompt takes the player out of it (`leaveFullScreen()`).
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         webView = WKWebView(frame: .zero, configuration: configuration)
@@ -226,10 +227,29 @@ public final class ServiceSurface: NSObject {
             eventNumber: 0, clickCount: clickCount, pressure: pressure)
     }
 
+    /// Whether the page is in full screen, or going into or out of it: WebKit then shows it in a window of its own,
+    /// above the MMC's.
+    public var isFullScreen: Bool {
+        webView.fullscreenState != .notInFullscreen
+    }
+
+    /// Takes the page out of full screen, if it is in it, and returns once WebKit has put it back in the MMC's window,
+    /// or after `limit` at most: a pairing prompt in the overlay cannot be seen until then
+    /// (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md, P11).
+    public func leaveFullScreen(limit: Duration = .seconds(3)) async {
+        guard isFullScreen else { return }
+        webView.closeAllMediaPresentations(completionHandler: nil)
+        // WebKit animates out of its window: look again until it is done.
+        let clock = ContinuousClock()
+        let end = clock.now + limit
+        while isFullScreen, clock.now < end {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     /// Back inside the surface (`SurfaceBack`): true if it left full screen or went back a page, false if there was
     /// nothing to go back to.
     public func back() -> Bool {
-        let isFullScreen = webView.fullscreenState != .notInFullscreen
         switch SurfaceBack.action(isFullScreen: isFullScreen, canGoBack: webView.canGoBack) {
         case .exitFullScreen:
             webView.closeAllMediaPresentations(completionHandler: nil)
@@ -240,6 +260,15 @@ public final class ServiceSurface: NSObject {
         case .leave:
             return false
         }
+    }
+
+    /// The surface leaves the front: a player in full screen leaves it, and what plays pauses, so that nothing plays
+    /// behind what comes next. WebKit would otherwise keep its full-screen window above the MMC's, with this page in
+    /// it, hidden: a black or frozen picture, and the keys going to a page nobody sees. It returns at once: WebKit
+    /// takes a moment to put the page back, and the surface counts as in full screen until it has.
+    public func leaveFront() {
+        if isFullScreen { webView.closeAllMediaPresentations(completionHandler: nil) }
+        pause()
     }
 
     /// Pauses what plays, so that nothing plays behind the home screen.

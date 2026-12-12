@@ -15,6 +15,8 @@ public final class HomeWindow {
     private var alive = AliveSurfaces()
     private let makeSurface: @MainActor (String) -> ServiceSurface
     private var screenObserver: (any NSObjectProtocol)?
+    /// Told when the screens changed, after the window followed the main screen.
+    public var onScreensChanged: (@MainActor () -> Void)?
 
     /// - Parameters:
     ///   - onMessage: each message either page sent and may send, in order.
@@ -46,11 +48,15 @@ public final class HomeWindow {
         // Without a prompt or the keyboard, the overlay lets the mouse through to the home page.
         overlay.webView.takesMouse = { feed.state.prompt != nil || feed.state.keyboard != nil }
         window.contentView = stage
-        // The TV switched off and on, or another display: the window follows the main screen.
+        // The TV switched off and on, or another display: the window follows the main screen, and the host hears of
+        // it, as a TV that came back may light up only now.
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fitScreen() }
+            MainActor.assumeIsolated {
+                self?.fitScreen()
+                self?.onScreensChanged?()
+            }
         }
     }
 
@@ -75,10 +81,10 @@ public final class HomeWindow {
         surfaces[id]
     }
 
-    /// Brings the home screen or a surface to the front. A surface that is no longer in front pauses; the least
-    /// recently used one closes once more than `Surfaces.maxAlive` are alive.
+    /// Brings the home screen or a surface to the front. A surface that is no longer in front leaves full screen and
+    /// pauses; the least recently used one closes once more than `Surfaces.maxAlive` are alive.
     public func show(_ front: Front) {
-        self.front?.pause()
+        self.front?.leaveFront()
         switch front {
         // By handoff, another app is in front; the home screen waits behind it.
         case .home, .handoff:
@@ -141,6 +147,21 @@ public final class HomeWindow {
     public func press(_ command: RemoteCommand, isRepeat: Bool) {
         guard let front, let key = NativeKey.forService(command) else { return }
         front.press(key, isRepeat: isRepeat)
+    }
+
+    /// Whether a surface's player is in full screen, which covers this window, the overlay included. Every surface is
+    /// asked, not only the one in front: one that just left the front is taken out of full screen as it leaves, but
+    /// WebKit takes a moment to do so, and it covers the window until then.
+    public var isCoveredByFullScreen: Bool {
+        surfaces.values.contains { $0.isFullScreen }
+    }
+
+    /// Takes every surface's player out of full screen, and returns once none covers the window any more, or after a
+    /// few seconds at most.
+    public func leaveFullScreen() async {
+        for surface in surfaces.values {
+            await surface.leaveFullScreen()
+        }
     }
 
     /// Whether media plays in the surface in front; the home screen plays nothing.

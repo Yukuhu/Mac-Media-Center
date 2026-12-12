@@ -1,13 +1,18 @@
 /**
  * The pairing prompt and toasts in the overlay, pure (docs/superpowers/specs/2026-12-09-pairing-prompt-design.md). A
- * prompt is a frozen `{id, host, name, timeout, shownAt, focused, answeredAt}`: focus starts on Allow, left and right
- * move between the buttons, OK answers once the prompt has been shown for `ARM_MS`, Back and Home decline at once, and
- * an answer holds the keys while the host closes the prompt.
+ * prompt is a frozen `{id, host, name, timeout, arm, armMs, shownAt, armedAt, focused, answeredAt}`: focus starts on
+ * Allow, left and right move between the buttons, OK answers once the prompt's arm is over, `armMs` after the page saw
+ * its `arm`, for a new prompt too (the host says how long; `ARM_MS` only when it does not), Back and Home decline at
+ * once, and an answer holds the keys while the host closes the prompt.
  */
 
 /**
- * How long a new prompt takes no OK, whichever button has focus. Any device on the network can raise a prompt, and an
- * OK the viewer pressed for something else, just as it appeared, must not pair a stranger. The host's own time
+ * How long a new prompt takes no OK, whichever button has focus, when the host does not say (`armMs`), as an older host
+ * does not. Any device on the network can raise a prompt, and an OK the viewer pressed for something else, just as it
+ * appeared, must not pair a stranger. A current host says how long each arm is: this second for most new prompts
+ * (`TVPairingPrompter.pageArmTime`), the rest of a longer one for a prompt that opens just after the screen turned on,
+ * and again once a prompt nobody could see can be seen (behind an app handed over to, under a player in full screen,
+ * or with the screen off; `pageArmTime` and `pageWakeArmTime`). The host's own time
  * (`TVPairingPrompter.defaultArmTime`) is shorter on purpose: the page shows a prompt a little after the host does.
  */
 export const ARM_MS = 1_000;
@@ -60,25 +65,37 @@ export function toastText(toast) {
   return { key: `toast.playFailed.${toast.code}`, values: {} };
 }
 
-/** The prompt `asked` (from `readState`) as the page first sees it at `now`. */
+/** The prompt `asked` (from `readState`) as the page first sees it at `now`. One without an arm has its first. */
 export function openPrompt(asked, now) {
-  return Object.freeze({ ...asked, shownAt: now, focused: 'allow', answeredAt: null });
+  return Object.freeze({
+    arm: 0,
+    armMs: ARM_MS,
+    ...asked,
+    shownAt: now,
+    armedAt: now,
+    focused: 'allow',
+    answeredAt: null,
+  });
 }
 
 /**
  * The prompt to show at `now` for the host's `asked` (from `readState`), `shown` being the one shown so far: the same
- * one, with its time and focus, for as long as the host's prompt has the same id, so that no state push starts its arm
- * time again; a new one for a new id; null for none.
+ * one, with its time and focus, for as long as the host's prompt has the same id and arm, so that no state push starts
+ * its arm again; a new one for a new id; null for none. A new arm for the same id starts the arm again, for `armMs`
+ * from `now`, as for a new prompt; the countdown, the focus and an answer already sent stay as they were, so that an
+ * answer the host takes still closes the prompt, and one it kept out frees the keys as before.
  */
 export function promptFor(shown, asked, now) {
   if (asked === null) return null;
-  if (shown?.id === asked.id) return shown;
-  return openPrompt(asked, now);
+  if (shown?.id !== asked.id) return openPrompt(asked, now);
+  const arm = asked.arm ?? 0;
+  if (arm === shown.arm) return shown;
+  return with_(shown, { arm, armMs: asked.armMs ?? ARM_MS, armedAt: now });
 }
 
-/** Whether the prompt takes OK at `now`: it has been shown for `ARM_MS`. */
+/** Whether the prompt takes OK at `now`: its arm, of `armMs`, is over. */
 export function isArmed(prompt, now) {
-  return now - prompt.shownAt >= ARM_MS;
+  return now - prompt.armedAt >= prompt.armMs;
 }
 
 /** Whether the prompt's answer holds the keys at `now`, while the host closes it. */
@@ -122,7 +139,7 @@ export function msToNextSecond(prompt, now) {
 
 /** Milliseconds until the prompt looks different: its countdown's number changes, it takes OK, or its answer lets go. */
 export function msToNextDraw(prompt, now) {
-  const waits = [msToNextSecond(prompt, now), prompt.shownAt + ARM_MS - now];
+  const waits = [msToNextSecond(prompt, now), prompt.armedAt + prompt.armMs - now];
   if (prompt.answeredAt !== null) waits.push(prompt.answeredAt + ANSWER_WAIT_MS - now);
   return Math.min(...waits.filter((wait) => wait > 0));
 }

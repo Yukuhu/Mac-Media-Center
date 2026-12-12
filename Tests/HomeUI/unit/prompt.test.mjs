@@ -33,15 +33,26 @@ function expectIgnored(prompt, command, now, repeat = false) {
 
 test('the host’s prompt is read tolerantly', () => {
   const read = (prompt) => readState({ type: 'state', prompt }).prompt;
-  assert.deepEqual(read(asked), asked);
+  // Without an arm, as from an older host, it is the first, for ARM_MS.
+  const first = { ...asked, arm: 0, armMs: ARM_MS };
+  assert.deepEqual(read(asked), first);
   assert.ok(Object.isFrozen(read(asked)));
-  assert.deepEqual(read({ ...asked, name: null }), { ...asked, name: null });
-  assert.deepEqual(read({ ...asked, name: '' }), { ...asked, name: null });
+  assert.deepEqual(read({ ...asked, name: null }), { ...first, name: null });
+  assert.deepEqual(read({ ...asked, name: '' }), { ...first, name: null });
   assert.equal(read({ ...asked, name: 'x'.repeat(100) }).name.length, 64);
   for (const broken of [null, 'prompt', { ...asked, id: '3' }, { ...asked, id: 1.5 }, { ...asked, id: 0 },
     { ...asked, host: '' }, { ...asked, host: 7 }, { ...asked, timeout: 0 }, { ...asked, timeout: 'x' }]) {
     assert.equal(read(broken), null, JSON.stringify(broken));
   }
+  assert.deepEqual(read({ ...asked, arm: 2, armMs: 5_000 }), { ...asked, arm: 2, armMs: 5_000 });
+  // An arm or a length that makes no sense reads as the first arm's, and the prompt still shows.
+  for (const arm of [-1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(read({ ...asked, arm }).arm, 0, String(arm));
+  }
+  for (const armMs of [0, -1, 1.5, '5000', null, 60_001]) {
+    assert.equal(read({ ...asked, armMs }).armMs, ARM_MS, String(armMs));
+  }
+  assert.equal(read({ ...asked, armMs: 60_000 }).armMs, 60_000);
 });
 
 test('a prompt opens with Allow focused, unanswered, and takes OK 1 s later', () => {
@@ -54,6 +65,24 @@ test('a prompt opens with Allow focused, unanswered, and takes OK 1 s later', ()
   assert.equal(isArmed(prompt, T0), false);
   assert.equal(isArmed(prompt, ARMED - 1), false);
   assert.equal(isArmed(prompt, ARMED), true);
+});
+
+test('a new prompt’s first arm is as long as the host says, ARM_MS only for a host that says nothing', () => {
+  // A prompt that opens just after the screen turned on has the rest of the host's longer arm (P10).
+  const read = (fields) => readState({ type: 'state', prompt: { ...asked, ...fields } }).prompt;
+  const longer = promptFor(null, read({ arm: 0, armMs: 4_000 }), T0);
+  assert.equal(longer.arm, 0);
+  assert.equal(longer.armMs, 4_000);
+  for (const now of [T0, ARMED, T0 + 3_999]) expectIgnored(longer, 'ok', now);
+  assert.equal(msToNextDraw(longer, T0 + 3_500), 500);
+  assert.equal(promptKey(longer, 'ok', T0 + 4_000).answer, 'accept');
+  // The host's usual first arm is ARM_MS's second; without one the page takes its own.
+  for (const fields of [{ arm: 0, armMs: 1_000 }, {}]) {
+    const usual = promptFor(null, read(fields), T0);
+    assert.equal(usual.armMs, ARM_MS, JSON.stringify(fields));
+    expectIgnored(usual, 'ok', ARMED - 1);
+    assert.equal(promptKey(usual, 'ok', ARMED).answer, 'accept');
+  }
 });
 
 test('left and right move between the buttons; OK answers once', () => {
@@ -142,6 +171,69 @@ test('state pushes for the same prompt keep its time; a new prompt starts its ow
   expectIgnored(next, 'ok', ARMED + 1_499);
   assert.equal(promptKey(next, 'ok', ARMED + 1_500).answer, 'accept');
   assert.equal(promptFor(next, null, ARMED + 1_500), null);
+});
+
+test('a prompt without an arm, as from an older host, arms once, for a second', () => {
+  const shown = promptFor(null, asked, T0);
+  assert.equal(shown.arm, 0);
+  assert.equal(shown.armMs, ARM_MS);
+  assert.equal(promptFor(shown, asked, T0 + 500), shown);
+  assert.equal(promptFor(shown, readState({ type: 'state', prompt: asked }).prompt, T0 + 600), shown);
+  expectIgnored(shown, 'ok', ARMED - 1);
+  assert.equal(promptKey(shown, 'ok', ARMED).answer, 'accept');
+});
+
+test('a new arm for the same prompt starts the arm again, for its own length, and keeps the countdown and focus', () => {
+  const read = (fields) => readState({ type: 'state', prompt: { ...asked, ...fields } }).prompt;
+  let shown = promptFor(null, read({}), T0);
+  shown = promptKey(shown, 'right', T0 + 200).prompt;
+  // Long after, the host says nobody could see the prompt until now, as when the screen turned on: a longer arm, from
+  // when the page sees it.
+  const seen = T0 + 30_250;
+  const again = promptFor(shown, read({ arm: 1, armMs: 5_000 }), seen);
+  assert.notEqual(again, shown);
+  assert.ok(Object.isFrozen(again));
+  assert.equal(again.id, asked.id);
+  assert.equal(again.focused, 'deny');
+  assert.equal(again.shownAt, T0);
+  assert.equal(secondsLeft(again, seen), secondsLeft(shown, seen));
+  assert.equal(isArmed(again, seen), false);
+  for (const now of [seen, seen + 4_999]) expectIgnored(again, 'ok', now);
+  // The arrows, Back and Home still work at once.
+  assert.equal(promptKey(again, 'left', seen).prompt.focused, 'allow');
+  assert.equal(promptKey(again, 'back', seen).answer, 'decline');
+  assert.equal(promptKey(again, 'home', seen).answer, 'decline');
+  // Drawn again when the arm ends, between two seconds of the countdown.
+  assert.equal(msToNextDraw(again, seen + 4_800), 200);
+  assert.equal(isArmed(again, seen + 5_000), true);
+  assert.equal(promptKey(again, 'ok', seen + 5_000).answer, 'decline');
+  // Pushes of the same arm keep it as it is.
+  assert.equal(promptFor(again, read({ arm: 1, armMs: 5_000 }), seen + 1_000), again);
+  // Another arm, for its own length.
+  const third = promptFor(again, read({ arm: 2, armMs: 1_000 }), seen + 2_000);
+  assert.equal(third.focused, 'deny');
+  expectIgnored(third, 'ok', seen + 2_999);
+  assert.equal(promptKey(third, 'ok', seen + 3_000).answer, 'decline');
+});
+
+test('an answer sent before a new arm still holds the keys; the new arm runs from when the page sees it', () => {
+  // OK as the screen turns on, just before the page hears of the longer arm: the host keeps the Allow out.
+  const sent = ARMED + 20_000;
+  const { prompt: answered, answer } = promptKey(openPrompt(asked, T0), 'ok', sent);
+  assert.equal(answer, 'accept');
+  const seen = sent + 10;
+  const again = promptFor(answered, { ...asked, arm: 1, armMs: 5_000 }, seen);
+  assert.equal(again.answeredAt, sent);
+  for (const command of ['ok', 'left', 'right', 'back', 'home']) {
+    expectIgnored(again, command, seen);
+    expectIgnored(again, command, sent + ANSWER_WAIT_MS - 1);
+  }
+  // Once the answer lets go of the keys, the arrows work, and OK waits for the new arm's end.
+  const free = sent + ANSWER_WAIT_MS;
+  assert.equal(promptKey(again, 'right', free).prompt.focused, 'deny');
+  expectIgnored(again, 'ok', free);
+  expectIgnored(again, 'ok', seen + 4_999);
+  assert.equal(promptKey(again, 'ok', seen + 5_000).answer, 'accept');
 });
 
 test('an answer the host did not take frees the keys after 1 s, without starting the prompt’s time again', () => {

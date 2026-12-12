@@ -62,14 +62,37 @@ public struct HomePrompt: Sendable, Equatable {
     public var name: String?
     /// The prompt's whole time, in whole seconds rounded up.
     public var timeout: Int
+    /// How many times the prompt's arm started again since it opened, because nobody could see it until then: 0 at
+    /// first. A new number tells the page to start its arm again, as for a new prompt, keeping its countdown and focus.
+    public var arm: Int
+    /// How long the page takes no OK for, from when it sees this `arm`, in milliseconds rounded up.
+    public var armMs: Int
 
-    public init(id: Int, host: String, name: String?, timeout: Duration) {
+    /// - Parameter pageArm: how long the page takes no OK for, from when it sees the prompt.
+    public init(
+        id: Int, host: String, name: String?, timeout: Duration, pageArm: Duration = TVPairingPrompter.pageArmTime
+    ) {
         self.id = id
         self.host = host
         let cut = name.map { String($0.prefix(Self.maxNameLength)) }
         self.name = cut?.isEmpty == false ? cut : nil
         let (seconds, attoseconds) = timeout.components
         self.timeout = Int(seconds) + (attoseconds > 0 ? 1 : 0)
+        arm = 0
+        armMs = Self.milliseconds(pageArm)
+    }
+
+    /// Starts the page's arm again, as the prompter's `arm`-th re-arm, for `pageArm` from when the page sees it.
+    mutating func armAgain(_ arm: Int, pageArm: Duration) {
+        self.arm = arm
+        armMs = Self.milliseconds(pageArm)
+    }
+
+    /// `duration` in whole milliseconds, rounded up.
+    private static func milliseconds(_ duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        let millisecond: Int64 = 1_000_000_000_000_000
+        return Int(seconds) * 1_000 + Int((attoseconds + millisecond - 1) / millisecond)
     }
 }
 
@@ -131,8 +154,14 @@ public struct HomeState: Sendable, Equatable {
     /// home screen is in front. The pages do not get it: it is not part of the bridge's `state` message.
     public var service: String?
     /// The app in front of the MMC by handoff (docs/superpowers/specs/2026-12-09-steam-handoff-design.md), such as
-    /// `steam`, or nil. The pages do not get it either.
+    /// `steam`, or nil. The pages do not get it either. The host ends a handoff only through `takeScreenBack`, which
+    /// first starts the arm of a pairing prompt that waited behind the app again.
     public var handoff: String?
+    /// A surface's player in full screen covers the overlay while the platform takes it out of full screen: on macOS
+    /// WebKit shows it in a window of its own, above the MMC's. Until then a pairing prompt cannot be seen, and the
+    /// router lets no key but Home reach it. A new prompt counts as covered from the step it opens in until the host
+    /// has looked for such a player, which is at once unless the host is busy. The pages do not get it either.
+    public var overlayCovered = false
     /// The pointer over the surface in front, while pointer mode is on; the overlay draws it.
     public var pointer: HomePointer?
     /// The first-run setup, while it runs (docs/superpowers/specs/2026-12-10-first-run-setup-design.md).
