@@ -297,14 +297,12 @@ import Testing
     }
 
     @Test func aPromptHomeControlGaveUpOnIsWithdrawnAtOnce() async throws {
-        let tv = PromptHarness()
+        // A prompt that ignored the hub's cancel would wait out its hour, long past the 30 s the test gives it.
+        let tv = PromptHarness(timeout: .seconds(3600))
         let asking = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
         _ = try await tv.waitForPrompt()
-        let clock = ContinuousClock()
-        let start = clock.now
         asking.cancel()
-        _ = await asking.value
-        #expect(clock.now - start < .seconds(2))
+        #expect(await value(of: asking, within: .seconds(30)) != nil)
         try await tv.waitForNoPrompt()
         // A first withdrawal starts no wait: someone who cancels in Home Control and tries again at once gets a prompt.
         let again = Task { await tv.prompter.approve(host: "10.0.0.7", deviceName: nil) }
@@ -493,6 +491,24 @@ import Testing
         #expect(try await tv.askAndAllow("10.0.0.9") == .accept)
         #expect(tv.prompter.remembered.withdrawn == 0)
     }
+}
+
+/// The value `task` ends with, or nil when it has not ended within `limit`. A test that a cancelled task ends at once
+/// then fails, rather than hanging the run, when the task ignores its cancel; and the limit is long enough that a busy
+/// runner, which can take seconds to schedule even a cancelled task, never reaches it.
+private func value<T: Sendable>(of task: Task<T, Never>, within limit: Duration) async -> T? {
+    let (ends, end) = AsyncStream<T?>.makeStream()
+    let waiting = Task { end.yield(await task.value) }
+    let timer = Task {
+        try? await Task.sleep(for: limit)
+        end.yield(nil)
+    }
+    defer {
+        waiting.cancel()
+        timer.cancel()
+    }
+    for await value in ends { return value }
+    return nil
 }
 
 /// What `asking` decides without a prompt's time running out: a prompt that shows instead, which would wait for the
