@@ -161,6 +161,18 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
     UserId: credentials.userId,
   };
   expect(await call('sign-in.js', entry)).toBe(true);
+  // The page signed in keeps the sign-in, in the engine itself: what its jellyfin-web, started before, writes back over
+  // it or removes is dropped (J17), as only Storage.prototype's own methods can catch it. Anything else is stored.
+  const kept = await page.evaluate(() => {
+    localStorage.setItem('jellyfin_credentials', JSON.stringify({ Servers: [] }));
+    localStorage.removeItem('jellyfin_credentials');
+    localStorage.setItem('mmc-probe', '1');
+    const probe = localStorage.getItem('mmc-probe');
+    localStorage.removeItem('mmc-probe');
+    return probe;
+  });
+  expect(kept).toBe('1');
+  expect(await call('signed-in.js', homeControl.serverId, homeControl.userId)).toBe(true);
   await page.goto(`${SERVER_URL}/web/`);
 
   await expect(page).toHaveURL(/#\/home/, { timeout: 15_000 });
@@ -186,6 +198,6 @@ test('jellyfin-web, given the credentials, opens signed in as the MMC, laid out 
   expect(await call('signed-in.js', homeControl.serverId, homeControl.userId)).toBe(true);
   const device = (await homeControl.devices()).find((each) => each.id === deviceId);
   expect(sameId(device?.userId, homeControl.userId)).toBe(true);
-  await expect.poll(() => homeControl.controllableSessions(deviceId), { timeout: 10_000 }).toEqual(controllable);
+  expect(await watch.controllable(homeControl, deviceId)).toEqual(controllable);
   expect(await homeControl.sessions(deviceId)).toHaveLength(1);
 });
