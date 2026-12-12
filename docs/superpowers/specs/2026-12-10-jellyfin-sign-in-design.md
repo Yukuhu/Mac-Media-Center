@@ -46,6 +46,8 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
   with `jellyfin.v1`, and the MMC is not signed in as Home Control's user on Home Control's server. It is signed in
   once a sign-in succeeded for that server and user; the Mac also checks, when jellyfin-web has loaded, that the page
   still holds credentials for them, and forgets the sign-in if it does not (someone signed out in jellyfin-web).
+  One sign-in runs at a time: whether one runs is asked, and a new one started, in one step, so that the surface
+  opening just as Home Control names its server starts one, not two that each take a code (seen in CI, 2026-12-12).
 - **Steps:**
   1. initiate Quick Connect, and show the code on the TV;
   2. send Home Control `jellyfinQuickConnect {id, code}`;

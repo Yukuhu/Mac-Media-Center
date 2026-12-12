@@ -350,6 +350,36 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
 }
 
 @Suite struct JellyfinSignInPartsTests {
+    /// Two asks at once, as when the Jellyfin surface opens just as Home Control names its server: one sign-in
+    /// starts, and Home Control is asked about its code. Asked whether one runs and then told to start, in two steps,
+    /// both could start, and the second ended the first after it had taken a code that Home Control then never saw.
+    @Test func twoAsksAtOnceStartOneSignIn() async throws {
+        let api = StubJellyfin()
+        let asked = Watched<[String]>([])
+        let runner = JellyfinSignInRunner(
+            api: api,
+            device: try #require(
+                JellyfinDevice(id: "0a1b2c3d4e5f60718293a4b5c6d7e8f9", name: "Den", appVersion: "0.1.0")),
+            timing: JellyfinSignInTiming(poll: .seconds(60), limit: .seconds(300), homeControlAnswer: .seconds(60)),
+            sleep: { try await cancellableSleep(for: $0) },
+            hooks: .init(
+                card: { _ in },
+                requestApproval: { _, code in
+                    asked.update { $0.append(code) }
+                    return true
+                },
+                signedIn: { _, _ in }))
+        let server = try #require(JellyfinServer(serverUrl: "http://jf.local:8096", serverId: serverId, userId: userId))
+        async let first = runner.startUnlessRunning(server)
+        async let second = runner.startUnlessRunning(server)
+        let started = await [first, second]
+        #expect(started.filter { $0 }.count == 1)
+        try await asked.wait(for: "Home Control asked about a code") { !$0.isEmpty }
+        #expect(asked.value == [StubJellyfin.codes[0]])
+        #expect(api.state.value.started == 1)
+        await runner.stop()
+    }
+
     @Test func whileTheCardShowsTheRemotesKeysGoToIt() {
         var state = HomeState.sample()
         state.service = "jellyfin"
