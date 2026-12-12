@@ -358,6 +358,7 @@ jobs:
       - run: swift build --build-tests
 
       - name: Run the tests
+        id: tests
         run: |
           mkdir -p "$RUNNER_TEMP/junit"
           swift test --skip-build --xunit-output "$RUNNER_TEMP/junit/macos.xml"
@@ -371,9 +372,10 @@ jobs:
           if-no-files-found: ignore
 
       # When the test process crashes, the parallel run cannot say where: macOS's crash report names the crashing
-      # thread's code, and a run one test at a time names the test.
+      # thread's code, and a run one test at a time names the test. Only when the tests failed: after a failed build
+      # they never ran, and the test binary is the one the build cache restored, an older commit's.
       - name: Print the crashed test process's stack
-        if: failure()
+        if: failure() && steps.tests.outcome == 'failure'
         run: |
           shopt -s nullglob
           report=""
@@ -408,7 +410,7 @@ jobs:
           PY
 
       - name: Run the tests one at a time, to name the one that crashed
-        if: failure()
+        if: failure() && steps.tests.outcome == 'failure'
         run: swift test --skip-build --no-parallel 2>&1 | tail -40
 
       # Before the release build adds to the folder.
