@@ -202,6 +202,10 @@ final class HostHarness: Sendable {
     /// Whether a video plays in the surface in front.
     let playing = Flag()
     let volume = VolumeBox()
+    /// While set, the platform's read of the output's volume waits until the test ends it with `volumeRead.advance()`:
+    /// the power task is busy with a volume key until then.
+    let holdsVolume = Flag()
+    let volumeRead = ManualSleeper()
     /// What the setup's checks find.
     let checks = ChecksBox()
     /// Waits out the idle time.
@@ -252,7 +256,10 @@ final class HostHarness: Sendable {
                 deliverKey: { target, message in log.update { $0.append(.key(target, message)) } },
                 display: { action in log.update { $0.append(.display(action)) } },
                 isPlaying: { [playing] in playing.value },
-                outputVolume: { [volume] in volume.value },
+                outputVolume: { [volume, holdsVolume, volumeRead] in
+                    if holdsVolume.value { try? await volumeRead.sleep(for: .zero) }
+                    return volume.value
+                },
                 setOutputVolume: { [volume] changed in
                     volume.value = changed
                     log.update { $0.append(.setVolume(changed)) }

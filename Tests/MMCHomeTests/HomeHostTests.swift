@@ -169,12 +169,25 @@ import Testing
             try await host.wait(for: "YouTube in front") {
                 $0.contains { if case .event(.front(.surface)) = $0 { true } else { false } }
             }
-            // The platform is slow to say whether a player is in full screen: none is.
+            // The power task is busy with a volume key when the prompt opens: the prompt is covered from the step it
+            // opens in, not from when the power task comes to it. The platform is slow to say whether a player is in
+            // full screen too: none is.
+            host.holdsVolume.value = true
+            host.press("VOLUME_UP")
+            try await host.volumeRead.waitForPending(1)
+            #expect(!host.host.feed.state.overlayCovered)
             host.holdsFullScreenLook.value = true
             let (first, firstID) = try await host.askToPair(from: "10.0.0.7")
-            try await host.fullScreenLook.waitForPending(1)
             #expect(host.host.feed.state.overlayCovered)
             var before = host.records.count
+            for key in ["DPAD_CENTER", "DPAD_LEFT", "BACK"] { host.press(key) }
+            #expect(!host.records.dropFirst(before).contains(where: isKey))
+            // The volume key is done, and the host looks: the prompt stays covered meanwhile.
+            host.holdsVolume.value = false
+            _ = try await host.volumeRead.advance()
+            try await host.fullScreenLook.waitForPending(1)
+            #expect(host.host.feed.state.overlayCovered)
+            before = host.records.count
             for key in ["DPAD_CENTER", "DPAD_LEFT", "BACK"] { host.press(key) }
             #expect(!host.records.dropFirst(before).contains(where: isKey))
             // The page declines it, and another address asks before the host has looked for the first prompt: the
