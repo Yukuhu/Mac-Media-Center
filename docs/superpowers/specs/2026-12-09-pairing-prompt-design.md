@@ -257,9 +257,10 @@ All new strings go into `en.js` and `de.js`, with the same keys and placeholders
     that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), one open as the
     display woke by itself, and one open as the screens changed, each taking no Allow for 4.5 s; a prompt under a player
     in full screen taking the player out, reached by no key until it is, then taking no Allow for 0.5 s; one with no
-    player in full screen leaving the players and its arm as they were; a new prompt reached by no key but Home until
-    the host has looked for a player in full screen, a newer one staying so after the host's look for one gone since;
-    a request declined at once within its address's wait leaving a player in full screen, and the screen off (P13);
+    player in full screen leaving the players and its arm as they were; a new prompt reached by no key but Home from
+    the step it opens in, while the power task is busy with a volume key, until the host has looked for a player in
+    full screen, a newer one staying so after the host's look for one gone since; a request declined at once within
+    its address's wait leaving a player in full screen, and the screen off (P13);
   - **the bridge:** the prompt state and the answer message with their bounds, and the toast message;
   - **the feed:** one-shot messages reach the subscribers and are not kept;
   - **the hub:** `pairingFailed` on a store failure;
