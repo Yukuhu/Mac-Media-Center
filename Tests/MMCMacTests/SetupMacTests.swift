@@ -41,6 +41,16 @@ import Testing
         }
     }
 
+    /// At the setup's end, with the agent registered: another instance quits for launchd's, while launchd's own, where
+    /// Settings ran the setup again, keeps running, as launchd does not restart a clean exit.
+    @Test func atTheSetupsEndOnlyAnInstanceLaunchdDidNotStartQuits() {
+        let label = StartAtLogin.label
+        #expect(!StartAtLogin.handsOver(status: .enabled, serviceName: label))
+        #expect(!StartAtLogin.handsOver(status: .requiresApproval, serviceName: label))
+        #expect(StartAtLogin.handsOver(status: .enabled, serviceName: "application.io.github.mac-media-center.app.1.2"))
+        #expect(StartAtLogin.handsOver(status: .enabled, serviceName: nil))
+    }
+
     /// On a real Mac the tools answer, and their output is understood: pmset's settings, the firewall's state and
     /// FileVault's are never unknown.
     @Test func theChecksReadThisMac() async {

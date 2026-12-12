@@ -35,7 +35,8 @@ enum StartAtLogin {
     }
 
     /// At the setup's end: registers the agent and hands over to it, or unregisters it. Returns whether the app is to
-    /// quit, for launchd's instance to take over.
+    /// quit, for launchd's instance to take over: never in launchd's own instance, which launchd does not restart after
+    /// a clean exit.
     static func apply(_ on: Bool) -> Bool {
         let service = agent
         guard on else {
@@ -57,12 +58,20 @@ enum StartAtLogin {
             Log.app.error("the agent could not be registered: \(error.localizedDescription, privacy: .public)")
             return false
         }
-        switch service.status {
-        case .enabled:
+        let status = service.status
+        let serviceName = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]
+        if handsOver(status: status, serviceName: serviceName) {
             // Registering loads the agent, which starts launchd's instance at once; it waits for the port.
             Log.app.info("opening at login, with the watchdog: handing over to launchd's instance")
             _ = kickstart()
             return true
+        }
+        switch status {
+        case .enabled:
+            // Settings' "Run setup again" in launchd's own instance: quitting would be a successful exit, which launchd
+            // does not restart, so it keeps running.
+            Log.app.info("opening at login, with the watchdog: this is already launchd's instance")
+            return false
         case .requiresApproval:
             // The keyboard and mouse are still attached at the setup's end: macOS shows where to allow it.
             Log.app.error("opening at login needs approval in System Settings › General › Login Items")
