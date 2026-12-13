@@ -89,11 +89,13 @@ The reasons (`reason`), from Home Control's `reasonCode` or the MMC's own steps:
 - `notSignedIn`: Home Control isn't signed in to Jellyfin.
 - `approvalUnsupported`: Jellyfin doesn't let Home Control's sign-in approve codes.
 - `unreachable`: the Jellyfin server didn't answer.
-- `expired`: the code expired.
+- `expired`: the code expired. A 404 to a request that uses the code (the poll, and the sign-in with the secret) is
+  one Jellyfin no longer knows.
 - `noAnswer`: Home Control didn't answer within 15 seconds.
 - `otherUser`: Jellyfin signed in another user than Home Control's.
 - `quickConnectOff`: Quick Connect is turned off on the server (it answered 401 or 403 to the code).
-- `failed`: anything else.
+- `failed`: anything else. A 404 to Quick Connect's start (`/QuickConnect/Initiate`) is one: no Quick Connect at the
+  server's address, such as a wrong base path. No code was shown, so it is not `expired` [designer's call].
 
 Home Control's failures carry `notSignedIn`, `approvalUnsupported`, `unreachable`, `expired` or `failed`: with any of
 them, and with `noAnswer`, the card asks for the code to be approved elsewhere, and the MMC keeps asking Jellyfin until
@@ -119,6 +121,8 @@ sign-in.
   - the steps in order;
   - each of Home Control's failures;
   - no answer, and a code that expires;
+  - a 404 to the start fails the sign-in (`failed`), and a 404 to the poll is `expired`, over HTTP against a server
+    on loopback that answers 404 to everything;
   - another user's token dropped;
   - `jellyfinClient` after a sign-in and after a welcome;
   - nothing logged or printed with a code or a token.
