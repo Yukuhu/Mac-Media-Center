@@ -414,9 +414,10 @@ test('nested pointer-style rows take one ↓ each; OK on a row clicks where a us
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#inner');
 });
 
-test('text fields keep the arrows they need', async ({ page }) => {
+test('a single-line field keeps ← and → while its caret can move that way, and never ↑ or ↓', async ({ page }) => {
   await open(page, {
     [SITE]: `<a id="before" href="#before" ${place(100, 100, 150, 50)}>Before</a>
+      <a id="above" href="#above" ${place(300, 10, 150, 40)}>Above</a>
       <input id="field" ${place(300, 100, 300, 50)}>
       <a id="under" href="#under" ${place(300, 300, 150, 50)}>Under</a>
       <textarea id="notes" ${place(600, 300, 300, 100)}></textarea>
@@ -425,33 +426,170 @@ test('text fields keep the arrows they need', async ({ page }) => {
   await press(page, 'ArrowDown', 'ArrowRight');
   await expectFocus(page, 'field');
   await page.keyboard.type('ab');
-  const caret = () => page.evaluate(() => [document.activeElement.id, document.activeElement.selectionStart]);
-  expect(await page.evaluate(() => document.getElementById('field').value)).toBe('ab');
+  const caret = () =>
+    page.evaluate(() => [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd]);
+  const putCaret = (start, end = start) =>
+    page.evaluate(([start, end]) => document.getElementById('field').setSelectionRange(start, end), [start, end]);
 
-  // ← moves the caret, and leaves the field only from its start.
+  // ← and → move the caret, and leave the field only from its start or its end.
   await press(page, 'ArrowLeft');
-  await expect.poll(caret).toEqual(['field', 1]);
+  await expect.poll(caret).toEqual(['field', 1, 1]);
+  await press(page, 'ArrowRight');
+  await expect.poll(caret).toEqual(['field', 2, 2]);
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'notes');
   await press(page, 'ArrowLeft');
-  await expect.poll(caret).toEqual(['field', 0]);
-  await press(page, 'ArrowLeft');
+  await expectFocus(page, 'under');
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'field');
+  await putCaret(1);
+  await press(page, 'ArrowLeft', 'ArrowLeft');
   await expectFocus(page, 'before');
 
-  // ↓ leaves a single-line field, whatever its caret.
+  // ↑ and ↓ leave it, whatever its caret.
   await press(page, 'ArrowRight');
   await expectFocus(page, 'field');
+  await putCaret(1);
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'above');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'field');
+  await putCaret(1);
   await press(page, 'ArrowDown');
   await expectFocus(page, 'under');
 
-  // In a textarea every arrow stays, and the page gets it.
-  await press(page, 'ArrowRight');
-  await expectFocus(page, 'notes');
+  // Text selected up to an end: the arrow first collapses the selection.
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'field');
+  await putCaret(2);
   await page.evaluate(() => { window.seen = []; });
-  await press(page, 'ArrowDown', 'ArrowLeft');
-  await expectSeen(page, ['ArrowDown', 'ArrowLeft']);
-  expect(await focused(page)).toBe('notes');
+  await press(page, 'Shift+ArrowLeft', 'Shift+ArrowLeft');
+  await expect.poll(caret).toEqual(['field', 0, 2]);
+  await press(page, 'ArrowLeft');
+  await expect.poll(caret).toEqual(['field', 0, 0]);
+  await putCaret(0, 2);
+  await press(page, 'ArrowRight');
+  await expect.poll(caret).toEqual(['field', 2, 2]);
+  await expectSeen(page, ['Shift', 'ArrowLeft', 'Shift', 'ArrowLeft', 'ArrowLeft', 'ArrowRight']);
 });
 
-test('editable text keeps every arrow, and its Return', async ({ page }) => {
+test('an email field, which does not say where its caret is, gives up ← and → only while it is empty', async ({
+  page,
+}) => {
+  await open(page, {
+    [SITE]: `<a id="before" href="#before" ${place(100, 100, 150, 50)}>Before</a>
+      <input id="mail" type="email" ${place(300, 100, 300, 50)}>
+      <a id="after" href="#after" ${place(700, 100, 150, 50)}>After</a>`,
+  });
+  await press(page, 'ArrowDown', 'ArrowRight');
+  await expectFocus(page, 'mail');
+  await page.keyboard.type('a@b.test');
+  await page.evaluate(() => { window.seen = []; });
+  await press(page, 'ArrowLeft', 'ArrowRight');
+  await expectSeen(page, ['ArrowLeft', 'ArrowRight']);
+  expect(await focused(page)).toBe('mail');
+  await page.evaluate(() => { document.getElementById('mail').value = ''; });
+  await press(page, 'ArrowLeft');
+  await expectFocus(page, 'before');
+});
+
+test('a field whose suggestions are open keeps ↑ and ↓ for them; closed, ↓ leaves it', async ({ page }) => {
+  // A search field as WAI-ARIA's combobox pattern makes it: the page moves the active suggestion with ↑ and ↓, without
+  // preventing the keys, and closes the list on Escape. A field with a list of its own keeps them while it holds text.
+  await open(page, {
+    [SITE]: `<input id="search" role="combobox" aria-expanded="false" aria-controls="list" ${place(100, 100, 400, 50)}>
+      <ul id="list" role="listbox" style="position:absolute;left:100px;top:150px;width:400px;margin:0;padding:0;
+        list-style:none;display:none">
+        <li id="o0" role="option" tabindex="-1" style="height:40px">Jacket</li>
+        <li id="o1" role="option" tabindex="-1" style="height:40px">Jackets</li>
+      </ul>
+      <a id="below" href="#below" ${place(100, 400, 200, 50)}>Below</a>
+      <input id="listed" list="kinds" ${place(600, 400, 300, 50)}>
+      <datalist id="kinds"><option value="Coat"></option></datalist>
+      <script>
+        const search = document.getElementById('search');
+        const list = document.getElementById('list');
+        let active = -1;
+        const show = (open) => {
+          search.setAttribute('aria-expanded', String(open));
+          list.style.display = open ? 'block' : 'none';
+          if (!open) { active = -1; search.removeAttribute('aria-activedescendant'); }
+        };
+        search.addEventListener('input', () => show(search.value !== ''));
+        search.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape') show(false);
+          if (search.getAttribute('aria-expanded') !== 'true') return;
+          if (event.key === 'ArrowDown') active = Math.min(active + 1, 1);
+          if (event.key === 'ArrowUp') active = Math.max(active - 1, 0);
+          if (active >= 0) search.setAttribute('aria-activedescendant', 'o' + active);
+        });
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'search');
+  await page.keyboard.type('ja');
+  await press(page, 'ArrowDown', 'ArrowDown', 'ArrowUp');
+  await expectSeen(page, ['j', 'a', 'ArrowDown', 'ArrowDown', 'ArrowUp']);
+  expect(await page.evaluate(() => [document.activeElement.id, search.getAttribute('aria-activedescendant')])).toEqual(
+    ['search', 'o0'],
+  );
+  await press(page, 'Escape', 'ArrowDown');
+  await expectFocus(page, 'below');
+
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'listed');
+  await page.keyboard.type('C');
+  await page.evaluate(() => { window.seen = []; });
+  await press(page, 'ArrowDown');
+  await expectSeen(page, ['ArrowDown']);
+  expect(await focused(page)).toBe('listed');
+});
+
+test('a textarea gives up the arrows at its ends, and every arrow while it is empty', async ({ page }) => {
+  // As Google's home page does, the page focuses its empty search box as it loads: the arrows still leave it.
+  await open(page, {
+    [SITE]: `<a id="top" href="#top" ${place(100, 10, 150, 50)}>Top</a>
+      <textarea id="notes" ${place(100, 100, 400, 120)}></textarea>
+      <a id="below" href="#below" ${place(100, 300, 150, 50)}>Below</a>
+      <script>document.getElementById('notes').focus();</script>`,
+  });
+  await expectFocus(page, 'notes');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'below');
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'notes');
+  await page.keyboard.type('ab');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('cd');
+  const putCaret = (start, end = start) =>
+    page.evaluate(([start, end]) => document.getElementById('notes').setSelectionRange(start, end), [start, end]);
+  // In the middle, every arrow stays, and the page gets it.
+  await putCaret(2);
+  await page.evaluate(() => { window.seen = []; });
+  await press(page, 'ArrowDown');
+  await putCaret(2);
+  await press(page, 'ArrowUp');
+  await putCaret(2);
+  await press(page, 'ArrowLeft');
+  await putCaret(2);
+  await press(page, 'ArrowRight');
+  await expectSeen(page, ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']);
+  expect(await focused(page)).toBe('notes');
+  // Text selected from the start keeps ↑; at the start, ↑ leaves; at the end, ↓ does.
+  await putCaret(0, 2);
+  await press(page, 'ArrowUp');
+  await expectSeen(page, ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowUp']);
+  await putCaret(0);
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'top');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'notes');
+  await putCaret(5);
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'below');
+});
+
+test('editable text gives up the arrows at its ends, and keeps its Return', async ({ page }) => {
   await open(page, {
     [SITE]: `<a id="start" href="#start" ${place(100, 100, 150, 50)}>Start</a>
       <div id="editor" contenteditable ${place(300, 100, 300, 100)}>Text</div>
@@ -459,9 +597,63 @@ test('editable text keeps every arrow, and its Return', async ({ page }) => {
   });
   await press(page, 'ArrowDown', 'ArrowRight');
   await expectFocus(page, 'editor');
-  await press(page, 'ArrowDown', 'ArrowLeft', 'Enter');
+  const putCaret = (offset) =>
+    page.evaluate((offset) => {
+      const text = document.getElementById('editor').firstChild;
+      getSelection().setBaseAndExtent(text, offset, text, offset);
+    }, offset);
+  await putCaret(2);
+  await press(page, 'ArrowDown');
+  await putCaret(2);
+  await press(page, 'ArrowLeft', 'Enter');
   await expectSeen(page, ['ArrowDown', 'ArrowLeft', 'Enter']);
   expect(await focused(page)).toBe('editor');
+  await putCaret(0);
+  await press(page, 'ArrowLeft');
+  await expectFocus(page, 'start');
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'editor');
+  await page.evaluate(() => {
+    const editor = document.getElementById('editor');
+    getSelection().setBaseAndExtent(editor, editor.childNodes.length, editor, editor.childNodes.length);
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'below');
+});
+
+test('written right to left, a field’s ← moves towards its end and → leaves from its start', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<input id="field" dir="rtl" value="שלום" ${place(100, 100, 300, 50)}>
+      <a id="right" href="#right" ${place(500, 100, 150, 50)}>Right</a>
+      <script>document.getElementById('field').focus(); document.getElementById('field').setSelectionRange(0, 0);</script>`,
+  });
+  await expectFocus(page, 'field');
+  await press(page, 'ArrowLeft');
+  await expectSeen(page, ['ArrowLeft']);
+  expect(await focused(page)).toBe('field');
+  await page.evaluate(() => document.getElementById('field').setSelectionRange(0, 0));
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'right');
+});
+
+test('a range keeps ← and → until it is at its least or its most', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<a id="before" href="#before" ${place(100, 100, 150, 50)}>Before</a>
+      <input id="price" type="range" min="0" max="2" value="1" ${place(300, 100, 300, 50)}>
+      <a id="after" href="#after" ${place(700, 100, 150, 50)}>After</a>`,
+  });
+  await press(page, 'ArrowDown', 'ArrowRight');
+  await expectFocus(page, 'price');
+  await press(page, 'ArrowLeft');
+  await expectSeen(page, ['ArrowLeft']);
+  await expect.poll(() => page.evaluate(() => document.getElementById('price').value)).toBe('0');
+  await press(page, 'ArrowLeft');
+  await expectFocus(page, 'before');
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'price');
+  await page.evaluate(() => { document.getElementById('price').value = '2'; });
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'after');
 });
 
 test('nothing a user cannot see or click is a candidate', async ({ page }) => {

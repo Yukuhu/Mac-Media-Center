@@ -360,21 +360,72 @@
   }
 
   /**
-   * Whether the focused field keeps the arrow for itself: every arrow in a textarea or editable text; in a single-line
-   * field ← and → until the caret is at its start or its end, and ↑ and ↓ never.
+   * Whether the focused field keeps the arrow for itself, as it would move its caret (or its value) that way:
+   * - a field whose suggestions are open (a combobox) keeps ↑ and ↓, for the page to move through them;
+   * - a single-line field keeps ← and → until its caret is at its start or its end, and never ↑ or ↓;
+   * - a textarea or editable text keeps ← and ↑ until its caret is at its start, → and ↓ until it is at its end, and
+   *   none while it is empty (a page may focus one as it loads, as Google's search box);
+   * - a range keeps ← and → until it is at its least or its most, and never ↑ or ↓;
+   * - text selected keeps every arrow that would collapse it.
+   * Written right to left, ← and → swap: ← moves towards the end.
    */
   function keepsArrow(element, direction) {
     if (!element) return false;
-    if (element.isContentEditable || element.localName === 'textarea') return true;
-    if (element.localName !== 'input' || !TEXT_TYPES.has(element.type)) return false;
-    if (direction === 'up' || direction === 'down') return false;
-    const start = element.selectionStart;
-    const end = element.selectionEnd;
+    const vertical = direction === 'up' || direction === 'down';
+    if (vertical && suggests(element)) return true;
+    const forward = vertical ? direction === 'down' : (direction === 'left') === rightToLeft(element);
+    if (element.isContentEditable) return keepsInEditable(element, forward);
+    if (element.localName === 'textarea') {
+      return keepsInText(element.value, element.selectionStart, element.selectionEnd, forward);
+    }
+    if (element.localName !== 'input' || vertical) return false;
+    if (element.type === 'range') {
+      const value = Number(element.value);
+      return forward ? value < Number(element.max || 100) : value > Number(element.min || 0);
+    }
+    if (!TEXT_TYPES.has(element.type)) return false;
     // An email or number field does not say where its caret is: ← and → leave it only while it is empty.
-    if (start === null || end === null) return element.value !== '';
+    if (element.selectionStart === null || element.selectionEnd === null) return element.value !== '';
+    return keepsInText(element.value, element.selectionStart, element.selectionEnd, forward);
+  }
+
+  /** Whether a caret or selection from `start` to `end` in `value` would move that way. */
+  function keepsInText(value, start, end, forward) {
+    if (value === '') return false;
+    if (start === null || end === null) return true;
     // With text selected, the arrow first collapses the selection.
     if (start !== end) return true;
-    return direction === 'left' ? start > 0 : end < element.value.length;
+    return forward ? end < value.length : start > 0;
+  }
+
+  /** As `keepsInText`, for editable text: read from the page's selection, and kept when that says nothing of it. */
+  function keepsInEditable(element, forward) {
+    if (/^\s*$/.test(element.textContent)) return false;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return true;
+    const range = selection.getRangeAt(0);
+    if (!holds(element, range.startContainer) || !holds(element, range.endContainer)) return true;
+    if (!range.collapsed) return true;
+    const rest = document.createRange();
+    rest.selectNodeContents(element);
+    if (forward) rest.setStart(range.endContainer, range.endOffset);
+    else rest.setEnd(range.startContainer, range.startOffset);
+    // Spaces from the page's markup show as nothing.
+    return !/^\s*$/.test(rest.toString());
+  }
+
+  /** Whether the field's suggestions are open: it says so, it points at one of them, or its own list has text to match. */
+  function suggests(element) {
+    const combobox = element.closest('[role="combobox" i]');
+    if (element.getAttribute('aria-expanded') === 'true' || combobox?.getAttribute('aria-expanded') === 'true') {
+      return true;
+    }
+    if ((element.getAttribute('aria-activedescendant') ?? '') !== '') return true;
+    return element.localName === 'input' && element.list !== null && element.value !== '';
+  }
+
+  function rightToLeft(element) {
+    return getComputedStyle(element).direction === 'rtl';
   }
 
   /**
