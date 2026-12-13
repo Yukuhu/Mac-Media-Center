@@ -294,10 +294,11 @@ import WebKit
         defer { closePointerWindow(window, with: surface) }
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
         let pointer = HomePointer(x: 0.25, y: 0.5)
+        let whenSent = keyState(of: window)
         surface.pointerMove(to: pointer)
 
         let (json, record) = try await pointerRecord(in: surface, once: ["mousemove"])
-        let seen = pointerContext(json, window: window)
+        let seen = pointerContext(json, window: window, whenSent: whenSent)
         let move = try #require(record.event("mousemove"), "no mousemove: \(seen)")
         #expect(move.isTrusted, "\(seen)")
         #expect(record.isAt(move, pointer), "\(seen)")
@@ -309,10 +310,11 @@ import WebKit
         defer { closePointerWindow(window, with: surface) }
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
         let pointer = HomePointer(x: 0.25, y: 0.5)
+        let whenSent = keyState(of: window)
         surface.pointerClick(at: pointer)
 
         let (json, record) = try await pointerRecord(in: surface, once: clickTypes)
-        let seen = pointerContext(json, window: window)
+        let seen = pointerContext(json, window: window, whenSent: whenSent)
         expectAClick(in: record, at: pointer, seen)
     }
 
@@ -322,10 +324,11 @@ import WebKit
         defer { closePointerWindow(window, with: surface) }
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
         let pointer = HomePointer(x: 0.25, y: 0.5)
+        let whenSent = keyState(of: window)
         surface.pointerScroll(dx: 0, dy: 1, at: pointer)
 
         let (json, record) = try await pointerRecord(in: surface, once: ["wheel"], scrolled: true)
-        let seen = pointerContext(json, window: window)
+        let seen = pointerContext(json, window: window, whenSent: whenSent)
         expectAWheelDown(in: record, at: pointer, seen)
     }
 
@@ -367,13 +370,14 @@ import WebKit
         let hit = "the view under the pointer: \(underName)"
         #expect(underPointer?.isDescendant(of: surface.webView) == true, "\(hit)")
 
+        let whenSent = keyState(of: window)
         home.pointer(.move(pointer))
         home.pointer(.click(pointer))
         home.pointer(.scroll(dx: 0, dy: 1, at: pointer))
 
         let (json, record) = try await pointerRecord(
             in: surface, once: ["mousemove"] + clickTypes + ["wheel"], scrolled: true)
-        let seen = pointerContext(json, window: window) + "; " + hit
+        let seen = pointerContext(json, window: window, whenSent: whenSent) + "; " + hit
         let move = record.event("mousemove")
         #expect(move?.isTrusted == true, "mousemove: \(seen)")
         #expect(record.isAt(move, pointer), "mousemove: \(seen)")
@@ -579,12 +583,19 @@ private func pointerRecord(
     return (json: text, record: record)
 }
 
-/// What a failure shows: everything the page saw, and whether the window was key and the app active, which decide
-/// whether AppKit and WebKit pass a click and a move on to the page.
+/// Whether `window` is key and the app active, which decide whether AppKit and WebKit pass a click and a move on to
+/// the page.
 @MainActor
-private func pointerContext(_ json: String, window: NSWindow) -> String {
-    "the page saw \(json); the window is key: \(window.isKeyWindow), the app is active: "
-        + "\(NSApplication.shared.isActive)"
+private func keyState(of window: NSWindow) -> String {
+    "the window is key: \(window.isKeyWindow), the app is active: \(NSApplication.shared.isActive)"
+}
+
+/// What a failure shows: everything the page saw, and whether the window was key and the app active, both as the
+/// events were sent (`whenSent`, from `keyState(of:)`) and as the page was read. A mouse-down in a window that is not
+/// key asks AppKit to make it key, so the two may differ.
+@MainActor
+private func pointerContext(_ json: String, window: NSWindow, whenSent: String) -> String {
+    "the page saw \(json); as the events were sent, \(whenSent); as the page was read, \(keyState(of: window))"
 }
 
 /// Checks that the page got one click at `pointer`, as a user's: a trusted mouse-down, mouse-up and click, in that
