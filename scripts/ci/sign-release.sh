@@ -32,6 +32,10 @@ if [[ -n $missing ]]; then
     echo "needed in the environment:$missing" >&2
     exit 2
 fi
+# The secrets stay in the script's own variables: no command it runs gets them in its environment, and only the import
+# gets the passphrase.
+p12="$P12" p12_password="$MMC_P12_PASSWORD" update_key="$UPDATE_KEY"
+unset P12 MMC_P12_PASSWORD UPDATE_KEY
 unsigned="$1"
 folder="$2"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -44,8 +48,8 @@ temporary="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 work="$(mktemp -d "${temporary%/}/sign-release.XXXXXX")"
 keychain="$work/release.keychain-db"
 trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$work"' EXIT
-printf '%s' "$P12" | base64 --decode >"$work/identity.p12"
-printf '%s\n' "$UPDATE_KEY" >"$work/update-key"
+printf '%s' "$p12" | base64 --decode >"$work/identity.p12"
+printf '%s\n' "$update_key" >"$work/update-key"
 
 tool="$unsigned/mmc-release"
 # A downloaded artifact loses its modes.
@@ -67,7 +71,7 @@ if [[ $version != "$VERSION" ]]; then
     exit 1
 fi
 
-sha1="$(MMC_KEYCHAIN_PASSWORD="$(openssl rand -hex 16)" \
+sha1="$(MMC_P12_PASSWORD="$p12_password" MMC_KEYCHAIN_PASSWORD="$(openssl rand -hex 16)" \
     "$here/import-signing-identity.sh" "$keychain" "$work/identity.p12" | tail -1)"
 if [[ ! $sha1 =~ ^[0-9A-Fa-f]{40}$ ]]; then
     echo "::error::The identity's certificate has no SHA-1: \"$sha1\"." >&2
