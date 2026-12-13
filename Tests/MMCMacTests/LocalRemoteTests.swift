@@ -144,10 +144,6 @@ import Testing
     }
 
     @Test func eachCommandsRegisteredHandlerSendsItsKeyUntilTheKeysStop() async throws {
-        let media = MediaKeys()
-        let seen = SeenKeys()
-        media.start { key in seen.hear(key) }
-        defer { media.stop() }
         let center = MPRemoteCommandCenter.shared()
         // The design's table: each Now Playing command, and the media command it is.
         let table: [(media: MediaCommand, command: MPRemoteCommand)] = [
@@ -158,6 +154,15 @@ import Testing
             (media: .seekForward, command: center.seekForwardCommand),
             (media: .seekBackward, command: center.seekBackwardCommand),
         ]
+        // Off first: MediaPlayer enables every command by default, so only then does a command enabled below show
+        // that `start` enabled it. `start` leaves them enabled, as they were.
+        for entry in table {
+            entry.command.isEnabled = false
+        }
+        let media = MediaKeys()
+        let seen = SeenKeys()
+        media.start { key in seen.hear(key) }
+        defer { media.stop() }
         let inTable = table.map { (entry: (media: MediaCommand, command: MPRemoteCommand)) -> MediaCommand in
             entry.media
         }
