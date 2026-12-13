@@ -106,6 +106,17 @@ const expectRingOver = (page, id) =>
     )
     .toBe('over');
 
+/** Whether the focused element is what lies at the middle of its part on screen: nothing covers it there. */
+const focusSeen = (page) =>
+  page.evaluate(() => {
+    const element = document.activeElement;
+    const box = element.getBoundingClientRect();
+    const x = (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2;
+    const y = (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2;
+    const hit = document.elementFromPoint(x, y);
+    return `${element.id}: ${hit !== null && element.contains(hit) ? 'seen' : `under ${hit?.id || hit?.localName}`}`;
+  });
+
 /** A 3×3 grid of 100×100 links 20 px apart, row by row from (100, 100): #c4 is the middle one. */
 const GRID = Array.from(
   { length: 9 },
@@ -792,6 +803,113 @@ test('a range keeps ← and → until it is at its least or its most', async ({ 
   await page.evaluate(() => { document.getElementById('price').value = '2'; });
   await press(page, 'ArrowRight');
   await expectFocus(page, 'after');
+});
+
+test('nothing the arrows focus lies under a sticky header or a fixed bar', async ({ page }) => {
+  const links = Array.from(
+    { length: 20 },
+    (_, i) => `<a id="a${i}" href="#a${i}" ${place(100, 200 + i * 150, 300, 50)}>Article ${i}</a>`,
+  );
+  await open(page, {
+    [SITE]: `<header style="position:sticky;top:0;height:80px;background:#eee;z-index:1">
+        <a id="logo" href="#logo" style="position:absolute;left:10px;top:10px;width:120px;height:60px">Logo</a>
+      </header>
+      ${links.join('')}${TALL}
+      <div style="position:fixed;left:0;bottom:0;width:100%;height:80px;background:#ddd">
+        <button id="cart" style="position:absolute;right:20px;top:10px;width:200px;height:60px">Add to cart</button>
+      </div>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'logo');
+  for (let i = 0; i < 12; i += 1) {
+    await press(page, 'ArrowDown');
+    await expectFocus(page, `a${i}`);
+    expect(await focusSeen(page)).toBe(`a${i}: seen`);
+  }
+  // Back up: whatever ↑ takes, header or article, it is seen.
+  for (let i = 0; i < 12; i += 1) {
+    await press(page, 'ArrowUp');
+    expect(await focusSeen(page)).toMatch(/: seen$/);
+  }
+});
+
+test('an open menu’s panel covers the links under it: ↓ goes into the panel', async ({ page }) => {
+  // A mega menu, placed absolutely over the page: the article link under its panel is nearer, but no one can see it.
+  await open(page, {
+    [SITE]: `<button id="menu" ${place(100, 100, 200, 50)}>Menu</button>
+      <a id="under" href="#under" ${place(100, 160, 300, 50)}>Under the panel</a>
+      <div style="position:absolute;left:100px;top:150px;width:600px;height:400px;background:#fff;z-index:10">
+        <a id="item" href="#item" style="position:absolute;left:20px;top:150px;width:200px;height:50px">Item</a>
+      </div>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'menu');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'item');
+});
+
+test('a candidate that will not keep the focus is skipped for the next, and the page is left as it was', async ({
+  page,
+}) => {
+  await open(page, {
+    [SITE]: `<a id="from" href="#from" ${place(100, 100, 200, 50)}>From</a>
+      <div id="shy" ${place(100, 250, 200, 50, 'cursor:pointer')}>Gives the focus up</div>
+      <a id="next" href="#next" ${place(100, 400, 200, 50)}>Next</a>
+      <script>document.getElementById('shy').addEventListener('focus', (event) => event.target.blur());</script>`,
+  });
+  await press(page, 'ArrowDown', 'ArrowDown');
+  await expectFocus(page, 'next');
+  expect(await page.evaluate(() => document.getElementById('shy').hasAttribute('tabindex'))).toBe(false);
+  await expectSeen(page, []);
+});
+
+test('where a focus trap sends the focus elsewhere, it comes back, and the key goes on to the page', async ({
+  page,
+}) => {
+  // A cookie panel that is no modal dialog, with a trap of its own: focus outside it goes to "Accept all".
+  await open(page, {
+    [SITE]: `<div id="panel" role="dialog" ${place(100, 100, 800, 150)}>
+        <button id="manage" style="position:absolute;left:0;top:0;width:200px;height:50px">Manage</button>
+        <button id="accept" style="position:absolute;left:400px;top:0;width:200px;height:50px">Accept all</button>
+      </div>
+      <div id="outside" ${place(100, 400, 200, 50, 'cursor:pointer')}>Outside</div>
+      <script>
+        const panel = document.getElementById('panel');
+        document.addEventListener('focusin', (event) => {
+          if (!panel.contains(event.target)) document.getElementById('accept').focus();
+        });
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'manage');
+  await press(page, 'ArrowDown');
+  await expectSeen(page, ['ArrowDown']);
+  const state = await page.evaluate(() => [
+    document.activeElement.id,
+    document.getElementById('outside').hasAttribute('tabindex'),
+  ]);
+  expect(state).toEqual(['manage', false]);
+});
+
+test('with smooth scrolling asked for, the arrows scroll at once: the next arrow starts from what was focused', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, {
+    [SITE]: `<style>html { scroll-behavior: smooth; }</style>
+      <a id="a" href="#a" ${place(100, 100, 200, 40)}>A</a>
+      <a id="b" href="#b" ${place(100, 1280, 200, 40)}>B</a>
+      <a id="c" href="#c" ${place(100, 1700, 200, 40)}>C</a>${TALL}`,
+  });
+  await press(page, 'ArrowDown', 'ArrowDown');
+  await expectFocus(page, 'b');
+  const inView = await page.evaluate(() => {
+    const box = document.getElementById('b').getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight;
+  });
+  expect(inView).toBe(true);
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'c');
 });
 
 test('nothing a user cannot see or click is a candidate', async ({ page }) => {

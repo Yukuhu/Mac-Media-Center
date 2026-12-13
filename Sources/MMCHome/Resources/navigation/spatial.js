@@ -235,6 +235,9 @@
   const TEXT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password', 'email', 'number']);
   /** Narrower or lower than this, an element is text for screen readers (1 px, clipped), not something to click. */
   const MIN_SIZE = 2;
+  /** At most this many picks per arrow, and of them at most this many the page refuses the focus to. */
+  const MAX_TRIES = 20;
+  const MAX_REFUSED = 3;
   /** The ring's width in CSS pixels: 0.25rem at the browser's own text size, whatever the page sets for its text. */
   const RING_WIDTH = 4;
 
@@ -314,19 +317,33 @@
     const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     const found = candidates(view);
     const rects = found.map((candidate) => candidate.rect);
-    const index = choose(found, rects, direction, view, active);
-    if (index < 0 || !focus(found[index].element)) return false;
-    try {
-      showRing();
-    } catch {
-      // The page broke something the ring needs: the focus moved all the same, so the key has done its work.
+    // The pick is looked at before the focus goes there: one that something else covers (a sticky header, a cookie
+    // bar, an open menu's panel) is dropped, as is one that will not take the focus, and the next is picked.
+    let refused = 0;
+    for (let tries = 0; tries < MAX_TRIES && refused < MAX_REFUSED; tries += 1) {
+      const index = choose(found, rects, direction, view, active);
+      if (index < 0) return false;
+      const { element } = found[index];
+      rects[index] = null;
+      if (covered(element, found[index].rect, view)) continue;
+      if (!focus(element)) {
+        refused += 1;
+        continue;
+      }
+      try {
+        showRing();
+      } catch {
+        // The page broke something the ring needs: the focus moved all the same, so the key has done its work.
+      }
+      return true;
     }
-    return true;
+    return false;
   }
 
   /** The index in `found` of the candidate the arrow takes from `active`, or -1. */
   function choose(found, rects, direction, view, active) {
     const current = found.find((candidate) => holds(candidate.element, active));
+    // Where `rects` has dropped one, it holds null.
     // Where the arrows' focus went with the element that had it (a list the page rebuilt), it starts from where that
     // element was last seen.
     const from = current ? current.rect : lostFocus(active) ? lastSeen() : null;
@@ -334,7 +351,7 @@
     // A focus the user cannot see is no place to start from: the arrow comes into the view from the side it moves
     // away from, past what is pinned there (a header, a bar), unless nothing else lies that way.
     if (from) {
-      const unpinned = found.map((candidate) => (candidate.pinned ? null : candidate.rect));
+      const unpinned = found.map((candidate, index) => (candidate.pinned ? null : rects[index]));
       const index = core.enter(unpinned, direction, view);
       return index >= 0 ? index : core.enter(rects, direction, view);
     }
@@ -434,16 +451,104 @@
 
   /**
    * Focuses `element` and scrolls it into view; false when the page did not let it take the focus (an inert part, a
-   * focus trap), and the key should go on.
+   * focus trap), and the arrow should try another. Then the page is left as it was: the tabindex the script gave goes,
+   * and a focus the page moved elsewhere comes back.
    */
   function focus(element) {
+    const before = deepActive();
     // A pointer-style element takes focus only with a tabindex; -1 keeps it out of the page's own Tab order.
-    if (!element.matches(FOCUSABLE)) element.setAttribute('tabindex', '-1');
+    const given = !element.matches(FOCUSABLE);
+    if (given) element.setAttribute('tabindex', '-1');
     element.focus({ preventScroll: true });
-    if (!holds(element, deepActive())) return false;
-    element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const after = deepActive();
+    if (!holds(element, after)) {
+      if (given) element.removeAttribute('tabindex');
+      if (after !== before) restore(before, after);
+      return false;
+    }
+    reveal(element, 'nearest');
+    // Scrolled to the view's edge, under what stays put there (a sticky header, a cookie bar): to the middle instead.
+    if (coveredByPinned(element)) reveal(element, 'center');
     focused = element;
     return true;
+  }
+
+  function restore(before, after) {
+    const nothing = before === null || before === document.body || before === document.documentElement;
+    if (!nothing && typeof before.focus === 'function') before.focus({ preventScroll: true });
+    else if (after && typeof after.blur === 'function') after.blur();
+  }
+
+  /**
+   * Scrolls `element` into view at once, even where the page asks for smooth scrolling: a second arrow during the
+   * scroll must find it on screen. An engine that does not know `instant` throws, and scrolls as the page asks.
+   */
+  function reveal(element, block) {
+    try {
+      element.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+    } catch {
+      element.scrollIntoView({ block, inline: 'nearest' });
+    }
+  }
+
+  /**
+   * Whether something that is neither the element, nor in it, nor around it lies on all of it a user can see: its
+   * middle and four points around it. Only a candidate on screen is looked at; null hits (off screen) say nothing.
+   */
+  function covered(element, rect, view) {
+    if (!intersects(rect, view)) return false;
+    const box = onScreen(rect, view);
+    const root = element.getRootNode();
+    if (typeof root.elementFromPoint !== 'function') return false;
+    const xs = [box.left + box.width / 2, box.left + box.width / 4, box.left + (box.width * 3) / 4];
+    const ys = [box.top + box.height / 2, box.top + box.height / 4, box.top + (box.height * 3) / 4];
+    const points = [
+      [xs[0], ys[0]],
+      [xs[1], ys[1]],
+      [xs[2], ys[1]],
+      [xs[1], ys[2]],
+      [xs[2], ys[2]],
+    ];
+    return points.every(([x, y]) => coversAt(element, root.elementFromPoint(x, y)));
+  }
+
+  /** Whether the middle of `element`'s part on screen lies under a fixed or sticky part of the page, not its own. */
+  function coveredByPinned(element) {
+    const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const rect = element.getBoundingClientRect();
+    if (!intersects(rect, view)) return false;
+    const box = onScreen(rect, view);
+    const root = element.getRootNode();
+    if (typeof root.elementFromPoint !== 'function') return false;
+    const hit = root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return coversAt(element, hit) && pinnedPart(hit);
+  }
+
+  /** Whether `hit`, found at a point of `element`, is something else laid over it. */
+  function coversAt(element, hit) {
+    if (!hit || holds(element, hit) || holds(hit, element)) return false;
+    // A field's own label laid over it, as a floating label is.
+    const labels = element.labels ? Array.from(element.labels) : [];
+    return !labels.some((label) => holds(label, hit));
+  }
+
+  /** Whether `element` lies in a fixed or sticky part of the page, through shadow roots. */
+  function pinnedPart(element) {
+    for (let node = element; node; node = node.parentNode ?? node.host) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      const position = getComputedStyle(node).position;
+      if (position === 'fixed' || position === 'sticky') return true;
+    }
+    return false;
+  }
+
+  /** The part of `rect` inside `view`, with its size. */
+  function onScreen(rect, view) {
+    const left = Math.max(rect.left, view.left);
+    const top = Math.max(rect.top, view.top);
+    const right = Math.min(rect.right, view.right);
+    const bottom = Math.min(rect.bottom, view.bottom);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
   }
 
   /**
