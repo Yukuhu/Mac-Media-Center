@@ -518,7 +518,9 @@ jobs:
           refused "$work/other-key" "$other_public_key" "was built with another update key"
           # Whatever happened, the script left nothing behind: neither its folder, with the keychain and the secrets,
           # nor the keychain in the search list. The trust settings its imports added go with the runner, after the job.
-          if compgen -G "$RUNNER_TEMP/sign-release.*" || security list-keychains -d user | grep -F sign-release.; then
+          # The list is read outside the if, so that failing to read it fails the step.
+          keychains="$(security list-keychains -d user)"
+          if compgen -G "$RUNNER_TEMP/sign-release.*" || grep -F sign-release. <<<"$keychains"; then
             echo "::error::scripts/ci/sign-release.sh left its keychain or its folder behind."
             exit 1
           fi
