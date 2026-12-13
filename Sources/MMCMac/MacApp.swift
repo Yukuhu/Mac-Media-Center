@@ -171,6 +171,17 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             Log.app.error("Jellyfin's playback script is missing from the app: its playback stays where it is")
             playbackScript = nil
         }
+        // A website outside the catalogue gets the remote's arrows and OK in the `web` surface; the script stays off
+        // every host a catalogue website claims, and a fixed list
+        // (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md).
+        let navigationScript: String?
+        do {
+            navigationScript = try SpatialNavigation.script(skipping: SpatialNavigation.skippedHosts(in: registry))
+        } catch {
+            // Missing from the app, or without its one place for the hosts: `SpatialNavigation.script(skipping:)`.
+            Log.app.error("the navigation script for websites could not be built: websites get the native keys only")
+            navigationScript = nil
+        }
         let artwork = host.artwork
         let window = HomeWindow(
             feed: feed, onMessage: { message in host.received(message) },
@@ -180,7 +191,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 let surface = ServiceSurface(
                     id: id, store: ServiceSurface.store(for: id), applicationName: safari,
                     userScripts: isJellyfin ? jellyfinScripts : [], keptAlive: isJellyfin,
-                    playbackScript: isJellyfin ? playbackScript : nil)
+                    playbackScript: isJellyfin ? playbackScript : nil,
+                    // Never a catalogue service's surface (D18): the web surface only.
+                    navigationScript: SpatialNavigation.runs(in: id) ? navigationScript : nil)
                 if isJellyfin {
                     surface.onLoad = { [weak self, weak surface] in
                         guard let surface else { return }

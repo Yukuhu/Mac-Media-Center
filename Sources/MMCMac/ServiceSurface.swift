@@ -20,6 +20,9 @@ public final class ServiceSurface: NSObject {
     public var onPlaybackStart: (() -> Void)?
     /// The content world the playback script and its handler live in: the page's own scripts cannot reach either.
     static let playbackWorld = WKContentWorld.world(name: "mmc-playback")
+    /// The content world the navigation script for websites lives in: the page's own scripts can neither reach it nor
+    /// change what it calls (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md).
+    static let navigationWorld = WKContentWorld.world(name: SpatialNavigation.world)
     /// The origin of the plain-`http` link `load(_:)` last loaded, nil if it was none: the main frame may stay on it
     /// (`SurfaceNavigation`). Only the Jellyfin server's links are plain `http`.
     private(set) var plainHTTPOrigin: String?
@@ -33,9 +36,12 @@ public final class ServiceSurface: NSObject {
     ///     surface, whose session Home Control plays to).
     ///   - playbackScript: run in `playbackWorld` at every load (`JellyfinWeb.playbackScript()`); what it posts to its
     ///     handler there calls `onPlaybackStart`.
+    ///   - navigationScript: run in `navigationWorld` at every load, in the main frame, before the page's own scripts
+    ///     (`SpatialNavigation.script(skipping:)`): the remote's arrows and OK on a website. The app gives it to the
+    ///     `web` surface only (`SpatialNavigation.runs(in:)`).
     public init(
         id: String, store: WKWebsiteDataStore, applicationName: String?, userScripts: [String] = [],
-        keptAlive: Bool = false, playbackScript: String? = nil
+        keptAlive: Bool = false, playbackScript: String? = nil, navigationScript: String? = nil
     ) {
         self.id = id
         let configuration = WKWebViewConfiguration()
@@ -50,6 +56,13 @@ public final class ServiceSurface: NSObject {
                     source: playbackScript, injectionTime: .atDocumentStart, forMainFrameOnly: true,
                     in: Self.playbackWorld))
             controller.add(playback, contentWorld: Self.playbackWorld, name: JellyfinWeb.playbackHandler)
+        }
+        // At document start, so that it hears each key before the page's own listeners do, and can keep one it used.
+        if let navigationScript {
+            configuration.userContentController.addUserScript(
+                WKUserScript(
+                    source: navigationScript, injectionTime: .atDocumentStart, forMainFrameOnly: true,
+                    in: Self.navigationWorld))
         }
         configuration.websiteDataStore = store
         configuration.applicationNameForUserAgent = applicationName
