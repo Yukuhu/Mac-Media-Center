@@ -430,6 +430,8 @@ jobs:
           MMC_VERSION: ${{ needs.version.outputs.version }}
           PUBLIC_KEY: ${{ vars.MMC_UPDATE_PUBLIC_KEY }}
         run: |
+          # Without the spaces and line breaks a pasted variable can have, as scripts/ci/sign-release.sh reads it.
+          PUBLIC_KEY="${PUBLIC_KEY//[[:space:]]/}"
           if [[ -n "$PUBLIC_KEY" ]]; then
             export MMC_UPDATE_REPOSITORY="$GITHUB_REPOSITORY" MMC_UPDATE_PUBLIC_KEY="$PUBLIC_KEY"
           fi
