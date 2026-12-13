@@ -326,6 +326,10 @@ import WebKit
         defer { closePointerWindow(window, with: surface) }
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
         let pointer = HomePointer(x: 0.25, y: 0.3)
+        // As in the app: the pointer shows with a move, and the remote scrolls it later, once the page has drawn. On
+        // CI, a wheel sent at once after the load was lost, where one sent seconds later, after a move, arrived.
+        surface.pointerMove(to: pointer)
+        try await pageHasDrawn(surface)
         let whenSent = keyState(of: window)
         surface.pointerScroll(dx: 0, dy: 1, at: pointer)
 
@@ -484,8 +488,10 @@ private let pointerPage = """
     <html><head><style>html, body { margin: 0; } body { height: 5000px; }</style></head><body><script>
     const events = [];
     const hasUserActivation = 'userActivation' in navigator;
+    // With the page's clock, in ms since it loaded, as each event came and as it was read.
     const record = () => JSON.stringify({
       events, scrollY: window.scrollY, width: innerWidth, height: innerHeight, hasUserActivation,
+      now: Math.round(performance.now()),
     });
     const has = (types, scrolled) =>
       types.every((type) => events.some((event) => event.type === type)) && (!scrolled || window.scrollY > 0);
@@ -499,6 +505,7 @@ private let pointerPage = """
     const note = (event, more) => {
       events.push(Object.assign({
         type: event.type, isTrusted: event.isTrusted, clientX: event.clientX, clientY: event.clientY,
+        at: Math.round(event.timeStamp),
       }, more));
       look();
     };
@@ -513,6 +520,10 @@ private let pointerPage = """
     }));
     addEventListener('wheel', (event) => note(event, { deltaX: event.deltaX, deltaY: event.deltaY }), {
       passive: true,
+    });
+    // Resolves once the page has drawn twice since it was asked.
+    window.drawn = () => new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
     });
     // The page scrolls after its wheel event, so a read waiting for the scroll looks again then.
     addEventListener('scroll', look, { passive: true });
@@ -577,9 +588,8 @@ private struct PointerRecord: Decodable, Sendable {
 @MainActor
 private func pointerWindow(showing surface: ServiceSurface) -> NSWindow {
     NSApplication.shared.activate()
-    // Over the whole main screen, as the app's window is. An 800 by 600 window got no wheel on CI, where the home
-    // window, over the screen, got it: most likely WebKit drops a wheel while the real cursor is over another window,
-    // and the runner's cursor is wherever it is. `keyState(of:)` prints where it is.
+    // Over the whole main screen, as the app's window is. `keyState(of:)` prints where the real cursor is, and which
+    // window is under it: on CI, another window's, at the screen's top left.
     let screen: NSRect = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
     let window: NSWindow = ScreenWindow(
         contentRect: screen, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -621,6 +631,17 @@ private func pointerRecord(
     let text = try #require(json, "the pointer page gave no record")
     let record = try JSONDecoder().decode(PointerRecord.self, from: Data(text.utf8))
     return (json: text, record: record)
+}
+
+/// Waits, at most 10 s, until the pointer page has drawn twice.
+@MainActor
+private func pageHasDrawn(_ surface: ServiceSurface) async throws {
+    let drawn = try await within(.seconds(10), "the pointer page to draw") {
+        let drawn = try await surface.webView.callAsyncJavaScript(
+            "return await window.drawn();", arguments: [:], contentWorld: .page)
+        return drawn as? Bool
+    }
+    #expect(drawn == true, "the pointer page did not say that it had drawn")
 }
 
 /// Whether `window` is key and the app active, which decide whether AppKit and WebKit pass a click and a move on to
