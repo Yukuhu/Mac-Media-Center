@@ -8,7 +8,19 @@ import MediaPlayer
 /// `MPRemoteCommandCenter`, and an app has to set its playback state to be one; otherwise they launch Music.
 @MainActor
 public final class MediaKeys {
-    private var targets: [(command: MPRemoteCommand, target: Any)] = []
+    /// What MediaPlayer calls when a command comes.
+    typealias Handler = @Sendable (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
+
+    /// A handler as `start(handle:)` registered it: the command it is on, the handler itself, and MediaPlayer's token
+    /// for it, which removes it.
+    struct Registration {
+        let command: MPRemoteCommand
+        let handler: Handler
+        let target: Any
+    }
+
+    /// The handlers registered, by media command; kept so that tests call the very handlers MediaPlayer would.
+    private(set) var registrations: [MediaCommand: Registration] = [:]
 
     public init() {}
 
@@ -24,30 +36,38 @@ public final class MediaKeys {
         ]
         for (command, media) in commands {
             command.isEnabled = true
-            // MediaPlayer does not say which thread calls a handler: it hops to the main queue, in order.
-            let target = command.addTarget { @Sendable event in
-                // A seek sends its key when it begins, not when it ends.
-                if let seek = event as? MPSeekCommandEvent, seek.type == .endSeeking { return .success }
-                let key = media.key
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { handle(key) }
-                }
-                return .success
-            }
-            targets.append((command: command, target: target))
+            let handler = Self.handler(for: media, handle: handle)
+            let target = command.addTarget(handler: handler)
+            registrations[media] = Registration(command: command, handler: handler, target: target)
         }
         showAs(playing: false)
     }
 
     public func stop() {
-        for (command, target) in targets {
-            command.removeTarget(target)
+        for registration in registrations.values {
+            registration.command.removeTarget(registration.target)
         }
-        targets = []
+        registrations = [:]
     }
 
     /// Whether the commands are registered, for tests.
-    var isRegistered: Bool { !targets.isEmpty }
+    var isRegistered: Bool { !registrations.isEmpty }
+
+    /// The handler for `media`'s command, which sends its key to `handle`. It is `@Sendable`, so not tied to the main
+    /// actor: MediaPlayer does not say which thread calls a handler, and the key hops to the main queue, in order.
+    nonisolated static func handler(
+        for media: MediaCommand, handle: @escaping @MainActor @Sendable (KeyCommand) -> Void
+    ) -> Handler {
+        { @Sendable event in
+            // A seek sends its key when it begins, not when it ends.
+            if let seek = event as? MPSeekCommandEvent, seek.type == .endSeeking { return .success }
+            let key = media.key
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { handle(key) }
+            }
+            return .success
+        }
+    }
 
     /// Keeps the MMC the Now Playing app: `playing` while a service is in front, `paused` while the home screen is.
     public func showAs(playing: Bool) {

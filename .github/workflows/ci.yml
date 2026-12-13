@@ -402,6 +402,12 @@ jobs:
                   print(image, frame.get("symbol", hex(frame.get("imageOffset", 0))), frame.get("symbolLocation", ""))
           PY
 
+      # The window tests print what their pages saw, even as known issues. A crash elsewhere ends the run before some
+      # of them print, and the run one at a time below shows only its last lines; on their own, they print it all.
+      - name: Run the window tests on their own, to print what their pages saw
+        if: failure() && steps.tests.outcome == 'failure'
+        run: swift test --skip-build --filter ServiceSurfaceTests
+
       - name: Run the tests one at a time, to name the one that crashed
         if: failure() && steps.tests.outcome == 'failure'
         run: swift test --skip-build --no-parallel 2>&1 | tail -40
