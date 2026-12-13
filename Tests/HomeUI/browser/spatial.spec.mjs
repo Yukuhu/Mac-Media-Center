@@ -1393,3 +1393,46 @@ test('with a modal dialog open, the arrows stay in it and the ring shows above i
   }, RING);
   expect([true, 'n/a']).toContain(raised);
 });
+
+test('on a page of 20,000 elements, an arrow reads each element’s style about once', async ({ page, browserName }) => {
+  // The work is checked, not the time, which depends on the machine; the time is noted in the report. The page's own
+  // getComputedStyle, which the script calls in this test's world, counts the calls.
+  await open(
+    page,
+    {
+      [SITE]: `<div id="rows"></div>
+        <script>
+          let html = '';
+          for (let i = 0; i < 4000; i += 1) {
+            html += '<div><p><span>Text ' + i + '</span> <a href="#r' + i + '">link</a> <em>more</em></p></div>';
+          }
+          document.getElementById('rows').innerHTML = html;
+          window.walks = [];
+          addEventListener('keydown', () => { window.started = performance.now(); }, true);
+          addEventListener('focusin', () => { window.walks.push(performance.now() - window.started); }, true);
+        </script>`,
+    },
+    {
+      before: () => {
+        const original = window.getComputedStyle;
+        window.styleReads = 0;
+        window.getComputedStyle = function (...args) {
+          window.styleReads += 1;
+          return original.apply(this, args);
+        };
+      },
+    },
+  );
+  const elements = await page.evaluate(() => document.querySelectorAll('*').length);
+  expect(elements).toBeGreaterThan(20000);
+  for (let i = 0; i < 4; i += 1) {
+    await page.evaluate(() => { window.styleReads = 0; });
+    await press(page, 'ArrowDown');
+    await expect.poll(() => page.evaluate(() => document.activeElement.getAttribute('href'))).toBe(`#r${i}`);
+    const reads = await page.evaluate(() => window.styleReads);
+    // Once per element the walk looks at, and a few more: the page's own, the pick's, the ring's at each frame.
+    expect(reads).toBeLessThanOrEqual(elements + 100);
+  }
+  const walks = await page.evaluate(() => window.walks.map(Math.round));
+  test.info().annotations.push({ type: 'time per arrow', description: `${walks.join(', ')} ms in ${browserName}` });
+});
