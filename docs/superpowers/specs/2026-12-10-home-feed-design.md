@@ -104,6 +104,12 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - `playableHere: no`: a toast says "Can't play on this TV" and nothing is sent;
   - otherwise the host sends `play`, and the tile shows a spinner until the answer;
   - `ok`: the spinner goes. What plays comes to the front by itself, through Jellyfin's session or HC's `openLink`;
+  - `ok` with the route `jellyfin-session`, from the home screen [designer's call]:
+    - the host waits 15 s more for Jellyfin to start playing, unless it started already;
+    - the start ends the wait and brings Jellyfin to the front; the answer alone does not (J15 of
+      docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md);
+    - a new play, the home screen leaving the front, or the connection ending stops the wait;
+    - no start in time: a toast "Jellyfin didn't start" (design §12.2);
   - not `ok`: a toast with the reason, localised for known codes;
   - no answer in 15 s: a toast "Home Control didn't answer".
 
@@ -149,6 +155,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - "Can't play that on this TV" for a tile that cannot play here;
   - "Home Control didn't answer" after 15 s;
   - "Home Control can't play anything right now" when Home Control is not connected or does not take requests;
+  - "Jellyfin didn't start" ("Jellyfin hat die Wiedergabe nicht gestartet") when Jellyfin did not start playing in
+    time after an `ok` through its session [designer's call];
   - for a failed `play`, the page's words for its code, such as "Home Control doesn't have that anymore"; for
     `failed` with a reason, "Home Control couldn't play that: <reason>".
 - **Strings** in English and German.
@@ -158,6 +166,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - It lists `feed.v1` and `requests.v1`, keeps the feed, and serves `art/<token>` from its loopback server.
 - `play` prints `{"event":"play","source":…,"item":…}`; `playResult` prints `{"event":"playResult","id":…,"ok":…}`
   with the reason code when not ok. Toasts and the spinner show on its pages.
+- `--play-timeout <seconds>` (15 unless given) is how long it waits for the answer, and then for
+  `{"command":"surfacePlaying","surface":"jellyfin"}`; browser tests shorten it [designer's call].
 
 ## Tests
 
@@ -170,6 +180,10 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - a hello with `control.v1` alone marks the state as without rows, kept while away, until a welcome that lists
     `feed.v1`, with or without a drop between; unpairing clears it;
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
+  - after an `ok` through Jellyfin's session (`JellyfinStartWaitTests`, with a stand-in clock): no start in time shows
+    "Jellyfin didn't start", and nothing comes to the front; a start in time, or one before the answer, shows nothing;
+    another route or a failure waits for nothing; a new play, leaving the home screen and the connection ending stop
+    the wait, and an answer while a surface is in front starts none;
   - the artwork proxy serves only the feed's images, only images, and only small ones;
   - against a loopback server, the fetcher refuses a body too large by its head at the head, and cuts off one that goes
     on past 4 MiB, counted in the bytes the server got to write; it fetches whole, byte for byte, an image of exactly
@@ -182,6 +196,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - focus moves through them, and the hero follows;
   - OK sends `play`, and the answer clears the spinner;
   - a failure shows its toast;
+  - an `ok` through Jellyfin's session with no start, under `--play-timeout 2`: the overlay says "Jellyfin didn't
+    start", nothing comes to the front, and the focus stays;
   - unplayable tiles say so;
   - artwork loads through the MMC from a local image server;
   - after the grace, unreachable leaves only the Apps row;

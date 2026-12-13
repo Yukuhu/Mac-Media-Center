@@ -673,8 +673,14 @@ nobody has measured ECS per service (T1-F26); Phase 0 item 8 records it.
    is open, so the route is `jellyfin-session` (rung NATIVE_APP).
 3. HC's Jellyfin executor sends `PlayNow` with the resume position to that session through the Jellyfin server.
 4. jellyfin-web in the MMC receives it and starts playing. HC answers `playResult {ok, route: jellyfin-session}`.
-5. The MMC brings the Jellyfin surface to the front on `playResult` or on jellyfin-web's playback-start, whichever
-   comes first; if neither arrives before the play timeout (~15 s, §10), it shows "Jellyfin didn't start".
+5. The MMC brings the Jellyfin surface to the front on jellyfin-web's playback-start, not on `playResult` (J15 of
+   [the playback design](2026-12-10-jellyfin-playback-design.md)) [designer's call]:
+   - the spinner goes with the `ok`;
+   - from the home screen, the MMC then waits for the playback-start for the play timeout again (15 s, §10), unless
+     it came already;
+   - a new play, the home screen leaving the front, or the connection ending stops the wait;
+   - with no playback-start in time, the overlay shows "Jellyfin didn't start" ("Jellyfin hat die Wiedergabe nicht
+     gestartet"), as a toast like a failed play's.
 
 **If no session is open** (after a reboot, before sign-in), HC must be able to start Jellyfin on the Mac. HC change
 (§14): a per-device launch recipe for non-Android devices: send `openLink` to a Mac-specific Jellyfin link, wait for

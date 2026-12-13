@@ -87,6 +87,10 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
   - waking the display if it sleeps, as a key would.
 - Over Jellyfin itself nothing changes.
 - So Home Control's `PlayNow`, and its "resume" of paused playback, both show on the TV without a key.
+- Only the start brings Jellyfin to the front, not Home Control's `playResult` for OK on a tile, even with the route
+  `jellyfin-session` [designer's call]. From the home screen, the MMC waits 15 s for the start after that answer,
+  and says "Jellyfin didn't start" if none comes (design §12.2,
+  [the home feed design](2026-12-10-home-feed-design.md)).
 
 ## mmc-sim
 
