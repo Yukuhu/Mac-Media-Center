@@ -1,5 +1,5 @@
 // The workflow's rules that a run shows only once it needs them (docs/dev/ci-and-releases.md). The workflow is read as
-// text: the job that runs these tests has no YAML parser. Run with `node --test scripts/tests`.
+// text: the job that runs these tests has no YAML parser. Run with `node --test scripts/tests/*.test.mjs`.
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';

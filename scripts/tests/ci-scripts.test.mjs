@@ -1,5 +1,6 @@
 // The shell scripts CI decides with (docs/dev/ci-and-releases.md): which commit subjects pass, which changes count as
-// documentation only, and which version a run builds and whether it releases it. Run with `node --test scripts/tests`.
+// documentation only, and which version a run builds and whether it releases it. Run with
+// `node --test scripts/tests/*.test.mjs`: given a folder, Node takes it for a module.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
