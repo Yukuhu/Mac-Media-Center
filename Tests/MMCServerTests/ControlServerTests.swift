@@ -12,12 +12,17 @@ import Testing
 /// Connects to the server and says hello with the fixture's client key; returns once welcome and state arrived.
 private func welcomedClient(port: Int) async throws -> TestWebSocketClient {
     let client = try await TestWebSocketClient.connect(port: port)
+    try await sayHello(client)
+    return client
+}
+
+/// Says hello on `client` with the fixture's client key, and expects welcome and state.
+private func sayHello(_ client: TestWebSocketClient) async throws {
     try await client.send(try Fixtures.text("hello-paired.json"))
     for expected in ["welcome", "state"] {
         let message = try await client.next(timeout: .seconds(5))
         #expect(messageType(message) == expected, "closed first, reason: \(client.serverCloseReason ?? "none")")
     }
-    return client
 }
 
 /// Connects, trying again while the server refuses, for at most 5 s in all: a closed connection gives its slot back
@@ -391,18 +396,33 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// The upgrade removes the deadline once the WebSocket bridge is in place: an upgraded connection stays open
+    /// while three times the deadline passes, and is still served.
+    ///
+    /// An attempt counts once it is upgraded, which must happen within the 1 s deadline. A test process that got no
+    /// CPU for longer than that during the upgrade (macOS CI) saw the deadline close the connection first: closed, as
+    /// it should be before the upgrade, so such an attempt is made again. A close after the upgrade still fails the
+    /// test.
     @Test func anUpgradedConnectionIsNotClosedByTheHandshakeDeadline() async throws {
-        // Long enough for a slow runner to finish TLS and the upgrade in time.
         let limits = ControlServer.Limits(handshakeTimeout: .seconds(1), idleTimeout: .seconds(60))
         try await withServer(limits: limits) { server in
-            let client = try await welcomedClient(port: server.port)  // answers the server's pings
+            for attempt in 1...5 {
+                let client: TestWebSocketClient
+                do {
+                    client = try await TestWebSocketClient.connect(port: server.port)  // answers the server's pings
+                } catch is TestWebSocketClient.ClosedBeforeUpgrade where attempt < 5 {
+                    continue
+                }
+                try await sayHello(client)
 
-            // Three times the deadline passes without a close.
-            await #expect(throws: TimedOut.self) {
-                _ = try await client.closeFrame(timeout: .seconds(3))
+                // Three times the deadline passes without a close.
+                await #expect(throws: TimedOut.self) {
+                    _ = try await client.closeFrame(timeout: .seconds(3))
+                }
+                try await expectServed(client)
+                try await client.close()
+                return
             }
-            try await expectServed(client)
-            try await client.close()
         }
     }
 
