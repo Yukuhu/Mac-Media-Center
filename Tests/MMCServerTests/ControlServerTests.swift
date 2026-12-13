@@ -454,10 +454,15 @@ private final class SentMessages: Sendable {
         #expect(slots.take("10.0.0.1"))  // a slot of the address
         #expect(!slots.take("10.0.0.4"))
 
-        try await withServer(limits: ControlServer.Limits(maxConnectionsPerAddress: 1)) { server in
+        // Only the refusal can close the second connection while the test waits: the handshake deadline is 60 s, so
+        // a second connection that was wrongly served stays open. The wait is 20 s, which a refused connection never
+        // needs, so a test process that got no CPU for several seconds (macOS CI) still sees the refusal. With the
+        // 10 s deadline the wait was 2 s, and a longer stall could run the client's timer out first.
+        let limits = ControlServer.Limits(handshakeTimeout: .seconds(60), maxConnectionsPerAddress: 1)
+        try await withServer(limits: limits) { server in
             let first = try await TestWebSocketClient.connect(port: server.port)
             let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
-            #expect(await refused.waitUntilClosed(timeout: .seconds(2)))
+            #expect(await refused.waitUntilClosed(timeout: .seconds(20)), "the second connection was not refused")
 
             try await first.close()
 
