@@ -280,7 +280,8 @@ import WebKit
 // MARK: Pointer events in a page (docs/superpowers/specs/2026-12-09-pointer-mode-design.md)
 
 /// The pointer's move, click and scroll as a page gets them, from the surface's own `pointerMove(to:)`,
-/// `pointerClick(at:)` and `pointerScroll(dx:dy:at:)`, and as the app sends them, through the home window.
+/// `pointerClick(at:)` and `pointerScroll(dx:dy:at:)`, and as the app sends them, through the home window. The pointer
+/// is a quarter across and 30 % down: off the middle, so that a point read upside down shows.
 ///
 /// These need what the test process may not have: a key window. AppKit gives a view in a window that is not key its
 /// first mouse-down only if the view accepts it, which WebKit's does not over an ordinary page, and WebKit passes a
@@ -293,7 +294,7 @@ import WebKit
         let window = pointerWindow(showing: surface)
         defer { closePointerWindow(window, with: surface) }
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
-        let pointer = HomePointer(x: 0.25, y: 0.5)
+        let pointer = HomePointer(x: 0.25, y: 0.3)
         let whenSent = keyState(of: window)
         surface.pointerMove(to: pointer)
 
@@ -309,7 +310,7 @@ import WebKit
         let window = pointerWindow(showing: surface)
         defer { closePointerWindow(window, with: surface) }
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
-        let pointer = HomePointer(x: 0.25, y: 0.5)
+        let pointer = HomePointer(x: 0.25, y: 0.3)
         let whenSent = keyState(of: window)
         surface.pointerClick(at: pointer)
 
@@ -323,7 +324,7 @@ import WebKit
         let window = pointerWindow(showing: surface)
         defer { closePointerWindow(window, with: surface) }
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
-        let pointer = HomePointer(x: 0.25, y: 0.5)
+        let pointer = HomePointer(x: 0.25, y: 0.3)
         let whenSent = keyState(of: window)
         surface.pointerScroll(dx: 0, dy: 1, at: pointer)
 
@@ -359,7 +360,7 @@ import WebKit
         try await firstLoad.wait()
         let surface = try #require(home.front)
         try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
-        let pointer = HomePointer(x: 0.25, y: 0.5)
+        let pointer = HomePointer(x: 0.25, y: 0.3)
 
         // The view under the pointer is the surface's, not the overlay's. The stage fills the window from its origin,
         // so a point in the window is one in the stage's frame too.
