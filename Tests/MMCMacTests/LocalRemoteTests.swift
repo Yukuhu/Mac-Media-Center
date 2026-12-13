@@ -76,7 +76,9 @@ import Testing
         #expect(seen.keys.isEmpty)
         try await seen.wait(for: 1)
 
-        // From another queue, as MediaPlayer may call it: the key still comes on the main thread.
+        // From another queue, as MediaPlayer may call it: the key still comes on the main thread. No expectation can
+        // see it come elsewhere: `MediaKeys` hands it over in `MainActor.assumeIsolated`, which stops the test process
+        // off the main thread, and that crash is what would show it.
         let run = try await onAnotherQueue("the play/pause handler on another queue") {
             guard let event = mediaEvent(MPRemoteCommandEvent.self) else { return [] }
             return [handler(event) == .success]
@@ -85,7 +87,6 @@ import Testing
         #expect(run.succeeded == [true])
         try await seen.wait(for: 2)
         #expect(seen.keys == [playPause, playPause])
-        #expect(seen.offMainThread == 0)
     }
 
     @Test func mediaKeysPressedInARowReachTheRouterInOrder() async throws {
@@ -186,15 +187,12 @@ private final class SeenKeys {
     private typealias Waiter = (count: Int, done: CheckedContinuation<Void, any Error>)
 
     var keys: [KeyCommand] = []
-    /// How many keys `hear(_:)` got on a thread other than the main one.
-    private(set) var offMainThread = 0
     /// The waits still waiting, by their own id: each wait's timer ends only that wait, never a later one.
     private var waiters: [Int: Waiter] = [:]
     private var nextWaiter = 0
 
     func hear(_ key: KeyCommand) {
         keys.append(key)
-        if !Thread.isMainThread { offMainThread += 1 }
         for (id, waiter) in waiters where keys.count >= waiter.count {
             waiters[id] = nil
             waiter.done.resume()
