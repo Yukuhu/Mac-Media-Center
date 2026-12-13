@@ -461,7 +461,8 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
 }
 
 /// Home Control answered `ok` through Jellyfin's session: the home screen waits the play's time again for Jellyfin to
-/// start playing, and says so if it does not (design §12.2). The play's and the wait's times are a `ManualSleeper`'s.
+/// start playing, with the tile's spinner, and says so if it does not (design §12.2). The play's and the wait's times
+/// are a `ManualSleeper`'s.
 @Suite struct JellyfinStartWaitTests {
     /// How Home Control's answer said it played.
     private static let throughJellyfin = #""ok":true,"route":"jellyfin-session","service":"Jellyfin""#
@@ -510,7 +511,8 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
         try await withRows(sleeper) { host, control, id in
             try await play(id, host, control, sleeper, request: 1)
             try await answer(1, Self.throughJellyfin, host, control)
-            try await host.waitForState("no spinner") { $0["pendingPlay"] == .null }
+            // The spinner stays while Jellyfin has time to start.
+            #expect(host.host.feed.state.pendingPlay == id)
             #expect(toasts(host).isEmpty)
             // The play's time ended with the answer; the wait has its own, as long.
             #expect(try await sleeper.advance() == .seconds(15))
@@ -519,6 +521,7 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
                 messages.contains { $0.contains(#""toast":"jellyfinDidNotStart""#) }
             }
             #expect(toasts(host) == [["type": "toast", "toast": "jellyfinDidNotStart"]])
+            #expect(host.host.feed.state.pendingPlay == nil)
             // The answer alone brings nothing to the front: Jellyfin's start does (J15).
             #expect(!host.records.contains { if case .event(.front) = $0 { true } else { false } })
         }
@@ -532,6 +535,7 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
             try await sleeper.waitForPending(1)
             host.host.surfaceStartedPlaying("jellyfin")
             try await sleeper.waitUntilNothingPending()
+            #expect(host.host.feed.state.pendingPlay == nil)
             #expect(toasts(host).isEmpty)
         }
     }
@@ -580,6 +584,7 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
             try await answer(2, #""ok":false,"reasonCode":"failed""#, host, control)
             // The wait's time and the second play's both ended: nothing is left to say that Jellyfin did not start.
             try await sleeper.waitUntilNothingPending()
+            #expect(host.host.feed.state.pendingPlay == nil)
             #expect(!saidJellyfinDidNotStart(host))
         }
     }
@@ -595,6 +600,7 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
                 records.contains { if case .event(.front(.surface(id: "youtube", _, _))) = $0 { true } else { false } }
             }
             try await sleeper.waitUntilNothingPending()
+            #expect(host.host.feed.state.pendingPlay == nil)
             #expect(!saidJellyfinDidNotStart(host))
 
             // Answered while a surface is in front, there is nothing to wait for.
@@ -622,6 +628,7 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
             await host.host.hub.closed(control.id)
             try await host.wait(for: "the end of the connection") { $0.contains(.event(.hub(.disconnected))) }
             try await sleeper.waitUntilNothingPending()
+            #expect(host.host.feed.state.pendingPlay == nil)
             #expect(!saidJellyfinDidNotStart(host))
         }
     }

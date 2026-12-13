@@ -242,7 +242,9 @@ public final class HomeHost: Sendable {
         /// Jellyfin started playing since the last `play` was sent: Home Control may answer after it started.
         var jellyfinStarted = false
         /// After Home Control said it plays the `play` `request` through Jellyfin's session, from the home screen: the
-        /// time Jellyfin has to start playing (design §12.2).
+        /// time Jellyfin has to start playing (design §12.2). The tile's spinner stays while it runs. Never while a
+        /// `play` waits for its answer: a new one ends it, and the answer begins it, each in the step that changes
+        /// `pending`.
         var jellyfinWait: (request: Int, timeout: Task<Void, Never>)?
     }
 
@@ -679,8 +681,7 @@ public final class HomeHost: Sendable {
         // answer.
         let wait = plays.withLock { plays in
             plays.jellyfinStarted = true
-            defer { plays.jellyfinWait = nil }
-            return plays.jellyfinWait?.timeout
+            return Self.endWait(&plays, feed: feed)
         }
         wait?.cancel()
         // Played in this visit: its rows are refreshed on returning home.
@@ -1143,10 +1144,9 @@ public final class HomeHost: Sendable {
             guard plays.pending == nil else { return nil }
             let request = PlayRequest(id: nextRequestID(), source: tile.source, item: tile.item, from: from)
             plays.pending = (request.id, id)
-            // A new play ends the wait for the last one's Jellyfin to start, in the same step.
+            // A new play ends the wait for the last one's Jellyfin to start, with its spinner, in the same step.
             plays.jellyfinStarted = false
-            defer { plays.jellyfinWait = nil }
-            return (request, plays.jellyfinWait?.timeout)
+            return (request, Self.endWait(&plays, feed: feed))
         }
         guard let (request, lastWait) = asked else { return }
         lastWait?.cancel()
@@ -1155,10 +1155,13 @@ public final class HomeHost: Sendable {
             return feed.announce(HomeBridge.toastMessage(.playUnavailable))
         }
         await playSent?(request)
-        // The spinner shows only while the play still waits: Home Control may have answered, or the Mac been unpaired,
-        // before this resumed. `endPlay` clears it in the same step as it ends the play, so the two never cross.
+        // The spinner shows only while the play still waits, for its answer or for Jellyfin to start: Home Control may
+        // have answered, or the Mac been unpaired, before this resumed. `endPlay` and `endWait` clear it in the same
+        // step as they end the wait, so the two never cross.
         plays.withLock { plays in
-            if plays.pending?.request == request.id { feed.update { $0.pendingPlay = id } }
+            if plays.pending?.request == request.id || plays.jellyfinWait?.request == request.id {
+                feed.update { $0.pendingPlay = id }
+            }
         }
         platform.report(.play(request))
         let (timeout, sleep) = (playTimeout, feedSleep)
@@ -1176,21 +1179,23 @@ public final class HomeHost: Sendable {
         }
     }
 
-    /// Home Control's answer to the `play` that waits: the spinner goes, and a failure shows its toast. An answer to
-    /// another `play`, or one that came too late, is ignored.
+    /// Home Control's answer to the `play` that waits: the spinner goes, unless Jellyfin's start is waited for (below),
+    /// and a failure shows its toast. An answer to another `play`, or one that came too late, is ignored.
     ///
     /// An `ok` through Jellyfin's session (`jellyfin-session`) while the home screen is in front waits, for the play's
-    /// time again, for Jellyfin to start playing, unless it started already: the start brings Jellyfin to the front
-    /// (`playbackStarted(in:)`), and the answer alone does not. Without a start in time, the TV says that Jellyfin did
-    /// not start, rather than show the home screen as if nothing had been asked (design §12.2).
+    /// time again, for Jellyfin to start playing, unless it started already, and the tile's spinner stays meanwhile:
+    /// the start brings Jellyfin to the front (`playbackStarted(in:)`), and the answer alone does not. Without a start
+    /// in time, the TV says that Jellyfin did not start, rather than show the home screen as if nothing had been asked
+    /// (design §12.2).
     private func answered(_ result: PlayResult) {
         let throughJellyfin = result.ok && result.route == FeedV1.jellyfinSessionRoute
         // Ended, and the wait begun, in one step: a new play, which needs this one ended, ends the wait in its own.
         let ended = plays.withLock { plays -> Task<Void, Never>?? in
-            guard let timeout = Self.endPending(&plays, ifStill: result.id, feed: feed) else { return nil }
-            if throughJellyfin, !plays.jellyfinStarted, !showsSurface.withLock({ $0 }) {
-                plays.jellyfinWait = (result.id, waitForJellyfin(request: result.id))
+            let waits = throughJellyfin && !plays.jellyfinStarted && !showsSurface.withLock({ $0 })
+            guard let timeout = Self.endPending(&plays, ifStill: result.id, keepSpinner: waits, feed: feed) else {
+                return nil
             }
+            if waits { plays.jellyfinWait = (result.id, waitForJellyfin(request: result.id)) }
             return timeout
         }
         guard let ended else { return }
@@ -1215,17 +1220,26 @@ public final class HomeHost: Sendable {
         }
     }
 
-    /// Ends the wait for Jellyfin to start playing, if one runs for `request` (any when nil); returns whether one
-    /// ended. Jellyfin starting ends it, and so do the home screen leaving the front and the connection ending.
+    /// Ends the wait for Jellyfin to start playing, if one runs for `request` (any when nil), and its spinner; returns
+    /// whether one ended. Jellyfin starting ends it, and so do a new play, the home screen leaving the front, the
+    /// connection ending and unpairing.
     @discardableResult
     private func endJellyfinWait(ifStill request: Int? = nil) -> Bool {
-        let ended = plays.withLock { plays -> Task<Void, Never>? in
-            guard let wait = plays.jellyfinWait, request == nil || wait.request == request else { return nil }
-            plays.jellyfinWait = nil
-            return wait.timeout
-        }
+        let ended = plays.withLock { Self.endWait(&$0, ifStill: request, feed: feed) }
         ended?.cancel()
         return ended != nil
+    }
+
+    /// Ends the wait for Jellyfin to start in `plays`, if one runs for `request` (any when nil), and clears its spinner
+    /// in the same step: no `play` waits for its answer meanwhile, so the spinner is the wait's. Returns its timeout,
+    /// to cancel once the lock is let go; nil if none ended.
+    private static func endWait(_ plays: inout Plays, ifStill request: Int? = nil, feed: HomeStateFeed)
+        -> Task<Void, Never>?
+    {
+        guard let wait = plays.jellyfinWait, request == nil || wait.request == request else { return nil }
+        plays.jellyfinWait = nil
+        feed.update { $0.pendingPlay = nil }
+        return wait.timeout
     }
 
     /// Ends the `play` that waits, if it is `request` (any one when nil); returns whether one ended.
@@ -1238,13 +1252,14 @@ public final class HomeHost: Sendable {
     }
 
     /// Ends the `play` that waits in `plays`, if it is `request` (any one when nil), and clears its spinner in the same
-    /// step, so the two never cross. Returns its timeout, to cancel once the lock is let go; nil if none ended.
-    private static func endPending(_ plays: inout Plays, ifStill request: Int?, feed: HomeStateFeed)
-        -> Task<Void, Never>??
-    {
+    /// step, so the two never cross, unless `keepSpinner`, for the wait for Jellyfin that begins in that step. Returns
+    /// its timeout, to cancel once the lock is let go; nil if none ended.
+    private static func endPending(
+        _ plays: inout Plays, ifStill request: Int?, keepSpinner: Bool = false, feed: HomeStateFeed
+    ) -> Task<Void, Never>?? {
         guard let pending = plays.pending, request == nil || pending.request == request else { return nil }
         plays.pending = nil
-        feed.update { $0.pendingPlay = nil }
+        if !keepSpinner { feed.update { $0.pendingPlay = nil } }
         defer { plays.timeout = nil }
         return .some(plays.timeout)
     }

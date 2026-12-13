@@ -131,7 +131,9 @@ test('OK asks Home Control to play the tile; its answer clears the spinner', asy
   await expect(tile).toHaveClass(/is-pending/);
   await expect(tile.locator('.feed-spinner')).toBeVisible();
 
-  control.send({ type: 'playResult', id: asked.id, ok: true, route: 'jellyfin-session', service: 'Jellyfin' });
+  // Through a link Home Control opens: the spinner goes with the answer. Through Jellyfin's session, it stays until
+  // Jellyfin starts (below).
+  control.send({ type: 'playResult', id: asked.id, ok: true, route: 'app-link' });
   await sim.event((event) => event.event === 'playResult' && event.ok === true, 'playResult line');
   await expect(tile).not.toHaveClass(/is-pending/);
   await expect(tile.locator('.feed-spinner')).toBeHidden();
@@ -181,7 +183,7 @@ test.describe('Jellyfin that does not start', () => {
   // 2 s instead of 15.
   test.use({ simArgs: ['--play-timeout', '2'] });
 
-  test('an answer through Jellyfin’s session without Jellyfin starting says so', async ({
+  test('without Jellyfin starting, the spinner stays for its time, then the TV says so', async ({
     home,
     sim,
     page,
@@ -199,13 +201,16 @@ test.describe('Jellyfin that does not start', () => {
     const asked = await play(control, 1);
     control.send({ type: 'playResult', id: asked.id, ok: true, route: 'jellyfin-session', service: 'Jellyfin' });
     await sim.event((event) => event.event === 'playResult' && event.ok === true, 'playResult line');
-    await expect(page.locator(`[data-item="${first}"]`)).not.toHaveClass(/is-pending/);
-    // No {"command":"surfacePlaying","surface":"jellyfin"} within the 2 s: the TV says so, and nothing came to the
-    // front.
+    const tile = page.locator(`[data-item="${first}"]`);
+    // Still on its way while Jellyfin has time to start.
+    await expect(tile).toHaveClass(/is-pending/);
+    // No {"command":"surfacePlaying","surface":"jellyfin"} within the 2 s: the TV says so, the spinner goes, and
+    // nothing came to the front.
     await expect(toast).toHaveText('Jellyfin didn’t start');
     await expect(toast).toHaveAttribute('data-toast', 'jellyfinDidNotStart');
+    await expect(tile).not.toHaveClass(/is-pending/);
     expect(sim.events.filter((event) => event.event === 'front')).toEqual([]);
-    // The note takes no focus.
+    // The toast takes no focus.
     await home.expectFocus(first);
     control.drop();
   });
