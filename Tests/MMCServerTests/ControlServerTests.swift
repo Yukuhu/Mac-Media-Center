@@ -348,13 +348,18 @@ private final class SentMessages: Sendable {
     }
 
     /// Closed at the deadline, which gives its slot back: with one slot for 127.0.0.1, the next connection is served.
+    ///
+    /// Nothing else closes a connection before its upgrade, so the wait for the close is long; it only runs out when
+    /// the deadline is broken. With a wait of 3 s against the 1 s deadline, a test process that got no CPU for longer
+    /// than that (macOS CI) had both overdue at once, and the client's timer could go before the server's deadline had
+    /// closed anything.
     @Test func aSocketThatNeverCompletesTheHandshakeIsClosed() async throws {
         // Long enough for a slow runner to finish TLS and the upgrade of the next connection in time.
         let limits = ControlServer.Limits(handshakeTimeout: .seconds(1), maxConnectionsPerAddress: 1)
         try await withServer(limits: limits) { server in
             let socket = try await TestWebSocketClient.openRawTCP(port: server.port)
 
-            #expect(await socket.waitUntilClosed(timeout: .seconds(3)))
+            #expect(await socket.waitUntilClosed(timeout: .seconds(20)))
             let next = try await connectOnceASlotIsFree(port: server.port)
             try await expectServed(next)
             try await next.close()
