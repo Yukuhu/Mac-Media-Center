@@ -93,6 +93,7 @@ import Testing
         (["--prompt-wake-arm", "3601"], "--prompt-wake-arm must be between 0 and 3600 seconds."),
         (["--prompt-wake-arm", "nan"], "--prompt-wake-arm must be between 0 and 3600 seconds."),
         (["--play-timeout", "0.05"], "--play-timeout must be between 0.1 and 3600 seconds."),
+        (["--play-timeout", "3601"], "--play-timeout must be between 0.1 and 3600 seconds."),
         (["--play-timeout", "nan"], "--play-timeout must be between 0.1 and 3600 seconds."),
         // The idle check runs only at a ping, so the idle timeout must be longer than the ping interval.
         (["--ping-interval", "90"], "--idle-timeout must be longer than --ping-interval."),
@@ -128,13 +129,13 @@ import Testing
         #expect(throws: Never.self) {
             try SimCommand.parse([
                 "--data-dir", "data", "--ping-interval", "0.1", "--idle-timeout", "3600", "--prompt-timeout", "1",
-                "--prompt-arm", "0", "--prompt-wake-arm", "0",
+                "--prompt-arm", "0", "--prompt-wake-arm", "0", "--play-timeout", "0.1",
             ])
         }
         #expect(throws: Never.self) {
             try SimCommand.parse([
                 "--data-dir", "data", "--ping-interval", "3599.9", "--idle-timeout", "3600", "--prompt-timeout", "3600",
-                "--prompt-arm", "3600", "--prompt-wake-arm", "3600",
+                "--prompt-arm", "3600", "--prompt-wake-arm", "3600", "--play-timeout", "3600",
             ])
         }
         #expect(throws: Never.self) {
