@@ -1,0 +1,120 @@
+import Foundation
+import Testing
+
+@testable import MMCHome
+
+// Generic remote navigation for websites outside the catalogue
+// (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md): the script the `web` surface runs, with
+// the hosts it stays off written in. Node tests the script itself (spatial.test.mjs), Playwright drives it in a page
+// (spatial.spec.mjs).
+
+/// A registry with two websites outside the fixed list (one naming its hosts, one claiming its own link's host), one
+/// that claims a host the fixed list holds too, an app, and the MMC's own screens.
+private func registryWithOtherWebsites() throws -> ServiceRegistry {
+    try ServiceRegistry(
+        json: Data(
+            #"""
+            {"version":1,"apps":[
+              {"id":"jellyfin","name":"Jellyfin","icon":"library","link":"mmc:jellyfin"},
+              {"id":"news","name":"News","icon":"tv","link":"https://www.news.example/",
+               "hosts":["news.example","papers.example"]},
+              {"id":"shop","name":"Shop","icon":"play","link":"https://shop.example.org/"},
+              {"id":"tube","name":"Tube","icon":"play","link":"https://www.youtube.com/","hosts":["youtube.com"]},
+              {"id":"game","name":"Game","icon":"gamepad","link":"steam://open/bigpicture",
+               "requiresApp":"com.valvesoftware.steam"},
+              {"id":"settings","icon":"gear","link":"mmc:settings"}
+            ]}
+            """#.utf8))
+}
+
+@Suite struct SpatialNavigationTests {
+    @Test func theFixedListIsTheDesignsInItsOrder() {
+        #expect(
+            SpatialNavigation.alwaysSkipped == [
+                "netflix.com", "disneyplus.com", "primevideo.com", "amazon.com", "amazon.de", "amazon.co.uk",
+                "dazn.com", "youtube.com", "youtu.be",
+            ])
+        // A world of its own: the page's scripts cannot reach it, and neither can Jellyfin's playback script.
+        #expect(SpatialNavigation.world == "mmc-navigation")
+    }
+
+    @Test func theShippedRegistrysWebsitesAndTheFixedListAreSkippedEachOnce() throws {
+        let registry = try ServiceRegistry.bundled()
+        let hosts = SpatialNavigation.skippedHosts(in: registry)
+        let named = [
+            "youtube.com", "youtu.be", "primevideo.com", "dazn.com", "netflix.com", "disneyplus.com", "amazon.de",
+        ]
+        for host in named {
+            #expect(hosts.contains(host), "\(host) is not skipped: \(hosts)")
+        }
+        let claimed = registry.entries.filter { $0.opens == .website }.flatMap(\.hosts)
+        #expect(!claimed.isEmpty)
+        #expect(Set(claimed + SpatialNavigation.alwaysSkipped).isSubset(of: hosts), "\(hosts)")
+        #expect(Set(hosts).count == hosts.count, "a host is listed twice: \(hosts)")
+        #expect(hosts == hosts.sorted())
+        #expect(hosts == hosts.map { $0.lowercased() })
+    }
+
+    @Test func everyWebsiteInTheRegistryIsSkippedAndNothingElse() throws {
+        // The shipped registry's websites are all in the fixed list too, so this one proves that the registry is read.
+        #expect(
+            SpatialNavigation.skippedHosts(in: try registryWithOtherWebsites()) == [
+                "amazon.co.uk", "amazon.com", "amazon.de", "dazn.com", "disneyplus.com", "netflix.com", "news.example",
+                "papers.example", "primevideo.com", "shop.example.org", "youtu.be", "youtube.com",
+            ])
+    }
+
+    @Test func theScriptHasTheHostsWrittenInWhereItReadsThem() throws {
+        let script = try SpatialNavigation.script(skipping: ["netflix.com", "youtube.com"])
+        #expect(script.hasPrefix("// Generic remote navigation for websites outside the catalogue"))
+        #expect(script.contains(#"const SKIPPED = ["netflix.com","youtube.com"];"#))
+        #expect(!script.contains("MMC_SKIPPED_HOSTS"))
+        // Nothing else changes.
+        let none = try SpatialNavigation.script(skipping: [])
+        #expect(none.contains("const SKIPPED = [];"))
+        #expect(
+            script
+                == none.replacingOccurrences(
+                    of: "const SKIPPED = [];", with: #"const SKIPPED = ["netflix.com","youtube.com"];"#))
+    }
+
+    @Test func everySkippedHostOfTheShippedRegistryIsWrittenIn() throws {
+        // A host left out is one the script would run on.
+        let hosts = SpatialNavigation.skippedHosts(in: try ServiceRegistry.bundled())
+        let list = "[" + hosts.map { "\"\($0)\"" }.joined(separator: ",") + "]"
+        #expect(try SpatialNavigation.script(skipping: hosts).contains("const SKIPPED = \(list);"))
+    }
+
+    @Test func aHostThatCouldEndItsStringIsLeftOut() throws {
+        // Only a-z, 0-9, dots and dashes are written in, so that nothing can end the string a host is written into.
+        // Upper case is left out too: `skippedHosts(in:)` gives every host in lower case.
+        let script = try SpatialNavigation.script(
+            skipping: ["a\"b", "netflix.com", "x\\y", "</script>", "evil.test\n", "", "Netflix.com", "dazn.com"])
+        #expect(script.contains(#"const SKIPPED = ["netflix.com","dazn.com"];"#))
+        #expect(!script.contains("a\"b"))
+        #expect(!script.contains("</script>"))
+        #expect(!script.contains("evil.test"))
+    }
+
+    @Test func withoutItsPlaceholderOnceTheScriptIsNotWritten() throws {
+        // A script that kept its empty list would run on every host, Netflix's included (D18).
+        let placeholder = "const SKIPPED = /* MMC_SKIPPED_HOSTS */ [];"
+        #expect(throws: CocoaError.self) { try SpatialNavigation.write(["netflix.com"], into: "const SKIPPED = [];") }
+        #expect(throws: CocoaError.self) {
+            try SpatialNavigation.write(["netflix.com"], into: placeholder + "\n" + placeholder)
+        }
+        #expect(
+            try SpatialNavigation.write(["netflix.com"], into: "a\n" + placeholder + "\nb")
+                == "a\nconst SKIPPED = [\"netflix.com\"];\nb")
+    }
+
+    @Test func onlyTheWebSurfaceGetsIt() throws {
+        #expect(SpatialNavigation.runs(in: Surfaces.web))
+        // No catalogue service's surface, Netflix's never (D18), nor Jellyfin's.
+        let ids = try ServiceRegistry.bundled().entries.map(\.id)
+        for surface in ids + ["Web", "web ", ""] {
+            #expect(!SpatialNavigation.runs(in: surface), "\(surface)")
+        }
+        #expect(ids.contains("netflix") && ids.contains("youtube") && ids.contains("jellyfin"))
+    }
+}
