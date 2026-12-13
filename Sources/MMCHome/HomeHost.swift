@@ -542,11 +542,16 @@ public final class HomeHost: Sendable {
             // A Home Control that takes over from itself, restarted, ends the last connection without `disconnected`.
             endJellyfinWait()
             // As its welcome said, kept by the hub when its connection ends at once, and read before any row shows: no
-            // state shows the kept rows together with the line that asks for a newer Home Control.
+            // state shows rows together with the line that asks for a newer Home Control.
             let lacks = await hub.lastWelcomeLacksFeed
             lacksFeed = lacks
-            if !lacks { feed.update { $0.homeControlLacksFeed = false } }
-            await showKeptRows()
+            if lacks {
+                // Its rows go below, with the state that says it is connected.
+                dropShownRows()
+            } else {
+                feed.update { $0.homeControlLacksFeed = false }
+                await showKeptRows()
+            }
         case .feed(let snapshot):
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)
@@ -579,7 +584,10 @@ public final class HomeHost: Sendable {
         }
         feed.update {
             $0.apply(event)
-            if let lacksFeed { $0.homeControlLacksFeed = lacksFeed }
+            if let lacksFeed {
+                $0.homeControlLacksFeed = lacksFeed
+                if lacksFeed { $0.rails = [] }
+            }
         }
         if let toast = HomeToast(for: event) {
             feed.announce(HomeBridge.toastMessage(toast))
@@ -1446,6 +1454,22 @@ public final class HomeHost: Sendable {
         warm.withLock { warm in
             if warm.showing { warm.timeout = waiting } else { waiting.cancel() }
         }
+    }
+
+    /// A Home Control that sends no rows was welcomed: the rows that show are another one's, kept or its own, which it
+    /// could not play, and no snapshot of its own replaces them. They go from memory, with any preview or refresh that
+    /// waits on them; the caller empties the state's rows. The rows kept on disk, and those read from it at start until
+    /// a Home Control with rows sends its own, stay for a Home Control with rows.
+    private func dropShownRows() {
+        // The warm start ends, if it shows, in the step that clears its rows: under the lock its time clears them in.
+        let timeout = warm.withLock { warm -> Task<Void, Never>? in
+            defer { warm = WarmStart(kept: warm.kept) }
+            feedStore.clear()
+            return warm.timeout
+        }
+        timeout?.cancel()
+        endPreviews()
+        endRefreshes()
     }
 
     /// The kept rows no longer show; `keep` stays kept for another connection.

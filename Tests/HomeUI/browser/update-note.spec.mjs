@@ -79,6 +79,36 @@ test('a Home Control with rows that takes over hides the line before its rows co
   await home.expectFocus(await tile.getAttribute('data-item'));
 });
 
+test('rows of a Home Control with rows go when one without takes over, and the line shows alone', async ({
+  home,
+  sim,
+  page,
+}) => {
+  const control = await pairAndConnect(sim, FEED);
+  control.send({
+    type: 'feed.snapshot',
+    version: 1,
+    rails: [
+      {
+        key: 'films',
+        title: 'Films',
+        status: 'ready',
+        items: [{ source: 'jellyfin', item: 'film-1', title: 'A film', playableHere: 'yes' }],
+      },
+    ],
+  });
+  const tile = page.locator('[data-row="feed:films"] .feed-tile');
+  await expect(tile).toHaveCount(1);
+  await home.expectFocus(await tile.getAttribute('data-item'));
+  // The same Home Control, rolled back and restarted: it takes over with no rows, and could play none of these.
+  await reconnect(sim, control, NO_ROWS);
+  await expect(home.updateNote).toBeVisible();
+  await expect(page.locator('[data-row="feed:films"]')).toHaveCount(0);
+  expect(await sitsAboveTheApps(page)).toBe(true);
+  // The focus had gone with its tile, to the Apps row.
+  await expect(home.focused).toHaveAttribute('data-item', /^app:/);
+});
+
 test('a Home Control with rows never shows the line, also while its rows load', async ({ home, sim, page }) => {
   const control = await pairAndConnect(sim, FEED);
   await home.expectLink('connected');
