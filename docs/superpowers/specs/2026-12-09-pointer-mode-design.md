@@ -143,10 +143,11 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
   events. If it was, the move and click checks are strict. If it was not, a failed move or click check is recorded as
   a known issue: the job stays green, and the log still prints every event the page saw, and whether the window was
   key and the app active, both as the events were sent and as the page was read. A move or click that arrives anyway
-  passes. The wheel and the view under the pointer need no key window, and their checks are always strict. On CI,
-  WebKit dropped the wheel in an 800 by 600 window, where the home window, over the whole screen, got it, most likely
-  because the real cursor was not over the smaller window. So the test windows cover the main screen, as the app's
-  does, and a failure also prints where the cursor is and which window is under it. The app
+  passes. The wheel and the view under the pointer need no key window, and their checks are always strict. On CI, a
+  wheel sent at once after the page loaded was lost, where one sent seconds later, after a move and a click, arrived;
+  the real cursor was over another window both times. So the scroll test sends a move first, as the pointer's showing
+  does in the app, and the wheel once the page has drawn twice. The test windows cover the main screen, as the app's
+  does, and a failure also prints where the cursor is, which window is under it, and the page's clock. The app
   makes its window key when it shows it (`HomeWindow.show()`, `NSApp.activate()`), but macOS 14's cooperative
   activation does not guarantee that (T3-F22). So the hand checks below are the evidence for hover and click.
 
