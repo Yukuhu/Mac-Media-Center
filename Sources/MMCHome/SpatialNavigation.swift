@@ -44,6 +44,54 @@ public enum SpatialNavigation {
         surface == Surfaces.web
     }
 
+    /// Whether the script stays off `host`: it is one of `hosts` or under one (`www.netflix.com` under `netflix.com`),
+    /// whatever the case, and with any trailing dots dropped first (`www.netflix.com.` names the same host). The rule
+    /// of the script's own `skips`, which Node tests with the same cases. An empty host, as `about:blank` has, is not
+    /// skipped, and an empty entry skips nothing.
+    public static func skips(host: String, in hosts: [String]) -> Bool {
+        let bare = bare(host)
+        guard !bare.isEmpty else { return false }
+        return hosts.contains { (entry: String) -> Bool in
+            let skipped = Self.bare(entry)
+            if skipped.isEmpty { return false }
+            return bare == skipped || bare.hasSuffix("." + skipped)
+        }
+    }
+
+    /// `name` in lower case, without trailing dots.
+    private static func bare(_ name: String) -> String {
+        var name = name.lowercased()
+        while name.hasSuffix(".") { name.removeLast() }
+        return name
+    }
+
+    /// The script as the `web` surface loads it, with the hosts it stays off: the surface loads it into no page on one
+    /// of them, and the script, should it run there all the same, reads the host and stops.
+    public struct Script: Sendable, Equatable {
+        /// The script's source, with the hosts written in (`script(skipping:)`).
+        public let source: String
+        /// Every host given, the surface keeps the script off each, even one left out of the script's own list for
+        /// its characters (`write(_:into:)`).
+        public let skippedHosts: [String]
+
+        /// Throws as `script(skipping:)` does.
+        public init(skipping hosts: [String]) throws {
+            source = try SpatialNavigation.script(skipping: hosts)
+            skippedHosts = hosts
+        }
+
+        /// Whether the script runs on a page at `host`: false on a skipped host (`skips(host:in:)`).
+        public func runs(onHost host: String) -> Bool {
+            !SpatialNavigation.skips(host: host, in: skippedHosts)
+        }
+
+        /// Whether the script runs on a page at `url`. A link with no host, as `about:blank`, has the empty host,
+        /// which is not skipped: the script reads `location.hostname`, empty there too.
+        public func runs(at url: URL?) -> Bool {
+            runs(onHost: url?.host(percentEncoded: false) ?? "")
+        }
+    }
+
     /// Where the script's list of skipped hosts is written: an empty list as it ships.
     static let placeholder = "/* MMC_SKIPPED_HOSTS */ []"
 
