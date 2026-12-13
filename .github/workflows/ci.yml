@@ -104,9 +104,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Conventional Commits decide whether there is anything to release: feat -> minor, fix and perf -> patch, a
-      # breaking change -> major, which the next step turns into minor while below 1.0. Commits of other types release
-      # nothing. With no tag yet, the first release is 0.1.0. On a pull request this says what merging would release.
+      # Conventional Commits decide whether there is anything to release: feat -> minor, fix, perf and revert -> patch,
+      # a breaking change -> major, which the next step turns into minor while below 1.0. Commits of other types
+      # release nothing. With no tag yet, the first release is 0.1.0. On a pull request this says what merging would
+      # release.
       - name: Work out the next version
         id: next
         uses: TriPSs/conventional-changelog-action@469f0e5e35831fbd1962706f29f65daf0a5723f2 # v6.5.0

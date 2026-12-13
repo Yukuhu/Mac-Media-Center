@@ -42,9 +42,12 @@ with `!` after the type or scope for a breaking change. Since the last release:
 | Commits | Release |
 |---|---|
 | a `feat` | the minor version: 0.3.0 → 0.4.0 |
-| a `fix` or `perf`, and no `feat` | the patch version: 0.3.0 → 0.3.1 |
+| a `fix`, `perf` or `revert`, and no `feat` | the patch version: 0.3.0 → 0.3.1 |
 | a breaking change | the minor version while below 1.0: 0.3.2 → 0.4.0. The action works out 1.0.0, and `scripts/ci/plan-version.sh` makes it the next minor version. Reaching 1.0 is a deliberate change to that script. From 1.0 on, the major version |
-| only `docs`, `test`, `ci`, `build`, `refactor`, `chore`, `revert` | nothing |
+| only `docs`, `test`, `ci`, `build`, `refactor`, `chore` | nothing |
+
+A revert is listed in the notes under Reverts: `revert: …`, and also git's own `Revert "…"` with its "This reverts
+commit …" line.
 
 The first release is `v0.1.0`. `scripts/build-app.sh` writes the version into the app (`MMC_VERSION`, else the latest
 tag), and the app reads it from its bundle.

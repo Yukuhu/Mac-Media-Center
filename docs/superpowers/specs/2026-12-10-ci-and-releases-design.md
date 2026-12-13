@@ -82,9 +82,9 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 
 ## Versions [designer's call]
 
-- **From the commits**, as in Home Control: since the last `v*` tag, a `feat` raises the minor version, a `fix` or
-  `perf` the patch; a breaking change raises the minor version while the project is below 1.0. `docs`, `test`, `ci`,
-  `build`, `refactor` and `chore` release nothing. The first release, with no tag yet, is `v0.1.0`.
+- **From the commits**, as in Home Control: since the last `v*` tag, a `feat` raises the minor version, a `fix`,
+  `perf` or `revert` the patch; a breaking change raises the minor version while the project is below 1.0. `docs`,
+  `test`, `ci`, `build`, `refactor` and `chore` release nothing. The first release, with no tag yet, is `v0.1.0`.
 - **Below 1.0:** the action works out 1.0.0 for a breaking change. `scripts/ci/plan-version.sh` makes that the next
   minor version, 0.3.2 → 0.4.0, and says so in the run's summary; with no tag yet, the action gives 0.1.0 whatever
   the commits. Reaching 1.0 is a deliberate change to that script; from 1.0 on, the action's version stands. The job
