@@ -207,6 +207,8 @@
     'select',
     'textarea',
     'summary',
+    'video[controls]',
+    'audio[controls]',
     '[contenteditable]:not([contenteditable="false" i])',
     ...ROLES.map((role) => `[role="${role}" i]`),
   ].join(', ');
@@ -225,6 +227,8 @@
     '[tabindex]',
     '[contenteditable]:not([contenteditable="false" i])',
   ].join(', ');
+  /** A player with the browser's own controls: OK plays or pauses it. */
+  const PLAYERS = 'video[controls], audio[controls]';
   /** What Return activates by itself, as from a keyboard: links, buttons, form controls and `summary`. */
   const NATIVE = 'a[href], area[href], button, input, select, textarea, summary';
   /** The single-line fields one types in: ← and → move their caret. */
@@ -283,7 +287,7 @@
     pending = null;
     if (arrow === null || arrow.event !== event || event.defaultPrevented) return;
     if (deepActive() !== arrow.active) return;
-    if (move(arrow.direction, arrow.active)) consume(event, false);
+    if (chooseOption(arrow.active, arrow.direction) || move(arrow.direction, arrow.active)) consume(event, false);
   }
 
   function onKeyUp(event, capturing) {
@@ -414,7 +418,7 @@
     return !/^\s*$/.test(rest.toString());
   }
 
-  /** Whether the field's suggestions are open: it says so, it points at one of them, or its own list has text to match. */
+  /** Whether the field's suggestions are open: it says so, it points at one, or its own list has text to match. */
   function suggests(element) {
     const combobox = element.closest('[role="combobox" i]');
     if (element.getAttribute('aria-expanded') === 'true' || combobox?.getAttribute('aria-expanded') === 'true') {
@@ -444,20 +448,56 @@
 
   /**
    * OK on what the arrows focused, when Return would not activate it by itself: a click, as a user's. True when it
-   * clicked; the key, which has done its work, then goes no further, so that a page that also takes Return on the
+   * acted; the key, which has done its work, then goes no further, so that a page that also takes Return on the
    * element does not act twice.
+   * - A checkbox or a radio button is ticked, as a click would: Return alone would not, and in a form it may submit
+   *   the form.
+   * - A `select` keeps its Return, which in a form may submit it (WebKit on the Mac does): ← and → choose its option.
+   * - A player with the browser's own controls plays or pauses, as its own button would.
    */
   function activate() {
     const element = deepActive();
-    if (!element || element !== focused || element.matches(NATIVE) || element.isContentEditable) return false;
+    if (!element || element !== focused || element.isContentEditable) return false;
+    if (element.localName === 'select') return true;
+    if (element.localName === 'input' && (element.type === 'checkbox' || element.type === 'radio')) {
+      element.click();
+      return true;
+    }
+    if (element.matches(NATIVE)) return false;
+    if (element.matches(PLAYERS)) {
+      if (element.paused) Promise.resolve(element.play()).catch(() => {});
+      else element.pause();
+      return true;
+    }
     clickAsAUser(element);
     return true;
   }
 
   /**
+   * In a single `select` the arrows focused, ← and → choose the option before or after the chosen one, as a keyboard
+   * does in some browsers, with the events a user's choice fires; true when one was chosen. At the first or the last,
+   * the arrow moves the focus on.
+   */
+  function chooseOption(element, direction) {
+    if (element !== focused || element.localName !== 'select' || element.multiple || element.size > 1) return false;
+    if (direction !== 'left' && direction !== 'right') return false;
+    const step = (direction === 'right') !== rightToLeft(element) ? 1 : -1;
+    const options = element.options;
+    for (let index = element.selectedIndex + step; index >= 0 && index < options.length; index += step) {
+      if (options[index].disabled || options[index].parentElement?.disabled) continue;
+      element.selectedIndex = index;
+      element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Clicks where a user would: at the middle of the element's part on screen, on whatever lies there inside it (the
-   * link that fills a clickable row), else on the element itself. The click comes while the page handles the user's
-   * key, so full screen, sound and pop-ups it starts are allowed as after a user's click.
+   * link that fills a clickable row), else on the element itself. As a user's click, it comes with the pointer and
+   * mouse presses before it: a page's dropdown that opens on `mousedown` opens. It comes while the page handles the
+   * user's key, so full screen, sound and pop-ups it starts are allowed as after a user's click.
    */
   function clickAsAUser(element) {
     const box = element.getBoundingClientRect();
@@ -466,11 +506,19 @@
     const root = element.getRootNode();
     const hit = typeof root.elementFromPoint === 'function' ? root.elementFromPoint(x, y) : null;
     const target = hit && holds(element, hit) ? hit : element;
+    const at = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0 };
+    // As a browser does, a page that cancels the pointer's press gets no mouse press for it, but still the click.
+    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    const pointers = typeof PointerEvent === 'function';
+    const pressed = !pointers || target.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+    if (pressed) target.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1, detail: 1 }));
+    if (pointers) target.dispatchEvent(new PointerEvent('pointerup', { ...pointer, buttons: 0 }));
+    if (pressed) target.dispatchEvent(new MouseEvent('mouseup', { ...at, buttons: 0, detail: 1 }));
     // An SVG element has no click().
     if (typeof target.click === 'function') {
       target.click();
     } else {
-      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window }));
+      target.dispatchEvent(new MouseEvent('click', { ...at, detail: 1 }));
     }
   }
 

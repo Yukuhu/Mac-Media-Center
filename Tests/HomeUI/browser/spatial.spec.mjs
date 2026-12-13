@@ -276,7 +276,10 @@ test('a focus scrolled out of sight is no place to start from: the next arrow ta
 });
 
 test('a focus scrolled out of sight: ↓ comes into the view at its top, past a pinned header', async ({ page }) => {
-  const links = Array.from({ length: 12 }, (_, i) => `<a id="l${i}" href="#l${i}" ${place(100, 200 + i * 300, 300, 60)}>${i}</a>`);
+  const links = Array.from(
+    { length: 12 },
+    (_, i) => `<a id="l${i}" href="#l${i}" ${place(100, 200 + i * 300, 300, 60)}>${i}</a>`,
+  );
   await open(page, {
     [SITE]: `<header style="position:fixed;left:0;top:0;width:100%;height:80px;background:#eee">
         <a id="logo" href="#logo" style="position:absolute;left:10px;top:10px;width:120px;height:60px">Logo</a>
@@ -297,11 +300,11 @@ test('a focus scrolled out of sight: ↓ comes into the view at its top, past a 
 
 test('when the page replaces the focused element, the next arrow starts where it was', async ({ page }) => {
   // As a single-page app's filter bar does when a filter is chosen: it is rebuilt, and the focus falls to the body.
-  const chip = (id, left) => `<a id="${id}" href="#${id}" ${place(left, 300, 200, 60)}>${id}</a>`;
+  const chip = (id, left, top = 300) => `<a id="${id}" href="#${id}" ${place(left, top, 200, 60)}>${id}</a>`;
   await open(page, {
     [SITE]: `<a id="logo" href="#logo" ${place(10, 10, 120, 60)}>Logo</a>
       <div id="bar">${chip('c1', 100)}${chip('c2', 400)}${chip('c3', 700)}</div>
-      ${chip('d1', 100).replace('300', '600')}${chip('d2', 400).replace('300', '600')}${chip('d3', 700).replace('300', '600')}`,
+      ${chip('d1', 100, 600)}${chip('d2', 400, 600)}${chip('d3', 700, 600)}`,
   });
   await press(page, 'ArrowDown', 'ArrowDown', 'ArrowRight');
   await expectFocus(page, 'c2');
@@ -391,6 +394,108 @@ test('OK on a link goes where it leads; on a pointer-style element it clicks onc
   expect(await page.evaluate(() => [window.enters, window.seen])).toEqual([0, ['Enter']]);
 });
 
+test('OK presses and releases as a user’s click does: a dropdown that opens on mousedown opens', async ({
+  page,
+}) => {
+  // As Select2 (WooCommerce's checkout) makes a country field: a span the page made keyboard-operable, which opens on
+  // mousedown and ignores a click.
+  await open(page, {
+    [SITE]: `<span id="country" role="combobox" tabindex="0" ${place(100, 100, 300, 50, 'cursor:pointer')}>
+        Germany
+      </span>
+      <script>
+        window.events = [];
+        window.opened = 0;
+        const country = document.getElementById('country');
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+          country.addEventListener(type, (event) => events.push(event.type));
+        }
+        country.addEventListener('mousedown', (event) => { opened += 1; event.preventDefault(); });
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'country');
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => window.opened)).toBe(1);
+  expect(await page.evaluate(() => window.events)).toEqual([
+    'pointerdown',
+    'mousedown',
+    'pointerup',
+    'mouseup',
+    'click',
+  ]);
+  await expectSeen(page, []);
+});
+
+test('OK ticks a checkbox or a radio button, and a select keeps its Return; ← → choose its option', async ({
+  page,
+}) => {
+  await open(page, {
+    [SITE]: `<form id="form" action="#sent">
+        <select id="size" ${place(100, 100, 200, 50)}>
+          <option>S</option><option disabled>M</option><option>L</option><option>XL</option>
+        </select>
+        <input id="gift" type="checkbox" ${place(100, 300, 40, 40)}>
+        <input id="fast" type="radio" name="ship" ${place(100, 400, 40, 40)}>
+        <button id="apply" ${place(100, 500, 200, 50)}>Apply</button>
+      </form>
+      <a id="next" href="#next" ${place(400, 100, 200, 50)}>Next</a>
+      <script>
+        window.sent = 0;
+        window.changes = [];
+        const form = document.getElementById('form');
+        form.addEventListener('submit', (event) => { sent += 1; event.preventDefault(); });
+        const size = document.getElementById('size');
+        size.addEventListener('input', () => changes.push('input:' + size.value));
+        size.addEventListener('change', () => changes.push('change:' + size.value));
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'size');
+  // → skips the option that cannot be chosen, and leaves the field after the last.
+  await press(page, 'ArrowRight');
+  await expect.poll(() => page.evaluate(() => window.changes)).toEqual(['input:L', 'change:L']);
+  await press(page, 'ArrowRight', 'ArrowLeft', 'ArrowLeft');
+  await expect.poll(() => page.evaluate(() => document.getElementById('size').value)).toBe('S');
+  // At the first, with nothing to its left, ← goes to the page; Return does not.
+  await press(page, 'ArrowLeft', 'Enter');
+  await expectSeen(page, ['ArrowLeft']);
+  expect(await focused(page)).toBe('size');
+  await press(page, 'ArrowRight', 'ArrowRight', 'ArrowRight');
+  await expectFocus(page, 'next');
+
+  await press(page, 'ArrowLeft', 'ArrowDown');
+  await expectFocus(page, 'gift');
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => document.getElementById('gift').checked)).toBe(true);
+  await press(page, 'ArrowDown', 'Enter');
+  await expect.poll(() => page.evaluate(() => document.getElementById('fast').checked)).toBe(true);
+  await expectSeen(page, ['ArrowLeft']);
+  expect(await page.evaluate(() => [window.sent, location.hash])).toEqual([0, '']);
+});
+
+test('OK plays or pauses a player with the browser’s own controls', async ({ page }) => {
+  // The player's own play() and pause() are stood in for: no media plays in the test.
+  await open(page, {
+    [SITE]: `<video id="player" controls ${place(100, 100, 480, 270)}></video>
+      <script>
+        window.calls = [];
+        const player = document.getElementById('player');
+        let playing = false;
+        Object.defineProperty(player, 'paused', { configurable: true, get: () => !playing });
+        player.play = () => { playing = true; calls.push('play'); return Promise.reject(new Error('no media')); };
+        player.pause = () => { playing = false; calls.push('pause'); };
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'player');
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => window.calls)).toEqual(['play']);
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => window.calls)).toEqual(['play', 'pause']);
+  await expectSeen(page, []);
+});
+
 test('nested pointer-style rows take one ↓ each; OK on a row clicks where a user would', async ({ page }) => {
   const row = (i) => `<div id="r${i}" ${place(100, 100 + i * 140, 600, 100, 'cursor:pointer')}>
       <div id="r${i}-inner" style="cursor:pointer;padding:10px">
@@ -427,7 +532,10 @@ test('a single-line field keeps ← and → while its caret can move that way, a
   await expectFocus(page, 'field');
   await page.keyboard.type('ab');
   const caret = () =>
-    page.evaluate(() => [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd]);
+    page.evaluate(() => {
+      const { id, selectionStart, selectionEnd } = document.activeElement;
+      return [id, selectionStart, selectionEnd];
+    });
   const putCaret = (start, end = start) =>
     page.evaluate(([start, end]) => document.getElementById('field').setSelectionRange(start, end), [start, end]);
 
@@ -625,7 +733,10 @@ test('written right to left, a field’s ← moves towards its end and → leave
   await open(page, {
     [SITE]: `<input id="field" dir="rtl" value="שלום" ${place(100, 100, 300, 50)}>
       <a id="right" href="#right" ${place(500, 100, 150, 50)}>Right</a>
-      <script>document.getElementById('field').focus(); document.getElementById('field').setSelectionRange(0, 0);</script>`,
+      <script>
+        document.getElementById('field').focus();
+        document.getElementById('field').setSelectionRange(0, 0);
+      </script>`,
   });
   await expectFocus(page, 'field');
   await press(page, 'ArrowLeft');
