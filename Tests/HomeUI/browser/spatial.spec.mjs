@@ -11,7 +11,10 @@ const SOURCE = readFileSync(
   'utf8',
 );
 const PLACEHOLDER = '/* MMC_SKIPPED_HOSTS */ []';
-/** The fixed list of hosts the script stays off; the Mac adds the hosts the catalogue's websites claim. */
+/**
+ * The fixed list of hosts the script stays off (`SpatialNavigation.alwaysSkipped`, in its order); the Mac adds the
+ * hosts the catalogue's websites claim.
+ */
 const SKIPPED = [
   'netflix.com',
   'disneyplus.com',
@@ -22,6 +25,29 @@ const SKIPPED = [
   'dazn.com',
   'youtube.com',
   'youtu.be',
+  'tv.apple.com',
+  'youtube-nocookie.com',
+  'youtubekids.com',
+  'amazon.ae',
+  'amazon.ca',
+  'amazon.co.jp',
+  'amazon.co.za',
+  'amazon.com.au',
+  'amazon.com.be',
+  'amazon.com.br',
+  'amazon.com.mx',
+  'amazon.com.tr',
+  'amazon.eg',
+  'amazon.es',
+  'amazon.fr',
+  'amazon.ie',
+  'amazon.in',
+  'amazon.it',
+  'amazon.nl',
+  'amazon.pl',
+  'amazon.sa',
+  'amazon.se',
+  'amazon.sg',
 ];
 const SITE = 'https://site.test/';
 const RING = '[data-mmc-focus-ring]';
@@ -1285,13 +1311,16 @@ test('markup that takes a document’s or a form’s property by its name change
 test('on a skipped host and its subdomains the script does nothing', async ({ page }) => {
   const NETFLIX = 'https://www.netflix.com/';
   const YOUTUBE = 'https://m.youtube.com/';
-  await open(page, { [SITE]: GRID, [NETFLIX]: GRID, [YOUTUBE]: GRID });
+  const PLAYER = 'https://www.youtube-nocookie.com/embed/x';
+  const APPLE = 'https://tv.apple.com/';
+  const STORE = 'https://www.amazon.fr/gp/video/';
+  await open(page, { [SITE]: GRID, [NETFLIX]: GRID, [YOUTUBE]: GRID, [PLAYER]: GRID, [APPLE]: GRID, [STORE]: GRID });
   // The same page elsewhere gets the ring: what follows is the skipping, not a page with nothing to focus.
   await press(page, 'ArrowDown');
   await expectFocus(page, 'c0');
   expect(await ring(page)).toBe('shown');
 
-  for (const url of [NETFLIX, YOUTUBE]) {
+  for (const url of [NETFLIX, YOUTUBE, PLAYER, APPLE, STORE]) {
     await page.goto(url);
     await press(page, 'ArrowDown');
     await expectSeen(page, ['ArrowDown']);

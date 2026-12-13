@@ -32,7 +32,10 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         #expect(
             SpatialNavigation.alwaysSkipped == [
                 "netflix.com", "disneyplus.com", "primevideo.com", "amazon.com", "amazon.de", "amazon.co.uk",
-                "dazn.com", "youtube.com", "youtu.be",
+                "dazn.com", "youtube.com", "youtu.be", "tv.apple.com", "youtube-nocookie.com", "youtubekids.com",
+                "amazon.ae", "amazon.ca", "amazon.co.jp", "amazon.co.za", "amazon.com.au", "amazon.com.be",
+                "amazon.com.br", "amazon.com.mx", "amazon.com.tr", "amazon.eg", "amazon.es", "amazon.fr", "amazon.ie",
+                "amazon.in", "amazon.it", "amazon.nl", "amazon.pl", "amazon.sa", "amazon.se", "amazon.sg",
             ])
         // A world of its own: the page's scripts cannot reach it, and neither can Jellyfin's playback script.
         #expect(SpatialNavigation.world == "mmc-navigation")
@@ -43,6 +46,7 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         let hosts = SpatialNavigation.skippedHosts(in: registry)
         let named = [
             "youtube.com", "youtu.be", "primevideo.com", "dazn.com", "netflix.com", "disneyplus.com", "amazon.de",
+            "tv.apple.com", "youtube-nocookie.com", "amazon.fr",
         ]
         for host in named {
             #expect(hosts.contains(host), "\(host) is not skipped: \(hosts)")
@@ -59,8 +63,12 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         // The shipped registry's websites are all in the fixed list too, so this one proves that the registry is read.
         #expect(
             SpatialNavigation.skippedHosts(in: try registryWithOtherWebsites()) == [
-                "amazon.co.uk", "amazon.com", "amazon.de", "dazn.com", "disneyplus.com", "netflix.com", "news.example",
-                "papers.example", "primevideo.com", "shop.example.org", "youtu.be", "youtube.com",
+                "amazon.ae", "amazon.ca", "amazon.co.jp", "amazon.co.uk", "amazon.co.za", "amazon.com",
+                "amazon.com.au", "amazon.com.be", "amazon.com.br", "amazon.com.mx", "amazon.com.tr", "amazon.de",
+                "amazon.eg", "amazon.es", "amazon.fr", "amazon.ie", "amazon.in", "amazon.it", "amazon.nl", "amazon.pl",
+                "amazon.sa", "amazon.se", "amazon.sg", "dazn.com", "disneyplus.com", "netflix.com", "news.example",
+                "papers.example", "primevideo.com", "shop.example.org", "tv.apple.com", "youtu.be",
+                "youtube-nocookie.com", "youtube.com", "youtubekids.com",
             ])
     }
 

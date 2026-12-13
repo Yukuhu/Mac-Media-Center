@@ -11,10 +11,14 @@ public enum SpatialNavigation {
 
     /// The hosts the script stays off whatever the registry holds: the catalogue's services, and those the catalogue
     /// may hold one day (D18: no helper script on a catalogue service, Netflix's never). A link from a website may
-    /// lead to any of them in the `web` surface.
+    /// lead to any of them in the `web` surface. After the design's nine: Apple TV+'s web app, YouTube's other
+    /// players, and Amazon's other storefronts, as Prime Video plays on Amazon's own sites too.
     public static let alwaysSkipped = [
         "netflix.com", "disneyplus.com", "primevideo.com", "amazon.com", "amazon.de", "amazon.co.uk", "dazn.com",
-        "youtube.com", "youtu.be",
+        "youtube.com", "youtu.be", "tv.apple.com", "youtube-nocookie.com", "youtubekids.com", "amazon.ae", "amazon.ca",
+        "amazon.co.jp", "amazon.co.za", "amazon.com.au", "amazon.com.be", "amazon.com.br", "amazon.com.mx",
+        "amazon.com.tr", "amazon.eg", "amazon.es", "amazon.fr", "amazon.ie", "amazon.in", "amazon.it", "amazon.nl",
+        "amazon.pl", "amazon.sa", "amazon.se", "amazon.sg",
     ]
 
     /// Every host a website in `registry` claims, and `alwaysSkipped`: lowercased, each once, sorted. The script stays
