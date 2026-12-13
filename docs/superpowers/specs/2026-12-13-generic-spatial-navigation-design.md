@@ -94,8 +94,13 @@ field the arrows cannot type in); a script that reaches a catalogue service's pa
 
 1. A news site and a shop from a Home Control pinned link: the arrows reach the menus and articles, OK opens them, Back
    goes back.
-2. A page with a video: OK starts it; in full screen, ← and → seek.
+2. A page with a video: OK starts it; in full screen, ← and → seek. A player embedded from another site (YouTube's,
+   Vimeo's) lies in a frame, which the arrows do not reach (frames are a non-goal): there only the pointer starts it
+   **[designer's call]**.
 3. A search field: the arrows reach it, the on-screen keyboard, opened as today, types into it, and ↓ leaves it.
+4. A form with a `select`: ← and → choose its option, OK does not submit the form, and ↓ leaves it. With nothing below
+   it, ↓ goes to WebKit, which opens the select's menu on the Mac: whether the remote's keys can work that menu is
+   unknown, and if they cannot, the select's ↓ and ↑ should be kept from WebKit too **[designer's call]**.
 
 ## Left to the builder
 
@@ -104,17 +109,19 @@ names of files and functions.
 
 ## As built
 
-Built by [the plan](../plans/2026-12-13-generic-spatial-navigation.md), in four steps, each with its tests.
+Built by [the plan](../plans/2026-12-13-generic-spatial-navigation.md), in four steps, each with its tests. A review
+then found pages where it failed; the fixes, each with its tests, are in the decisions below.
 
 ### Files
 
 - `Sources/MMCHome/Resources/navigation/spatial.js`: the script, a classic script with no dependencies.
-  - Its pure core comes first: `skips` (whether a host is skipped) and `pick` (which candidate an arrow takes). With
-    the global `MMC_SPATIAL_CORE_ONLY` set to true, the script hands the core over as `mmcSpatialCore` and stops, so
-    that Node can test it without a page.
+  - Its pure core comes first: `skips` (whether a host is skipped), `pick` (which candidate an arrow takes) and
+    `enter` (which one an arrow takes coming into the view from its edge). With the global `MMC_SPATIAL_CORE_ONLY`
+    set to true, the script hands the core over as `mmcSpatialCore` and stops, so that Node can test it without a
+    page.
   - The skipped hosts are written in as a JSON array, in place of `/* MMC_SKIPPED_HOSTS */ []`.
-  - In a page it adds one capturing `keydown` listener on `window`, and nothing else until an arrow first moves the
-    focus.
+  - In a page it adds four listeners on `window`, `keydown` and `keyup` each while capturing and while bubbling, and
+    nothing else until an arrow first moves the focus.
 - `Package.swift`: the `navigation` folder is one of MMCHome's resources.
 - `Sources/MMCHome/SpatialNavigation.swift`: `SpatialNavigation`, portable.
   - `world`: `mmc-navigation`, the content world's name.
@@ -129,15 +136,23 @@ Built by [the plan](../plans/2026-12-13-generic-spatial-navigation.md), in four 
 
 ### Tests
 
-- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (16 tests): the core, loaded in a context with no page.
+- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (21 tests): the core, loaded in a context with no page.
   - Skipped hosts: subdomains, case, a trailing dot, empty names.
-  - Picks: a grid, uneven layouts, cells that touch, reach, and a pick that does not depend on the candidates' order.
+  - Picks: a grid, uneven layouts, cells that touch, reach, a pick that does not depend on the candidates' order, the
+    weight across the arrow, a page written right to left, controls laid over others (every stop reached from every
+    other), and coming into the view from its edge.
   - The placeholder is there once.
-- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (17 tests, no mmc-sim): fixture pages served through
+- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (45 tests, no mmc-sim): fixture pages served through
   `page.route`, every other request refused, the script added with the fixed list written in, and real key presses.
-  - Beyond the list above: a focus scrolled out of sight, a part of the page that scrolls by itself, nested
-    pointer-style rows, editable text, what never counts as a candidate, containers that take focus, a page whose
-    whole body is pointer-style, a focus trap, and a modal dialog.
+  - Beyond the list above: a focus scrolled out of sight or replaced by the page, a part of the page that scrolls by
+    itself, nested pointer-style rows, editable text, what never counts as a candidate, containers that take focus, a
+    page whose whole body is pointer-style, a focus trap, and a modal dialog.
+  - And, from the review: the page's own widgets that take the arrows, key-ups, sticky headers and fixed bars, an open
+    menu's panel, layers marked modal, a modal dialog in a shadow root, a candidate that refuses the focus, smooth
+    scrolling, what a box clips away, links measured by what they show, a backdrop, open shadow roots, comboboxes,
+    textareas, ranges, a page written right to left, OK on a dropdown that opens on mousedown, checkboxes, selects and
+    players, the ring's closed root, its pixels and its redrawing, markup that shadows a document's properties, and
+    the style reads of an arrow on a page of 20,000 elements.
   - CI runs it in its WebKit and Chromium jobs, in Playwright's builds of both engines on Linux. The machine it was
     built on could run Chromium only.
 - **Swift on Linux**, `Tests/MMCHomeTests/SpatialNavigationTests.swift` (8 tests): the fixed list; the shipped
@@ -146,11 +161,13 @@ Built by [the plan](../plans/2026-12-13-generic-spatial-navigation.md), in four 
 - **Swift on CI's macOS job**, `Tests/MMCMacTests/ServiceSurfaceTests.swift` (2 tests, which compile and run only
   there), through the home window as the app sends the keys:
   - ↓ three times moves the focus over two links onto a pointer-style row. After the first ↓ there is one ring
-    element, a child of `documentElement`, shown, whose shadow root the page cannot open. OK clicks the row once, and
-    no link opens. The page's own listener sees none of the keys the script used. The page replaces its own
-    `focus()`, and the script never calls it: in its own world it keeps WebKit's.
-  - The same page at `https://www.netflix.com/browse`: ↓ reaches the page's listener unprevented, the focus stays on
-    the body, there is no ring element, and the page's `focus()` is never called.
+    element, a child of `documentElement`, shown, lying on the focused link, with a shadow root the page cannot open.
+    OK clicks the row once, and no link opens. The page's own listeners hear none of the keys the script used, nor
+    their key-ups. A listener in the page's head that captures hears the arrows, which the script decides once the
+    page has had them, but not Return, which it decides first: so the script was added before the page's own scripts
+    ran. The page replaces its own `focus()`, and the script never calls it: in its own world it keeps WebKit's.
+  - The same page at `https://www.netflix.com/browse`: ↓ and its key-up reach the page's listeners unprevented, the
+    focus stays on the body, there is no ring element, and the page's `focus()` is never called.
 
 ### What the design left to the builder
 
@@ -170,15 +187,27 @@ Where one changes a line the owner approved above, it says so.
     → it always wins, so that the arrows keep to a row. For ↑ and ↓ it wins unless one to the side lies wholly nearer
     and scores lower, so that the next row is not skipped for being a little to the side.
   - With none in line, the lowest score wins. Among equals, the page's order decides.
+  - A candidate laid wholly over the focused one (a wishlist button on a product card, a carousel's arrows on a
+    slide), or one the focused one is laid over, counts for the arrow its middle lies towards from the focused one's
+    middle, and comes before anything beyond. So the card's → reaches the button in its top right corner, and the
+    button's ← or ↓ comes back to the card. One laid at the very middle is not reached this way.
 - **G2, the first arrow.** Of the candidates on screen, the one whose top left corner is nearest the view's, in a
-  straight line.
+  straight line. On a page written right to left, its top right corner, changing "nearest the view's top left" for
+  such pages.
 - **G3, reach.** With something focused, an arrow looks no further than one view's length beyond the view.
   - It also leaves out candidates wholly behind the view (the user scrolled past them), and those wholly beside it
-    across the arrow: ↓ does not reach a carousel item hidden off to the right, but → does.
+    across the arrow: ↓ does not reach an item of a row the user can scroll, lying off to the right, but → does
+    (one a box clips away is no stop at all, G7).
   - With nothing within reach, the key goes to the page, so a long text with no link in it still scrolls.
-- **G4, where an arrow starts.** From the candidate that is, or holds, the focused element, if it is on screen. A focus
-  off screen, or on something that is not a candidate (a `main` or a heading that a single-page app focuses), starts
-  afresh, as with nothing focused.
+- **G4, where an arrow starts.** From the candidate that is, or holds, the focused element, if it is on screen.
+  - When the element the arrows focused leaves the page (a filter bar the page rebuilt), the focus falls to the body:
+    the next arrow starts from where that element was last drawn, if that is on screen.
+  - A focus off screen, or one that left the page from somewhere now off screen, comes into the view from the side the
+    arrow moves away from: ↓ takes the first candidate at or below the view's top edge, past what is fixed or sticky
+    there (a header), unless nothing else lies that way. So ↓ after reading down a long page no longer jumps up to the
+    header's logo.
+  - A focus on something that is not a candidate (a `main` or a heading that a single-page app focuses) starts afresh,
+    as with nothing focused.
 - **G5, a `tabindex`, changing "elements with a `tabindex`".** Only a tabindex of 0 or more makes a candidate. A
   negative one lets the page's scripts focus an element, not the user, and would hold the focus. Neither `html` nor
   `body` is ever a candidate.
@@ -187,33 +216,76 @@ Where one changes a line the owner approved above, it says so.
     a pointer-style element that fits in the view is one stop. Nothing inside it is a candidate, so a button inside a
     clickable card cannot be reached on its own: the arrows stop on the card.
   - Any other candidate that holds candidates (a region with a tabindex, a pointer-style wrapper larger than the view)
-    gives way to them.
+    gives way to them. So does a pointer-style element as large as the view: the backdrop behind a dialog, which
+    closes it when clicked.
+  - Only the outermost of a pointer-style run counts. Under a pointer-style body, or in a pointer-style list taller
+    than the view, every element is pointer-style, so a card the page made clickable cannot be told from the rest:
+    only links and other controls are stops there.
 - **G7, visible, beyond the rules above.**
   - At least 2 px each way, and `pointer-events` not `none`.
   - Not transparent, nor inside something transparent or a closed `details` (`checkVisibility`, where the engine has
     it). So a real input laid transparently over a custom control is left out, unless its label is pointer-style.
-  - Not wholly outside the view in a fixed part of the page that nothing scrolls, such as a drawer parked off to the
-    side. A menu parked off the page by `position: absolute` or a transform stays reachable, unless it is hidden,
-    inert or `aria-hidden`.
+  - Not cut off by a box it lies in. The walk carries the part of the view where what it visits could be seen, now or
+    by scrolling:
+    - `overflow: hidden` or `clip` cuts it to the box, along that way: a closed accordion's panel, a carousel's other
+      slides. A box cut to nothing is not entered at all.
+    - `auto` or `scroll` lets the user scroll it into the box, but not to before the box's start. A box of either kind
+      that lies wholly where no one can see it, such as a fixed drawer that scrolls, parked off the view, is not
+      entered.
+    - A fixed part shows only what is on screen. Something placed absolutely is cut only by the box it is placed in.
+    - The page itself cannot be scrolled to before its start, nor sideways while its overflow is hidden that way.
+  - This changes "A menu parked off the page by `position: absolute` or a transform stays reachable": one parked before
+    the page's start, or past an edge the page cannot be scrolled to, is no stop; one the page can be scrolled to is.
+  - Not covered: something else, neither in it nor around it nor its label, lies on its middle and on four points
+    around it, such as a sticky header, a cookie bar, or an open menu's panel. This is looked at for the pick only, and
+    the next is picked (20 at most).
 - **G8, where it looks.** The walk goes into open shadow roots; what lies in a closed one is out of its reach. While a
-  modal dialog is open, only what is in it counts.
-- **G9, keys.** None while an input method composes text. When the page does not let the focus go (a focus trap, an
-  inert part), the key goes on to the page.
+  modal dialog is open, only what is in it counts, a dialog opened modal in a shadow root too (Material's
+  `md-dialog`). While a layer the page marks with `aria-modal="true"` (a consent wall, a lightbox) holds a candidate on
+  screen, only what is in the last such layer counts.
+- **G9, keys, changing "A key that moved the focus goes no further".**
+  - None while an input method composes text.
+  - An arrow is decided once it has been through the page, as it comes back up to the window. If the page prevented
+    it, or moved the focus itself, the page used it, and the script does nothing: a slideshow, tabs or a game that
+    takes the arrows keeps them. So the page's own listeners hear an arrow before the script moves the focus; one
+    added on the window after the script's still does not.
+  - Return is decided first, before the page hears it, so that a click and the page's own Return do not both act.
+  - The key-up of a key the script used is kept from the page at the same point, so that a page that acts on key-up
+    does not act twice.
+  - When the page does not let the focus go (a focus trap, an inert part), the page is left as it was: the tabindex
+    the script gave goes, and a focus the page moved elsewhere comes back. The next candidate is then tried, three in
+    all, before the key goes on to the page.
 - **G10, OK, changing "OK (Return)" and "one that did not is left alone".**
   - The click lands where a user's would: at the middle of the element's part on screen, on whatever lies there inside
     it (the link that fills a clickable row), else on the element itself. An SVG element, which has no `click()`, gets
     a click event.
+  - Before the click come the pointer's and the mouse's press and release, at the same point, as with a user's click:
+    a dropdown that opens on `mousedown` (Select2, in WooCommerce's checkout) opens.
+  - A checkbox or a radio button the arrows focused is ticked with a click, and its Return goes no further: Return
+    alone does not tick it, and in a form it may submit the form.
+  - A `select` the arrows focused keeps its Return, which on the Mac submits its form. ← and → choose the option
+    before or after, past those that cannot be chosen, with the `input` and `change` events a user's choice fires; at
+    the first or the last, they move the focus on. ↑ and ↓ leave it. A select of several lines gets no rule of its
+    own: an arrow moves the focus when a candidate lies that way.
+  - A `video` or `audio` with the browser's own controls is a candidate, and OK plays or pauses it.
   - Only the element the arrows focused is clicked. If the page or the pointer has moved the focus since, Return goes
     to the page.
   - A Return that became a click goes no further, so that a page that also takes Return on the element does not act
     twice. The design left alone every key that did not move the focus.
   - Editable text keeps its Return, for a new line. The design would have clicked it.
-- **G11, text fields, changing "Text fields" for email and number fields.**
+- **G11, text fields, changing "Text fields".**
   - The single-line fields are those of type text, search, url, tel, password, email and number.
-  - With text selected, ← and → stay in the field, to end the selection.
+  - With text selected, the arrows stay in the field, to end the selection.
   - An email or number field does not say where its caret is, so ← and → leave it only while it is empty.
-  - Range, radio, `select` and date fields get no rule of their own: an arrow moves the focus when a candidate lies
-    that way.
+  - A field whose suggestions are open keeps ↑ and ↓, for the page to move through them: it, or the combobox around
+    it, says `aria-expanded="true"`, it names an active suggestion (`aria-activedescendant`), or it has a list of its
+    own (`list`) and holds text. Closed, ↓ leaves it.
+  - A `textarea` or editable text, changing "every arrow stays inside": ← and ↑ leave it from its start, → and ↓ from
+    its end, and every arrow while it is empty. A page that focuses one as it loads (Google's search box) no longer
+    keeps the arrows from the page. Return stays with it.
+  - A range keeps ← and → until it is at its least or its most; ↑ and ↓ leave it.
+  - Written right to left, ← and → swap: ← moves towards the field's end.
+  - Radio and date fields get no rule of their own: an arrow moves the focus when a candidate lies that way.
 - **G12, the ring.**
   - 4 px of white (0.25rem at the browser's own text size, whatever size the page sets) just outside the element's
     box, with rounded corners, a thin dark line on each side of the white, and a soft dark shadow.
@@ -222,14 +294,20 @@ Where one changes a line the owner approved above, it says so.
     move, and again if the page drops it.
   - Where the engine has popovers, it is one, shown again at each move so that it sits above modal dialogs. Elsewhere
     it has the highest z-index.
-  - It is redrawn on any scroll, on resize, when the focus changes, on entering or leaving full screen, and when the
-    element or the page changes size.
+  - While it shows, it is drawn again at each frame, and its styles are written only when it moved: what it surrounds
+    may move with no event to say so (a carousel that slides on by itself, a transform). While it is hidden, it waits
+    for the focus or full screen to change.
+  - It surrounds what the element shows (G20).
 - **G13, skipped hosts.** A host with a trailing dot (`www.netflix.com.`) names the same host, and is skipped too. On a
   skipped host the script still starts, as in any page of the `web` surface: it reads the host, and stops before it
   listens to a key or touches the page.
-- **G14, the fixed list.** The code gives a reason for it that the design does not: it holds the catalogue's services,
-  and those the catalogue may hold one day. Today it adds Disney+ and Amazon's own sites (`amazon.com`, `amazon.de`,
-  `amazon.co.uk`) to the registry's hosts.
+- **G14, the fixed list, changing the list in "Where".** The code gives a reason for it that the design does not: it
+  holds the catalogue's services, and those the catalogue may hold one day. After the design's nine it holds
+  `tv.apple.com` (Apple TV+, in the main design's catalogue), `youtube-nocookie.com` and `youtubekids.com` (YouTube's
+  other players), and Amazon's other storefronts (`amazon.ae`, `.ca`, `.co.jp`, `.co.za`, `.com.au`, `.com.be`,
+  `.com.br`, `.com.mx`, `.com.tr`, `.eg`, `.es`, `.fr`, `.ie`, `.in`, `.it`, `.nl`, `.pl`, `.sa`, `.se`, `.sg`), as
+  Prime Video plays on Amazon's own sites too. Today it adds Disney+, Amazon's sites, Apple TV+'s and YouTube's other
+  players to the registry's hosts.
 - **G15, the hosts written in.**
   - Only names of a-z, 0-9, dots and dashes, not empty, are written in, so that nothing can end the script's string.
     Others are left out.
@@ -242,29 +320,55 @@ Where one changes a line the owner approved above, it says so.
   - So it fails closed: a script with its empty list would run on every host, Netflix's included.
 - **G17, the surface.** `ServiceSurface` takes the script as an argument and does not look at its own id: `MacApp`
   decides, with `runs(in:)`. So a test can make a `web` surface with the script or without it.
+- **G18, scrolling.** The focused element is scrolled into view at once, even where the page asks for smooth scrolling,
+  so that a second arrow during the scroll finds it on screen. An engine that does not know `instant` scrolls as the
+  page asks. If the element then lies under a fixed or sticky part of the page, it is scrolled to the view's middle.
+- **G19, the page's markup.** A page's elements can take a document's property by name (`<img name="createElement">`),
+  and a form's (`<select name="children">`), in every world. So the script reads the document's properties, and those
+  its walk reads on elements, from the prototypes as they were when it started. If drawing the ring fails all the
+  same, the key that moved the focus still goes no further.
+- **G20, a link's rect.** What a user sees of it:
+  - for a link that wraps onto a second line, its first line, not a box round both;
+  - for an inline element, or one with next to no size (a block link holding only a float), the box round what it
+    shows inside it too, such as an image. Not for one further than any arrow reaches.
 
 ### Limits for the owner to look at
 
-- In a `textarea` or editable text, as approved, the remote's arrows never leave it; only the pointer does.
-- Return on a checkbox or a radio button goes to the browser, as the design says. It does not tick it, and in a form it
-  may submit the form.
-- Every arrow walks the whole page, reading each element's computed style once. It has not been timed on a large page.
+- In a `textarea` or editable text, the arrows leave only from its start or its end (G11).
+- A page that stops an arrow's propagation without preventing it keeps it from the script too: the focus does not
+  move. A page that acts on an arrow without preventing it acts, and the script moves the focus as well (G9).
+- Every arrow walks the whole page, reading each element's computed style once; a test counts the reads on a page of
+  20,000 elements. In Chromium on the machine it was built on, an arrow took about 30 ms there, against the 120 ms
+  between the remote's repeats. WebKit on a Mac has not been timed: CI's WebKit job notes its time in the report.
+- Under a pointer-style body, and in a pointer-style list taller than the view, only links and other controls are
+  stops: a card the page made clickable cannot be told from the rest (G6).
+- A `select`'s menu, which WebKit opens on the Mac for ↓ or ↑ with nothing that way, or for Play/Pause (Space), may not
+  answer the remote's keys (hand check 4).
+- A field with a list of its own (`list`) keeps ↑ and ↓ while it holds text, whether its suggestions show or not.
+- A player embedded from another site lies in a frame, out of the arrows' reach.
 - A dialog or popover that the page opens after the last move shows above the ring until the next move.
 - A button inside a clickable card is reachable only with the pointer (G6).
 - On a catalogue service's page that a link led to in the `web` surface, Netflix's included, WebKit still runs the
-  script, which reads the host and stops at once (G13), as "Where" above says. The README's Legal section says that
-  nothing will be injected into Netflix's pages, in any engine. Whether stopping at once is close enough is the
-  owner's call.
+  script, which reads the host and stops at once (G13), as "Where" above says. The README now says so **[designer's
+  call]**: it promises that no script that acts on Netflix's pages will be injected, rather than none at all. Whether
+  that is close enough to D18 is the owner's call. The other ways, if it is not:
+  - the `web` surface could cancel a main-frame navigation to a catalogue host and open the link in that service's own
+    surface, which never gets the script (redirects would need checking);
+  - or it could remove the user script before such a navigation and add it back after, which needs a macOS test that
+    WebKit applies the change to that navigation's document.
 
 ### What only CI's WebKit and macOS jobs check
 
 - **WebKit** (the browser tests, in CI's WebKit job): that the page scrolls after a ↓ with nothing below; that the
-  click from OK comes with the user's activation; popovers and `:modal`.
+  click from OK comes with the user's activation; popovers and `:modal`; `scrollIntoView`'s `instant`; `PointerEvent`;
+  where a caret and a selection lie after WebKit's own arrows; the time an arrow takes on a large page.
 - **The macOS tests:**
   - that `focus()` moves the page's focus though CI's window is never key;
   - that the page's world and the script's have prototypes of their own, which the check on the page's own `focus()`
     relies on;
-  - that the ring shows in WebKit.
+  - that the ring shows in WebKit, on the focused element, with a closed shadow root;
+  - that the script is added before the page's own scripts run (Return, decided first, never reaches a listener in
+    the page's head).
 - They record, but do not check, whether OK's click came with the user's activation. The browser tests check it,
   where the engine has `navigator.userActivation`.
 - `MacApp`'s own wiring runs in no test: the macOS tests make their surfaces as it does, with `runs(in:)`, whose own
@@ -275,3 +379,7 @@ Where one changes a line the owner approved above, it says so.
 - CI's "Check the app's Jellyfin pieces" step checks that the built app holds Jellyfin's scripts, but not
   `navigation/spatial.js`. One line in that step would:
   `find "$APP/Contents/Resources" -path "*/navigation/spatial.js" | grep -q .`
+- No test shows that the script stays out of frames (`forMainFrameOnly`): Playwright adds its scripts to every frame,
+  and a macOS test would need a key sent into a frame of a window that is never key.
+- Arrows held down are not thinned out when a walk takes longer than the remote's repeats: at the time measured, it
+  does not.
