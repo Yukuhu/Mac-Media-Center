@@ -183,16 +183,20 @@ import Testing
 /// The keys the router would get; a test can wait for them, at most 5 s.
 @MainActor
 private final class SeenKeys {
+    private typealias Waiter = (count: Int, done: CheckedContinuation<Void, any Error>)
+
     var keys: [KeyCommand] = []
     /// How many keys `hear(_:)` got on a thread other than the main one.
     private(set) var offMainThread = 0
-    private var waiter: (count: Int, done: CheckedContinuation<Void, any Error>)?
+    /// The waits still waiting, by their own id: each wait's timer ends only that wait, never a later one.
+    private var waiters: [Int: Waiter] = [:]
+    private var nextWaiter = 0
 
     func hear(_ key: KeyCommand) {
         keys.append(key)
         if !Thread.isMainThread { offMainThread += 1 }
-        if let waiter, keys.count >= waiter.count {
-            self.waiter = nil
+        for (id, waiter) in waiters where keys.count >= waiter.count {
+            waiters[id] = nil
             waiter.done.resume()
         }
     }
@@ -200,12 +204,13 @@ private final class SeenKeys {
     /// Waits, at most 5 s, until `hear(_:)` has got `count` keys.
     func wait(for count: Int) async throws {
         if keys.count >= count { return }
+        let id = nextWaiter
+        nextWaiter += 1
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-            waiter = (count: count, done: done)
+            waiters[id] = (count: count, done: done)
             Task {
                 try? await cancellableSleep(for: .seconds(5))
-                if let waiter = self.waiter {
-                    self.waiter = nil
+                if let waiter = self.waiters.removeValue(forKey: id) {
                     waiter.done.resume(throwing: TimedOut(what: "\(count) keys, after \(self.keys)"))
                 }
             }
