@@ -91,7 +91,7 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   fails when the last release's tag is not major.minor.patch, or is not the version the action counted from (the
   action finds it in `git log`'s output, where a commit message can read like a tag); when the next version is not
   major.minor.patch, or not the last release's next patch, minor or major version; and when `v<version>` is a tag
-  already **[designer's call]**.
+  already **[owner, 2026-12-13]**.
 - **Into the app:** `scripts/build-app.sh` takes the version from `MMC_VERSION`, else from the latest `v*` tag, else
   `0.0.0`. `MacApp.version` reads the bundle's `CFBundleShortVersionString`, as the updater already does, instead of
   a constant in the source that someone had to raise. mmc-sim keeps its own version: it is never released.
@@ -109,7 +109,7 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
   3. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
   4. checks that the signature's designated requirement names the identity's certificate, by the SHA-1 the import
-     printed, so that an app signed by another identity is never packaged **[designer's call]**;
+     printed, so that an app signed by another identity is never packaged **[owner, 2026-12-13]**;
   5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures and,
      again, the key the app carries (`scripts/package-release.sh`);
   6. deletes the keychain and the key file, whatever happened.
@@ -127,7 +127,7 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   secrets are: an identity made and exported as a `.p12`, an update key, and an app built with the key's public half
   and zipped as the release's is. It checks the archive and its signature, that another update key is refused before
   the import, whether its public half is not `PUBLIC_KEY` or the app was not built with it, and that the script left
-  nothing behind **[designer's call]**. So the script a release runs has run before it is needed. Of its refusals,
+  nothing behind **[owner, 2026-12-13]**. So the script a release runs has run before it is needed. Of its refusals,
   only those two are rehearsed: not the app's version, the certificate's SHA-1 or the identity check, which the
   rehearsal's own app, identity and signature always pass.
 - `scripts/release.sh` goes: a release from a Mac would race CI's versions. `scripts/package-release.sh` still
@@ -148,13 +148,13 @@ It shows a row per job, failed tests with their messages, and the version mergin
 - `scripts/tests`: `check-commits.sh` and `code-changed.sh` against the subjects and file lists they must take and
   refuse; `plan-version.sh` with nothing to release, a feat, a breaking change below 1.0 and from 1.0, no tag yet, on a
   pull request and on `main`, and refusing a malformed version or last release, a last release the action did not
-  count from, a next version that does not follow it, and a version that is a tag already **[designer's call]**; and
+  count from, a next version that does not follow it, and a version that is a tag already **[owner, 2026-12-13]**; and
   the workflow, read as text: a step that runs on a failure names the earlier step it is for
   (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one test at a time wait on the tests,
   not on the build **[owner, 2026-12-12]**; the version step runs `plan-version.sh` with the action's outputs and
   every tag; the release and its rehearsal run `scripts/ci/sign-release.sh`, the release with its secrets in the
   environment and the rehearsal on every run of the macOS job, and no other step signs the app with an identity, or
-  packages it **[designer's call]**.
+  packages it **[owner, 2026-12-13]**.
 - `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
   untrusted text kept as code; the comment kept under GitHub's limit.
 - The workflow itself runs on this pull request; the release's signing script runs on it with the throwaway identity.
