@@ -183,12 +183,13 @@ test('the arrows move through a grid; with nothing that way the key goes on to t
   expect(await focused(page)).toBe('c3');
 
   // A key with a modifier, or one the page made up, is not the remote's.
-  await press(page, 'Alt+ArrowRight');
-  await expectSeen(page, ['ArrowLeft', 'Alt', 'ArrowRight']);
+  await press(page, 'Alt+ArrowRight', 'Control+ArrowDown', 'Meta+ArrowUp');
+  const modified = ['ArrowLeft', 'Alt', 'ArrowRight', 'Control', 'ArrowDown', 'Meta', 'ArrowUp'];
+  await expectSeen(page, modified);
   await page.evaluate(() =>
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
   );
-  await expectSeen(page, ['ArrowLeft', 'Alt', 'ArrowRight', 'ArrowRight']);
+  await expectSeen(page, [...modified, 'ArrowRight']);
   expect(await focused(page)).toBe('c3');
 });
 
@@ -614,7 +615,9 @@ test('nested pointer-style rows take one ↓ each; OK on a row clicks where a us
     await press(page, 'ArrowDown');
     await expectFocus(page, id);
   }
-  // Only the outermost of each run was a candidate.
+  // Each row took the focus, and nothing in it did: a row that fits the view is one stop, whatever lies in it. That
+  // only the outermost of a run counts shows where the outer one does not fit (the list in the test of a pointer-style
+  // body).
   expect(await page.evaluate(() => document.querySelectorAll('[tabindex]').length)).toBe(3);
   // The row is one stop; OK clicks at its middle, which is the link.
   await press(page, 'Enter');
