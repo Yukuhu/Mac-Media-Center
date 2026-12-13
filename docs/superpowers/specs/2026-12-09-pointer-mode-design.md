@@ -126,30 +126,31 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
 - **Swift, on CI's macOS job:**
   - the move, click and scroll events are built at the pointer in the surface's window, the scroll turned the right
     way;
-  - a page in a surface, in a window on screen, gets them from the surface's own `pointerMove`, `pointerClick` and
-    `pointerScroll`, one test each: a trusted `mousemove` at the pointer's position in CSS pixels; a trusted
-    `mousedown`, `mouseup` and `click` there, with the left button and a `detail` of 1; and a trusted `wheel` there
-    that goes down the page (`deltaY` above 0) and scrolls it;
+  - through the home window, as the app sends them, with a page in the surface in front and the overlay above it:
+    the view under the pointer is the surface's, not the overlay's, and the page gets a trusted `mousemove` at the
+    pointer's position in CSS pixels; a trusted `mousedown`, `mouseup` and `click` there, with the left button and a
+    `detail` of 1; and a trusted `wheel` there that goes down the page (`deltaY` above 0) and scrolls it. The move is
+    read before the click and the scroll are sent: after a scroll, WebKit can send the page a mousemove of its own at
+    the same point;
   - the click gives the page the user's activation (`navigator.userActivation.isActive` in the click's handler), as
     only a user's click does (T2-F18), where WebKit has `navigator.userActivation`;
-  - the same through the home window, as the app sends them, with the surface in front and the overlay above it:
-    the view under the pointer is the surface's, and its page gets all three. The move is read before the click and
-    the scroll are sent: after a scroll, WebKit can send the page a mousemove of its own at the same point;
   - the pointer is off the page's middle, so that a point read upside down shows.
 
-  **[designer's call]** The move and click checks need a key window: without one, AppKit keeps a window's first
-  click from a web view, which does not accept it, and WebKit passes a move only to the page's scroll bars. CI's test
-  process has not had a key window in the runs so far. So each test notes whether its window was key as it sent the
-  events. If it was, the move and click checks are strict. If it was not, a failed move or click check is recorded as
-  a known issue: the job stays green, and the log still prints every event the page saw, and whether the window was
-  key and the app active, both as the events were sent and as the page was read. A move or click that arrives anyway
-  passes. The wheel and the view under the pointer need no key window, and their checks are always strict. On CI, a
-  wheel sent at once after the page loaded was lost, where one sent seconds later, after a move and a click, arrived;
-  the real cursor was over another window both times. So the scroll test sends a move first, as the pointer's showing
-  does in the app, and the wheel once the page has drawn twice. The test windows cover the main screen, as the app's
-  does, and a failure also prints where the cursor is, which window is under it, and the page's clock. The app
-  makes its window key when it shows it (`HomeWindow.show()`, `NSApp.activate()`), but macOS 14's cooperative
-  activation does not guarantee that (T3-F22). So the hand checks below are the evidence for hover and click.
+  **[designer's call]** The move and click checks need a key window: without one, AppKit keeps a window's first click
+  from a web view, which does not accept it, and WebKit passes a move only to the page's scroll bars. CI's test process
+  has not had a key window in the runs so far. So the test notes whether its window was key as it sent the move, and
+  again as it sent the click and the scroll. If it was, the move and click checks are strict. If it was not, a failed
+  move or click check is recorded as a known issue: the job stays green, and the log still prints every event the page
+  saw, and whether the window was key and the app active, both as the events were sent and as the page was read. A move
+  or click that arrives anyway passes. The wheel and the view under the pointer need no key window, and their checks are
+  always strict; the wheel has passed in every run so far. Only the home window is used for the page's events. On CI, a
+  wheel sent at once after the load to the same page in a surface that was a window's own content view was lost in two
+  runs, in a window of 800 by 600 and in one over the whole screen, with the cursor at the screen's top left over
+  another window; in a third, that page did not draw twice within 10 s, so no wheel was sent. The home window's page,
+  with the cursor in that same place, got its wheel in all three. A failed move, click or wheel check also prints where
+  the cursor is, which window is under it, and the page's clock. The app makes its window key when it shows it
+  (`HomeWindow.show()`, `NSApp.activate()`), but macOS 14's cooperative activation does not guarantee that (T3-F22). So
+  the hand checks below are the evidence for hover and click.
 
 ## Checked by hand on a Mac
 
@@ -161,7 +162,7 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
 What stays here **[designer's call]**: all three.
 - Check 1 is real services' hover menus and clicks, which a test page does not have.
 - Check 2 runs the whole chain on a real page, from the remote to the scroll and Back. The macOS job's wheel test, the
-  Linux motion tests and Playwright's Back each cover only a part, and the wheel test has yet to pass on macOS.
+  Linux motion tests and Playwright's Back each cover only a part.
 - Check 3 is full screen from a click. The macOS job checks that a click is a user gesture only when its window was
   key; when it was not, check 3 is the evidence for that too. The job does not go full screen: WebKit shows full
   screen in a window of its own, with an animation, and on a runner whose test process cannot be the active app that
