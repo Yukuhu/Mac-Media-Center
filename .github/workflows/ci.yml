@@ -128,11 +128,14 @@ jobs:
         env:
           SKIPPED: ${{ steps.next.outputs.skipped }}
           NEXT: ${{ steps.next.outputs.version }}
+          # The version the action counted from, which it sets though its action.yml does not list it.
+          OLD_VERSION: ${{ steps.next.outputs.old_version }}
           ON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           # The action wrote its token into the remote's address; nothing after this needs it.
           git remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          # Reads the last release from the tags. Below 1.0 it turns the action's 1.0.0 into the next minor version.
+          # Reads the last release from the tags, and checks the action counted from it, and that the version is not
+          # a tag yet. Below 1.0 it turns the action's 1.0.0 into the next minor version.
           scripts/ci/plan-version.sh
 
       - name: Write the release notes

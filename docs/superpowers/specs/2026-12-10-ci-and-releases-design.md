@@ -86,10 +86,12 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   `perf` the patch; a breaking change raises the minor version while the project is below 1.0. `docs`, `test`, `ci`,
   `build`, `refactor` and `chore` release nothing. The first release, with no tag yet, is `v0.1.0`.
 - **Below 1.0:** the action works out 1.0.0 for a breaking change. `scripts/ci/plan-version.sh` makes that the next
-  minor version, 0.3.2 → 0.4.0, and says so in the run's summary; with no tag yet, it is 0.1.0. Reaching 1.0 is a
-  deliberate change to that script; from 1.0 on, the action's version stands. A next version that is not
-  major.minor.patch fails the job, and so does a last release that is not, when its minor version is to be raised
-  **[designer's call]**.
+  minor version, 0.3.2 → 0.4.0, and says so in the run's summary; with no tag yet, the action gives 0.1.0 whatever
+  the commits. Reaching 1.0 is a deliberate change to that script; from 1.0 on, the action's version stands. The job
+  fails when the last release's tag is not major.minor.patch, or is not the version the action counted from (the
+  action finds it in `git log`'s output, where a commit message can read like a tag); when the next version is not
+  major.minor.patch, or not the last release's next patch, minor or major version; and when `v<version>` is a tag
+  already **[designer's call]**.
 - **Into the app:** `scripts/build-app.sh` takes the version from `MMC_VERSION`, else from the latest `v*` tag, else
   `0.0.0`. `MacApp.version` reads the bundle's `CFBundleShortVersionString`, as the updater already does, instead of
   a constant in the source that someone had to raise. mmc-sim keeps its own version: it is never released.
@@ -141,8 +143,10 @@ It shows a row per job, failed tests with their messages, and the version mergin
 ## Tests
 
 - `scripts/tests`: `check-commits.sh` and `code-changed.sh` against the subjects and file lists they must take and
-  refuse; `plan-version.sh` with nothing to release, a feat, a breaking change below 1.0 and from 1.0, no tag yet, a
-  malformed version, on a pull request and on `main`; and the workflow, read as text: a step that runs on a failure
+  refuse; `plan-version.sh` with nothing to release, a feat, a breaking change below 1.0 and from 1.0, no tag yet, on a
+  pull request and on `main`, and refusing a malformed version or last release, a last release the action did not
+  count from, a next version that does not follow it, and a version that is a tag already **[designer's call]**; and
+  the workflow, read as text: a step that runs on a failure
   names the earlier step it is for (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one
   test at a time wait on the tests, not on the build **[owner, 2026-12-12]**; the version step runs
   `plan-version.sh` with the action's outputs and every tag; the release and its rehearsal run

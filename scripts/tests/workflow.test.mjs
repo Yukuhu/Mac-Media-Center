@@ -78,6 +78,8 @@ test('the version is decided by scripts/ci/plan-version.sh, from the action and 
   assert.ok(!plan.run.includes('${{'), plan.run);
   assert.match(plan.env, /^SKIPPED: \$\{\{ steps\.next\.outputs\.skipped \}\}$/m);
   assert.match(plan.env, /^NEXT: \$\{\{ steps\.next\.outputs\.version \}\}$/m);
+  // The version the action counted from, which the script checks against the tags.
+  assert.match(plan.env, /^OLD_VERSION: \$\{\{ steps\.next\.outputs\.old_version \}\}$/m);
   // Only a push to main releases.
   assert.match(plan.env, /^ON_MAIN: \$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' \}\}$/m);
   // PREVIOUS_TAG is for the tests; CI reads the tags.

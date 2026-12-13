@@ -49,6 +49,11 @@ with `!` after the type or scope for a breaking change. Since the last release:
 The first release is `v0.1.0`. `scripts/build-app.sh` writes the version into the app (`MMC_VERSION`, else the latest
 tag), and the app reads it from its bundle.
 
+"Work out the version" fails, and nothing is built or released, when the last `v*` tag is not major.minor.patch, or is
+not the version the action counted from: the action finds it in `git log`'s output, where a commit message can read
+like a tag. It also fails when the next version is not the last release's next patch, minor or major version (0.1.0
+without one), and when `v<version>` is a tag already, on a commit outside the run's history.
+
 ## Releases
 
 A push to `main` with releasable commits, once every test, the app build and the scripts' tests have passed:
