@@ -39,16 +39,23 @@ private func expectServed(_ client: TestWebSocketClient) async throws {
     #expect(pongID(try await client.next(timeout: .seconds(5))) == 7)
 }
 
-/// With two connections open on a server whose caps allow two from 127.0.0.1, a third is closed at once (the handshake
-/// deadline is 10 s, so nothing else closes it this soon), and the first two are still served.
+/// With two connections open on a server whose caps allow two from 127.0.0.1, a third is closed at once, and the first
+/// two are still served.
+///
+/// Only the refusal can close the third connection while the test waits: the handshake deadline is 60 s, so a third
+/// connection that was wrongly served stays open. The wait is 20 s, which a refused connection never needs, so a test
+/// process that got no CPU for several seconds (macOS CI) still sees the refusal. With the 10 s deadline the wait was
+/// 2 s, and a longer stall ran the client's timer out before the refusal reached it.
 private func expectTheThirdConnectionClosedAtOnce(limits: ControlServer.Limits) async throws {
+    var limits = limits
+    limits.handshakeTimeout = .seconds(60)
     try await withServer(limits: limits) { server in
         // Upgraded connections: the server has certainly counted them before the third one arrives.
         let first = try await TestWebSocketClient.connect(port: server.port)
         let second = try await TestWebSocketClient.connect(port: server.port)
 
         let third = try await TestWebSocketClient.openRawTCP(port: server.port)
-        #expect(await third.waitUntilClosed(timeout: .seconds(2)))
+        #expect(await third.waitUntilClosed(timeout: .seconds(20)), "the third connection was not refused")
 
         try await expectServed(first)
         try await expectServed(second)
