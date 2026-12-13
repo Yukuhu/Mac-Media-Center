@@ -10,8 +10,10 @@ import Testing
 
 /// The local remote on a Mac (docs/superpowers/specs/2026-12-09-local-remote-design.md). CI has no controller and no
 /// remote: a controller made in software stands in, and its handlers are called as GameController calls them, on the
-/// main queue. The media keys' handlers are the ones `MediaKeys` registers, called with MediaPlayer's own event
-/// classes, from the main thread and from another queue: MediaPlayer does not say which thread calls them.
+/// main queue. The media keys' handlers are the ones `MediaKeys` builds and keeps, called with MediaPlayer's own event
+/// classes, from the main thread and from another queue: MediaPlayer does not say which thread calls them. MediaPlayer
+/// cannot list a command's handlers: that it calls these ones shows only by hand, and that `stop()` takes them off
+/// does not show at all.
 @Suite(.serialized) @MainActor struct LocalRemoteTests {
     @Test func aControllersButtonsDPadAndStickFeedTheRouter() throws {
         let controllers = GameControllers()
@@ -143,7 +145,7 @@ import Testing
             ])
     }
 
-    @Test func eachCommandsRegisteredHandlerSendsItsKeyUntilTheKeysStop() async throws {
+    @Test func eachCommandsKeptHandlerSendsItsKeyAndStopForgetsThem() async throws {
         let center = MPRemoteCommandCenter.shared()
         // The design's table: each Now Playing command, and the media command it is.
         let table: [(media: MediaCommand, command: MPRemoteCommand)] = [
@@ -180,6 +182,7 @@ import Testing
         try await seen.wait(for: table.count)
         #expect(seen.keys == MediaCommand.allCases.map(\.key))
 
+        // `MediaKeys` forgets them; that it took them off MediaPlayer's commands too does not show here.
         media.stop()
         #expect(!media.isRegistered)
         #expect(media.registrations.isEmpty)
