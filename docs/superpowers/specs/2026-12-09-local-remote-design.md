@@ -134,10 +134,10 @@ Any controller with the extended gamepad profile (two sticks, a D-pad, four face
   - a controller made in software (`GCController.withExtendedGamepad()`) feeds the router when its buttons and D-pad
     change;
   - the media keys' handlers are registered, each on its Now Playing command in the table above, and the MMC is the
-    Now Playing app; after `stop()` none is;
-  - the handlers `MediaKeys` registered, called as MediaPlayer calls them: each answers `.success` and sends its key;
-    a play/pause reaches the router on the main thread, also when its handler is called from another queue; keys
-    pressed in a row reach it in order; a seek sends its key when it begins and nothing when it ends.
+    Now Playing app; after `stop()`, none is registered;
+  - the handlers `MediaKeys` builds and registers, called as MediaPlayer calls them: each answers `.success` and
+    sends its key; a play/pause reaches the router on the main thread, also when its handler is called from another
+    queue; keys pressed in a row reach it in order; a seek sends its key when it begins and nothing when it ends.
 
   MediaPlayer makes its events itself: their `init()` raises an exception, which would end the test process. The
   tests allocate them without `init()` and override a seek's `type` for its end; a handler reads nothing else
