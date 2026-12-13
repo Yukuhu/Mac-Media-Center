@@ -95,7 +95,7 @@ The reasons (`reason`), from Home Control's `reasonCode` or the MMC's own steps:
 - `otherUser`: Jellyfin signed in another user than Home Control's.
 - `quickConnectOff`: Quick Connect is turned off on the server (it answered 401 or 403 to the code).
 - `failed`: anything else. A 404 to Quick Connect's start (`/QuickConnect/Initiate`) is one: no Quick Connect at the
-  server's address, such as a wrong base path. No code was shown, so it is not `expired` [designer's call].
+  server's address, such as a wrong base path. No code was shown, so it is not `expired` [owner, 2026-12-13].
 
 Home Control's failures carry `notSignedIn`, `approvalUnsupported`, `unreachable`, `expired` or `failed`: with any of
 them, and with `noAnswer`, the card asks for the code to be approved elsewhere, and the MMC keeps asking Jellyfin until

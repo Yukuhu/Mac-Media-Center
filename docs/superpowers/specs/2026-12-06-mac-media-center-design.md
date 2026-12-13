@@ -674,7 +674,7 @@ nobody has measured ECS per service (T1-F26); Phase 0 item 8 records it.
 3. HC's Jellyfin executor sends `PlayNow` with the resume position to that session through the Jellyfin server.
 4. jellyfin-web in the MMC receives it and starts playing. HC answers `playResult {ok, route: jellyfin-session}`.
 5. The MMC brings the Jellyfin surface to the front on jellyfin-web's playback-start, not on `playResult` (J15 and
-   J18 of [the playback design](2026-12-10-jellyfin-playback-design.md)) [designer's call, changing the accepted step,
+   J18 of [the playback design](2026-12-10-jellyfin-playback-design.md)) [owner, 2026-12-13, changing the accepted step,
    which brought it to the front on `playResult` or the playback-start, whichever came first, and said "Jellyfin
    didn't start" if neither came within the play timeout]:
    - from the home screen, after the `ok`, the MMC waits for the playback-start for the play timeout again (15 s,
@@ -914,7 +914,7 @@ in every setup (§9.7), POWER is display sleep only and Wake-on-LAN is not offer
   N-1). Recorded in ADR 0009.
 - Old HC (no `mac` module): the MMC is an app launcher only. HC with `mac` but without `feed.v1`: Apps row plus
   "Update Home Control to see your rows". Built as "Update Home Control to see your rows here.", a line above the
-  Apps row (F13 of [the home feed design](2026-12-10-home-feed-design.md)) [designer's call].
+  Apps row (F13 of [the home feed design](2026-12-10-home-feed-design.md)) [owner, 2026-12-13].
 - Golden JSON fixtures shared by both repositories; MMC CI runs against the last few HC Docker images **[builder]**.
 - The in-app updater (§9.10) keeps MMC versions current.
 

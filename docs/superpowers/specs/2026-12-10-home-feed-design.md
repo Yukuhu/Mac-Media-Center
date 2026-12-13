@@ -70,7 +70,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **A Home Control without rows.** Design §19 asks for the Apps row plus "Update Home Control to see your rows" when
   Home Control has the Mac adapter but not `feed.v1`. Home Control before the rows says hello with `control.v1` alone:
   v0.22.0, the first with the Mac adapter, does; v0.23.0 adds `feed.v1` and `requests.v1`. How the host knows (F13)
-  [designer's call]:
+  [owner, 2026-12-13]:
   - At each welcome the hub notes whether the hello listed `control.v1` but not `feed.v1`. The host reads that for
     the welcome, also when its connection has ended already, and the state tells the page (`homeControlLacksFeed`).
   - It is set before any kept rows show, so no state has rows and the line together.
@@ -111,7 +111,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - otherwise the host sends `play`, and the tile shows a spinner until the answer;
   - `ok`: the spinner goes, except as below. What plays comes to the front by itself, through Jellyfin's session or
     HC's `openLink`;
-  - `ok` with the route `jellyfin-session`, from the home screen (F14) [designer's call]:
+  - `ok` with the route `jellyfin-session`, from the home screen (F14) [owner, 2026-12-13]:
     - the host waits 15 s more for Jellyfin to start playing, unless it started already, and the spinner stays;
     - the start ends the wait and its spinner, and brings Jellyfin to the front; the answer alone does not (J15 and
       J18 of docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md);
@@ -154,7 +154,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   amended on 2026-12-11); after a pairing too, until the next key [owner, 2026-12-12].
 - **Unreachable:** after the page's 12 s grace, the rows go, and only the Apps row stays with the note. Within the
   grace, and once Home Control is back until its snapshot, the kept rows show.
-- **A Home Control without rows** gets design §19's line. How it shows (F13) [designer's call]:
+- **A Home Control without rows** gets design §19's line. How it shows (F13) [owner, 2026-12-13]:
   - While it is connected, and within the grace after it drops, a quiet line where the rows would be, above the Apps
     row, says "Update Home Control to see your rows here." ("Aktualisiere Home Control, um hier deine Reihen zu
     sehen."). §19's words, with "here" for where the rows would be. It looks like a failed row's note.
@@ -168,7 +168,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - "Home Control didn't answer" after 15 s;
   - "Home Control can't play anything right now" when Home Control is not connected or does not take requests;
   - "Jellyfin didn't start" ("Jellyfin hat die Wiedergabe nicht gestartet") when Jellyfin did not start playing in
-    time after an `ok` through its session [designer's call];
+    time after an `ok` through its session [owner, 2026-12-13];
   - for a failed `play`, the page's words for its code, such as "Home Control doesn't have that anymore"; for
     `failed` with a reason, "Home Control couldn't play that: <reason>".
 - **Strings** in English and German.
@@ -179,7 +179,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - `play` prints `{"event":"play","source":…,"item":…}`; `playResult` prints `{"event":"playResult","id":…,"ok":…}`
   with the reason code when not ok. Toasts and the spinner show on its pages.
 - `--play-timeout <seconds>` (15 unless given) is how long it waits for the answer, and then for
-  `{"command":"surfacePlaying","surface":"jellyfin"}`; browser tests shorten it [designer's call].
+  `{"command":"surfacePlaying","surface":"jellyfin"}`; browser tests shorten it [owner, 2026-12-13].
 
 ## Tests
 
