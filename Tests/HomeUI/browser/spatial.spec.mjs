@@ -1168,6 +1168,32 @@ test('nothing a user cannot see or click is a candidate', async ({ page }) => {
   expect(await focused(page)).toBe('from');
 });
 
+test('the arrows reach into open shadow roots, and OK clicks there', async ({ page }) => {
+  // A site built of web components: two links and a pointer-style card in a component's open shadow root.
+  await open(page, {
+    [SITE]: `<site-list id="host" style="display:block;position:absolute;left:100px;top:100px;width:400px"></site-list>
+      <script>
+        window.clicks = 0;
+        const root = document.getElementById('host').attachShadow({ mode: 'open' });
+        root.innerHTML = '<a id="one" href="#one" style="display:block;height:50px;margin-bottom:50px">One</a>' +
+          '<a id="two" href="#two" style="display:block;height:50px;margin-bottom:50px">Two</a>' +
+          '<div id="card" style="height:100px;cursor:pointer">Card</div>';
+        root.getElementById('card').addEventListener('click', () => { clicks += 1; });
+      </script>`,
+  });
+  const inner = () => page.evaluate(() => document.getElementById('host').shadowRoot.activeElement?.id ?? '');
+  for (const id of ['one', 'two', 'card']) {
+    await press(page, 'ArrowDown');
+    await expect.poll(inner).toBe(id);
+  }
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => window.clicks)).toBe(1);
+  // From inside the root, ↑ goes back.
+  await press(page, 'ArrowUp');
+  await expect.poll(inner).toBe('two');
+  await expectSeen(page, []);
+});
+
 /**
  * Stands in for full screen, as the page cannot enter it in a test: `window.full` names which of the document's
  * properties says so, `fullscreenElement` or WebKit's older `webkitFullscreenElement`. It changes the prototype
