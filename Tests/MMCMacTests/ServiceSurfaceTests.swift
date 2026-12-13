@@ -300,9 +300,7 @@ import WebKit
 
         let (json, record) = try await pointerRecord(in: surface, once: ["mousemove"])
         let seen = pointerContext(json, window: window, whenSent: whenSent)
-        let move = try #require(record.event("mousemove"), "no mousemove: \(seen)")
-        #expect(move.isTrusted, "\(seen)")
-        #expect(record.isAt(move, pointer), "\(seen)")
+        expectAMove(in: record, at: pointer, seen)
     }
 
     @Test func thePointersClickIsATrustedClickAtThePointerAndAUserGesture() async throws {
@@ -371,17 +369,19 @@ import WebKit
         let hit = "the view under the pointer: \(underName)"
         #expect(underPointer?.isDescendant(of: surface.webView) == true, "\(hit)")
 
-        let whenSent = keyState(of: window)
+        // The move on its own, read before anything else is sent: after a scroll, WebKit can send the page a mousemove
+        // of its own at the same point.
+        let whenMoved = keyState(of: window)
         home.pointer(.move(pointer))
+        let (moveJSON, moveRecord) = try await pointerRecord(in: surface, once: ["mousemove"])
+        let moved = pointerContext(moveJSON, window: window, whenSent: whenMoved) + "; " + hit
+        expectAMove(in: moveRecord, at: pointer, moved)
+
+        let whenSent = keyState(of: window)
         home.pointer(.click(pointer))
         home.pointer(.scroll(dx: 0, dy: 1, at: pointer))
-
-        let (json, record) = try await pointerRecord(
-            in: surface, once: ["mousemove"] + clickTypes + ["wheel"], scrolled: true)
+        let (json, record) = try await pointerRecord(in: surface, once: clickTypes + ["wheel"], scrolled: true)
         let seen = pointerContext(json, window: window, whenSent: whenSent) + "; " + hit
-        let move = record.event("mousemove")
-        #expect(move?.isTrusted == true, "mousemove: \(seen)")
-        #expect(record.isAt(move, pointer), "mousemove: \(seen)")
         expectAClick(in: record, at: pointer, seen)
         expectAWheelDown(in: record, at: pointer, seen)
     }
@@ -621,6 +621,13 @@ private func keyState(of window: NSWindow) -> String {
 @MainActor
 private func pointerContext(_ json: String, window: NSWindow, whenSent: String) -> String {
     "the page saw \(json); as the events were sent, \(whenSent); as the page was read, \(keyState(of: window))"
+}
+
+/// Checks that the page got a trusted mousemove at `pointer`.
+private func expectAMove(in record: PointerRecord, at pointer: HomePointer, _ seen: String) {
+    let move = record.event("mousemove")
+    #expect(move?.isTrusted == true, "mousemove: \(seen)")
+    #expect(record.isAt(move, pointer), "mousemove: \(seen)")
 }
 
 /// Checks that the page got one click at `pointer`, as a user's: a trusted mouse-down, mouse-up and click, in that
