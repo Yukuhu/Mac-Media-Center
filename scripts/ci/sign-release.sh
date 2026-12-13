@@ -35,7 +35,7 @@ if [[ -n $missing ]]; then
 fi
 # The secrets stay in the script's own variables: no command it runs gets them in its environment, and only the import
 # gets the passphrase.
-p12="$P12" p12_password="$MMC_P12_PASSWORD" update_key="$UPDATE_KEY"
+p12="$P12" p12_password="$MMC_P12_PASSWORD" private_key="$UPDATE_KEY"
 unset P12 MMC_P12_PASSWORD UPDATE_KEY
 # A variable pasted in GitHub's settings can end in a line break, which is no part of the key: base64 has no spaces.
 PUBLIC_KEY="${PUBLIC_KEY//[[:space:]]/}"
@@ -52,7 +52,7 @@ work="$(mktemp -d "${temporary%/}/sign-release.XXXXXX")"
 keychain="$work/release.keychain-db"
 trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$work"' EXIT
 printf '%s' "$p12" | base64 --decode >"$work/identity.p12"
-printf '%s\n' "$update_key" >"$work/update-key"
+printf '%s\n' "$private_key" >"$work/update-key"
 
 tool="$unsigned/mmc-release"
 # A downloaded artifact loses its modes.
@@ -68,9 +68,9 @@ fi
 
 ditto -x -k "$unsigned/app.zip" "$work/app"
 app="$work/app/Mac Media Center.app"
-version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
-if [[ $version != "$VERSION" ]]; then
-    echo "::error::The app is version $version, not the release's $VERSION." >&2
+app_version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+if [[ $app_version != "$VERSION" ]]; then
+    echo "::error::The app is version $app_version, not the release's $VERSION." >&2
     exit 1
 fi
 # Checked again once it is signed (scripts/package-release.sh), but first here, before the identity is imported. An app
