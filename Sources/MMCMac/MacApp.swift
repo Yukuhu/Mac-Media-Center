@@ -171,16 +171,16 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             Log.app.error("Jellyfin's playback script is missing from the app: its playback stays where it is")
             playbackScript = nil
         }
-        // A website outside the catalogue gets the remote's arrows and OK in the `web` surface; the script stays off
-        // every host a catalogue website claims, and a fixed list
-        // (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md).
-        let navigationScript: String?
+        // A website outside the catalogue gets the remote's arrows and OK in the `web` surface. The surface loads the
+        // script into no page on a host a catalogue website claims, nor on one of a fixed list, and the script stops on
+        // them too (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md).
+        let navigation: SpatialNavigation.Script?
         do {
-            navigationScript = try SpatialNavigation.script(skipping: SpatialNavigation.skippedHosts(in: registry))
+            navigation = try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: registry))
         } catch {
             // Missing from the app, or without its one place for the hosts: `SpatialNavigation.script(skipping:)`.
             Log.app.error("the navigation script for websites could not be built: websites get the native keys only")
-            navigationScript = nil
+            navigation = nil
         }
         let artwork = host.artwork
         let window = HomeWindow(
@@ -193,7 +193,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     userScripts: isJellyfin ? jellyfinScripts : [], keptAlive: isJellyfin,
                     playbackScript: isJellyfin ? playbackScript : nil,
                     // Never a catalogue service's surface (D18): the web surface only.
-                    navigationScript: SpatialNavigation.runs(in: id) ? navigationScript : nil)
+                    navigation: SpatialNavigation.runs(in: id) ? navigation : nil)
                 if isJellyfin {
                     surface.onLoad = { [weak self, weak surface] in
                         guard let surface else { return }

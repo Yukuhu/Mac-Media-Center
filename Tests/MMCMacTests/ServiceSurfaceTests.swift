@@ -844,19 +844,23 @@ private struct NavigationRecord: Decodable, Sendable {
     let hash: String
 }
 
+/// The navigation script as the app builds it: with the bundled registry's hosts and the fixed list.
+private func appNavigation() throws -> SpatialNavigation.Script {
+    try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: ServiceRegistry.bundled()))
+}
+
 /// A home window as the app makes it, shown as the app shows it: its surfaces get the navigation script as the app
-/// builds it, with the bundled registry's hosts, and only where the app gives it. `firstLoad` hears each surface's
-/// first page. The caller closes it with `closeWindow(of:)`.
+/// builds it (`appNavigation()`), and only where the app gives it. `firstLoad` hears each surface's first page. The
+/// caller closes it with `closeWindow(of:)`.
 @MainActor
 private func navigationHome(firstLoad: Finished) throws -> HomeWindow {
-    let registry = try ServiceRegistry.bundled()
-    let script = try SpatialNavigation.script(skipping: SpatialNavigation.skippedHosts(in: registry))
+    let navigation = try appNavigation()
     let home = HomeWindow(
         feed: HomeStateFeed(.surfaceSample), onMessage: { _ in },
         makeSurface: { id in
             let surface = ServiceSurface(
                 id: id, store: .nonPersistent(), applicationName: nil,
-                navigationScript: SpatialNavigation.runs(in: id) ? script : nil)
+                navigation: SpatialNavigation.runs(in: id) ? navigation : nil)
             surface.onFinish = { firstLoad.done() }
             return surface
         })
