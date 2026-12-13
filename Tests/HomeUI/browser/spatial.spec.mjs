@@ -496,6 +496,33 @@ test('OK plays or pauses a player with the browser’s own controls', async ({ p
   await expectSeen(page, []);
 });
 
+test('OK clicks only what the arrows focused: on what the page focused, Return goes to the page', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<a id="first" href="#first" ${place(100, 100, 200, 50)}>First</a>
+      <div id="widget" tabindex="0" ${place(100, 300, 300, 100)}>Listbox</div>
+      <h1 id="title" tabindex="-1" ${place(100, 500, 400, 60)}>Title</h1>
+      <script>
+        window.clicks = [];
+        window.enters = 0;
+        for (const id of ['widget', 'title']) {
+          document.getElementById(id).addEventListener('click', () => clicks.push(id));
+        }
+        document.getElementById('widget').addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') enters += 1;
+        });
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'first');
+  await page.evaluate(() => document.getElementById('widget').focus());
+  await press(page, 'Enter');
+  await expectSeen(page, ['Enter']);
+  await page.evaluate(() => document.getElementById('title').focus());
+  await press(page, 'Enter');
+  await expectSeen(page, ['Enter', 'Enter']);
+  expect(await page.evaluate(() => [window.enters, window.clicks])).toEqual([1, []]);
+});
+
 test('nested pointer-style rows take one ↓ each; OK on a row clicks where a user would', async ({ page }) => {
   const row = (i) => `<div id="r${i}" ${place(100, 100 + i * 140, 600, 100, 'cursor:pointer')}>
       <div id="r${i}-inner" style="cursor:pointer;padding:10px">
