@@ -437,8 +437,13 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
     /// Whether a state the pages got shows rows together with the line that asks for a newer Home Control, whatever it
     /// says of the connection: the page shows both within its grace.
     private func showedRowsWithTheLine(_ host: HostHarness) -> Bool {
-        host.pageMessages.compactMap { try? JSONTree.parse($0) }.contains { state in
-            state["type"] == "state" && state["homeControlLacksFeed"] == true && state["rails"] != []
+        // Typed one comparison at a time: as one expression of literals, macOS's compiler gives up on it.
+        let messages: [JSONTree] = host.pageMessages.compactMap { try? JSONTree.parse($0) }
+        return messages.contains { (state: JSONTree) -> Bool in
+            let isState: Bool = state["type"] == JSONTree.string("state")
+            let lacksFeed: Bool = state["homeControlLacksFeed"] == JSONTree.bool(true)
+            let hasRows: Bool = state["rails"] != JSONTree.array([])
+            return isState && lacksFeed && hasRows
         }
     }
 

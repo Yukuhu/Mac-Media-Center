@@ -740,8 +740,11 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
                 try await host.waitForPageMessages("unpaired") { messages in
                     messages.contains { (try? JSONTree.parse($0))?["paired"] == false }
                 }
-                let unpaired = host.pageMessages.lazy.compactMap { try? JSONTree.parse($0) }.first {
-                    $0["type"] == "state" && $0["paired"] == false
+                // Typed one comparison at a time: as one expression of literals, it is slow to type-check.
+                let states: [JSONTree] = host.pageMessages.compactMap { try? JSONTree.parse($0) }
+                let unpaired = states.first { (state: JSONTree) -> Bool in
+                    let isState: Bool = state["type"] == JSONTree.string("state")
+                    return isState && state["paired"] == JSONTree.bool(false)
                 }
                 #expect(unpaired?["pendingPlay"] == .null)
             case .handoff:
