@@ -121,25 +121,25 @@ import Testing
         let forward = MediaKeys.handler(for: .seekForward) { key in seen.hear(key) }
         let backward = MediaKeys.handler(for: .seekBackward) { key in seen.hear(key) }
         let play = MediaKeys.handler(for: .play) { key in seen.hear(key) }
-        // Each seek begins and ends, then play is pressed.
+        let stop = MediaKeys.handler(for: .stop) { key in seen.hear(key) }
+        // Play is pressed while the forward seek is held, so a seek that sent its key as it ended, not as it began,
+        // would put it after play's. Stop is pressed last, so any key an end sent would come before stop's.
         let run = try await onAnotherQueue("the seek handlers") {
             guard let begins = mediaEvent(MPSeekCommandEvent.self), let ends = mediaEvent(EndOfSeek.self),
                 let press = mediaEvent(MPRemoteCommandEvent.self)
             else { return [] }
             let statuses: [MPRemoteCommandHandlerStatus] = [
-                forward(begins), forward(ends), backward(begins), backward(ends), play(press),
+                forward(begins), play(press), forward(ends), backward(begins), backward(ends), stop(press),
             ]
             return statuses.map { (status: MPRemoteCommandHandlerStatus) -> Bool in status == .success }
         }
-        #expect(run.succeeded == [true, true, true, true, true])
-        try await seen.wait(for: 3)
-        // The keys come in order on the main queue: had an end sent a key, it would have come before play's. A moment
-        // more, and still nothing else has come.
-        try await cancellableSleep(for: .milliseconds(200))
+        #expect(run.succeeded == Array(repeating: true, count: 6))
+        // The keys come in order on the main queue, so stop's is the last of them.
+        try await seen.wait(for: 4)
         #expect(
             seen.keys == [
-                KeyCommand(key: "FAST_FORWARD", press: .short), KeyCommand(key: "REWIND", press: .short),
-                KeyCommand(key: "PLAY_PAUSE", press: .short),
+                KeyCommand(key: "FAST_FORWARD", press: .short), KeyCommand(key: "PLAY_PAUSE", press: .short),
+                KeyCommand(key: "REWIND", press: .short), KeyCommand(key: "MEDIA_STOP", press: .short),
             ])
     }
 
