@@ -37,6 +37,7 @@ const grid = Array.from({ length: 9 }, (_, i) => rect((i % 3) * 120, Math.floor(
 test('the core comes without a page, and the hosts are written in at one place', () => {
   assert.equal(typeof core.skips, 'function');
   assert.equal(typeof core.pick, 'function');
+  assert.equal(typeof core.enter, 'function');
   assert.equal(source.split(PLACEHOLDER).length - 1, 1);
   // The MMC writes the hosts as a JSON array in place of the placeholder; the script still runs.
   const written = load(source.replace(PLACEHOLDER, '["netflix.com","youtube.com"]'));
@@ -64,6 +65,10 @@ test('an empty host or an empty entry skips nothing', () => {
   assert.equal(core.skips('', ['netflix.com']), false);
   assert.equal(core.skips('example.org', ['']), false);
   assert.equal(core.skips('example.org.', ['', '.']), false);
+  // Each of the two guards covers this alone; with neither, an empty host would match an empty entry.
+  assert.equal(core.skips('', ['']), false);
+  assert.equal(core.skips('', ['.']), false);
+  assert.equal(core.skips('.', ['']), false);
 });
 
 test('in a grid, each arrow from the middle cell picks the cell next to it', () => {
@@ -185,4 +190,93 @@ test('an unknown direction, or a candidate with no area, picks nothing', () => {
   assert.equal(core.pick(grid[4], grid, 'forward', VIEW), -1);
   assert.equal(core.pick(grid[4], [grid[4], rect(120, 240, 0, 100), rect(120, 240, 100, 0)], 'down', VIEW), -1);
   assert.equal(core.pick(null, [rect(10, 10, 0, 0)], 'down', VIEW), -1);
+});
+
+test('across the arrow a pixel counts twice as much as along it', () => {
+  // None in line with `from`, so the lowest score wins: P is 100 down and 10 aside, Q 30 down and 40 aside, R level
+  // and 60 aside. Weighted 1, R would win (60); weighted 3, P would (130); weighted 2, Q does (110, against 120 each).
+  const from = rect(0, 0);
+  const p = rect(110, 200);
+  const q = rect(140, 130);
+  const r = rect(160, 100);
+  for (const order of [
+    [from, p, q, r],
+    [r, q, p, from],
+  ]) {
+    assert.equal(core.pick(from, order, 'down', VIEW), order.indexOf(q));
+  }
+});
+
+test('on a page written right to left, the first arrow starts at the top right', () => {
+  const view = rect(0, 0, 1280, 720);
+  const left = rect(20, 20);
+  const right = rect(1160, 20);
+  assert.equal(core.pick(null, [left, right], 'down', view), 0);
+  assert.equal(core.pick(null, [left, right], 'down', view, true), 1);
+});
+
+test('a button laid over a card is reached from the card, and the card from the button', () => {
+  // Two product cards side by side, each with a wishlist button in its top right corner, and a card below the first.
+  const cardA = rect(0, 0, 300, 400);
+  const heartA = rect(260, 10, 30, 30);
+  const cardB = rect(320, 0, 300, 400);
+  const heartB = rect(580, 10, 30, 30);
+  const cardC = rect(0, 420, 300, 400);
+  const stops = [cardA, heartA, cardB, heartB, cardC];
+  const go = (from, direction) => core.pick(stops[from], stops, direction, VIEW);
+  // The card's → and ↑ go to its button, which lies right of and above its middle; ↓ and ← do not.
+  assert.equal(go(0, 'right'), 1);
+  assert.equal(go(0, 'up'), 1);
+  assert.equal(go(0, 'down'), 4);
+  assert.equal(go(0, 'left'), -1);
+  // The button's ← and ↓ come back to its card; its → goes on to the next card.
+  assert.equal(go(1, 'left'), 0);
+  assert.equal(go(1, 'down'), 0);
+  assert.equal(go(1, 'right'), 2);
+  assert.equal(go(2, 'left'), 0);
+  assert.equal(go(4, 'up'), 0);
+  // Every stop can be reached from every other.
+  for (let start = 0; start < stops.length; start += 1) {
+    const reached = new Set([start]);
+    const queue = [start];
+    while (queue.length > 0) {
+      const at = queue.shift();
+      for (const direction of ['up', 'down', 'left', 'right']) {
+        const next = go(at, direction);
+        if (next >= 0 && !reached.has(next)) {
+          reached.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    assert.equal(reached.size, stops.length, `from stop ${start}`);
+  }
+});
+
+test('a control laid at the very middle of another is not reached through it, nor is the same box twice', () => {
+  const card = rect(0, 0, 300, 300);
+  const centred = rect(130, 130, 40, 40);
+  const twin = rect(0, 0, 300, 300);
+  for (const direction of ['up', 'down', 'left', 'right']) {
+    assert.equal(core.pick(card, [card, centred, twin], direction, VIEW), -1, direction);
+  }
+});
+
+test('coming into the view, an arrow takes the first candidate from the edge it moves away from', () => {
+  const view = rect(0, 1000, 1280, 720);
+  const top = rect(600, 1020);
+  const left = rect(10, 1300);
+  const bottom = rect(400, 1600);
+  const right = rect(1170, 1200);
+  const above = rect(0, 800);
+  const stops = [above, top, left, bottom, right];
+  assert.equal(core.enter(stops, 'down', view), 1);
+  assert.equal(core.enter(stops, 'up', view), 3);
+  assert.equal(core.enter(stops, 'right', view), 2);
+  assert.equal(core.enter(stops, 'left', view), 4);
+  // With nothing on screen, the arrow still reaches one view's length beyond the view.
+  assert.equal(core.enter([rect(0, 1900)], 'down', view), 0);
+  assert.equal(core.enter([rect(0, 2500)], 'down', view), -1);
+  assert.equal(core.enter([above], 'down', view), -1);
+  assert.equal(core.enter(stops, 'forward', view), -1);
 });

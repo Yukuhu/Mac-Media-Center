@@ -55,7 +55,7 @@
    * page. Rects are `{left, top, right, bottom}` in view coordinates; `view` is the part of the page on screen.
    *
    * - With nothing focused (`from` null): of the candidates on screen, the one whose top left corner is nearest the
-   *   view's.
+   *   view's; its top right corner on a page written right to left (`rtl`).
    * - Otherwise: of the candidates wholly beyond `from`'s edge that way, the nearest. Only candidates within reach
    *   count: across the arrow, they must be on screen; along it, not wholly behind the view (the user scrolled past
    *   them) and no more than one view's length beyond it. Anything further is left for the page to scroll to, so that
@@ -65,21 +65,44 @@
    *   keep to a row; for up and down unless one to the side lies wholly nearer (it ends where the one in line starts,
    *   or before) and is nearer by that measure, so that the next row is not skipped for being a little to the side.
    *   With none in line, the nearest wins.
+   * - A candidate laid over `from` (a wishlist button on a product card), or one `from` is laid over, lies neither
+   *   beyond it nor before it. It counts for the arrow its middle lies towards from `from`'s middle, and comes first:
+   *   so the card's → reaches the button in its top right corner, and the button's ← or ↓ comes back.
    * - The candidates' order counts only among equals: the first wins (the page's order).
    */
-  function pick(from, candidates, direction, view) {
+  function pick(from, candidates, direction, view, rtl = false) {
     const read = Object.hasOwn(DIRECTIONS, direction) ? DIRECTIONS[direction] : null;
     if (!read || !Array.isArray(candidates) || !hasArea(view)) return -1;
-    if (!from) return pickFirst(candidates, view);
+    if (!from) return pickFirst(candidates, view, rtl === true);
     return pickBeyond(from, candidates, read, view, direction === 'left' || direction === 'right');
   }
 
-  function pickFirst(candidates, view) {
+  /**
+   * The index of the candidate an arrow takes coming into the view from the side it moves away from, or -1: for ↓
+   * the first at or below the view's top edge, for → the first at or right of its left edge, and so on. It is how an
+   * arrow starts when the focus is somewhere the user cannot see (scrolled away, or gone with the element that had
+   * it), so that ↓ never jumps up to the top of the view.
+   */
+  function enter(candidates, direction, view) {
+    const read = Object.hasOwn(DIRECTIONS, direction) ? DIRECTIONS[direction] : null;
+    if (!read || !Array.isArray(candidates) || !hasArea(view)) return -1;
+    const edges = {
+      up: { left: view.left, right: view.right, top: view.bottom, bottom: view.bottom },
+      down: { left: view.left, right: view.right, top: view.top, bottom: view.top },
+      left: { left: view.right, right: view.right, top: view.top, bottom: view.bottom },
+      right: { left: view.left, right: view.left, top: view.top, bottom: view.bottom },
+    };
+    const sideways = direction === 'left' || direction === 'right';
+    return pickBeyond(edges[direction], candidates, read, view, sideways, false);
+  }
+
+  function pickFirst(candidates, view, rtl) {
     let best = -1;
     let bestDistance = Infinity;
     candidates.forEach((candidate, index) => {
       if (!hasArea(candidate) || !intersects(candidate, view)) return;
-      const distance = Math.hypot(candidate.left - view.left, candidate.top - view.top);
+      const across = rtl ? view.right - candidate.right : candidate.left - view.left;
+      const distance = Math.hypot(across, candidate.top - view.top);
       if (distance < bestDistance) {
         best = index;
         bestDistance = distance;
@@ -88,14 +111,22 @@
     return best;
   }
 
-  function pickBeyond(from, candidates, read, view, sideways) {
+  /** `overlays`: whether candidates laid over `from`, or under it, count (not for an edge of the view). */
+  function pickBeyond(from, candidates, read, view, sideways, overlays = true) {
     const origin = read(from);
     const screen = read(view);
     const reach = screen.far + (screen.far - screen.near);
     const measured = [];
+    const laidOver = [];
     candidates.forEach((candidate, index) => {
       if (!hasArea(candidate)) return;
       const box = read(candidate);
+      if (overlays && (nests(candidate, from) || nests(from, candidate))) {
+        const along = middle(box.near, box.far) - middle(origin.near, origin.far);
+        const across = Math.abs(middle(box.low, box.high) - middle(origin.low, origin.high));
+        if (along > TOLERANCE) laidOver.push({ index, score: along + ACROSS * across });
+        return;
+      }
       if (box.near < origin.far - TOLERANCE) return;
       if (box.far <= screen.near || box.near >= reach) return;
       if (box.high <= screen.low || box.low >= screen.high) return;
@@ -109,6 +140,8 @@
         score: along + ACROSS * Math.max(0, -overlap),
       });
     });
+    const over = nearest(laidOver);
+    if (over) return over.index;
     // Chosen in two steps rather than by comparing candidates in pairs: in pairs the rule above goes round in a
     // circle (one to the side beats the one in line, which beats another to the side, which beats the first), and the
     // pick would follow the page's order.
@@ -117,6 +150,25 @@
     if (sideways) return inLine.index;
     const aside = nearest(measured.filter((m) => !m.inLine && m.toFarEdge <= inLine.along));
     return aside && aside.score < inLine.score ? aside.index : inLine.index;
+  }
+
+  /** Whether `inner` lies wholly inside `outer`, give or take a pixel of rounding, and is not the same box. */
+  function nests(outer, inner) {
+    const inside =
+      inner.left >= outer.left - TOLERANCE &&
+      inner.top >= outer.top - TOLERANCE &&
+      inner.right <= outer.right + TOLERANCE &&
+      inner.bottom <= outer.bottom + TOLERANCE;
+    const same =
+      Math.abs(inner.left - outer.left) <= TOLERANCE &&
+      Math.abs(inner.top - outer.top) <= TOLERANCE &&
+      Math.abs(inner.right - outer.right) <= TOLERANCE &&
+      Math.abs(inner.bottom - outer.bottom) <= TOLERANCE;
+    return inside && !same;
+  }
+
+  function middle(low, high) {
+    return (low + high) / 2;
   }
 
   /** The measured candidate with the lowest score, the first of equals; null for none. */
@@ -134,7 +186,7 @@
     return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
   }
 
-  const core = Object.freeze({ skips, pick });
+  const core = Object.freeze({ skips, pick, enter });
   if (globalThis.MMC_SPATIAL_CORE_ONLY === true) {
     globalThis.mmcSpatialCore = core;
     return;
@@ -186,6 +238,8 @@
   let focused = null;
   /** The ring: made at the first move, so that a page where the arrows never move gets nothing. */
   let ring = null;
+  /** Where the ring was last drawn (`rect`, in view coordinates) and how far the window was scrolled then; or null. */
+  let seen = null;
   /** The arrow the capturing listener let through to the page, with the element focused then; null for none. */
   let pending = null;
   /**
@@ -255,17 +309,8 @@
   function move(direction, active) {
     const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     const found = candidates(view);
-    const current = found.find((candidate) => holds(candidate.element, active));
-    // A focus the user cannot see is no place to start from: as with nothing focused, the first arrow then takes the
-    // candidate nearest the view's top left. So is a focus on something that is not a candidate (`main`, focused by a
-    // single-page app after a route change).
-    const from = current && intersects(current.rect, view) ? current.rect : null;
-    const index = core.pick(
-      from,
-      found.map((candidate) => candidate.rect),
-      direction,
-      view,
-    );
+    const rects = found.map((candidate) => candidate.rect);
+    const index = choose(found, rects, direction, view, active);
     if (index < 0 || !focus(found[index].element)) return false;
     try {
       showRing();
@@ -273,6 +318,45 @@
       // The page broke something the ring needs: the focus moved all the same, so the key has done its work.
     }
     return true;
+  }
+
+  /** The index in `found` of the candidate the arrow takes from `active`, or -1. */
+  function choose(found, rects, direction, view, active) {
+    const current = found.find((candidate) => holds(candidate.element, active));
+    // Where the arrows' focus went with the element that had it (a list the page rebuilt), it starts from where that
+    // element was last seen.
+    const from = current ? current.rect : lostFocus(active) ? lastSeen() : null;
+    if (from && intersects(from, view)) return core.pick(from, rects, direction, view);
+    // A focus the user cannot see is no place to start from: the arrow comes into the view from the side it moves
+    // away from, past what is pinned there (a header, a bar), unless nothing else lies that way.
+    if (from) {
+      const unpinned = found.map((candidate) => (candidate.pinned ? null : candidate.rect));
+      const index = core.enter(unpinned, direction, view);
+      return index >= 0 ? index : core.enter(rects, direction, view);
+    }
+    // With nothing focused, or a focus on something that is not a candidate (`main`, focused by a single-page app
+    // after a route change), the candidate nearest the view's top left; its top right on a page written right to
+    // left.
+    return core.pick(null, rects, direction, view, writtenRightToLeft());
+  }
+
+  /** Whether the arrows' focus left with the element that had it: it was on the page, and now nothing is focused. */
+  function lostFocus(active) {
+    const nothing = active === null || active === document.body || active === document.documentElement;
+    return nothing && focused !== null && seen !== null && !holds(focused, active);
+  }
+
+  /** Where the ring was last drawn, in view coordinates now: moved by as much as the page has scrolled since. */
+  function lastSeen() {
+    const dx = seen.scrollX - window.scrollX;
+    const dy = seen.scrollY - window.scrollY;
+    const { left, top, right, bottom } = seen.rect;
+    return { left: left + dx, top: top + dy, right: right + dx, bottom: bottom + dy };
+  }
+
+  function writtenRightToLeft() {
+    const root = document.body ?? document.documentElement;
+    return root !== null && getComputedStyle(root).direction === 'rtl';
   }
 
   /**
@@ -351,7 +435,7 @@
      * outermost of its run. `parentPinned` says whether the parent lies in a fixed part of the page with nothing
      * between that scrolls: no scrolling moves what lies there.
      */
-    const visit = (element, parentPointer, parentPinned) => {
+    const visit = (element, parentPointer, parentPinned, parentStuck) => {
       if (element === ring?.host || element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true') {
         return false;
       }
@@ -359,29 +443,33 @@
       if (style.display === 'none') return false;
       const pointer = style.cursor.endsWith('pointer');
       const pinned = parentPinned || style.position === 'fixed';
+      // In a part of the page that stays put on screen (fixed, or sticky), scrolled or not: a header, a bar.
+      const stuck = parentStuck || style.position === 'fixed' || style.position === 'sticky';
       const kind = kindOf(element, pointer && !parentPointer);
       const rect = kind === null ? null : element.getBoundingClientRect();
       const usable = kind !== null && shows(element, style, rect, pinned, view);
       // A link, a button or a pointer-style row is one stop: what lies inside it is clicked with it, and the arrows
       // do not go into it.
       if (usable && kind !== 'tabindex' && fits(rect, view)) {
-        found.push({ element, rect });
+        found.push({ element, rect, pinned: stuck });
         return true;
       }
       const pinnedInside = pinned && !scrolls(style);
       let inside = false;
-      for (const child of element.shadowRoot?.children ?? []) inside = visit(child, pointer, pinnedInside) || inside;
-      for (const child of element.children) inside = visit(child, pointer, pinnedInside) || inside;
+      for (const child of element.shadowRoot?.children ?? []) {
+        inside = visit(child, pointer, pinnedInside, stuck) || inside;
+      }
+      for (const child of element.children) inside = visit(child, pointer, pinnedInside, stuck) || inside;
       // Any other candidate (a region with a tabindex, a pointer-style wrapper larger than the view) counts only with
       // no candidate inside it: otherwise it would hold the focus, and nothing would lie wholly beyond it.
       if (usable && !inside) {
-        found.push({ element, rect });
+        found.push({ element, rect, pinned: stuck });
         return true;
       }
       return inside;
     };
     const scope = topModal() ?? document.documentElement;
-    if (scope) visit(scope, false, false);
+    if (scope) visit(scope, false, false, false);
     return found;
   }
 
@@ -536,6 +624,7 @@
       return;
     }
     const box = element.getBoundingClientRect();
+    seen = { rect: box, scrollX: window.scrollX, scrollY: window.scrollY };
     important(host, [
       ['left', `${box.left}px`],
       ['top', `${box.top}px`],

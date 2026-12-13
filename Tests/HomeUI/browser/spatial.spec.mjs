@@ -275,6 +275,55 @@ test('a focus scrolled out of sight is no place to start from: the next arrow ta
   await expectFocus(page, 'b');
 });
 
+test('a focus scrolled out of sight: ↓ comes into the view at its top, past a pinned header', async ({ page }) => {
+  const links = Array.from({ length: 12 }, (_, i) => `<a id="l${i}" href="#l${i}" ${place(100, 200 + i * 300, 300, 60)}>${i}</a>`);
+  await open(page, {
+    [SITE]: `<header style="position:fixed;left:0;top:0;width:100%;height:80px;background:#eee">
+        <a id="logo" href="#logo" style="position:absolute;left:10px;top:10px;width:120px;height:60px">Logo</a>
+      </header>${links.join('')}${TALL}`,
+  });
+  await press(page, 'ArrowDown', 'ArrowDown');
+  await expectFocus(page, 'l0');
+  // Read down by other means (the pointer): #l0 is far above the view, #l3 lies 100 px below the view's top, below
+  // the header.
+  await page.evaluate(() => window.scrollTo(0, 1000));
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'l3');
+  // And ↑ from a focus scrolled below the view comes in at the view's bottom.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'l2');
+});
+
+test('when the page replaces the focused element, the next arrow starts where it was', async ({ page }) => {
+  // As a single-page app's filter bar does when a filter is chosen: it is rebuilt, and the focus falls to the body.
+  const chip = (id, left) => `<a id="${id}" href="#${id}" ${place(left, 300, 200, 60)}>${id}</a>`;
+  await open(page, {
+    [SITE]: `<a id="logo" href="#logo" ${place(10, 10, 120, 60)}>Logo</a>
+      <div id="bar">${chip('c1', 100)}${chip('c2', 400)}${chip('c3', 700)}</div>
+      ${chip('d1', 100).replace('300', '600')}${chip('d2', 400).replace('300', '600')}${chip('d3', 700).replace('300', '600')}`,
+  });
+  await press(page, 'ArrowDown', 'ArrowDown', 'ArrowRight');
+  await expectFocus(page, 'c2');
+  await page.evaluate(() => {
+    const bar = document.getElementById('bar');
+    bar.innerHTML = bar.innerHTML.replaceAll('id="c', 'id="n');
+  });
+  await expectFocus(page, '');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'd2');
+});
+
+test('on a page written right to left, the first arrow starts at the top right', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<style>body { direction: rtl; }</style>
+      <a id="end" href="#end" ${place(100, 100, 200, 60)}>End</a>
+      <a id="start" href="#start" ${place(1500, 100, 200, 60)}>Start</a>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'start');
+});
+
 test('in a part of the page that scrolls by itself, the arrows reach what it scrolled out of view', async ({
   page,
 }) => {
