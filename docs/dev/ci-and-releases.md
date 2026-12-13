@@ -54,8 +54,8 @@ tag), and the app reads it from its bundle.
 A push to `main` with releasable commits, once every test, the app build and the scripts' tests have passed:
 
 1. **Sign the release** (macOS, environment `release`) checks the secrets, then runs `scripts/ci/sign-release.sh`
-   with them in its environment. The script checks the update key against `MMC_UPDATE_PUBLIC_KEY`, imports the
-   identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`), signs the app that "Build and test on
+   with them in its environment. The script checks the update key against `MMC_UPDATE_PUBLIC_KEY`, and that the app
+   is at the release's version and was built with that key, imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`), signs the app that "Build and test on
    macOS" built (`scripts/sign-app.sh`), checks that the signature requires the identity's certificate, by its SHA-1,
    and archives and signs it (`scripts/package-release.sh`). The keychain and the key file are deleted whatever
    happens. Every pull request runs the same script with a throwaway identity and update key, so the first release is
@@ -105,7 +105,8 @@ permissions again, and a lost update key means installed apps take no more updat
    once the secret is set, and keep the identity's backup offline.
 
 Until all four are there, a releasable push to `main` fails at "Sign the release" and says which are missing; nothing
-is tagged or published.
+is tagged or published. Once they are, re-run all of that run's jobs, or push again: re-running only "Sign the release"
+signs the app the run built, and one built before `MMC_UPDATE_PUBLIC_KEY` was set carries no key, so it is refused.
 
 ## The pull request summary
 

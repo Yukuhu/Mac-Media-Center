@@ -499,9 +499,9 @@ jobs:
           archive="$(sign_release "$work/update-key" "$public_key" "$work/release" | tail -1)"
           test "$archive" = "$work/release/Mac-Media-Center-0.0.1.zip"
           test -s "$archive.sig"
-          # Another update key is refused: one whose public half is not PUBLIC_KEY, before the identity is imported,
-          # and one whose public half is, but that the app does not carry, once the app is signed. A refusal's output
-          # is printed as text, so that its error annotation does not mark a passing run.
+          # Another update key is refused before the identity is imported: one whose public half is not PUBLIC_KEY,
+          # and one whose public half is, but that the app was not built with. A refusal's output is printed as text,
+          # so that its error annotation does not mark a passing run.
           refused() {
             if sign_release "$1" "$2" "$work/other" >"$work/refused.log" 2>&1; then
               echo "::error::scripts/ci/sign-release.sh took another update key."
@@ -512,7 +512,7 @@ jobs:
           }
           other_public_key="$("$tool" keygen --key-file "$work/other-key")"
           refused "$work/other-key" "$public_key" "public half is not PUBLIC_KEY"
-          refused "$work/other-key" "$other_public_key" "carries another update key"
+          refused "$work/other-key" "$other_public_key" "was built with another update key"
           # Whatever happened, the script left nothing behind: neither its folder, with the keychain and the secrets,
           # nor the keychain in the search list. The trust settings its imports added go with the runner, after the job.
           if compgen -G "$RUNNER_TEMP/sign-release.*" || security list-keychains -d user | grep -F sign-release.; then

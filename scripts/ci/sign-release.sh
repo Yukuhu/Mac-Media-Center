@@ -70,6 +70,14 @@ if [[ $version != "$VERSION" ]]; then
     echo "::error::The app is version $version, not the release's $VERSION." >&2
     exit 1
 fi
+# Checked again once it is signed (scripts/package-release.sh), but first here, before the identity is imported. An app
+# built before MMC_UPDATE_PUBLIC_KEY was set carries no key, and re-running only this job signs that same app again.
+carried="$(plutil -extract MMCUpdatePublicKey raw "$app/Contents/Info.plist" 2>/dev/null || true)"
+if [[ $carried != "$PUBLIC_KEY" ]]; then
+    echo "::error::The app was built with another update key than PUBLIC_KEY (MMC_UPDATE_PUBLIC_KEY), or none:" \
+        "\"$carried\". Re-run all jobs, or push again, so that it is built with MMC_UPDATE_PUBLIC_KEY." >&2
+    exit 1
+fi
 
 sha1="$(MMC_P12_PASSWORD="$p12_password" MMC_KEYCHAIN_PASSWORD="$(openssl rand -hex 16)" \
     "$here/import-signing-identity.sh" "$keychain" "$work/identity.p12" | tail -1)"

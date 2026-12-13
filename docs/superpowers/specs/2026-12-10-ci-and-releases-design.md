@@ -101,14 +101,14 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 - **Signing**, in "Sign the release" (macOS, `release` environment), checks that the secrets and the public key are
   there, and stops with what to add if not. Then `scripts/ci/sign-release.sh`, with the secrets in its environment
   only:
-  1. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and the one the app
-     carries;
+  1. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and that the app was built
+     with it: one built before the variable was set carries no key, and re-running only this job would sign it;
   2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
   3. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
   4. checks that the signature's designated requirement names the identity's certificate, by the SHA-1 the import
      printed, so that an app signed by another identity is never packaged **[designer's call]**;
-  5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures
-     (`scripts/package-release.sh`);
+  5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures and,
+     again, the key the app carries (`scripts/package-release.sh`);
   6. deletes the keychain and the key file, whatever happened.
 - **Publishing**, in "Release" (Linux, the only job that may write to the repository): tags the tested commit
   `v<version>`, creates the release "Mac Media Center <version>" with the notes and both files, and attests the
@@ -122,8 +122,8 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 - **The rehearsal** on every pull request runs the release's own script, `scripts/ci/sign-release.sh`, on a throwaway
   set given to it as the release's secrets are: an identity made and exported as a `.p12`, an update key, and an app
   built with the key's public half and zipped as the release's is. It checks the archive and its signature, that
-  another update key is refused, before the import and once the app is signed, and that the script left nothing
-  behind **[designer's call]**. So the script a release runs has run before it is needed. Only the identity check's
+  another update key is refused before the import, whether its public half is not `PUBLIC_KEY` or the app was not
+  built with it, and that the script left nothing behind **[designer's call]**. So the script a release runs has run before it is needed. Only the identity check's
   refusal is not rehearsed: the script always signs with the identity it imported.
 - `scripts/release.sh` goes: a release from a Mac would race CI's versions. `scripts/package-release.sh` still
   packages a signed app by hand, for a test.
@@ -152,7 +152,7 @@ It shows a row per job, failed tests with their messages, and the version mergin
   untrusted text kept as code; the comment kept under GitHub's limit.
 - The workflow itself runs on this pull request; the release's signing script runs on it with the throwaway identity.
 - After merging, the first push to `main` shows the release path for real: it fails with instructions until the
-  secrets are added, and then publishes `v0.1.0`.
+  secrets are added, and then, run again in full or after another push, publishes `v0.1.0`.
 
 ## For the owner, once
 
