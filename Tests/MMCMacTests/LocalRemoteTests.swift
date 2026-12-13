@@ -1,14 +1,17 @@
+import Foundation
 import GameController
 import MMCHome
 import MMCProtocol
 import MediaPlayer
+import ObjectiveC
 import Testing
 
 @testable import MMCMac
 
 /// The local remote on a Mac (docs/superpowers/specs/2026-12-09-local-remote-design.md). CI has no controller and no
 /// remote: a controller made in software stands in, and its handlers are called as GameController calls them, on the
-/// main queue.
+/// main queue. The media keys' handlers are the ones `MediaKeys` registers, called with MediaPlayer's own event
+/// classes, from the main thread and from another queue: MediaPlayer does not say which thread calls them.
 @Suite(.serialized) @MainActor struct LocalRemoteTests {
     @Test func aControllersButtonsDPadAndStickFeedTheRouter() throws {
         let controllers = GameControllers()
@@ -61,9 +64,195 @@ import Testing
         media.stop()
         #expect(!media.isRegistered)
     }
+
+    @Test func aPlayPauseReachesTheRouterOnTheMainThreadFromAnyQueue() async throws {
+        let seen = SeenKeys()
+        let handler = MediaKeys.handler(for: .togglePlayPause) { key in seen.hear(key) }
+        let playPause = KeyCommand(key: "PLAY_PAUSE", press: .short)
+
+        // From the main thread: the handler answers at once, and the key follows on the main queue, after it.
+        let event = try #require(mediaEvent(MPRemoteCommandEvent.self))
+        #expect(handler(event) == .success)
+        #expect(seen.keys.isEmpty)
+        try await seen.wait(for: 1)
+
+        // From another queue, as MediaPlayer may call it: the key still comes on the main thread.
+        let run = try await onAnotherQueue("the play/pause handler on another queue") {
+            guard let event = mediaEvent(MPRemoteCommandEvent.self) else { return [] }
+            return [handler(event) == .success]
+        }
+        #expect(!run.onMainThread)
+        #expect(run.succeeded == [true])
+        try await seen.wait(for: 2)
+        #expect(seen.keys == [playPause, playPause])
+        #expect(seen.offMainThread == 0)
+    }
+
+    @Test func mediaKeysPressedInARowReachTheRouterInOrder() async throws {
+        let seen = SeenKeys()
+        let pressed: [MediaCommand] = [.nextTrack, .previousTrack, .togglePlayPause, .stop, .nextTrack]
+        var handlers: [MediaKeys.Handler] = []
+        for command in pressed {
+            handlers.append(MediaKeys.handler(for: command) { key in seen.hear(key) })
+        }
+        let inTurn = handlers
+        let run = try await onAnotherQueue("the handlers in a row") {
+            var succeeded: [Bool] = []
+            for handler in inTurn {
+                guard let event = mediaEvent(MPRemoteCommandEvent.self) else { break }
+                succeeded.append(handler(event) == .success)
+            }
+            return succeeded
+        }
+        #expect(run.succeeded == Array(repeating: true, count: pressed.count))
+        try await seen.wait(for: pressed.count)
+        #expect(seen.keys == pressed.map(\.key))
+    }
+
+    @Test func aSeekSendsItsKeyWhenItBeginsAndNothingWhenItEnds() async throws {
+        // The events read as MediaPlayer's own would.
+        let begin = try #require(mediaEvent(MPSeekCommandEvent.self))
+        #expect(begin.type == .beginSeeking)
+        let end = try #require(mediaEvent(EndOfSeek.self))
+        #expect(end.type == .endSeeking)
+
+        let seen = SeenKeys()
+        let forward = MediaKeys.handler(for: .seekForward) { key in seen.hear(key) }
+        let backward = MediaKeys.handler(for: .seekBackward) { key in seen.hear(key) }
+        let play = MediaKeys.handler(for: .play) { key in seen.hear(key) }
+        // Each seek begins and ends, then play is pressed.
+        let run = try await onAnotherQueue("the seek handlers") {
+            guard let begins = mediaEvent(MPSeekCommandEvent.self), let ends = mediaEvent(EndOfSeek.self),
+                let press = mediaEvent(MPRemoteCommandEvent.self)
+            else { return [] }
+            let statuses: [MPRemoteCommandHandlerStatus] = [
+                forward(begins), forward(ends), backward(begins), backward(ends), play(press),
+            ]
+            return statuses.map { (status: MPRemoteCommandHandlerStatus) -> Bool in status == .success }
+        }
+        #expect(run.succeeded == [true, true, true, true, true])
+        try await seen.wait(for: 3)
+        // The keys come in order on the main queue: had an end sent a key, it would have come before play's. A moment
+        // more, and still nothing else has come.
+        try await cancellableSleep(for: .milliseconds(200))
+        #expect(
+            seen.keys == [
+                KeyCommand(key: "FAST_FORWARD", press: .short), KeyCommand(key: "REWIND", press: .short),
+                KeyCommand(key: "PLAY_PAUSE", press: .short),
+            ])
+    }
+
+    @Test func eachCommandsRegisteredHandlerSendsItsKeyUntilTheKeysStop() async throws {
+        let media = MediaKeys()
+        let seen = SeenKeys()
+        media.start { key in seen.hear(key) }
+        defer { media.stop() }
+        let center = MPRemoteCommandCenter.shared()
+        // The design's table: each Now Playing command, and the media command it is.
+        let table: [(media: MediaCommand, command: MPRemoteCommand)] = [
+            (media: .play, command: center.playCommand), (media: .pause, command: center.pauseCommand),
+            (media: .togglePlayPause, command: center.togglePlayPauseCommand),
+            (media: .stop, command: center.stopCommand), (media: .nextTrack, command: center.nextTrackCommand),
+            (media: .previousTrack, command: center.previousTrackCommand),
+            (media: .seekForward, command: center.seekForwardCommand),
+            (media: .seekBackward, command: center.seekBackwardCommand),
+        ]
+        let inTable = table.map { (entry: (media: MediaCommand, command: MPRemoteCommand)) -> MediaCommand in
+            entry.media
+        }
+        #expect(inTable == MediaCommand.allCases)
+        #expect(Set(media.registrations.keys) == Set(MediaCommand.allCases))
+
+        // The handlers MediaPlayer would call, each with the event it would get: a seek's as it begins.
+        for (command, remoteCommand) in table {
+            let registration = try #require(media.registrations[command], "\(command)")
+            #expect(registration.command === remoteCommand, "\(command)")
+            #expect(remoteCommand.isEnabled, "\(command)")
+            let event = try #require(beginningEvent(for: command), "\(command)")
+            #expect(registration.handler(event) == .success, "\(command)")
+        }
+        try await seen.wait(for: table.count)
+        #expect(seen.keys == MediaCommand.allCases.map(\.key))
+
+        media.stop()
+        #expect(!media.isRegistered)
+        #expect(media.registrations.isEmpty)
+    }
 }
 
+/// The keys the router would get; a test can wait for them, at most 5 s.
 @MainActor
 private final class SeenKeys {
     var keys: [KeyCommand] = []
+    /// How many keys `hear(_:)` got on a thread other than the main one.
+    private(set) var offMainThread = 0
+    private var waiter: (count: Int, done: CheckedContinuation<Void, any Error>)?
+
+    func hear(_ key: KeyCommand) {
+        keys.append(key)
+        if !Thread.isMainThread { offMainThread += 1 }
+        if let waiter, keys.count >= waiter.count {
+            self.waiter = nil
+            waiter.done.resume()
+        }
+    }
+
+    /// Waits, at most 5 s, until `hear(_:)` has got `count` keys.
+    func wait(for count: Int) async throws {
+        if keys.count >= count { return }
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            waiter = (count: count, done: done)
+            Task {
+                try? await cancellableSleep(for: .seconds(5))
+                if let waiter = self.waiter {
+                    self.waiter = nil
+                    waiter.done.resume(throwing: TimedOut(what: "\(count) keys, after \(self.keys)"))
+                }
+            }
+        }
+    }
+}
+
+/// A MediaPlayer event of `type`, as MediaPlayer hands one to a handler. Only MediaPlayer makes them: the header leaves
+/// `init()` open, but MediaPlayer's own `init()` raises an exception, which would end the whole test process. So the
+/// event is allocated without `init()`: its properties read as zero, and a seek's `type` as `.beginSeeking`. A handler
+/// reads nothing else.
+private func mediaEvent<Event: MPRemoteCommandEvent>(_ type: Event.Type) -> Event? {
+    class_createInstance(type, 0) as? Event
+}
+
+/// A seek's event as it ends. MediaPlayer's says so in `type`, which an event allocated without `init()` cannot, so
+/// this one overrides it.
+private final class EndOfSeek: MPSeekCommandEvent {
+    override var type: MPSeekCommandEventType { .endSeeking }
+}
+
+/// The event MediaPlayer hands `command`'s handler as a key goes down: a seek's as it begins for the seeks, a plain one
+/// for the others.
+private func beginningEvent(for command: MediaCommand) -> MPRemoteCommandEvent? {
+    switch command {
+    case .seekForward, .seekBackward:
+        return mediaEvent(MPSeekCommandEvent.self)
+    default:
+        return mediaEvent(MPRemoteCommandEvent.self)
+    }
+}
+
+/// What handlers called on another queue gave: whether that queue ran on the main thread, and whether each handler
+/// succeeded.
+private struct QueueRun: Sendable {
+    let onMainThread: Bool
+    let succeeded: [Bool]
+}
+
+/// Runs `calls` on another queue, as MediaPlayer may call a handler, and returns what it gave, within 5 s.
+@MainActor
+private func onAnotherQueue(_ what: String, _ calls: @escaping @Sendable () -> [Bool]) async throws -> QueueRun {
+    try await within5s(what) {
+        await withCheckedContinuation { (done: CheckedContinuation<QueueRun, Never>) in
+            DispatchQueue.global().async {
+                done.resume(returning: QueueRun(onMainThread: Thread.isMainThread, succeeded: calls()))
+            }
+        }
+    }
 }
