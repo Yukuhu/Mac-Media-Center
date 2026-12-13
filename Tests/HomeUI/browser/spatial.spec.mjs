@@ -1331,6 +1331,9 @@ test('on a skipped host and its subdomains the script does nothing', async ({ pa
 
   for (const url of [NETFLIX, YOUTUBE, PLAYER, APPLE, STORE]) {
     await page.goto(url);
+    // Playwright adds the script to every page, so it was loaded here: what stops it is its own check of the host, the
+    // second guard. The Mac's `web` surface does not load it into such a page at all (ServiceSurfaceTests).
+    expect(await page.evaluate(() => globalThis.mmcNavigationLoaded), url).toBe(true);
     await press(page, 'ArrowDown');
     await expectSeen(page, ['ArrowDown']);
     expect(await focused(page), url).toBe('');

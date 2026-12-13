@@ -1,17 +1,23 @@
 // Generic remote navigation for websites outside the catalogue
 // (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md). The Mac runs it in the `web` surface only,
-// in the main frame, in a content world of its own, at every load: the page's own scripts can neither reach it nor
-// change the functions and prototypes it calls. The page's markup can still put an element in place of a document's
-// or a form's property by its name, so the script reads those from the prototypes. The remote's arrows move a visible
-// focus between the things on the page a user could click, by where they are on screen, and OK activates the focused
-// one.
+// in the main frame, in a content world of its own, at every load of a page it is not kept off: the page's own scripts
+// can neither reach it nor change the functions and prototypes it calls. The page's markup can still put an element
+// in place of a document's or a form's property by its name, so the script reads those from the prototypes. The
+// remote's arrows move a visible focus between the things on the page a user could click, by where they are on
+// screen, and OK activates the focused one.
 //
 // It stays off every skipped host, and their subdomains: the hosts the catalogue's websites claim, and a fixed list
 // (D18: no helper script on a catalogue service, Netflix's never). The MMC writes them as a JSON array in place of the
-// empty list below.
+// empty list below. The `web` surface loads the script into no page on one of them; should it run there all the same,
+// it reads the host and stops, a second guard.
 //
 // Its core is pure, so that Node can test it: with the global MMC_SPATIAL_CORE_ONLY set to true, the script hands the
 // core over as `mmcSpatialCore` and stops before it touches a page.
+
+// First of all, a mark in the script's own world, which the page's world does not share: a test asks that world
+// whether the script was loaded at all, on a skipped host as anywhere.
+globalThis.mmcNavigationLoaded = true;
+
 (() => {
   const SKIPPED = /* MMC_SKIPPED_HOSTS */ [];
 
@@ -194,7 +200,8 @@
     return;
   }
 
-  // In a page from here on. On a skipped host the script stops before it listens to anything.
+  // In a page from here on. On a skipped host, where the `web` surface does not load the script, it stops before it
+  // listens to anything: the second guard.
   if (core.skips(location.hostname, SKIPPED)) return;
 
   // A page's markup can put an element in place of a document's property by its name (`<img name="createElement">`),

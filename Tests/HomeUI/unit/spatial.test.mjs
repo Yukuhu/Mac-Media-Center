@@ -44,6 +44,16 @@ test('the core comes without a page, and the hosts are written in at one place',
   assert.equal(typeof written.pick, 'function');
 });
 
+test('the script marks its own world first of all, before its core or any page', () => {
+  // A test on the Mac asks the script's world for the mark, to tell a script never loaded from one that stopped.
+  const context = vm.createContext({ MMC_SPATIAL_CORE_ONLY: true });
+  vm.runInContext(source, context);
+  assert.equal(context.mmcNavigationLoaded, true);
+  assert.equal(typeof context.mmcSpatialCore.skips, 'function');
+  const first = source.split('\n').find((line) => line.trim() !== '' && !line.startsWith('//'));
+  assert.equal(first, 'globalThis.mmcNavigationLoaded = true;');
+});
+
 test('a host is skipped when it is a listed one or under one, whatever the case', () => {
   assert.equal(core.skips('www.netflix.com', ['netflix.com']), true);
   assert.equal(core.skips('netflix.com', ['netflix.com']), true);
@@ -59,6 +69,8 @@ test('a host written with a trailing dot, which names the same host, is skipped 
   // `new URL('https://www.netflix.com./').hostname` keeps the dot.
   assert.equal(core.skips('www.netflix.com.', ['netflix.com']), true);
   assert.equal(core.skips('netflix.com..', ['netflix.com']), true);
+  assert.equal(core.skips('WWW.NETFLIX.COM.', ['netflix.com']), true);
+  assert.equal(core.skips('www.netflix.com', ['netflix.com.']), true);
 });
 
 test('an empty host or an empty entry skips nothing', () => {
