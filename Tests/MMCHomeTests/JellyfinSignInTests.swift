@@ -479,6 +479,11 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
             await #expect(throws: JellyfinAPIError.expired) {
                 try await api.isQuickConnectApproved(secret: "secret-1", on: server, as: mac)
             }
+            // The sign-in with the secret (`AuthenticateWithQuickConnect`), a POST with a body, which the server reads
+            // whole before it answers.
+            await #expect(throws: JellyfinAPIError.expired) {
+                try await api.signIn(secret: "secret-1", on: server, as: mac)
+            }
         }
     }
 
