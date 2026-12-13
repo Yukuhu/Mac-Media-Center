@@ -459,3 +459,170 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
         }
     }
 }
+
+/// Home Control answered `ok` through Jellyfin's session: the home screen waits the play's time again for Jellyfin to
+/// start playing, and says so if it does not (design §12.2). The play's and the wait's times are a `ManualSleeper`'s.
+@Suite struct JellyfinStartWaitTests {
+    /// How Home Control's answer said it played.
+    private static let throughJellyfin = #""ok":true,"route":"jellyfin-session","service":"Jellyfin""#
+
+    /// A host whose feed's times `sleeper` waits out, with Home Control connected and its rows shown.
+    private func withRows(
+        _ sleeper: ManualSleeper, _ body: (HostHarness, Connection, String) async throws -> Void
+    ) async throws {
+        var options = FeedOptions()
+        options.feedSleep = { try await sleeper.sleep(for: $0) }
+        try await withHost(pairedKey: true, feedOptions: options) { host in
+            let control = try await connectHomeControl(host)
+            let id = try await feedRows(host, from: control)
+            try await body(host, control, id)
+        }
+    }
+
+    /// OK on the tile `id`, sent as Home Control's `request`-th `play`; returns once the play's time runs, as the only
+    /// one.
+    private func play(
+        _ id: String, _ host: HostHarness, _ control: Connection, _ sleeper: ManualSleeper, request: Int
+    ) async throws {
+        host.page(.play(tile: id))
+        _ = try await control.nth(request, "play")
+        try await sleeper.waitForPending(1)
+        #expect(sleeper.pending == [.seconds(15)])
+    }
+
+    /// Home Control answers the `play` `request` with `fields`; returns once the host has handled the answer, its
+    /// play's time ended with it.
+    private func answer(_ request: Int, _ fields: String, _ host: HostHarness, _ control: Connection) async throws {
+        await host.host.hub.received(#"{"type":"playResult","id":\#(request),\#(fields)}"#, from: control.id)
+        try await host.wait(for: "the answer to play \(request)") { records in
+            records.contains { record in
+                if case .event(.hub(.playResult(let result))) = record { result.id == request } else { false }
+            }
+        }
+    }
+
+    private func saidJellyfinDidNotStart(_ host: HostHarness) -> Bool {
+        toasts(host).contains { $0["toast"] == "jellyfinDidNotStart" }
+    }
+
+    @Test func jellyfinThatDoesNotStartInTimeSaysSo() async throws {
+        let sleeper = ManualSleeper()
+        try await withRows(sleeper) { host, control, id in
+            try await play(id, host, control, sleeper, request: 1)
+            try await answer(1, Self.throughJellyfin, host, control)
+            try await host.waitForState("no spinner") { $0["pendingPlay"] == .null }
+            #expect(toasts(host).isEmpty)
+            // The play's time ended with the answer; the wait has its own, as long.
+            #expect(try await sleeper.advance() == .seconds(15))
+            #expect(sleeper.started == 2)
+            try await host.waitForPageMessages("the toast") { messages in
+                messages.contains { $0.contains(#""toast":"jellyfinDidNotStart""#) }
+            }
+            #expect(toasts(host) == [["type": "toast", "toast": "jellyfinDidNotStart"]])
+            // The answer alone brings nothing to the front: Jellyfin's start does (J15).
+            #expect(!host.records.contains { if case .event(.front) = $0 { true } else { false } })
+        }
+    }
+
+    @Test func jellyfinStartingInTimeEndsTheWait() async throws {
+        let sleeper = ManualSleeper()
+        try await withRows(sleeper) { host, control, id in
+            try await play(id, host, control, sleeper, request: 1)
+            try await answer(1, Self.throughJellyfin, host, control)
+            try await sleeper.waitForPending(1)
+            host.host.surfaceStartedPlaying("jellyfin")
+            try await sleeper.waitUntilNothingPending()
+            #expect(toasts(host).isEmpty)
+        }
+    }
+
+    /// Home Control may answer after jellyfin-web started playing (§12.2, step 4): nothing is left to wait for.
+    @Test func jellyfinStartingBeforeTheAnswerLeavesNothingToWaitFor() async throws {
+        let sleeper = ManualSleeper()
+        try await withRows(sleeper) { host, control, id in
+            try await play(id, host, control, sleeper, request: 1)
+            host.host.surfaceStartedPlaying("jellyfin")
+            try await host.waitForThePowerTask()
+            try await answer(1, Self.throughJellyfin, host, control)
+            try await host.waitForState("no spinner") { $0["pendingPlay"] == .null }
+            #expect(sleeper.pending.isEmpty)
+            #expect(sleeper.started == 1)
+            #expect(toasts(host).isEmpty)
+        }
+    }
+
+    /// Only an `ok` through Jellyfin's session waits: another route comes to the front through Home Control's
+    /// `openLink`, and a failure says so at once.
+    @Test(arguments: [
+        #""ok":true,"route":"app-link","service":"YouTube""#,
+        #""ok":true"#,
+        #""ok":false,"reasonCode":"unreachable","route":"jellyfin-session""#,
+    ])
+    func anotherAnswerWaitsForNothing(fields: String) async throws {
+        let sleeper = ManualSleeper()
+        try await withRows(sleeper) { host, control, id in
+            try await play(id, host, control, sleeper, request: 1)
+            try await answer(1, fields, host, control)
+            try await host.waitForState("no spinner") { $0["pendingPlay"] == .null }
+            #expect(sleeper.pending.isEmpty)
+            #expect(sleeper.started == 1)
+            #expect(!saidJellyfinDidNotStart(host))
+        }
+    }
+
+    @Test func aNewPlayEndsTheWait() async throws {
+        let sleeper = ManualSleeper()
+        try await withRows(sleeper) { host, control, id in
+            try await play(id, host, control, sleeper, request: 1)
+            try await answer(1, Self.throughJellyfin, host, control)
+            try await sleeper.waitForPending(1)
+            try await play(id, host, control, sleeper, request: 2)
+            try await answer(2, #""ok":false,"reasonCode":"failed""#, host, control)
+            // The wait's time and the second play's both ended: nothing is left to say that Jellyfin did not start.
+            try await sleeper.waitUntilNothingPending()
+            #expect(!saidJellyfinDidNotStart(host))
+        }
+    }
+
+    @Test func leavingTheHomeScreenEndsTheWait() async throws {
+        let sleeper = ManualSleeper()
+        try await withRows(sleeper) { host, control, id in
+            try await play(id, host, control, sleeper, request: 1)
+            try await answer(1, Self.throughJellyfin, host, control)
+            try await sleeper.waitForPending(1)
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front") { records in
+                records.contains { if case .event(.front(.surface(id: "youtube", _, _))) = $0 { true } else { false } }
+            }
+            try await sleeper.waitUntilNothingPending()
+            #expect(!saidJellyfinDidNotStart(host))
+
+            // Answered while a surface is in front, there is nothing to wait for.
+            host.press("HOME")
+            try await host.wait(for: "home") { $0.contains(.event(.front(.home))) }
+            try await play(id, host, control, sleeper, request: 2)
+            host.page(.open(appID: "youtube"))
+            try await host.wait(for: "YouTube in front again") { records in
+                records.filter { if case .event(.front(.surface(id: "youtube", _, _))) = $0 { true } else { false } }
+                    .count == 2
+            }
+            try await answer(2, Self.throughJellyfin, host, control)
+            #expect(sleeper.pending.isEmpty)
+            // The first play's time and wait, and the second play's time.
+            #expect(sleeper.started == 3)
+        }
+    }
+
+    @Test func theConnectionEndingEndsTheWait() async throws {
+        let sleeper = ManualSleeper()
+        try await withRows(sleeper) { host, control, id in
+            try await play(id, host, control, sleeper, request: 1)
+            try await answer(1, Self.throughJellyfin, host, control)
+            try await sleeper.waitForPending(1)
+            await host.host.hub.closed(control.id)
+            try await host.wait(for: "the end of the connection") { $0.contains(.event(.hub(.disconnected))) }
+            try await sleeper.waitUntilNothingPending()
+            #expect(!saidJellyfinDidNotStart(host))
+        }
+    }
+}

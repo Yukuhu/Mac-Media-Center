@@ -105,6 +105,9 @@ public enum HomeToast: String, Sendable, Equatable {
     case playNoAnswer
     /// OK on a tile while Home Control cannot be asked to play.
     case playUnavailable
+    /// Home Control said it plays a tile through the Mac's Jellyfin session, and Jellyfin did not start playing in
+    /// time (design §12.2).
+    case jellyfinDidNotStart
 
     /// The toast for a hub event, if it has one.
     public init?(for event: ControlEvent) {

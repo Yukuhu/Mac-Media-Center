@@ -36,6 +36,7 @@ export const TOASTS = Object.freeze([
   'playNoAnswer',
   'playUnavailable',
   'playFailed',
+  'jellyfinDidNotStart',
 ]);
 
 /** Why Home Control could not play a tile (docs/superpowers/specs/2026-12-10-home-feed-design.md). */

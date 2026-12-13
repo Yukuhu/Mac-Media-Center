@@ -39,6 +39,10 @@ public enum FeedV1 {
     /// A preview's route, such as `jellyfin-session`: the same rule as a source.
     public static func isRoute(_ text: String) -> Bool { isSource(text) }
 
+    /// The route of a tile Home Control plays through the Mac's Jellyfin session, by sending it `PlayNow` through the
+    /// Jellyfin server (design §12.2).
+    public static let jellyfinSessionRoute = "jellyfin-session"
+
     /// An artwork or backdrop URL: absolute `http` or `https`, with a host, without user info, at most 2,048
     /// characters (design §13: device-facing, never Home Control's).
     public static func isArtworkURL(_ text: String) -> Bool {

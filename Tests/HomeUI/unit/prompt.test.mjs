@@ -286,6 +286,7 @@ test('toasts last a few seconds, and only known ones show', () => {
     'playNoAnswer',
     'playUnavailable',
     'playFailed',
+    'jellyfinDidNotStart',
   ]);
   assert.equal(readToast({ type: 'toast', toast: 'surprise' }), null);
   assert.equal(readToast(null), null);
@@ -312,9 +313,11 @@ test('a play that failed says why in the page’s words, or in Home Control’s 
   );
   assert.equal(text({ code: 'teleport', reason: '' }), 'Home Control couldn’t play that');
   assert.equal(readToast({ toast: 'playFailed', code: 'failed', reason: 'x'.repeat(500) }).reason.length, 200);
-  for (const name of ['cantPlayHere', 'playNoAnswer', 'playUnavailable']) {
+  for (const name of ['cantPlayHere', 'playNoAnswer', 'playUnavailable', 'jellyfinDidNotStart']) {
     const { key } = toastText(readToast({ toast: name }));
     assert.notEqual(t('en', key), key, name);
     assert.notEqual(t('de', key), t('en', key), name);
   }
+  // Home Control said it plays through Jellyfin's session, and Jellyfin did not start (design §12.2).
+  assert.equal(t('en', toastText(readToast({ toast: 'jellyfinDidNotStart' })).key), 'Jellyfin didn’t start');
 });
