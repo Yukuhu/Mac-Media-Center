@@ -378,8 +378,11 @@ import WebKit
         #expect(atFirst.active == "first", "the first ↓: \(first)")
         #expect(atFirst.rings == 1, "the first ↓: \(first)")
         #expect(atFirst.ring?.inRoot == true, "the first ↓: \(first)")
+        // It has a shadow root, which the page cannot open: a closed one.
+        #expect(atFirst.ring?.hasRoot == true, "the first ↓: \(first)")
         #expect(atFirst.ring?.open == false, "the first ↓: \(first)")
         #expect(atFirst.ring?.shown == true, "the first ↓: \(first)")
+        #expect(atFirst.ring?.over == true, "the first ↓: \(first)")
 
         // Then one down at each ↓, onto the row, which is neither a link nor a button.
         home.press(.down, isRepeat: false)
@@ -398,9 +401,15 @@ import WebKit
         #expect(record.active == "row", "OK: \(json)")
         // No link was opened on the way.
         #expect(record.hash == "", "OK: \(json)")
-        // The page saw none of the keys the script used, and the script never called the page's own focus().
+        // The page saw none of the keys the script used, nor their key-ups, and the script never called the page's
+        // own focus().
         #expect(record.keys.map(\.key) == [" "], "\(json)")
+        #expect(record.keyups == [" "], "\(json)")
         #expect(record.focusCalls.isEmpty, "\(json)")
+        // The arrows went through the page before the script moved the focus, so a listener in the page's head that
+        // captures heard them. Return the script decides first: added at the document's start, before the page's own
+        // listeners, it kept it from that one too.
+        #expect(record.early == ["ArrowDown", "ArrowDown", "ArrowDown", " "], "\(json)")
     }
 
     /// A link from a website may lead to a catalogue service's page in the `web` surface, Netflix's included: there
@@ -417,6 +426,7 @@ import WebKit
         // it would.
         let (json, record) = try await navigationRecord(in: surface, key: "ArrowDown")
         #expect(record.keys.map(\.key) == ["ArrowDown"], "\(json)")
+        #expect(record.keyups == ["ArrowDown"], "\(json)")
         #expect(record.keys.first?.defaultPrevented == false, "\(json)")
         #expect(record.activeTag == "body", "\(json)")
         #expect(record.rings == 0, "\(json)")
@@ -699,10 +709,11 @@ private func expectAWheelDown(in record: PointerRecord, at pointer: HomePointer,
 private let navigationBase = URL(string: "https://site.test/")
 
 /// A website's page for the remote: two links one above the other and a pointer-style row below them, in one column
-/// at the top left. Its own script changes `focus()`, keeps each key its listener gets and each click on the row, and
-/// `navigationRecord(active, clickCount, key, deadline)` gives what it saw as JSON once the element with the id
-/// `active` is focused, the row has had `clickCount` clicks and the listener has had `key` (`''` for any focus or
-/// none), or after `deadline` ms with what it saw then: a failure then shows it.
+/// at the top left. Its own script changes `focus()`, keeps each key and key-up its listeners get and each click on the
+/// row, and `navigationRecord(active, clickCount, key, deadline)` gives what it saw as JSON once the element with the
+/// id `active` is focused, the row has had `clickCount` clicks and the listener has had the key-up of `key` (`''` for
+/// any focus or none), or after `deadline` ms with what it saw then: a failure then shows it. A listener in its head,
+/// which captures on the window, keeps each key it hears in `early`.
 private let navigationPage = """
     <!DOCTYPE html>
     <html><head><style>
@@ -710,12 +721,17 @@ private let navigationPage = """
     body { padding: 40px; font: 24px sans-serif; }
     #first, #second, #row { display: block; box-sizing: border-box; width: 320px; height: 60px; margin: 0 0 40px; }
     #row { cursor: pointer; }
-    </style></head><body>
+    </style>
+    <script>
+    const early = [];
+    addEventListener('keydown', (event) => early.push(event.key), true);
+    </script></head><body>
     <a id="first" href="#first">First</a>
     <a id="second" href="#second">Second</a>
     <div id="row">Row</div>
     <script>
     const keys = [];
+    const keyups = [];
     const clicks = [];
     const focusCalls = [];
     const hasUserActivation = 'userActivation' in navigator;
@@ -727,6 +743,7 @@ private let navigationPage = """
     addEventListener('keydown', (event) => {
       keys.push({ key: event.key, isTrusted: event.isTrusted, defaultPrevented: event.defaultPrevented });
     });
+    addEventListener('keyup', (event) => keyups.push(event.key));
     // Whether the click came while the page had the user's activation: OK's click should, as a user's would.
     document.getElementById('row').addEventListener('click', (event) => {
       clicks.push({
@@ -734,15 +751,31 @@ private let navigationPage = """
         userActivation: hasUserActivation ? navigator.userActivation.isActive : null,
       });
     });
+    // Whether the ring's element has a shadow root: a second cannot be attached, so attaching one throws.
+    const hasRoot = (ring) => {
+      try {
+        ring.attachShadow({ mode: 'open' });
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    // Whether the ring lies on the focused element, each edge within 4 px.
+    const isOver = (ring, active) => {
+      if (!active) return false;
+      const box = ring.getBoundingClientRect();
+      const element = active.getBoundingClientRect();
+      return ['left', 'top', 'right', 'bottom'].every((side) => Math.abs(box[side] - element[side]) <= 4);
+    };
     const record = () => {
       const active = document.activeElement;
       const ring = document.querySelector('[data-mmc-focus-ring]');
       return JSON.stringify({
-        active: active?.id || null, activeTag: active?.localName ?? null, keys, clicks, focusCalls,
+        active: active?.id || null, activeTag: active?.localName ?? null, keys, keyups, early, clicks, focusCalls,
         rings: document.querySelectorAll('[data-mmc-focus-ring]').length,
         ring: ring && {
           inRoot: ring.parentNode === document.documentElement, open: ring.shadowRoot !== null,
-          shown: getComputedStyle(ring).display !== 'none',
+          hasRoot: hasRoot(ring), shown: getComputedStyle(ring).display !== 'none', over: isOver(ring, active),
         },
         hash: location.hash, hasFocus: document.hasFocus(), hasUserActivation, width: innerWidth,
         height: innerHeight, now: Math.round(performance.now()),
@@ -750,7 +783,7 @@ private let navigationPage = """
     };
     const has = (active, clickCount, key) =>
       (active === '' || document.activeElement?.id === active) && clicks.length >= clickCount &&
-      (key === '' || keys.some((seen) => seen.key === key));
+      (key === '' || keyups.includes(key));
     // Looked at on a timer: focus events and animation frames are not certain in a window that is not key.
     window.navigationRecord = (active, clickCount, key, deadline) => new Promise((resolve) => {
       const end = performance.now() + deadline;
@@ -767,8 +800,8 @@ private let navigationPage = """
 /// waits for its answer, so that the test gets the record rather than none.
 private let navigationDeadline = 6000
 
-/// What the navigation page saw: the focused element, each key its own listener got, each click on the row, each call
-/// to its own `focus()`, and the ring's element as the page sees it.
+/// What the navigation page saw: the focused element, each key and key-up its own listeners got, each click on the
+/// row, each call to its own `focus()`, and the ring's element as the page sees it.
 private struct NavigationRecord: Decodable, Sendable {
     struct Key: Decodable, Sendable {
         let key: String
@@ -785,16 +818,24 @@ private struct NavigationRecord: Decodable, Sendable {
     struct Ring: Decodable, Sendable {
         /// Whether it is a child of the document's root element.
         let inRoot: Bool
-        /// Whether the page can reach inside it: false for a closed shadow root.
+        /// Whether the page can reach inside it: false for a closed shadow root, and for none.
         let open: Bool
+        /// Whether it has a shadow root, open or closed.
+        let hasRoot: Bool
         /// Whether it is displayed.
         let shown: Bool
+        /// Whether it lies on the focused element, each edge within 4 px.
+        let over: Bool
     }
 
     /// The focused element's id; nil if it has none, as the body.
     let active: String?
     let activeTag: String?
     let keys: [Key]
+    /// Each key-up the page's listener got.
+    let keyups: [String]
+    /// Each key the listener in the page's head, which captures on the window, heard.
+    let early: [String]
     let clicks: [Click]
     let focusCalls: [String]
     /// How many ring elements the page holds.
@@ -850,8 +891,8 @@ private func closeWindow(of home: HomeWindow) {
 }
 
 /// What the navigation page saw once the element with the id `active` is focused, the row has had `clicks` clicks and
-/// the page's listener has had `key` (empty for any focus or none), or after `navigationDeadline`: as the page wrote
-/// it, for failure messages, and read.
+/// the page's listener has had the key-up of `key` (empty for any focus or none), or after `navigationDeadline`: as
+/// the page wrote it, for failure messages, and read.
 @MainActor
 private func navigationRecord(
     in surface: ServiceSurface, focusOn active: String = "", clicks: Int = 0, key: String = ""
