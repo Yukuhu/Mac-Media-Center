@@ -573,19 +573,28 @@ private struct PointerRecord: Decodable, Sendable {
     }
 }
 
-/// Puts `surface` in an 800 by 600 window in front, as `showKeyPage` does. The caller orders it out.
+/// Puts `surface` in a window over the main screen, in front, as the app's window is. The caller orders it out.
 @MainActor
 private func pointerWindow(showing surface: ServiceSurface) -> NSWindow {
     NSApplication.shared.activate()
-    let window = NSWindow(
-        contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
-        defer: false)
+    // Over the whole main screen, as the app's window is. An 800 by 600 window got no wheel on CI, where the home
+    // window, over the screen, got it: most likely WebKit drops a wheel while the real cursor is over another window,
+    // and the runner's cursor is wherever it is. `keyState(of:)` prints where it is.
+    let screen: NSRect = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+    let window: NSWindow = ScreenWindow(
+        contentRect: screen, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = surface.webView
     // Key if the test process can have a key window; on screen either way, as the app's window always is.
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     return window
+}
+
+/// A borderless window that can be key, as the app's is.
+private final class ScreenWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
 
 /// Orders out a window `pointerWindow(showing:)` made, and closes its surface.
@@ -618,7 +627,11 @@ private func pointerRecord(
 /// the page.
 @MainActor
 private func keyState(of window: NSWindow) -> String {
-    "the window is key: \(window.isKeyWindow), the app is active: \(NSApplication.shared.isActive)"
+    let cursor: NSPoint = NSEvent.mouseLocation
+    let underCursor: Int = NSWindow.windowNumber(at: cursor, belowWindowWithWindowNumber: 0)
+    let key = "the window is key: \(window.isKeyWindow), the app is active: \(NSApplication.shared.isActive)"
+    let place = "the window \(window.windowNumber) is at \(NSStringFromRect(window.frame))"
+    return "\(key), \(place), the cursor is at \(NSStringFromPoint(cursor)) over window \(underCursor)"
 }
 
 /// What a failure shows: everything the page saw, and whether the window was key and the app active, both as the
