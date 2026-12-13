@@ -596,7 +596,7 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
             host.host.surfaceStartedPlaying("jellyfin")
             try await host.waitForThePowerTask()
             try await answer(1, Self.throughJellyfin, host, control)
-            #expect(sleeper.pending.isEmpty)
+            await expectNoWait(sleeper)
             try await play(id, host, control, sleeper, request: 2)
             try await answer(2, Self.throughJellyfin, host, control)
             try await sleeper.waitForPending(1)
