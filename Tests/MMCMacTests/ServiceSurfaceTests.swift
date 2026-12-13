@@ -302,11 +302,7 @@ import WebKit
 
         let (json, record) = try await pointerRecord(in: surface, once: ["mousemove"])
         let seen = pointerContext(json, window: window, whenSent: whenSent)
-        withKnownIssue(notKeyAsSent, isIntermittent: true) {
-            expectAMove(in: record, at: pointer, seen)
-        } when: {
-            !keyWhenSent
-        }
+        strictIfKey(keyWhenSent) { expectAMove(in: record, at: pointer, seen) }
     }
 
     @Test func thePointersClickIsATrustedClickAtThePointerAndAUserGesture() async throws {
@@ -321,11 +317,7 @@ import WebKit
 
         let (json, record) = try await pointerRecord(in: surface, once: clickTypes)
         let seen = pointerContext(json, window: window, whenSent: whenSent)
-        withKnownIssue(notKeyAsSent, isIntermittent: true) {
-            expectAClick(in: record, at: pointer, seen)
-        } when: {
-            !keyWhenSent
-        }
+        strictIfKey(keyWhenSent) { expectAClick(in: record, at: pointer, seen) }
     }
 
     @Test func thePointersScrollIsATrustedWheelThatScrollsThePageDown() async throws {
@@ -387,11 +379,7 @@ import WebKit
         home.pointer(.move(pointer))
         let (moveJSON, moveRecord) = try await pointerRecord(in: surface, once: ["mousemove"])
         let moved = pointerContext(moveJSON, window: window, whenSent: whenMoved) + "; " + hit
-        withKnownIssue(notKeyAsSent, isIntermittent: true) {
-            expectAMove(in: moveRecord, at: pointer, moved)
-        } when: {
-            !keyWhenMoved
-        }
+        strictIfKey(keyWhenMoved) { expectAMove(in: moveRecord, at: pointer, moved) }
 
         // Whether the window is key, again: it may have changed while the page was read.
         let keyWhenSent: Bool = window.isKeyWindow
@@ -400,11 +388,7 @@ import WebKit
         home.pointer(.scroll(dx: 0, dy: 1, at: pointer))
         let (json, record) = try await pointerRecord(in: surface, once: clickTypes + ["wheel"], scrolled: true)
         let seen = pointerContext(json, window: window, whenSent: whenSent) + "; " + hit
-        withKnownIssue(notKeyAsSent, isIntermittent: true) {
-            expectAClick(in: record, at: pointer, seen)
-        } when: {
-            !keyWhenSent
-        }
+        strictIfKey(keyWhenSent) { expectAClick(in: record, at: pointer, seen) }
         expectAWheelDown(in: record, at: pointer, seen)
     }
 }
@@ -487,9 +471,6 @@ private func pageTitle(_ surface: ServiceSurface) async throws -> String? {
 
 /// What a click is in a page: a mouse-down, a mouse-up and a click, in that order.
 private let clickTypes = ["mousedown", "mouseup", "click"]
-
-/// Why a move or a click that did not reach the page is a known issue: a page gets them only in a key window.
-private let notKeyAsSent: Comment = "the window was not key as the events were sent, which a move and a click need"
 
 /// Where the pointer page loads from: a link a surface may load.
 private let pointerBase = URL(string: "https://surface.test/")
@@ -646,6 +627,20 @@ private func keyState(of window: NSWindow) -> String {
 @MainActor
 private func pointerContext(_ json: String, window: NSWindow, whenSent: String) -> String {
     "the page saw \(json); as the events were sent, \(whenSent); as the page was read, \(keyState(of: window))"
+}
+
+/// Runs a move's or a click's `checks`: strictly if the window was key as the events were sent; if not, a failure is a
+/// known issue, as a page gets a move and a click only in a key window. Synchronous, so that it takes the synchronous
+/// `withKnownIssue`, and with its comment written in place: a bare `Comment` may also name the record of CoreServices'
+/// AIFF header, which AppKit can bring in.
+private func strictIfKey(_ wasKey: Bool, _ checks: () -> Void) {
+    withKnownIssue(
+        "the window was not key as the events were sent, which a move and a click need", isIntermittent: true
+    ) {
+        checks()
+    } when: {
+        !wasKey
+    }
 }
 
 /// Checks that the page got a trusted mousemove at `pointer`.
