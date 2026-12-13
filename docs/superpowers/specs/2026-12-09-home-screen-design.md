@@ -119,12 +119,14 @@ Sent whenever something in it changes, and once when the page connects. Always t
 | `clock` | `24h` or `12h`, the Mac's own 24-hour setting, which `Intl` in WebKit does not know. |
 | `paired` | Whether this Mac holds at least one pairing (`FilePairingStore.hasPairings`). |
 | `homeControl` | `connected` while a control connection is welcomed, else `disconnected`. Raw: the grace is the page's. |
+| `homeControlLacksFeed` | **[designer's call]** The Home Control last welcomed listed `control.v1` but not `feed.v1` in its hello, so it sends no rows ([home feed](2026-12-10-home-feed-design.md)). Kept while it is away; the next welcome sets it again, and unpairing clears it. |
 | `nowPlaying` | `null`, or `{title, state}` from the state the Mac reports to Home Control (`MMCState.nowPlaying`); `idle` is sent as `null`; `title` may be `null`. |
 | `apps` | The visible Apps tiles, in order: `id`, `name` (a brand name, absent for the MMC's own screens, whose name the page translates), `icon` (a glyph name), `opens` (`website`, `app`, `jellyfin`, `settings`). |
 | `address` | Optional: the address Home Control should dial, for the pairing card. |
 
 What the page never receives: client keys, links (the registry's links stay native; the page learns only *how* a tile
-opens), and anything from Home Control's messages other than the connection state.
+opens), and anything from Home Control's messages other than the connection state, whether it sends rows, and the rows
+as the [home feed](2026-12-10-home-feed-design.md) hands them on.
 
 ### Page → host
 
@@ -260,6 +262,9 @@ The page derives what it shows from `paired`, `homeControl` and its own timer:
   connected" (on load, after pairing, or when the connection drops). A reconnection within it changes nothing on the
   screen, so a Home Control restart does not flicker. Unpairing ends it at once.
 - The Apps row is the same in every state and never depends on Home Control (§4 goal 7).
+- **A Home Control without rows. [designer's call]** Connected, with a Home Control whose hello lists no rows
+  (`homeControlLacksFeed`), a quiet line above the Apps row says "Update Home Control to see your rows here." It is no
+  row and takes no focus. The [home feed](2026-12-10-home-feed-design.md) says when it shows.
 - The clock shows in every state, after the connection label: "Home Control · 20:15".
 
 ## The service registry

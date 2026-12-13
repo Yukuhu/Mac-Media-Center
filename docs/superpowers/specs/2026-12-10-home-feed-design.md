@@ -67,6 +67,12 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **The host keeps the feed** while the app runs: the last snapshot and the rows changed since. Unpairing clears it. A
   dropped connection keeps it, for the grace and for a warm start once Home Control is back, until the next snapshot
   (design §10).
+- **A Home Control without rows. [designer's call]** Home Control before the rows says hello with `control.v1` alone:
+  v0.22.0, the first with the Mac adapter, does; v0.23.0 adds `feed.v1` and `requests.v1`. At each welcome the host
+  reads whether the hello listed `control.v1` but not `feed.v1`, and the state tells the page
+  (`homeControlLacksFeed`). A dropped connection keeps it, as it keeps the rows, so that a restart within the grace
+  changes nothing on the TV. The next welcome reads it again, also when the same Home Control takes over without a
+  drop between. Unpairing clears it.
 - **The page gets the rows, never a link or a source's id** (decision H4 stands). Each tile reaches the page with:
   - an id made by the host for this feed;
   - its kind, title, subtitle, progress and live times;
@@ -132,6 +138,13 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   amended on 2026-12-11); after a pairing too, until the next key [owner, 2026-12-12].
 - **Unreachable:** after the page's 12 s grace, the rows go, and only the Apps row stays with the note. Within the
   grace, and once Home Control is back until its snapshot, the kept rows show.
+- **A Home Control without rows [designer's call]:**
+  - While it is connected, and within the grace after it drops, a quiet line where the rows would be, above the Apps
+    row, says "Update Home Control to see your rows here." ("Aktualisiere Home Control, um hier deine Reihen zu
+    sehen."). It looks like a failed row's note.
+  - It is no row: it takes no focus and no key, so focus never moves for it.
+  - It does not show while Home Control connects, nor once it is unreachable: the top bar and the note say so then. A
+    Home Control that sends rows never shows it, also while its rows load. It goes as soon as one is welcomed.
 - **Toasts**, on the overlay:
   - "Can't play that on this TV" for a tile that cannot play here;
   - "Home Control didn't answer" after 15 s;
@@ -154,6 +167,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - the feed reaches the state with page ids and artwork tokens, no URLs;
   - `feed.rail` replaces one row of the same version, and ignores others;
   - unpair clears it, and a dropped connection keeps it;
+  - a hello with `control.v1` alone marks the state as without rows, kept while away, until a welcome that lists
+    `feed.v1`, with or without a drop between; unpairing clears it;
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
   - the artwork proxy serves only the feed's images, only images, and only small ones;
   - against a loopback server, the fetcher refuses a body too large by its head at the head, and cuts off one that goes
@@ -170,6 +185,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - unplayable tiles say so;
   - artwork loads through the MMC from a local image server;
   - after the grace, unreachable leaves only the Apps row;
+  - a Home Control without rows shows the line above the Apps row, which takes no focus, stays within the grace, gives
+    way to the unreachable note, and goes once a Home Control with rows takes over;
   - screenshots of the looks.
 - **macOS:** the app's scheme handler serves `art/<token>` with the host's artwork, 404 for any other token or a query,
   and answers nothing for a request WebKit stopped.
@@ -181,6 +198,9 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   byte-identical copy of the fixtures needs the same files.
 - Node: the page's model reads rows and tiles tolerantly (`model.js`), `feed.js` draws them and words the hero, and
   `prompt.js` words the toasts; their tests are `feed.test.mjs` and `prompt.test.mjs`.
+- A Home Control without rows: the hub's `controlLacksFeed`, `HomeState.homeControlLacksFeed`, the page's
+  `asksForUpdate` (`model.js`) and the line in `render.js`. Tests: `FeedHubTests`, `HomeStateTests`, `HomeHostTests`,
+  Node `model.test.mjs`, browser `update-note.spec.mjs`, and a layout look and screenshot of the line.
 - Browser (`feed.spec.mjs`), with a loopback image server that makes its own PNGs (`images.mjs`): rows, focus and the
   hero; artwork through the MMC, a web page refused as artwork, an unknown token; OK, the answer and the spinner;
   failures and the unplayable tile, with the overlay's toasts; a changed row keeping the focus; unreachable after the
