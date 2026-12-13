@@ -496,7 +496,8 @@ jobs:
             P12="$(base64 -i "$work/identity.p12")" MMC_P12_PASSWORD="$p12_password" UPDATE_KEY="$(cat "$1")" \
               PUBLIC_KEY="$2" VERSION=0.0.1 scripts/ci/sign-release.sh "$work/unsigned" "$3"
           }
-          archive="$(sign_release "$work/update-key" "$public_key" "$work/release" | tail -1)"
+          # PUBLIC_KEY with a line break after it, as a variable pasted in GitHub's settings can have.
+          archive="$(sign_release "$work/update-key" "$public_key"$'\n' "$work/release" | tail -1)"
           test "$archive" = "$work/release/Mac-Media-Center-0.0.1.zip"
           test -s "$archive.sig"
           # Another update key is refused before the identity is imported: one whose public half is not PUBLIC_KEY,

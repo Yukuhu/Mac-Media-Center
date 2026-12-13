@@ -36,6 +36,8 @@ fi
 # gets the passphrase.
 p12="$P12" p12_password="$MMC_P12_PASSWORD" update_key="$UPDATE_KEY"
 unset P12 MMC_P12_PASSWORD UPDATE_KEY
+# A variable pasted in GitHub's settings can end in a line break, which is no part of the key: base64 has no spaces.
+PUBLIC_KEY="${PUBLIC_KEY//[[:space:]]/}"
 unsigned="$1"
 folder="$2"
 here="$(cd "$(dirname "$0")" && pwd)"
