@@ -412,15 +412,25 @@ import WebKit
         #expect(record.early == ["ArrowDown", "ArrowDown", "ArrowDown", " "], "\(json)")
     }
 
-    /// A link from a website may lead to a catalogue service's page in the `web` surface, Netflix's included: there
-    /// the script does nothing, and the page gets ↓ as it would without it (D18).
+    /// A link from a website may lead to a catalogue service's page in the `web` surface, Netflix's included (D18):
+    /// the surface keeps the navigation script out of it. As the page loads, the content controller does not hold the
+    /// script, and the script's own world says it never ran there; the page gets ↓ as it would without it. A website
+    /// outside the catalogue, next in the same surface, has the script back, and its ↓ moves the focus: so the
+    /// controller's change applies to the page the navigation loads, both ways. Netflix again, its host written with
+    /// a trailing dot, which WebKit keeps, is without it again.
     @Test func aCatalogueServicesPageInTheWebSurfaceGetsNoNavigation() async throws {
         let firstLoad = Finished(what: "the surface's first page")
         let home = try navigationHome(firstLoad: firstLoad)
         defer { closeWindow(of: home) }
-        let netflix = URL(string: "https://www.netflix.com/browse")
+        let source = try appNavigation().source
+        // The surface's first page, about:blank, has no host to skip: the controller holds the script as Netflix's
+        // page starts to load, and must let it go.
+        let netflix = URL(string: "https://www.netflix.com/")
         let surface = try await webSurface(in: home, after: firstLoad, on: navigationPage, at: netflix)
 
+        let atNetflix = try await navigationState(of: surface, source: source)
+        #expect(atNetflix.held == 0, "at Netflix: \(atNetflix)")
+        #expect(atNetflix.loaded == false, "at Netflix: \(atNetflix)")
         home.press(.down, isRepeat: false)
         // The script would hear the key before the page's own listener: once the page has it, the script has done all
         // it would.
@@ -431,6 +441,23 @@ import WebKit
         #expect(record.activeTag == "body", "\(json)")
         #expect(record.rings == 0, "\(json)")
         #expect(record.focusCalls.isEmpty, "\(json)")
+
+        try await load(surface) { surface.webView.loadHTMLString(navigationPage, baseURL: navigationBase) }
+        let atSite = try await navigationState(of: surface, source: source)
+        #expect(atSite.held == 1, "at the website: \(atSite)")
+        #expect(atSite.loaded == true, "at the website: \(atSite)")
+        home.press(.down, isRepeat: false)
+        let (site, atFirst) = try await navigationRecord(in: surface, focusOn: "first")
+        #expect(atFirst.active == "first", "at the website: \(site)")
+        #expect(atFirst.rings == 1, "at the website: \(site)")
+        #expect(atFirst.keys.isEmpty, "at the website: \(site)")
+
+        let again = URL(string: "https://WWW.NETFLIX.COM./browse")
+        try await load(surface) { surface.webView.loadHTMLString(navigationPage, baseURL: again) }
+        let atNetflixAgain = try await navigationState(of: surface, source: source)
+        #expect(atNetflixAgain.held == 0, "at Netflix again: \(atNetflixAgain)")
+        #expect(atNetflixAgain.loaded == false, "at Netflix again: \(atNetflixAgain)")
+        #expect(atNetflixAgain.page.hasPrefix("https://www.netflix.com./"), "at Netflix again: \(atNetflixAgain)")
     }
 }
 
@@ -911,6 +938,45 @@ private func navigationRecord(
     let text = try #require(json, "the navigation page gave no record")
     let record = try JSONDecoder().decode(NavigationRecord.self, from: Data(text.utf8))
     return (json: text, record: record)
+}
+
+/// Whether the surface's page got the navigation script, seen from both sides: how many of the scripts in the web
+/// view's content controller are it (`source`), and whether the script's own world has the mark the script sets first
+/// of all. And where the page is, for failure messages.
+private struct NavigationState: Sendable, CustomStringConvertible {
+    /// How many of the content controller's scripts are the navigation script.
+    let held: Int
+    /// How many scripts the content controller holds.
+    let scripts: Int
+    /// The mark in the world `SpatialNavigation.world`: true where the script ran; nil for no answer.
+    let loaded: Bool?
+    /// The page's `location.href`.
+    let page: String
+
+    var description: String {
+        let mark = loaded.map { (loaded: Bool) -> String in "\(loaded)" } ?? "no answer"
+        let holds = "the content controller holds the navigation script \(held) time(s) among \(scripts) script(s)"
+        return "\(holds); the script's world says it was loaded: \(mark); the page is at \(page)"
+    }
+}
+
+/// The surface's `NavigationState` once its page has loaded, each question answered within 5 s.
+@MainActor
+private func navigationState(of surface: ServiceSurface, source: String) async throws -> NavigationState {
+    let scripts = surface.webView.configuration.userContentController.userScripts
+    let held = scripts.filter { (script: WKUserScript) -> Bool in script.source == source }.count
+    let loaded = try await within5s("the navigation script's mark in its world") {
+        let mark = try await surface.webView.callAsyncJavaScript(
+            "return globalThis.mmcNavigationLoaded === true;", arguments: [:],
+            contentWorld: WKContentWorld.world(name: SpatialNavigation.world))
+        return mark as? Bool
+    }
+    let page = try await within5s("the page's address") {
+        let href = try await surface.webView.callAsyncJavaScript(
+            "return location.href;", arguments: [:], contentWorld: .page)
+        return href as? String
+    }
+    return NavigationState(held: held, scripts: scripts.count, loaded: loaded, page: page ?? "unknown")
 }
 
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
