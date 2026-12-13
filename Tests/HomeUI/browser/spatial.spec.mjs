@@ -40,16 +40,22 @@ const place = (left, top, width = 100, height = 100, more = '') =>
 
 /**
  * A fixture page. Its own script keeps what it sees of each key in `seen`: the key's name, with `:prevented` when it
- * came prevented. A key the navigation script consumed never reaches it.
+ * came prevented. A key the navigation script consumed never reaches it. `ups` keeps each key-up it hears, and
+ * `early` each key a listener that captures on the window, added in the page's head, hears before the rest of the
+ * page.
  */
 const fixture = (body) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>Fixture</title>
 <style>html, body { margin: 0; font: 20px/1.2 sans-serif; }</style>
 <script>
   window.seen = [];
+  window.ups = [];
+  window.early = [];
+  window.addEventListener('keydown', (event) => early.push(event.key), true);
   window.addEventListener('keydown', (event) => {
     seen.push(event.defaultPrevented ? event.key + ':prevented' : event.key);
   });
+  window.addEventListener('keyup', (event) => ups.push(event.key));
 </script>
 </head><body>${body}</body></html>`;
 
@@ -157,6 +163,79 @@ test('the arrows move through a grid; with nothing that way the key goes on to t
   );
   await expectSeen(page, ['ArrowLeft', 'Alt', 'ArrowRight', 'ArrowRight']);
   expect(await focused(page)).toBe('c3');
+});
+
+test('the page hears neither a key the script used nor its key-up; Return is used before the page hears it', async ({
+  page,
+}) => {
+  await open(page, {
+    [SITE]: `<a id="go" href="#go" ${place(100, 100, 200, 100)}>Go</a>
+      <div id="card" ${place(100, 300, 300, 200, 'cursor:pointer')}>Card</div>
+      <script>
+        window.clicks = 0;
+        window.toggles = 0;
+        const card = document.getElementById('card');
+        card.addEventListener('click', () => { clicks += 1; });
+        // As many pages do: Return on a clickable card, taken on key-up. The Return that became a click must not
+        // reach it as well.
+        card.addEventListener('keyup', (event) => { if (event.key === 'Enter') toggles += 1; });
+      </script>`,
+  });
+  await press(page, 'ArrowDown', 'ArrowDown');
+  await expectFocus(page, 'card');
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => window.clicks)).toBe(1);
+  // The arrows went through the page first, so its head's capturing listener heard them; Return it never heard.
+  expect(await page.evaluate(() => [window.seen, window.ups, window.early, window.toggles])).toEqual([
+    [],
+    [],
+    ['ArrowDown', 'ArrowDown'],
+    0,
+  ]);
+  // A key the script leaves alone reaches the page, key-up and all.
+  await press(page, 'ArrowLeft');
+  await expectSeen(page, ['ArrowLeft']);
+  await expect.poll(() => page.evaluate(() => window.ups)).toEqual(['ArrowLeft']);
+});
+
+test('a widget that takes the arrows itself keeps them: the page prevents them, or moves the focus', async ({
+  page,
+}) => {
+  // A slideshow that takes ← and → while it shows, and a widget that moves the focus on ↓ itself, without preventing
+  // the key. Each would lose its arrows if the script took them first.
+  await open(page, {
+    [SITE]: `<a id="one" href="#one" ${place(100, 100, 200, 100)}>One</a>
+      <a id="two" href="#two" ${place(400, 100, 200, 100)}>Two</a>
+      <a id="three" href="#three" ${place(100, 300, 200, 100)}>Three</a>
+      <a id="four" href="#four" ${place(400, 300, 200, 100)}>Four</a>
+      <script>
+        window.photo = 0;
+        window.showing = false;
+        document.addEventListener('keydown', (event) => {
+          if (!showing) return;
+          if (event.key === 'ArrowRight') photo += 1;
+          if (event.key === 'ArrowLeft') photo -= 1;
+          if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') event.preventDefault();
+        });
+        document.getElementById('one').addEventListener('keydown', (event) => {
+          if (event.key === 'ArrowDown') document.getElementById('four').focus();
+        });
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'one');
+  await page.evaluate(() => { window.showing = true; });
+  await press(page, 'ArrowRight', 'ArrowRight', 'ArrowLeft');
+  await expectSeen(page, ['ArrowRight:prevented', 'ArrowRight:prevented', 'ArrowLeft:prevented']);
+  expect(await page.evaluate(() => [window.photo, document.activeElement.id])).toEqual([1, 'one']);
+
+  await page.evaluate(() => { window.showing = false; });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'four');
+  await expectSeen(page, ['ArrowRight:prevented', 'ArrowRight:prevented', 'ArrowLeft:prevented', 'ArrowDown']);
+  // From where the page put the focus, the arrows go on.
+  await press(page, 'ArrowLeft');
+  await expectFocus(page, 'three');
 });
 
 test('an arrow reaches a candidate below the view and scrolls it into view; the ring follows', async ({ page }) => {

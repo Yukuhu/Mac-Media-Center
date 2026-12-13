@@ -186,28 +186,73 @@
   let focused = null;
   /** The ring: made at the first move, so that a page where the arrows never move gets nothing. */
   let ring = null;
+  /** The arrow the capturing listener let through to the page, with the element focused then; null for none. */
+  let pending = null;
+  /**
+   * The keys the script used, by `code`, each with whether it was used while capturing: their key-up is kept from the
+   * page at the same point, so that a page that acts on key-up does not act on a key the script already used.
+   */
+  const used = new Map();
 
-  // Capturing on the window, and added before the page's own scripts run: the script hears each key first, and a key
-  // it uses reaches none of the page's handlers.
+  // Added before the page's own scripts run. Return is decided while capturing: the script hears it first, and one it
+  // used reaches none of the page's handlers. An arrow is decided once it has been through the page, on its way back
+  // up to the window: a widget that takes the arrows itself (a slideshow, tabs, a slider, a game) calls
+  // preventDefault, or moves the focus itself, and then keeps them.
   window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keydown', onArrow, false);
+  window.addEventListener('keyup', (event) => onKeyUp(event, true), true);
+  window.addEventListener('keyup', (event) => onKeyUp(event, false), false);
 
   function onKeyDown(event) {
+    pending = null;
+    if (!event.isTrusted) return;
+    used.delete(keyId(event));
     // Only keys a person pressed, without a shortcut's modifiers, and not while an input method composes text.
-    if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.isComposing || event.keyCode === 229) return;
     const direction = Object.hasOwn(ARROWS, event.key) ? ARROWS[event.key] : null;
     if (direction === null && event.key !== 'Enter') return;
     // A player in full screen takes every key: ← and → seek there.
     if (fullScreen()) return;
-    if (!(direction === null ? activate() : move(direction))) return;
+    if (direction === null) {
+      if (activate()) consume(event, true);
+      return;
+    }
+    const active = deepActive();
+    if (keepsArrow(active, direction)) return;
+    pending = { event, direction, active };
+  }
+
+  /** The arrow, back from the page: moved on only if the page neither prevented it nor moved the focus itself. */
+  function onArrow(event) {
+    const arrow = pending;
+    pending = null;
+    if (arrow === null || arrow.event !== event || event.defaultPrevented) return;
+    if (deepActive() !== arrow.active) return;
+    if (move(arrow.direction, arrow.active)) consume(event, false);
+  }
+
+  function onKeyUp(event, capturing) {
+    const id = keyId(event);
+    if (!event.isTrusted || used.get(id) !== capturing) return;
+    used.delete(id);
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 
-  /** Moves the focus that way; false when it did not, and the key should go on to the page. */
-  function move(direction) {
-    const active = deepActive();
-    if (keepsArrow(active, direction)) return false;
+  /** Keeps a key the script used from the page: nothing scrolls, and no handler after the script's hears it. */
+  function consume(event, capturing) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    used.set(keyId(event), capturing);
+  }
+
+  function keyId(event) {
+    return event.code || event.key;
+  }
+
+  /** Moves the focus that way from `active`; false when it did not, and the key should go on to the page. */
+  function move(direction, active) {
     const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     const found = candidates(view);
     const current = found.find((candidate) => holds(candidate.element, active));
@@ -222,7 +267,11 @@
       view,
     );
     if (index < 0 || !focus(found[index].element)) return false;
-    showRing();
+    try {
+      showRing();
+    } catch {
+      // The page broke something the ring needs: the focus moved all the same, so the key has done its work.
+    }
     return true;
   }
 
