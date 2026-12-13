@@ -277,6 +277,111 @@ import WebKit
     }
 }
 
+// MARK: Pointer events in a page (docs/superpowers/specs/2026-12-09-pointer-mode-design.md)
+
+/// The pointer's move, click and scroll as a page gets them, from the surface's own `pointerMove(to:)`,
+/// `pointerClick(at:)` and `pointerScroll(dx:dy:at:)`, and as the app sends them, through the home window.
+///
+/// These need what the test process may not have: a key window. AppKit gives a view in a window that is not key its
+/// first mouse-down only if the view accepts it, which WebKit's does not over an ordinary page, and WebKit passes a
+/// move in a page that is not active to its scroll bars only. The tests stay strict all the same: on a failure they
+/// show everything the page saw, and whether the window was key and the app active, so that CI's log says what
+/// WebKit got.
+@MainActor extension ServiceSurfaceTests {
+    @Test func thePointersMoveReachesThePageAsATrustedMousemoveAtThePointer() async throws {
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let window = pointerWindow(showing: surface)
+        defer { closePointerWindow(window, with: surface) }
+        try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
+        let pointer = HomePointer(x: 0.25, y: 0.5)
+        surface.pointerMove(to: pointer)
+
+        let (json, record) = try await pointerRecord(in: surface, once: ["mousemove"])
+        let seen = pointerContext(json, window: window)
+        let move = try #require(record.event("mousemove"), "no mousemove: \(seen)")
+        #expect(move.isTrusted, "\(seen)")
+        #expect(record.isAt(move, pointer), "\(seen)")
+    }
+
+    @Test func thePointersClickIsATrustedClickAtThePointerAndAUserGesture() async throws {
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let window = pointerWindow(showing: surface)
+        defer { closePointerWindow(window, with: surface) }
+        try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
+        let pointer = HomePointer(x: 0.25, y: 0.5)
+        surface.pointerClick(at: pointer)
+
+        let (json, record) = try await pointerRecord(in: surface, once: clickTypes)
+        let seen = pointerContext(json, window: window)
+        expectAClick(in: record, at: pointer, seen)
+    }
+
+    @Test func thePointersScrollIsATrustedWheelThatScrollsThePageDown() async throws {
+        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
+        let window = pointerWindow(showing: surface)
+        defer { closePointerWindow(window, with: surface) }
+        try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
+        let pointer = HomePointer(x: 0.25, y: 0.5)
+        surface.pointerScroll(dx: 0, dy: 1, at: pointer)
+
+        let (json, record) = try await pointerRecord(in: surface, once: ["wheel"], scrolled: true)
+        let seen = pointerContext(json, window: window)
+        expectAWheelDown(in: record, at: pointer, seen)
+    }
+
+    /// As the app sends them: through the home window, with the surface in front and the overlay above it. With no
+    /// prompt and no keyboard, the overlay lets the click through to the surface's page.
+    @Test func thePointerReachesThePageInFrontThroughTheHomeWindowUnderTheOverlay() async throws {
+        let firstLoad = Finished(what: "the surface's first page")
+        let home = HomeWindow(
+            feed: HomeStateFeed(.surfaceSample), onMessage: { _ in },
+            makeSurface: { id in
+                let surface = ServiceSurface(id: id, store: .nonPersistent(), applicationName: nil)
+                surface.onFinish = { firstLoad.done() }
+                return surface
+            })
+        let window = home.window
+        // As the app shows it; ordered front regardless too, so that it is on screen even if the app is not active.
+        NSApplication.shared.activate()
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        defer {
+            window.orderOut(nil)
+            for surface in home.aliveSurfaces.values {
+                surface.close()
+            }
+        }
+        // The surface loads its link, then the test's page.
+        home.show(.surface(id: "youtube", link: "about:blank", resume: true))
+        try await firstLoad.wait()
+        let surface = try #require(home.front)
+        try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
+        let pointer = HomePointer(x: 0.25, y: 0.5)
+
+        // The view under the pointer is the surface's, not the overlay's. The stage fills the window from its origin,
+        // so a point in the window is one in the stage's frame too.
+        let stage = try #require(window.contentView)
+        let inWindow = surface.webView.convert(surface.point(for: pointer), to: nil)
+        let underPointer = stage.hitTest(inWindow)
+        let underName = underPointer.map { (view: NSView) -> String in String(describing: type(of: view)) } ?? "none"
+        let hit = "the view under the pointer: \(underName)"
+        #expect(underPointer?.isDescendant(of: surface.webView) == true, "\(hit)")
+
+        home.pointer(.move(pointer))
+        home.pointer(.click(pointer))
+        home.pointer(.scroll(dx: 0, dy: 1, at: pointer))
+
+        let (json, record) = try await pointerRecord(
+            in: surface, once: ["mousemove"] + clickTypes + ["wheel"], scrolled: true)
+        let seen = pointerContext(json, window: window) + "; " + hit
+        let move = record.event("mousemove")
+        #expect(move?.isTrusted == true, "mousemove: \(seen)")
+        #expect(record.isAt(move, pointer), "mousemove: \(seen)")
+        expectAClick(in: record, at: pointer, seen)
+        expectAWheelDown(in: record, at: pointer, seen)
+    }
+}
+
 // MARK: Support
 
 extension HomeState {
@@ -351,6 +456,166 @@ private func keysSeen(_ count: Int, in surface: ServiceSurface) async throws -> 
 @MainActor
 private func pageTitle(_ surface: ServiceSurface) async throws -> String? {
     try await surface.callFunction("() => document.title", arguments: [:], call: "") as? String
+}
+
+/// What a click is in a page: a mouse-down, a mouse-up and a click, in that order.
+private let clickTypes = ["mousedown", "mouseup", "click"]
+
+/// Where the pointer page loads from: a link a surface may load.
+private let pointerBase = URL(string: "https://surface.test/")
+
+/// A page taller than its window that keeps every mouse and wheel event it gets, with what the tests check of it.
+/// `pointerRecord(types, scrolled)` gives everything as JSON once every one of `types` has come, and the page has
+/// scrolled if `scrolled`, or after 2 s with what has come: a failure then shows what did.
+private let pointerPage = """
+    <!DOCTYPE html>
+    <html><head><style>html, body { margin: 0; } body { height: 5000px; }</style></head><body><script>
+    const events = [];
+    const hasUserActivation = 'userActivation' in navigator;
+    const note = (event, more) => events.push(Object.assign({
+      type: event.type, isTrusted: event.isTrusted, clientX: event.clientX, clientY: event.clientY,
+    }, more));
+    addEventListener('mousemove', (event) => note(event, {}));
+    addEventListener('mousedown', (event) => note(event, { button: event.button }));
+    addEventListener('mouseup', (event) => note(event, { button: event.button }));
+    // Whether the click counts as the user's: only a user's gives the page its activation, which full screen and
+    // sound need (T2-F18).
+    addEventListener('click', (event) => note(event, {
+      button: event.button, detail: event.detail,
+      userActivation: hasUserActivation ? navigator.userActivation.isActive : null,
+    }));
+    addEventListener('wheel', (event) => note(event, { deltaX: event.deltaX, deltaY: event.deltaY }), {
+      passive: true,
+    });
+    const record = () => JSON.stringify({
+      events, scrollY: window.scrollY, width: innerWidth, height: innerHeight, hasUserActivation,
+    });
+    const has = (types, scrolled) =>
+      types.every((type) => events.some((event) => event.type === type)) && (!scrolled || window.scrollY > 0);
+    window.pointerRecord = (types, scrolled) => new Promise((resolve) => {
+      const started = performance.now();
+      const look = () => {
+        if (has(types, scrolled) || performance.now() - started > 2000) resolve(record());
+        else setTimeout(look, 20);
+      };
+      look();
+    });
+    </script></body></html>
+    """
+
+/// What the pointer page saw: each event as the page read it, and the page's scroll and size, in CSS pixels.
+private struct PointerRecord: Decodable, Sendable {
+    struct Event: Decodable, Sendable {
+        let type: String
+        let isTrusted: Bool
+        let clientX: Double
+        let clientY: Double
+        let button: Int?
+        let detail: Int?
+        let deltaX: Double?
+        let deltaY: Double?
+        /// In a click: whether the page had the user's activation; nil without `navigator.userActivation`.
+        let userActivation: Bool?
+    }
+
+    let events: [Event]
+    let scrollY: Double
+    let width: Double
+    let height: Double
+    let hasUserActivation: Bool
+
+    /// The first event of `type`.
+    func event(_ type: String) -> Event? {
+        events.first { (event: Event) -> Bool in event.type == type }
+    }
+
+    /// Whether `event` came at `pointer`, a share of the page from its top left, give or take a pixel of rounding.
+    func isAt(_ event: Event?, _ pointer: HomePointer) -> Bool {
+        guard let event else { return false }
+        let alongX: Bool = abs(event.clientX - pointer.x * width) <= 1
+        let alongY: Bool = abs(event.clientY - pointer.y * height) <= 1
+        return alongX && alongY
+    }
+}
+
+/// Puts `surface` in an 800 by 600 window in front, as `showKeyPage` does. The caller orders it out.
+@MainActor
+private func pointerWindow(showing surface: ServiceSurface) -> NSWindow {
+    NSApplication.shared.activate()
+    let window = NSWindow(
+        contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+        defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = surface.webView
+    // Key if the test process can have a key window; on screen either way, as the app's window always is.
+    window.makeKeyAndOrderFront(nil)
+    window.orderFrontRegardless()
+    return window
+}
+
+/// Orders out a window `pointerWindow(showing:)` made, and closes its surface.
+@MainActor
+private func closePointerWindow(_ window: NSWindow, with surface: ServiceSurface) {
+    window.orderOut(nil)
+    // The surface's web view leaves the window as its content view, before the surface closes.
+    window.contentView = nil
+    surface.close()
+}
+
+/// What the pointer page saw once it has every one of `types`, and has scrolled if `scrolled`, or after 2 s: as the
+/// page wrote it, for failure messages, and read.
+@MainActor
+private func pointerRecord(
+    in surface: ServiceSurface, once types: [String], scrolled: Bool = false
+) async throws -> (json: String, record: PointerRecord) {
+    let json = try await within5s("the pointer page's record") {
+        let json = try await surface.webView.callAsyncJavaScript(
+            "return await window.pointerRecord(types, scrolled);", arguments: ["types": types, "scrolled": scrolled],
+            contentWorld: .page)
+        return json as? String
+    }
+    let text = try #require(json, "the pointer page gave no record")
+    let record = try JSONDecoder().decode(PointerRecord.self, from: Data(text.utf8))
+    return (json: text, record: record)
+}
+
+/// What a failure shows: everything the page saw, and whether the window was key and the app active, which decide
+/// whether AppKit and WebKit pass a click and a move on to the page.
+@MainActor
+private func pointerContext(_ json: String, window: NSWindow) -> String {
+    "the page saw \(json); the window is key: \(window.isKeyWindow), the app is active: "
+        + "\(NSApplication.shared.isActive)"
+}
+
+/// Checks that the page got one click at `pointer`, as a user's: a trusted mouse-down, mouse-up and click, in that
+/// order, with the left button, the click a single one, and the page activated by it if WebKit says so.
+private func expectAClick(in record: PointerRecord, at pointer: HomePointer, _ seen: String) {
+    let order = record.events.map(\.type).filter { (type: String) -> Bool in clickTypes.contains(type) }
+    #expect(order == clickTypes, "\(seen)")
+    for type in clickTypes {
+        let event = record.event(type)
+        #expect(event?.isTrusted == true, "\(type): \(seen)")
+        #expect(event?.button == 0, "\(type): \(seen)")
+        #expect(record.isAt(event, pointer), "\(type): \(seen)")
+    }
+    let click = record.event("click")
+    #expect(click?.detail == 1, "click: \(seen)")
+    // A user gesture, unlike a script's click() (T2-F18).
+    if record.hasUserActivation {
+        #expect(click?.userActivation == true, "click: \(seen)")
+    }
+}
+
+/// Checks that the page got a trusted wheel event at `pointer` that goes down the page, and scrolled.
+private func expectAWheelDown(in record: PointerRecord, at pointer: HomePointer, _ seen: String) {
+    let wheel = record.event("wheel")
+    #expect(wheel?.isTrusted == true, "wheel: \(seen)")
+    #expect(record.isAt(wheel, pointer), "wheel: \(seen)")
+    // Down the page, as a wheel turned towards the user goes, and not sideways.
+    let deltaY: Double = wheel?.deltaY ?? 0
+    #expect(deltaY > 0, "wheel: \(seen)")
+    #expect(wheel?.deltaX == 0, "wheel: \(seen)")
+    #expect(record.scrollY > 0, "scroll: \(seen)")
 }
 
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
