@@ -19,6 +19,14 @@ struct TestWebSocketClient {
     /// The connection ended before the upgrade, or before the server answered a close.
     struct ConnectionLost: Error {}
 
+    /// The connection ended before the upgrade, and neither the server's answer (`UpgradeRefused`) nor the client's
+    /// time limit (`TimedOut`) ended it: the server closed it during TLS or before it answered the request (at its
+    /// handshake deadline, for one), or it broke.
+    struct ClosedBeforeUpgrade: Error {
+        /// How the upgrade failed: `ConnectionLost`, or the error the end brought, such as NIOSSL's `uncleanShutdown`.
+        let cause: any Error
+    }
+
     /// The connection closed before `openTLS(port:sending:)` could send its text: during TLS, or right after it.
     struct ClosedBeforeSending: Error {
         /// How the write failed.
@@ -37,7 +45,8 @@ struct TestWebSocketClient {
     }
 
     /// Connects to `wss://127.0.0.1:<port><path>` and upgrades; gives up after `timeout` (at most 5 s). The client
-    /// answers the server's WebSocket pings until `stopAnsweringPings()`.
+    /// answers the server's WebSocket pings until `stopAnsweringPings()`. Throws `UpgradeRefused` when the server
+    /// answers the request with something other than 101, and `ClosedBeforeUpgrade` when the connection ends first.
     static func connect(
         port: Int, path: String = ProtocolV1.path, timeout: Duration = .seconds(5)
     ) async throws -> TestWebSocketClient {
@@ -92,7 +101,13 @@ struct TestWebSocketClient {
         }
 
         do {
-            try await upgraded.futureResult.get()
+            do {
+                try await upgraded.futureResult.get()
+            } catch let error where !(error is UpgradeRefused || error is TimedOut) {
+                // Every other failure comes with the connection's end: the requester fails the upgrade when the
+                // connection ends, and closes it on any error.
+                throw ClosedBeforeUpgrade(cause: error)
+            }
             guard let certificate = try await channel.nioSSL_peerCertificate().get() else {
                 throw ConnectionLost()
             }
