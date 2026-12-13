@@ -285,7 +285,9 @@ private func waitForAnswer(_ answers: AsyncStream<Void>) async throws {
 
 struct TimedOut: Error, CustomStringConvertible {
     let what: String
-    var description: String { "waited 5 s for \(what)" }
+    /// How long the test waited.
+    var limit: Duration = .seconds(5)
+    var description: String { "waited \(limit.components.seconds) s for \(what)" }
 }
 
 /// The messages a page sent, which a test can wait for, at most 5 s.
@@ -326,6 +328,14 @@ private final class MessageLog {
 func within5s<Value: Sendable>(
     _ what: String, _ body: @escaping @MainActor @Sendable () async throws -> Value
 ) async throws -> Value {
+    try await within(.seconds(5), what, body)
+}
+
+/// `body`'s value, or `TimedOut` after `limit`, as `within5s` but for a body that waits on its own for longer.
+@MainActor
+func within<Value: Sendable>(
+    _ limit: Duration, _ what: String, _ body: @escaping @MainActor @Sendable () async throws -> Value
+) async throws -> Value {
     try await withCheckedThrowingContinuation { (done: CheckedContinuation<Value, any Error>) in
         let once = Once(done)
         Task { @MainActor in
@@ -336,8 +346,8 @@ func within5s<Value: Sendable>(
             }
         }
         Task {
-            try? await cancellableSleep(for: .seconds(5))
-            once.resume(with: .failure(TimedOut(what: what)))
+            try? await cancellableSleep(for: limit)
+            once.resume(with: .failure(TimedOut(what: what, limit: limit)))
         }
     }
 }

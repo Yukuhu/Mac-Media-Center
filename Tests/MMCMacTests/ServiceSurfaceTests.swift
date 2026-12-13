@@ -469,16 +469,32 @@ private let clickTypes = ["mousedown", "mouseup", "click"]
 private let pointerBase = URL(string: "https://surface.test/")
 
 /// A page taller than its window that keeps every mouse and wheel event it gets, with what the tests check of it.
-/// `pointerRecord(types, scrolled)` gives everything as JSON once every one of `types` has come, and the page has
-/// scrolled if `scrolled`, or after 2 s with what has come: a failure then shows what did.
+/// `pointerRecord(types, scrolled, deadline)` gives everything as JSON once every one of `types` has come, and the
+/// page has scrolled if `scrolled`, or after `deadline` ms with what has come: a failure then shows what did. Each
+/// event and each scroll looks at once whether a read has what it waits for, so a timer only ends a read that has not.
 private let pointerPage = """
     <!DOCTYPE html>
     <html><head><style>html, body { margin: 0; } body { height: 5000px; }</style></head><body><script>
     const events = [];
     const hasUserActivation = 'userActivation' in navigator;
-    const note = (event, more) => events.push(Object.assign({
-      type: event.type, isTrusted: event.isTrusted, clientX: event.clientX, clientY: event.clientY,
-    }, more));
+    const record = () => JSON.stringify({
+      events, scrollY: window.scrollY, width: innerWidth, height: innerHeight, hasUserActivation,
+    });
+    const has = (types, scrolled) =>
+      types.every((type) => events.some((event) => event.type === type)) && (!scrolled || window.scrollY > 0);
+    // The reads still waiting, each with what it waits for.
+    const reads = new Set();
+    const look = () => {
+      for (const read of reads) {
+        if (has(read.types, read.scrolled)) read.end();
+      }
+    };
+    const note = (event, more) => {
+      events.push(Object.assign({
+        type: event.type, isTrusted: event.isTrusted, clientX: event.clientX, clientY: event.clientY,
+      }, more));
+      look();
+    };
     addEventListener('mousemove', (event) => note(event, {}));
     addEventListener('mousedown', (event) => note(event, { button: event.button }));
     addEventListener('mouseup', (event) => note(event, { button: event.button }));
@@ -491,21 +507,29 @@ private let pointerPage = """
     addEventListener('wheel', (event) => note(event, { deltaX: event.deltaX, deltaY: event.deltaY }), {
       passive: true,
     });
-    const record = () => JSON.stringify({
-      events, scrollY: window.scrollY, width: innerWidth, height: innerHeight, hasUserActivation,
-    });
-    const has = (types, scrolled) =>
-      types.every((type) => events.some((event) => event.type === type)) && (!scrolled || window.scrollY > 0);
-    window.pointerRecord = (types, scrolled) => new Promise((resolve) => {
-      const started = performance.now();
-      const look = () => {
-        if (has(types, scrolled) || performance.now() - started > 2000) resolve(record());
-        else setTimeout(look, 20);
+    // The page scrolls after its wheel event, so a read waiting for the scroll looks again then.
+    addEventListener('scroll', look, { passive: true });
+    window.pointerRecord = (types, scrolled, deadline) => new Promise((resolve) => {
+      if (has(types, scrolled)) {
+        resolve(record());
+        return;
+      }
+      const read = { types, scrolled };
+      read.end = () => {
+        reads.delete(read);
+        clearTimeout(read.timer);
+        resolve(record());
       };
-      look();
+      reads.add(read);
+      read.timer = setTimeout(read.end, deadline);
     });
     </script></body></html>
     """
+
+/// How long the pointer page waits for the events a test reads, in ms, before it gives what has come: a loaded
+/// runner's web content process can take seconds. The test waits longer for the page's answer, so that it gets the
+/// record rather than none.
+private let pointerDeadline = 6000
 
 /// What the pointer page saw: each event as the page read it, and the page's scroll and size, in CSS pixels.
 private struct PointerRecord: Decodable, Sendable {
@@ -566,16 +590,16 @@ private func closePointerWindow(_ window: NSWindow, with surface: ServiceSurface
     surface.close()
 }
 
-/// What the pointer page saw once it has every one of `types`, and has scrolled if `scrolled`, or after 2 s: as the
-/// page wrote it, for failure messages, and read.
+/// What the pointer page saw once it has every one of `types`, and has scrolled if `scrolled`, or after
+/// `pointerDeadline`: as the page wrote it, for failure messages, and read.
 @MainActor
 private func pointerRecord(
     in surface: ServiceSurface, once types: [String], scrolled: Bool = false
 ) async throws -> (json: String, record: PointerRecord) {
-    let json = try await within5s("the pointer page's record") {
+    let json = try await within(.seconds(10), "the pointer page's record") {
         let json = try await surface.webView.callAsyncJavaScript(
-            "return await window.pointerRecord(types, scrolled);", arguments: ["types": types, "scrolled": scrolled],
-            contentWorld: .page)
+            "return await window.pointerRecord(types, scrolled, deadline);",
+            arguments: ["types": types, "scrolled": scrolled, "deadline": pointerDeadline], contentWorld: .page)
         return json as? String
     }
     let text = try #require(json, "the pointer page gave no record")
