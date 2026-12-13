@@ -47,7 +47,8 @@ with `!` after the type or scope for a breaking change. Since the last release:
 | only `docs`, `test`, `ci`, `build`, `refactor`, `chore` | nothing |
 
 A revert is listed in the notes under Reverts: `revert: …`, and also git's own `Revert "…"` with its "This reverts
-commit …" line.
+commit …" line. A revert whose "This reverts commit …" line names a commit since the last release is left out with
+that commit, and neither releases anything.
 
 The first release is `v0.1.0`. `scripts/build-app.sh` writes the version into the app (`MMC_VERSION`, else the latest
 tag), and the app reads it from its bundle.
