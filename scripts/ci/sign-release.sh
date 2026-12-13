@@ -50,7 +50,11 @@ printf '%s\n' "$UPDATE_KEY" >"$work/update-key"
 tool="$unsigned/mmc-release"
 # A downloaded artifact loses its modes.
 chmod +x "$tool"
-if [[ "$("$tool" public-key --key-file "$work/update-key")" != "$PUBLIC_KEY" ]]; then
+if ! public_half="$("$tool" public-key --key-file "$work/update-key")"; then
+    echo "::error::mmc-release could not read the update key (UPDATE_KEY, the secret MMC_UPDATE_KEY)." >&2
+    exit 1
+fi
+if [[ $public_half != "$PUBLIC_KEY" ]]; then
     echo "::error::The update key's public half is not PUBLIC_KEY (MMC_UPDATE_PUBLIC_KEY): apps would refuse it." >&2
     exit 1
 fi
@@ -73,7 +77,11 @@ MMC_SIGNING_IDENTITY="$sha1" MMC_SIGNING_KEYCHAIN="$keychain" "$scripts/sign-app
 
 # What macOS ties the app's permissions to, and what the updater checks a release against: the certificate the
 # signature requires must be the identity's. An app signed by any other is not packaged.
-requirement="$(codesign --display --requirements - "$app" 2>/dev/null | sed -n 's/^designated => //p')"
+if ! requirements="$(codesign --display --requirements - "$app")"; then
+    echo "::error::codesign could not read the signed app's requirements." >&2
+    exit 1
+fi
+requirement="$(printf '%s\n' "$requirements" | sed -n 's/^designated => //p')"
 required="$(printf '%s\n' "$requirement" | sed -En 's/.*certificate (leaf|root) = H"([0-9A-Fa-f]{40})".*/\2/p' |
     tr '[:upper:]' '[:lower:]')"
 if [[ $required != "$(printf '%s' "$sha1" | tr '[:upper:]' '[:lower:]')" ]]; then
