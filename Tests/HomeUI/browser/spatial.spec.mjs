@@ -274,6 +274,13 @@ test('a widget that takes the arrows itself keeps them: the page prevents them, 
         document.getElementById('one').addEventListener('keydown', (event) => {
           if (event.key === 'ArrowDown') document.getElementById('four').focus();
         });
+        // A page that passes each key on as a made-up one of its own, as some widgets do: the arrow it passes on is
+        // still the person's.
+        document.addEventListener('keydown', (event) => {
+          if (event.isTrusted && event.key === 'ArrowUp') {
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+          }
+        });
       </script>`,
   });
   await press(page, 'ArrowDown');
@@ -290,6 +297,8 @@ test('a widget that takes the arrows itself keeps them: the page prevents them, 
   // From where the page put the focus, the arrows go on.
   await press(page, 'ArrowLeft');
   await expectFocus(page, 'three');
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'one');
 });
 
 test('an arrow reaches a candidate below the view and scrolls it into view; the ring follows', async ({ page }) => {

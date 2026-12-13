@@ -302,8 +302,9 @@
   listen(window, 'keyup', (event) => onKeyUp(event, false), false);
 
   function onKeyDown(event) {
-    pending = null;
+    // A key the page makes up while it handles a person's arrow leaves that arrow pending.
     if (!event.isTrusted) return;
+    pending = null;
     used.delete(keyId(event));
     // Only keys a person pressed, without a shortcut's modifiers, and not while an input method composes text.
     if (event.ctrlKey || event.altKey || event.metaKey) return;
@@ -324,8 +325,9 @@
   /** The arrow, back from the page: moved on only if the page neither prevented it nor moved the focus itself. */
   function onArrow(event) {
     const arrow = pending;
+    if (arrow === null || arrow.event !== event) return;
     pending = null;
-    if (arrow === null || arrow.event !== event || event.defaultPrevented) return;
+    if (event.defaultPrevented) return;
     if (deepActive() !== arrow.active) return;
     if (chooseOption(arrow.active, arrow.direction) || move(arrow.direction, arrow.active)) consume(event, false);
   }
