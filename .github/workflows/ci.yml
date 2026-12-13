@@ -489,7 +489,9 @@ jobs:
             scripts/build-app.sh
           test "$(plutil -extract MMCUpdateRepository raw "$APP/Contents/Info.plist")" = example/Mac-Media-Center
           ditto -c -k --keepParent "$APP" "$work/unsigned/app.zip"
+          # Not executable, as "Sign the release" downloads it: an artifact keeps no modes.
           cp "$tool" "$work/unsigned/"
+          chmod a-x "$work/unsigned/mmc-release"
 
           # The release's script, with the secrets in the environment: <key file> <public key> <folder>.
           sign_release() {
