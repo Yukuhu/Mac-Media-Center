@@ -188,7 +188,8 @@ public struct HomeState: Sendable, Equatable {
     /// How many of Home Control's snapshots the page has been given, the kept rows' included. A new one clears what
     /// previews said, so the page asks again about the tile the hero rests on (F8: once a snapshot).
     public var snapshot = 0
-    /// The page's id of the tile whose `play` waits for Home Control's answer, which shows a spinner.
+    /// The page's id of the tile whose `play` waits for Home Control's answer, or, after an answer through Jellyfin's
+    /// session, for Jellyfin to start (design §12.2): it shows a spinner.
     public var pendingPlay: String?
 
     /// The idle times Settings offers, in minutes.
