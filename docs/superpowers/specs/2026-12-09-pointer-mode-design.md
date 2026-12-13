@@ -136,7 +136,7 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
     only a user's click does (T2-F18), where WebKit has `navigator.userActivation`;
   - the pointer is off the page's middle, so that a point read upside down shows.
 
-  **[designer's call]** The move and click checks need a key window: without one, AppKit keeps a window's first click
+  **[owner, 2026-12-13]** The move and click checks need a key window: without one, AppKit keeps a window's first click
   from a web view, which does not accept it, and WebKit passes a move only to the page's scroll bars. CI's test process
   has not had a key window in the runs so far. So the test notes whether its window was key as it sent the move, and
   again as it sent the click and the scroll. If it was, the move and click checks are strict. If it was not, a failed
@@ -159,7 +159,7 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
 2. Pushing against the bottom edge scrolls the page; Back hides the pointer.
 3. A click on a video's full-screen button works, as a user gesture.
 
-What stays here **[designer's call]**: all three.
+What stays here **[owner, 2026-12-13]**: all three.
 - Check 1 is real services' hover menus and clicks, which a test page does not have.
 - Check 2 runs the whole chain on a real page, from the remote to the scroll and Back. The macOS job's wheel test, the
   Linux motion tests and Playwright's Back each cover only a part.
@@ -178,7 +178,7 @@ What stays here **[designer's call]**: all three.
 | P4 | Pushing against an edge scrolls the page one step |
 | P5 | Back, Home, the long press again or another surface turns pointer mode off |
 | P6 | The overlay draws the pointer from the state; the Mac sends mouse events to the surface only |
-| P7 | On macOS CI, a missed move or click is a known issue when the window was not key; full screen stays a hand check |
+| P7 | On macOS CI, a missed move or click is a known issue when the window was not key; full screen stays a hand check **[owner, 2026-12-13]** |
 
 ## Open questions for the owner
 

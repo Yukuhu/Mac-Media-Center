@@ -144,7 +144,7 @@ Any controller with the extended gamepad profile (two sticks, a D-pad, four face
 
   MediaPlayer makes its events itself: their `init()` raises an exception, which would end the test process. The
   tests allocate them without `init()` and override a seek's `type` for its end; a handler reads nothing else
-  **[designer's call]**.
+  **[owner, 2026-12-13]**.
 
 ## Checked by hand on a Mac
 
@@ -166,7 +166,7 @@ Any controller with the extended gamepad profile (two sticks, a D-pad, four face
 | L4 | The controller's mapping in the table above, with X and Y as long presses of OK and MENU |
 | L5 | The left stick presses at 50 % along its dominant axis and lets go inside 30 % |
 | L6 | No permission: the remote's own power, volume, Home and Back keys stay with macOS |
-| L7 | The macOS job calls the handlers `MediaKeys` keeps with MediaPlayer's event classes, allocated without `init()` |
+| L7 | The macOS job calls the handlers `MediaKeys` keeps with MediaPlayer's event classes, allocated without `init()` **[owner, 2026-12-13]** |
 
 ## Open questions for the owner
 
