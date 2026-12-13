@@ -127,6 +127,9 @@ const TALL = `<div ${place(0, 3900, 10, 100)}></div>`;
 
 test('the first arrow focuses the candidate nearest the top left, and the ring goes round it', async ({ page }) => {
   await open(page, { [SITE]: GRID });
+  // A few pixels just left of #c0, where the ring's dark edge lies: page white before the first arrow.
+  const edge = { x: 94, y: 140, width: 2, height: 20 };
+  const before = await page.screenshot({ clip: edge });
   await press(page, 'ArrowDown');
   await expectFocus(page, 'c0');
   await expectRingOver(page, 'c0');
@@ -134,9 +137,18 @@ test('the first arrow focuses the candidate nearest the top left, and the ring g
   await expectSeen(page, []);
   const host = await page.evaluate((selector) => {
     const element = document.querySelector(selector);
-    return { parent: element.parentNode === document.documentElement, shadowRoot: element.shadowRoot };
+    // A shadow root there is, as a second one cannot be attached; and the page cannot open it, so it is closed.
+    let root = 'none';
+    try {
+      element.attachShadow({ mode: 'open' });
+    } catch (error) {
+      root = error.name;
+    }
+    return { parent: element.parentNode === document.documentElement, shadowRoot: element.shadowRoot, root };
   }, RING);
-  expect(host).toEqual({ parent: true, shadowRoot: null });
+  expect(host).toEqual({ parent: true, shadowRoot: null, root: 'NotSupportedError' });
+  // And it is drawn: those pixels changed.
+  await expect.poll(async () => (await page.screenshot({ clip: edge })).equals(before)).toBe(false);
 });
 
 test('the arrows move through a grid; with nothing that way the key goes on to the page', async ({ page }) => {
@@ -269,6 +281,54 @@ test('an arrow reaches a candidate below the view and scrolls it into view; the 
   await page.evaluate(() => window.scrollBy(0, -200));
   await expectRingOver(page, 'far');
   await expectSeen(page, []);
+});
+
+test('the ring follows what it surrounds, comes back if the page drops it, and rises over a dialog', async ({
+  page,
+}) => {
+  await open(page, {
+    [SITE]: `<div id="track" style="position:absolute;left:0;top:0;width:1200px;height:250px">
+        <a id="one" href="#one" ${place(100, 100, 200, 100)}>One</a>
+      </div>
+      <a id="two" href="#two" ${place(100, 300, 200, 100)}>Two</a>
+      <dialog id="dialog" style="position:fixed;left:600px;top:100px;width:400px;height:400px;margin:0;padding:0;
+        border:0;max-width:none;max-height:none">
+        <button id="first" ${place(0, 0, 200, 50)}>First</button>
+        <button id="second" ${place(0, 300, 200, 50)}>Second</button>
+      </dialog>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'one');
+  await expectRingOver(page, 'one');
+  // Moved with its track, as a carousel slides on by itself, or grown: nothing but the frames says so.
+  await page.evaluate(() => { document.getElementById('track').style.transform = 'translateX(300px)'; });
+  await expectRingOver(page, 'one');
+  await page.evaluate(() => { document.getElementById('one').style.width = '400px'; });
+  await expectRingOver(page, 'one');
+
+  // A page that drops the ring with the rest gets it back at the next move.
+  await page.evaluate((selector) => document.querySelector(selector).remove(), RING);
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'two');
+  await expectRingOver(page, 'two');
+
+  // A modal dialog opened after the ring was raised: the next move raises it again, above the dialog.
+  const toggles = () =>
+    page.evaluate((selector) => {
+      const host = document.querySelector(selector);
+      return typeof host.showPopover === 'function' ? window.toggles : 'n/a';
+    }, RING);
+  await page.evaluate((selector) => {
+    window.toggles = 0;
+    document.querySelector(selector).addEventListener('toggle', () => { window.toggles += 1; });
+    document.getElementById('dialog').showModal();
+  }, RING);
+  await expectFocus(page, 'first');
+  const shown = await toggles();
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'second');
+  await expectRingOver(page, 'second');
+  if (shown !== 'n/a') await expect.poll(toggles).toBeGreaterThan(shown);
 });
 
 test('a focus scrolled out of sight is no place to start from: the next arrow takes what is on screen', async ({
@@ -1178,6 +1238,8 @@ test('a container that takes focus does not trap the arrows', async ({ page }) =
   // A heading the page focuses (after a route change) is not one either: the next arrow starts afresh, at the top left,
   // rather than from the heading, below which there is nothing.
   await page.evaluate(() => document.getElementById('title').focus());
+  // The focus left what the arrows focused: the ring hides.
+  await expect.poll(() => ring(page)).toBe('hidden');
   await press(page, 'ArrowDown');
   await expectFocus(page, 'one');
 });

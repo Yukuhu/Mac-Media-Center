@@ -927,10 +927,6 @@
   /** Puts the ring on the element just focused, raised above everything, and keeps it there. */
   function showRing() {
     if (!ring) ring = makeRing();
-    ring.observer.disconnect();
-    ring.observer.observe(focused);
-    // The page's size changes when content above the focused element loads or goes, which moves it.
-    ring.observer.observe(document.documentElement);
     drawRing(true);
   }
 
@@ -971,24 +967,24 @@
     // Closed: the page's scripts cannot reach inside it, nor can its styles.
     host.attachShadow({ mode: 'closed' }).append(outline);
 
-    let pending = false;
-    const later = () => {
-      if (pending) return;
-      pending = true;
-      requestAnimationFrame(() => {
-        pending = false;
-        drawRing();
-      });
-    };
-    // `scroll` does not bubble: captured on the window, it comes from every scrolling part of the page.
-    window.addEventListener('scroll', later, { capture: true, passive: true });
-    window.addEventListener('resize', later, { passive: true });
-    // The focus may go elsewhere by other means than the arrows (the page, the pointer): the ring then hides.
+    // While the ring shows, it is drawn again at every frame (`drawRing`): what it surrounds may move with no event
+    // to say so (a carousel that slides on by itself, a transform). While it is hidden, these bring it back.
+    const later = () => nextFrame();
+    // The focus may come back by other means than the arrows (the page, the pointer).
     window.addEventListener('focusin', later, true);
     window.addEventListener('focusout', later, true);
     document.addEventListener('fullscreenchange', later);
     document.addEventListener('webkitfullscreenchange', later);
-    return { host, observer: new ResizeObserver(later) };
+    return { host, shown: false, drawn: null, frame: 0 };
+  }
+
+  /** Draws the ring at the next frame, once however often it is asked. */
+  function nextFrame() {
+    if (ring.frame !== 0) return;
+    ring.frame = requestAnimationFrame(() => {
+      ring.frame = 0;
+      drawRing();
+    });
   }
 
   /**
@@ -999,21 +995,31 @@
     const { host } = ring;
     const element = focused;
     if (!element || !element.isConnected || !holds(element, deepActive()) || fullScreen()) {
-      important(host, [['display', 'none']]);
+      // Hidden, it stops drawing until the focus or full screen changes.
+      if (ring.shown) important(host, [['display', 'none']]);
+      ring.shown = false;
+      ring.drawn = null;
       return;
     }
     const box = rectOf(element, getComputedStyle(element));
     seen = { rect: box, scrollX: window.scrollX, scrollY: window.scrollY };
-    important(host, [
-      ['left', `${box.left}px`],
-      ['top', `${box.top}px`],
-      ['width', `${box.width}px`],
-      ['height', `${box.height}px`],
-      ['display', 'block'],
-    ]);
+    const place = [box.left, box.top, box.width, box.height].join();
+    // Written only when it moved: the page's own observers of style changes hear nothing at each frame.
+    if (!ring.shown || ring.drawn !== place) {
+      important(host, [
+        ['left', `${box.left}px`],
+        ['top', `${box.top}px`],
+        ['width', `${box.width}px`],
+        ['height', `${box.height}px`],
+        ['display', 'block'],
+      ]);
+      ring.shown = true;
+      ring.drawn = place;
+    }
     // The first time, or a page that rebuilt its document and dropped the ring with the rest.
     if (!host.isConnected) document.documentElement.append(host);
     raiseRing(raise);
+    nextFrame();
   }
 
   /**
