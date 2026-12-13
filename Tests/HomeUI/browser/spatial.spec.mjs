@@ -1,0 +1,497 @@
+// The website navigation script in a page (Sources/MMCHome/Resources/navigation/spatial.js,
+// docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md), driven by real key presses. Each test serves
+// fixture pages at made-up hosts and adds the script before the page's own, with the skipped hosts written in as the
+// Mac writes them. The Mac runs the script in a content world of its own; here it runs in the page's, which the
+// fixtures only read. No mmc-sim: these pages are not the home screen.
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+const SOURCE = readFileSync(
+  new URL('../../../Sources/MMCHome/Resources/navigation/spatial.js', import.meta.url),
+  'utf8',
+);
+const PLACEHOLDER = '/* MMC_SKIPPED_HOSTS */ []';
+/** The fixed list of hosts the script stays off; the Mac adds the hosts the catalogue's websites claim. */
+const SKIPPED = [
+  'netflix.com',
+  'disneyplus.com',
+  'primevideo.com',
+  'amazon.com',
+  'amazon.de',
+  'amazon.co.uk',
+  'dazn.com',
+  'youtube.com',
+  'youtu.be',
+];
+const SITE = 'https://site.test/';
+const RING = '[data-mmc-focus-ring]';
+
+/** The script with `hosts` written in place of the placeholder. */
+function script(hosts) {
+  const written = SOURCE.replace(PLACEHOLDER, JSON.stringify(hosts));
+  if (written === SOURCE) throw new Error('spatial.js has no placeholder for the hosts it skips');
+  return written;
+}
+
+/** An absolutely placed box, in page pixels. */
+const place = (left, top, width = 100, height = 100, more = '') =>
+  `style="position:absolute;box-sizing:border-box;margin:0;` +
+  `left:${left}px;top:${top}px;width:${width}px;height:${height}px;${more}"`;
+
+/**
+ * A fixture page. Its own script keeps what it sees of each key in `seen`: the key's name, with `:prevented` when it
+ * came prevented. A key the navigation script consumed never reaches it.
+ */
+const fixture = (body) => `<!doctype html>
+<html><head><meta charset="utf-8"><title>Fixture</title>
+<style>html, body { margin: 0; font: 20px/1.2 sans-serif; }</style>
+<script>
+  window.seen = [];
+  window.addEventListener('keydown', (event) => {
+    seen.push(event.defaultPrevented ? event.key + ':prevented' : event.key);
+  });
+</script>
+</head><body>${body}</body></html>`;
+
+/** Serves `pages` (URL to body) and nothing else, adds the script, and opens the first. Nothing reaches a real host. */
+async function open(page, pages) {
+  await page.route('**/*', (route) => {
+    const body = pages[route.request().url()];
+    return body === undefined ? route.abort() : route.fulfill({ contentType: 'text/html', body: fixture(body) });
+  });
+  await page.addInitScript({ content: script(SKIPPED) });
+  await page.goto(Object.keys(pages)[0]);
+}
+
+const press = async (page, ...keys) => {
+  for (const key of keys) await page.keyboard.press(key);
+};
+/** The focused element's id; '' for the body. */
+const focused = (page) => page.evaluate(() => document.activeElement?.id ?? '');
+const expectFocus = (page, id) => expect.poll(() => focused(page), { message: `focus on #${id}` }).toBe(id);
+/** Waits until the page's own script has seen `keys`, so that what a key did not do is known to be settled. */
+const expectSeen = (page, keys) => expect.poll(() => page.evaluate(() => window.seen)).toEqual(keys);
+
+/** 'none' with no ring element, 'hidden', or 'shown'. */
+const ring = (page) =>
+  page.evaluate((selector) => {
+    const host = document.querySelector(selector);
+    if (!host) return 'none';
+    return getComputedStyle(host).display === 'none' ? 'hidden' : 'shown';
+  }, RING);
+
+/** The ring's host lies on the element `id`, each edge within 4 px; else what the page saw. */
+const expectRingOver = (page, id) =>
+  expect
+    .poll(() =>
+      page.evaluate(
+        ([selector, id]) => {
+          const host = document.querySelector(selector);
+          if (!host) return 'no ring element';
+          if (getComputedStyle(host).display === 'none') return 'ring hidden';
+          const box = host.getBoundingClientRect();
+          const element = document.getElementById(id).getBoundingClientRect();
+          const edges = ['left', 'top', 'right', 'bottom'];
+          const off = Math.max(...edges.map((edge) => Math.abs(box[edge] - element[edge])));
+          return off <= 4 ? 'over' : `off by ${off} px: ring ${JSON.stringify(box)}, #${id} ${JSON.stringify(element)}`;
+        },
+        [RING, id],
+      ),
+    )
+    .toBe('over');
+
+/** A 3×3 grid of 100×100 links 20 px apart, row by row from (100, 100): #c4 is the middle one. */
+const GRID = Array.from(
+  { length: 9 },
+  (_, i) => `<a id="c${i}" href="#c${i}" ${place(100 + (i % 3) * 120, 100 + Math.floor(i / 3) * 120)}>${i}</a>`,
+).join('');
+/** Makes the page 4000 px tall. */
+const TALL = `<div ${place(0, 3900, 10, 100)}></div>`;
+
+test('the first arrow focuses the candidate nearest the top left, and the ring goes round it', async ({ page }) => {
+  await open(page, { [SITE]: GRID });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'c0');
+  await expectRingOver(page, 'c0');
+  // The page never heard the key, and cannot see into the ring.
+  await expectSeen(page, []);
+  const host = await page.evaluate((selector) => {
+    const element = document.querySelector(selector);
+    return { parent: element.parentNode === document.documentElement, shadowRoot: element.shadowRoot };
+  }, RING);
+  expect(host).toEqual({ parent: true, shadowRoot: null });
+});
+
+test('the arrows move through a grid; with nothing that way the key goes on to the page', async ({ page }) => {
+  await open(page, { [SITE]: GRID });
+  await press(page, 'ArrowDown', 'ArrowRight', 'ArrowDown');
+  await expectFocus(page, 'c4');
+  const moves = [
+    ['ArrowUp', 'c1'],
+    ['ArrowDown', 'c4'],
+    ['ArrowLeft', 'c3'],
+    ['ArrowRight', 'c4'],
+    ['ArrowRight', 'c5'],
+    ['ArrowLeft', 'c4'],
+    ['ArrowDown', 'c7'],
+    ['ArrowUp', 'c4'],
+    ['ArrowLeft', 'c3'],
+  ];
+  for (const [key, id] of moves) {
+    await press(page, key);
+    await expectFocus(page, id);
+  }
+  await expectRingOver(page, 'c3');
+  await expectSeen(page, []);
+
+  // Nothing left of the left column: the page's own handler gets the key, not prevented.
+  await press(page, 'ArrowLeft');
+  await expectSeen(page, ['ArrowLeft']);
+  expect(await focused(page)).toBe('c3');
+
+  // A key with a modifier, or one the page made up, is not the remote's.
+  await press(page, 'Alt+ArrowRight');
+  await expectSeen(page, ['ArrowLeft', 'Alt', 'ArrowRight']);
+  await page.evaluate(() =>
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
+  );
+  await expectSeen(page, ['ArrowLeft', 'Alt', 'ArrowRight', 'ArrowRight']);
+  expect(await focused(page)).toBe('c3');
+});
+
+test('an arrow reaches a candidate below the view and scrolls it into view; the ring follows', async ({ page }) => {
+  // 1600 px down: below the 1080 px view, within one view's length of it.
+  await open(page, {
+    [SITE]: `<a id="top" href="#top" ${place(100, 100, 200, 100)}>Top</a>
+      <a id="far" href="#far" ${place(100, 1600, 200, 100)}>Far</a>${TALL}`,
+  });
+  await press(page, 'ArrowDown', 'ArrowDown');
+  await expectFocus(page, 'far');
+  const seen = await page.evaluate(() => {
+    const box = document.getElementById('far').getBoundingClientRect();
+    return { scrolled: scrollY > 0, inView: box.top >= 0 && box.bottom <= innerHeight };
+  });
+  expect(seen).toEqual({ scrolled: true, inView: true });
+  await expectRingOver(page, 'far');
+
+  // The page scrolls by other means, once the ring has settled: the ring stays on the element.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.evaluate(() => window.scrollBy(0, -200));
+  await expectRingOver(page, 'far');
+  await expectSeen(page, []);
+});
+
+test('a focus scrolled out of sight is no place to start from: the next arrow takes what is on screen', async ({
+  page,
+}) => {
+  await open(page, {
+    [SITE]: `<a id="a" href="#a" ${place(100, 100, 200, 100)}>A</a>
+      <a id="b" href="#b" ${place(100, 1300, 200, 100)}>B</a>${TALL}`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'a');
+  // Scrolled by other means (the pointer) until #a is above the view and #b in it: ↑ from #a would find nothing.
+  await page.evaluate(() => window.scrollTo(0, 1200));
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'b');
+});
+
+test('in a part of the page that scrolls by itself, the arrows reach what it scrolled out of view', async ({
+  page,
+}) => {
+  // As an app's shell does: the window never scrolls, a fixed region does. #third lies below the view.
+  const link = (id, top) => `<a id="${id}" href="#${id}" ${place(50, top, 200, 50)}>${id}</a>`;
+  await open(page, {
+    [SITE]: `<div id="shell" ${place(0, 0, 600, 600, 'position:fixed;overflow:auto')}>
+        ${link('first', 50)}${link('second', 700)}${link('third', 1300)}
+      </div>`,
+  });
+  for (const id of ['first', 'second', 'third']) {
+    await press(page, 'ArrowDown');
+    await expectFocus(page, id);
+  }
+  expect(await page.evaluate(() => [scrollY, document.getElementById('shell').scrollTop > 0])).toEqual([0, true]);
+  for (const id of ['second', 'first']) {
+    await press(page, 'ArrowUp');
+    await expectFocus(page, id);
+  }
+  await expectRingOver(page, 'first');
+  await expectSeen(page, []);
+});
+
+test('with nothing below, ↓ scrolls the page as before', async ({ page }) => {
+  await open(page, { [SITE]: `<a id="only" href="#only" ${place(100, 100, 200, 100)}>Only</a>${TALL}` });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'only');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await press(page, 'ArrowDown');
+  await expectSeen(page, ['ArrowDown']);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+  expect(await focused(page)).toBe('only');
+});
+
+test('OK on a link goes where it leads; on a pointer-style element it clicks once, as the user', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<a id="go" href="#gone" ${place(100, 100, 200, 100)}>Go</a>
+      <div id="card" ${place(100, 300, 300, 200, 'cursor:pointer')}>Card</div>
+      <script>
+        window.clicks = [];
+        window.enters = 0;
+        const card = document.getElementById('card');
+        card.addEventListener('click', () => {
+          clicks.push(navigator.userActivation ? navigator.userActivation.isActive : 'n/a');
+        });
+        // A page that also takes Enter itself: the key that became a click must not reach it as well.
+        card.addEventListener('keydown', (event) => { if (event.key === 'Enter') enters += 1; });
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'go');
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#gone');
+  await expectSeen(page, ['Enter']);
+
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'card');
+  // It could not take focus before.
+  expect(await page.evaluate(() => document.getElementById('card').getAttribute('tabindex'))).toBe('-1');
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => window.clicks.length)).toBe(1);
+  // While the page has the user's activation, where the engine says so: full screen, sound and pop-ups are allowed.
+  const clicks = await page.evaluate(() => window.clicks);
+  expect(clicks[0] === true || clicks[0] === 'n/a', `the click saw userActivation.isActive ${clicks[0]}`).toBe(true);
+  expect(await page.evaluate(() => [window.enters, window.seen])).toEqual([0, ['Enter']]);
+});
+
+test('nested pointer-style rows take one ↓ each; OK on a row clicks where a user would', async ({ page }) => {
+  const row = (i) => `<div id="r${i}" ${place(100, 100 + i * 140, 600, 100, 'cursor:pointer')}>
+      <div id="r${i}-inner" style="cursor:pointer;padding:10px">
+        <span id="r${i}-text" style="cursor:pointer">Row ${i}</span>
+      </div>
+    </div>`;
+  await open(page, {
+    [SITE]: `${row(0)}${row(1)}
+      <div id="r2" ${place(100, 380, 600, 100, 'cursor:pointer')}>
+        <a id="inner" href="#inner" style="display:block;height:100px">A row whose link fills it</a>
+      </div>`,
+  });
+  for (const id of ['r0', 'r1', 'r2']) {
+    await press(page, 'ArrowDown');
+    await expectFocus(page, id);
+  }
+  // Only the outermost of each run was a candidate.
+  expect(await page.evaluate(() => document.querySelectorAll('[tabindex]').length)).toBe(3);
+  // The row is one stop; OK clicks at its middle, which is the link.
+  await press(page, 'Enter');
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#inner');
+});
+
+test('text fields keep the arrows they need', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<a id="before" href="#before" ${place(100, 100, 150, 50)}>Before</a>
+      <input id="field" ${place(300, 100, 300, 50)}>
+      <a id="under" href="#under" ${place(300, 300, 150, 50)}>Under</a>
+      <textarea id="notes" ${place(600, 300, 300, 100)}></textarea>
+      <a id="after" href="#after" ${place(600, 500, 150, 50)}>After</a>`,
+  });
+  await press(page, 'ArrowDown', 'ArrowRight');
+  await expectFocus(page, 'field');
+  await page.keyboard.type('ab');
+  const caret = () => page.evaluate(() => [document.activeElement.id, document.activeElement.selectionStart]);
+  expect(await page.evaluate(() => document.getElementById('field').value)).toBe('ab');
+
+  // ← moves the caret, and leaves the field only from its start.
+  await press(page, 'ArrowLeft');
+  await expect.poll(caret).toEqual(['field', 1]);
+  await press(page, 'ArrowLeft');
+  await expect.poll(caret).toEqual(['field', 0]);
+  await press(page, 'ArrowLeft');
+  await expectFocus(page, 'before');
+
+  // ↓ leaves a single-line field, whatever its caret.
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'field');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'under');
+
+  // In a textarea every arrow stays, and the page gets it.
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'notes');
+  await page.evaluate(() => { window.seen = []; });
+  await press(page, 'ArrowDown', 'ArrowLeft');
+  await expectSeen(page, ['ArrowDown', 'ArrowLeft']);
+  expect(await focused(page)).toBe('notes');
+});
+
+test('editable text keeps every arrow, and its Return', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<a id="start" href="#start" ${place(100, 100, 150, 50)}>Start</a>
+      <div id="editor" contenteditable ${place(300, 100, 300, 100)}>Text</div>
+      <a id="below" href="#below" ${place(300, 300, 150, 50)}>Below</a>`,
+  });
+  await press(page, 'ArrowDown', 'ArrowRight');
+  await expectFocus(page, 'editor');
+  await press(page, 'ArrowDown', 'ArrowLeft', 'Enter');
+  await expectSeen(page, ['ArrowDown', 'ArrowLeft', 'Enter']);
+  expect(await focused(page)).toBe('editor');
+});
+
+test('nothing a user cannot see or click is a candidate', async ({ page }) => {
+  // Each lies left of #from, in its row, and nearer the top left than it, but for a drawer parked off to the right:
+  // fixed, so no scrolling brings it into view. The closed `details`' own summary is a candidate, straight below.
+  const left = (more) => place(10, 230, 50, 50, more);
+  await open(page, {
+    [SITE]: `<a id="from" href="#from" ${place(100, 220)}>From</a>
+      <a id="reader" href="#reader" ${place(10, 230, 1, 1, 'overflow:hidden;clip:rect(0 0 0 0)')}>Skip</a>
+      <a id="parked" href="#parked" style="position:fixed;left:-400px;top:230px;width:300px;height:50px">Menu</a>
+      <nav style="position:fixed;left:2000px;top:230px;width:300px;height:50px">
+        <a id="drawer" href="#drawer" style="display:block;height:50px">Drawer</a>
+      </nav>
+      <a id="unseen" href="#unseen" ${left('visibility:hidden')}>Unseen</a>
+      <a id="clear" href="#clear" ${left('opacity:0')}>Clear</a>
+      <div ${left('opacity:0')}><a id="in-clear" href="#in-clear">In clear</a></div>
+      <a id="untouchable" href="#untouchable" ${left('pointer-events:none')}>Untouchable</a>
+      <button id="disabled" disabled ${left()}>Disabled</button>
+      <div aria-hidden="true"><a id="clone" href="#clone" ${left()}>Clone</a></div>
+      <div inert><a id="inert" href="#inert" ${left()}>Inert</a></div>
+      <details>
+        <summary ${place(100, 600, 100, 50)}>More</summary>
+        <a id="closed" href="#closed" style="position:absolute;left:10px;top:230px;width:50px;height:50px">Closed</a>
+      </details>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'from');
+  await press(page, 'ArrowLeft', 'ArrowRight');
+  await expectSeen(page, ['ArrowLeft', 'ArrowRight']);
+  expect(await focused(page)).toBe('from');
+});
+
+test('in full screen every key goes to the page, and the ring hides', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<a id="one" href="#one" ${place(100, 100, 200, 100)}>One</a>
+      <a id="two" href="#two" ${place(100, 300, 200, 100)}>Two</a>
+      <script>
+        window.full = false;
+        Object.defineProperty(document, 'fullscreenElement', {
+          configurable: true,
+          get: () => (window.full ? document.body : null),
+        });
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'one');
+  await expectRingOver(page, 'one');
+
+  const fullScreen = (full) =>
+    page.evaluate((full) => {
+      window.full = full;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    }, full);
+  await fullScreen(true);
+  await expect.poll(() => ring(page)).toBe('hidden');
+  await press(page, 'ArrowDown', 'Enter');
+  await expectSeen(page, ['ArrowDown', 'Enter']);
+  expect(await focused(page)).toBe('one');
+
+  await fullScreen(false);
+  await expectRingOver(page, 'one');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'two');
+});
+
+test('on a skipped host and its subdomains the script does nothing', async ({ page }) => {
+  const NETFLIX = 'https://www.netflix.com/';
+  const YOUTUBE = 'https://m.youtube.com/';
+  await open(page, { [SITE]: GRID, [NETFLIX]: GRID, [YOUTUBE]: GRID });
+  // The same page elsewhere gets the ring: what follows is the skipping, not a page with nothing to focus.
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'c0');
+  expect(await ring(page)).toBe('shown');
+
+  for (const url of [NETFLIX, YOUTUBE]) {
+    await page.goto(url);
+    await press(page, 'ArrowDown');
+    await expectSeen(page, ['ArrowDown']);
+    expect(await focused(page), url).toBe('');
+    expect(await ring(page), url).toBe('none');
+  }
+});
+
+test('a container that takes focus does not trap the arrows', async ({ page }) => {
+  // As single-page apps do: `main` takes focus after a route change, a scrolling region takes it from Tab, and a
+  // wrapper makes the whole page pointer-style.
+  await open(page, {
+    [SITE]: `<main id="main" tabindex="-1">
+        <div id="app" style="cursor:pointer;position:relative;height:2000px">
+          <div id="region" tabindex="0" ${place(50, 50, 600, 600, 'overflow:auto')}>
+            <a id="one" href="#one" ${place(50, 50, 200, 50)}>One</a>
+            <a id="two" href="#two" ${place(50, 200, 200, 50)}>Two</a>
+          </div>
+        </div>
+        <h1 id="title" tabindex="-1" ${place(100, 800, 400, 60)}>Title</h1>
+      </main>
+      <script>document.getElementById('main').focus();</script>`,
+  });
+  await expectFocus(page, 'main');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'one');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'two');
+  // A heading the page focuses (after a route change) is not one either: the next arrow starts afresh, at the top left,
+  // rather than from the heading, below which there is nothing.
+  await page.evaluate(() => document.getElementById('title').focus());
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'one');
+});
+
+test('a page that makes its whole body pointer-style still has its links as stops', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<style>body { cursor: pointer; min-height: 100vh; }</style>
+      <a id="one" href="#one" ${place(100, 100, 200, 50)}>One</a>
+      <a id="two" href="#two" ${place(100, 300, 200, 50)}>Two</a>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'one');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'two');
+});
+
+test('where the page will not let the focus go, the key goes on to the page', async ({ page }) => {
+  // A focus trap of the page's own: whatever takes the focus outside its region gives it back.
+  await open(page, {
+    [SITE]: `<a id="home" href="#home" ${place(100, 100, 200, 50)}>Home</a>
+      <a id="away" href="#away" ${place(100, 300, 200, 50)}>Away</a>
+      <script>
+        document.getElementById('away').addEventListener('focus', () => document.getElementById('home').focus());
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'home');
+  await press(page, 'ArrowDown');
+  await expectSeen(page, ['ArrowDown']);
+  expect(await focused(page)).toBe('home');
+  await expectRingOver(page, 'home');
+});
+
+test('with a modal dialog open, the arrows stay in it and the ring shows above it', async ({ page }) => {
+  // The link behind lies between the dialog's buttons: the page outside the dialog is inert.
+  await open(page, {
+    [SITE]: `<a id="behind" href="#behind" ${place(100, 200, 200, 50)}>Behind</a>
+      <dialog id="dialog" style="position:fixed;left:100px;top:100px;right:auto;bottom:auto;width:400px;height:400px;
+        max-width:none;max-height:none;margin:0;padding:0;border:0">
+        <button id="first" autofocus ${place(0, 0, 200, 50)}>First</button>
+        <button id="second" ${place(0, 300, 200, 50)}>Second</button>
+      </dialog>
+      <script>document.getElementById('dialog').showModal();</script>`,
+  });
+  await expectFocus(page, 'first');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'second');
+  await expectRingOver(page, 'second');
+  // In the top layer, above the dialog, where the engine has popovers.
+  const raised = await page.evaluate((selector) => {
+    const host = document.querySelector(selector);
+    return typeof host.showPopover === 'function' ? host.matches(':popover-open') : 'n/a';
+  }, RING);
+  expect([true, 'n/a']).toContain(raised);
+});

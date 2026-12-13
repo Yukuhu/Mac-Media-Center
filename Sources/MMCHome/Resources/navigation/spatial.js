@@ -139,6 +139,384 @@
     globalThis.mmcSpatialCore = core;
     return;
   }
-  // In a page: the part that stops on a skipped host, listens to the keys and draws the ring is still to come. Until
-  // then the script does nothing there, and the MMC does not run it yet.
+
+  // In a page from here on. On a skipped host the script stops before it listens to anything.
+  if (core.skips(location.hostname, SKIPPED)) return;
+
+  /** The remote's arrows, as `KeyboardEvent.key` names them. */
+  const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  /** The ARIA roles of things a user could click. */
+  const ROLES = ['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio', 'switch', 'option'];
+  /** What a user could click or type in, besides pointer-style elements and elements with a tabindex. */
+  const CONTROLS = [
+    'a[href]',
+    'button',
+    'input:not([type="hidden" i])',
+    'select',
+    'textarea',
+    'summary',
+    '[contenteditable]:not([contenteditable="false" i])',
+    ...ROLES.map((role) => `[role="${role}" i]`),
+  ].join(', ');
+  /** What takes focus without a tabindex of its own. */
+  const FOCUSABLE = [
+    'a[href]',
+    'area[href]',
+    'button',
+    'input',
+    'select',
+    'textarea',
+    'iframe',
+    'summary',
+    'audio[controls]',
+    'video[controls]',
+    '[tabindex]',
+    '[contenteditable]:not([contenteditable="false" i])',
+  ].join(', ');
+  /** What Return activates by itself, as from a keyboard: links, buttons, form controls and `summary`. */
+  const NATIVE = 'a[href], area[href], button, input, select, textarea, summary';
+  /** The single-line fields one types in: ← and → move their caret. */
+  const TEXT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password', 'email', 'number']);
+  /** Narrower or lower than this, an element is text for screen readers (1 px, clipped), not something to click. */
+  const MIN_SIZE = 2;
+  /** The ring's width in CSS pixels: 0.25rem at the browser's own text size, whatever the page sets for its text. */
+  const RING_WIDTH = 4;
+
+  /** The element the arrows focused last, or null. */
+  let focused = null;
+  /** The ring: made at the first move, so that a page where the arrows never move gets nothing. */
+  let ring = null;
+
+  // Capturing on the window, and added before the page's own scripts run: the script hears each key first, and a key
+  // it uses reaches none of the page's handlers.
+  window.addEventListener('keydown', onKeyDown, true);
+
+  function onKeyDown(event) {
+    // Only keys a person pressed, without a shortcut's modifiers, and not while an input method composes text.
+    if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    const direction = Object.hasOwn(ARROWS, event.key) ? ARROWS[event.key] : null;
+    if (direction === null && event.key !== 'Enter') return;
+    // A player in full screen takes every key: ← and → seek there.
+    if (fullScreen()) return;
+    if (!(direction === null ? activate() : move(direction))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  /** Moves the focus that way; false when it did not, and the key should go on to the page. */
+  function move(direction) {
+    const active = deepActive();
+    if (keepsArrow(active, direction)) return false;
+    const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const found = candidates(view);
+    const current = found.find((candidate) => holds(candidate.element, active));
+    // A focus the user cannot see is no place to start from: as with nothing focused, the first arrow then takes the
+    // candidate nearest the view's top left. So is a focus on something that is not a candidate (`main`, focused by a
+    // single-page app after a route change).
+    const from = current && intersects(current.rect, view) ? current.rect : null;
+    const index = core.pick(
+      from,
+      found.map((candidate) => candidate.rect),
+      direction,
+      view,
+    );
+    if (index < 0 || !focus(found[index].element)) return false;
+    showRing();
+    return true;
+  }
+
+  /**
+   * Whether the focused field keeps the arrow for itself: every arrow in a textarea or editable text; in a single-line
+   * field ← and → until the caret is at its start or its end, and ↑ and ↓ never.
+   */
+  function keepsArrow(element, direction) {
+    if (!element) return false;
+    if (element.isContentEditable || element.localName === 'textarea') return true;
+    if (element.localName !== 'input' || !TEXT_TYPES.has(element.type)) return false;
+    if (direction === 'up' || direction === 'down') return false;
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    // An email or number field does not say where its caret is: ← and → leave it only while it is empty.
+    if (start === null || end === null) return element.value !== '';
+    // With text selected, the arrow first collapses the selection.
+    if (start !== end) return true;
+    return direction === 'left' ? start > 0 : end < element.value.length;
+  }
+
+  /**
+   * Focuses `element` and scrolls it into view; false when the page did not let it take the focus (an inert part, a
+   * focus trap), and the key should go on.
+   */
+  function focus(element) {
+    // A pointer-style element takes focus only with a tabindex; -1 keeps it out of the page's own Tab order.
+    if (!element.matches(FOCUSABLE)) element.setAttribute('tabindex', '-1');
+    element.focus({ preventScroll: true });
+    if (!holds(element, deepActive())) return false;
+    element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focused = element;
+    return true;
+  }
+
+  /**
+   * OK on what the arrows focused, when Return would not activate it by itself: a click, as a user's. True when it
+   * clicked; the key, which has done its work, then goes no further, so that a page that also takes Return on the
+   * element does not act twice.
+   */
+  function activate() {
+    const element = deepActive();
+    if (!element || element !== focused || element.matches(NATIVE) || element.isContentEditable) return false;
+    clickAsAUser(element);
+    return true;
+  }
+
+  /**
+   * Clicks where a user would: at the middle of the element's part on screen, on whatever lies there inside it (the
+   * link that fills a clickable row), else on the element itself. The click comes while the page handles the user's
+   * key, so full screen, sound and pop-ups it starts are allowed as after a user's click.
+   */
+  function clickAsAUser(element) {
+    const box = element.getBoundingClientRect();
+    const x = (Math.max(box.left, 0) + Math.min(box.right, window.innerWidth)) / 2;
+    const y = (Math.max(box.top, 0) + Math.min(box.bottom, window.innerHeight)) / 2;
+    const root = element.getRootNode();
+    const hit = typeof root.elementFromPoint === 'function' ? root.elementFromPoint(x, y) : null;
+    const target = hit && holds(element, hit) ? hit : element;
+    // An SVG element has no click().
+    if (typeof target.click === 'function') {
+      target.click();
+    } else {
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window }));
+    }
+  }
+
+  /**
+   * The candidates in the page's order, each with its rect in view coordinates: in the topmost modal dialog while one
+   * is open (the page around it is inert then), else in the whole page.
+   */
+  function candidates(view) {
+    const found = [];
+    /**
+     * Adds the candidates in `element` and below it; true when there was one. `parentPointer` says whether the
+     * parent's computed cursor is `pointer`: as `cursor` is inherited, an element whose parent has it too is not the
+     * outermost of its run. `parentPinned` says whether the parent lies in a fixed part of the page with nothing
+     * between that scrolls: no scrolling moves what lies there.
+     */
+    const visit = (element, parentPointer, parentPinned) => {
+      if (element === ring?.host || element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true') {
+        return false;
+      }
+      const style = getComputedStyle(element);
+      if (style.display === 'none') return false;
+      const pointer = style.cursor.endsWith('pointer');
+      const pinned = parentPinned || style.position === 'fixed';
+      const kind = kindOf(element, pointer && !parentPointer);
+      const rect = kind === null ? null : element.getBoundingClientRect();
+      const usable = kind !== null && shows(element, style, rect, pinned, view);
+      // A link, a button or a pointer-style row is one stop: what lies inside it is clicked with it, and the arrows
+      // do not go into it.
+      if (usable && kind !== 'tabindex' && fits(rect, view)) {
+        found.push({ element, rect });
+        return true;
+      }
+      const pinnedInside = pinned && !scrolls(style);
+      let inside = false;
+      for (const child of element.shadowRoot?.children ?? []) inside = visit(child, pointer, pinnedInside) || inside;
+      for (const child of element.children) inside = visit(child, pointer, pinnedInside) || inside;
+      // Any other candidate (a region with a tabindex, a pointer-style wrapper larger than the view) counts only with
+      // no candidate inside it: otherwise it would hold the focus, and nothing would lie wholly beyond it.
+      if (usable && !inside) {
+        found.push({ element, rect });
+        return true;
+      }
+      return inside;
+    };
+    const scope = topModal() ?? document.documentElement;
+    if (scope) visit(scope, false, false);
+    return found;
+  }
+
+  /** 'control', 'pointer' (the outermost of a pointer-style run), 'tabindex', or null for no candidate. */
+  function kindOf(element, outermostPointer) {
+    // Never the whole page, whatever its cursor or tabindex.
+    if (element === document.documentElement || element === document.body) return null;
+    if (element.matches(CONTROLS)) return 'control';
+    if (outermostPointer) return 'pointer';
+    // A negative tabindex lets the page's scripts focus an element (`main`, a heading), not the user.
+    if (element.hasAttribute('tabindex') && element.tabIndex >= 0) return 'tabindex';
+    return null;
+  }
+
+  /** Whether a user could see the element and click it; `pinned` as `parentPinned` in `candidates`, for itself. */
+  function shows(element, style, rect, pinned, view) {
+    if (rect.width < MIN_SIZE || rect.height < MIN_SIZE) return false;
+    // A drawer parked off to the side in a fixed part of the page: no scrolling brings it into view.
+    if (pinned && !intersects(rect, view)) return false;
+    if (style.visibility !== 'visible' || style.pointerEvents === 'none') return false;
+    if (element.matches(':disabled')) return false;
+    // Transparent itself or inside something transparent, or in a part the browser skips (a closed `details`). Both
+    // spellings of the options, for engines that know only one.
+    if (typeof element.checkVisibility !== 'function') return true;
+    return element.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+      checkOpacity: true,
+      checkVisibilityCSS: true,
+    });
+  }
+
+  /** Whether the element scrolls what it holds, by the user or by `scrollIntoView` (`hidden` does too). */
+  function scrolls(style) {
+    const scrolling = (overflow) => overflow !== 'visible' && overflow !== 'clip';
+    return scrolling(style.overflowX) || scrolling(style.overflowY);
+  }
+
+  function fits(rect, view) {
+    return rect.width <= view.right - view.left + TOLERANCE && rect.height <= view.bottom - view.top + TOLERANCE;
+  }
+
+  /** The modal dialog on top, or null; null too in an engine without `:modal`. */
+  function topModal() {
+    try {
+      const open = document.querySelectorAll(':modal');
+      return open.length > 0 ? open[open.length - 1] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The focused element, inside open shadow roots too; the body or null with nothing focused. */
+  function deepActive() {
+    let element = document.activeElement;
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    return element;
+  }
+
+  /** Whether `inner` is `outer` or lies inside it, through shadow roots. */
+  function holds(outer, inner) {
+    for (let node = inner; node; node = node.parentNode ?? node.host) {
+      if (node === outer) return true;
+    }
+    return false;
+  }
+
+  function fullScreen() {
+    return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  // The focus ring (the design's "focus ring"): white, with a dark shadow so that it shows on any page, as the
+  // pointer's ring does. Its element lies on the focused one and the ring is drawn outward, so that it covers none of
+  // what it surrounds.
+
+  /** Puts the ring on the element just focused, raised above everything, and keeps it there. */
+  function showRing() {
+    if (!ring) ring = makeRing();
+    ring.observer.disconnect();
+    ring.observer.observe(focused);
+    // The page's size changes when content above the focused element loads or goes, which moves it.
+    ring.observer.observe(document.documentElement);
+    drawRing(true);
+  }
+
+  function makeRing() {
+    const host = document.createElement('div');
+    host.setAttribute('data-mmc-focus-ring', '');
+    host.setAttribute('aria-hidden', 'true');
+    // A popover of its own where the engine has them: the top layer, above the page's modal dialogs too.
+    if (typeof host.showPopover === 'function') host.setAttribute('popover', 'manual');
+    // Important, inline, and set through the CSS object model: the page's style sheets can neither move nor hide it,
+    // and a page whose policy forbids inline styles in its markup still lets a script set them this way.
+    important(host, [
+      ['all', 'initial'],
+      ['display', 'none'],
+      ['position', 'fixed'],
+      ['z-index', '2147483647'],
+      ['box-sizing', 'border-box'],
+      ['margin', '0'],
+      ['padding', '0'],
+      ['border', '0'],
+      ['overflow', 'visible'],
+      ['background', 'transparent'],
+      ['pointer-events', 'none'],
+    ]);
+    const outline = document.createElement('div');
+    important(outline, [
+      ['position', 'absolute'],
+      ['left', `-${RING_WIDTH}px`],
+      ['top', `-${RING_WIDTH}px`],
+      ['right', `-${RING_WIDTH}px`],
+      ['bottom', `-${RING_WIDTH}px`],
+      ['box-sizing', 'border-box'],
+      ['border', `${RING_WIDTH}px solid #fff`],
+      ['border-radius', `${RING_WIDTH * 1.5}px`],
+      ['box-shadow', '0 0 0 2px rgb(0 0 0 / 60%), 0 0 12px rgb(0 0 0 / 70%), inset 0 0 0 2px rgb(0 0 0 / 60%)'],
+      ['pointer-events', 'none'],
+    ]);
+    // Closed: the page's scripts cannot reach inside it, nor can its styles.
+    host.attachShadow({ mode: 'closed' }).append(outline);
+
+    let pending = false;
+    const later = () => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        drawRing();
+      });
+    };
+    // `scroll` does not bubble: captured on the window, it comes from every scrolling part of the page.
+    window.addEventListener('scroll', later, { capture: true, passive: true });
+    window.addEventListener('resize', later, { passive: true });
+    // The focus may go elsewhere by other means than the arrows (the page, the pointer): the ring then hides.
+    window.addEventListener('focusin', later, true);
+    window.addEventListener('focusout', later, true);
+    document.addEventListener('fullscreenchange', later);
+    document.addEventListener('webkitfullscreenchange', later);
+    return { host, observer: new ResizeObserver(later) };
+  }
+
+  /**
+   * Lays the ring on the element the arrows focused, or hides it while that element no longer holds the focus, has
+   * left the page, or a player is in full screen. `raise` puts it above a dialog opened since it was last raised.
+   */
+  function drawRing(raise = false) {
+    const { host } = ring;
+    const element = focused;
+    if (!element || !element.isConnected || !holds(element, deepActive()) || fullScreen()) {
+      important(host, [['display', 'none']]);
+      return;
+    }
+    const box = element.getBoundingClientRect();
+    important(host, [
+      ['left', `${box.left}px`],
+      ['top', `${box.top}px`],
+      ['width', `${box.width}px`],
+      ['height', `${box.height}px`],
+      ['display', 'block'],
+    ]);
+    // The first time, or a page that rebuilt its document and dropped the ring with the rest.
+    if (!host.isConnected) document.documentElement.append(host);
+    raiseRing(raise);
+  }
+
+  /**
+   * Shows the ring's popover where it is closed, which puts it last in the top layer; `again` shows it again where it
+   * is open, to put it above a dialog opened since.
+   */
+  function raiseRing(again) {
+    const { host } = ring;
+    if (typeof host.showPopover !== 'function') return;
+    try {
+      const open = host.matches(':popover-open');
+      if (open && !again) return;
+      if (open) host.hidePopover();
+      host.showPopover();
+    } catch {
+      // Not in the top layer, then: below a modal dialog at worst, above the rest of the page still.
+    }
+  }
+
+  function important(element, properties) {
+    for (const [name, value] of properties) element.style.setProperty(name, value, 'important');
+  }
 })();
