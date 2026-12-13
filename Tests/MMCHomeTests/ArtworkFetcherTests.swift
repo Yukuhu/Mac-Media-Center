@@ -202,7 +202,12 @@ final class ArtworkServer: Sendable {
             guard path == nil else { return }
             var buffer = unwrapInboundIn(data)
             request += buffer.readBytes(length: buffer.readableBytes) ?? []
-            guard request.firstRange(of: Array("\r\n\r\n".utf8)) != nil else { return }
+            guard let headEnd = request.firstRange(of: Array("\r\n\r\n".utf8)) else { return }
+            // A request's body, such as a POST's, is read whole before the answer: a connection closed with bytes
+            // unread is reset, and the client could see the reset rather than the answer.
+            guard request.count >= headEnd.upperBound + Self.contentLength(request[..<headEnd.lowerBound]) else {
+                return
+            }
             let line = String(decoding: request.prefix { $0 != UInt8(ascii: "\r") }, as: UTF8.self)
             let path = String(line.split(separator: " ").dropFirst().first ?? "")
             self.path = path
@@ -238,6 +243,15 @@ final class ArtworkServer: Sendable {
                 self.served.update { $0[path]?.written += size }
                 self.writeBody(answer, path: path, context: context)
             }
+        }
+
+        /// The `Content-Length` a request's head names; 0 without one.
+        private static func contentLength(_ head: ArraySlice<UInt8>) -> Int {
+            String(decoding: head, as: UTF8.self).components(separatedBy: "\r\n").lazy.compactMap { line -> Int? in
+                let parts = line.split(separator: ":", maxSplits: 1)
+                guard parts.count == 2, parts[0].lowercased() == "content-length" else { return nil }
+                return Int(parts[1].trimmingCharacters(in: .whitespaces))
+            }.first ?? 0
         }
 
         func channelInactive(context: ChannelHandlerContext) {

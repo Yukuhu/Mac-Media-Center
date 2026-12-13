@@ -32,6 +32,7 @@ export default Object.freeze({
   'feed.startPageAny': 'Opens the service’s start page',
   'feed.cantPlay': 'Can’t play on this TV',
   'feed.failed': 'Couldn’t load this row',
+  'feed.update': 'Update Home Control to see your rows here.',
 
   'menu.resume': 'Resume',
   'menu.start': 'Play from the start',
@@ -127,6 +128,7 @@ export default Object.freeze({
   'toast.cantPlayHere': 'Can’t play that on this TV',
   'toast.playNoAnswer': 'Home Control didn’t answer',
   'toast.playUnavailable': 'Home Control can’t play anything right now. Try again in a moment.',
+  'toast.jellyfinDidNotStart': 'Jellyfin didn’t start',
   'toast.playFailed.notPlayableHere': 'Home Control can’t play that on this TV',
   'toast.playFailed.notFound': 'Home Control doesn’t have that anymore',
   'toast.playFailed.unreachable': 'Home Control couldn’t reach the service',

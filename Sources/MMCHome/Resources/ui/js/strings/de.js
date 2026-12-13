@@ -32,6 +32,7 @@ export default Object.freeze({
   'feed.startPageAny': 'Öffnet die Startseite des Dienstes',
   'feed.cantPlay': 'Auf diesem Fernseher nicht abspielbar',
   'feed.failed': 'Diese Reihe konnte nicht geladen werden',
+  'feed.update': 'Aktualisiere Home Control, um hier deine Reihen zu sehen.',
 
   'menu.resume': 'Fortsetzen',
   'menu.start': 'Von vorn abspielen',
@@ -127,6 +128,7 @@ export default Object.freeze({
   'toast.cantPlayHere': 'Das lässt sich auf diesem Fernseher nicht abspielen',
   'toast.playNoAnswer': 'Home Control hat nicht geantwortet',
   'toast.playUnavailable': 'Home Control kann gerade nichts abspielen. Versuche es gleich noch einmal.',
+  'toast.jellyfinDidNotStart': 'Jellyfin hat die Wiedergabe nicht gestartet',
   'toast.playFailed.notPlayableHere': 'Home Control kann das auf diesem Fernseher nicht abspielen',
   'toast.playFailed.notFound': 'Home Control hat das nicht mehr',
   'toast.playFailed.unreachable': 'Home Control hat den Dienst nicht erreicht',

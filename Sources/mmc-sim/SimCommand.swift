@@ -106,6 +106,13 @@ struct SimCommand: AsyncParsableCommand {
             """)
     var idleTimeout: Double = 60
 
+    @Option(
+        help: """
+            Seconds OK on one of Home Control's tiles waits for its answer, and an answer through Jellyfin's session \
+            then for {"command":"surfacePlaying","surface":"jellyfin"} (0.1 to 3600). Browser tests shorten it.
+            """)
+    var playTimeout: Double = HomeHost.standardPlayTimeout / .seconds(1)
+
     @Option(help: "Serve the TV home screen on this port, for a browser; 0 picks a free one. Off unless given.")
     var uiPort: Int?
 
@@ -150,6 +157,9 @@ struct SimCommand: AsyncParsableCommand {
         guard (0...3600).contains(promptWakeArm) else {
             throw ValidationError("--prompt-wake-arm must be between 0 and 3600 seconds.")
         }
+        guard (0.1...3600).contains(playTimeout) else {
+            throw ValidationError("--play-timeout must be between 0.1 and 3600 seconds.")
+        }
         guard (0.1...3600).contains(pingInterval) else {
             throw ValidationError("--ping-interval must be between 0.1 and 3600 seconds.")
         }
@@ -167,6 +177,9 @@ struct SimCommand: AsyncParsableCommand {
 
     /// How long after the screen turns on with a prompt open an Allow is still no answer.
     var promptWakeArmTime: Duration { .seconds(promptWakeArm) }
+
+    /// How long OK on a tile waits for Home Control's answer, and then for Jellyfin to start playing.
+    var playTime: Duration { .seconds(playTimeout) }
 
     /// The server's standard limits, with the ping interval and idle timeout these options set.
     var limits: ControlServer.Limits {
@@ -210,6 +223,7 @@ struct SimCommand: AsyncParsableCommand {
             fixedVolume: fixedVolume,
             // A device of its own until it exits: each run signs in afresh.
             jellyfinDevice: JellyfinDevice(id: JellyfinDevice.newID(), name: name, appVersion: Self.version),
+            playTimeout: playTime,
             // The rows kept for a warm start, beside the pairings.
             feedCache: HomeFeedCache(directory: directory),
             output: emit)

@@ -105,6 +105,9 @@ public enum HomeToast: String, Sendable, Equatable {
     case playNoAnswer
     /// OK on a tile while Home Control cannot be asked to play.
     case playUnavailable
+    /// Home Control said it plays a tile through the Mac's Jellyfin session, and Jellyfin did not start playing in
+    /// time (design §12.2).
+    case jellyfinDidNotStart
 
     /// The toast for a hub event, if it has one.
     public init?(for event: ControlEvent) {
@@ -135,6 +138,11 @@ public struct HomeState: Sendable, Equatable {
     /// offers (docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md). Once true, it stays true.
     public var storeFailed: Bool
     public var homeControl: HomeControlLink
+    /// The Home Control last welcomed listed `control.v1` but not `feed.v1` in its hello: it sends no rows, and the
+    /// home screen asks for a newer one while it is connected (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    /// Kept while it is away, as its rows would be, so that a restart within the page's grace changes nothing on the
+    /// screen; the next welcome sets it again, and unpairing clears it.
+    public var homeControlLacksFeed = false
     public var nowPlaying: HomeNowPlaying?
     /// The visible Apps tiles, in order.
     public var apps: [AppTile]
@@ -180,7 +188,8 @@ public struct HomeState: Sendable, Equatable {
     /// How many of Home Control's snapshots the page has been given, the kept rows' included. A new one clears what
     /// previews said, so the page asks again about the tile the hero rests on (F8: once a snapshot).
     public var snapshot = 0
-    /// The page's id of the tile whose `play` waits for Home Control's answer, which shows a spinner.
+    /// The page's id of the tile whose `play` waits for Home Control's answer, or, after an answer through Jellyfin's
+    /// session, for Jellyfin to start (design §12.2): it shows a spinner.
     public var pendingPlay: String?
 
     /// The idle times Settings offers, in minutes.
@@ -214,8 +223,9 @@ public struct HomeState: Sendable, Equatable {
         self.pointer = pointer
     }
 
-    /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both. A store that
-    /// could not be read stays failed. A Jellyfin server, once named, stays known.
+    /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both, and whether
+    /// Home Control lacked rows. A store that could not be read stays failed. A Jellyfin server, once named, stays
+    /// known.
     public mutating func apply(_ event: ControlEvent) {
         switch event {
         case .paired:
@@ -228,6 +238,7 @@ public struct HomeState: Sendable, Equatable {
         case .unpaired:
             paired = false
             homeControl = .disconnected
+            homeControlLacksFeed = false
         case .storeFailed:
             storeFailed = true
         case .jellyfin:

@@ -67,6 +67,18 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **The host keeps the feed** while the app runs: the last snapshot and the rows changed since. Unpairing clears it. A
   dropped connection keeps it, for the grace and for a warm start once Home Control is back, until the next snapshot
   (design §10).
+- **A Home Control without rows.** Design §19 asks for the Apps row plus "Update Home Control to see your rows" when
+  Home Control has the Mac adapter but not `feed.v1`. Home Control before the rows says hello with `control.v1` alone:
+  v0.22.0, the first with the Mac adapter, does; v0.23.0 adds `feed.v1` and `requests.v1`. How the host knows (F13)
+  [owner, 2026-12-13]:
+  - At each welcome the hub notes whether the hello listed `control.v1` but not `feed.v1`. The host reads that for
+    the welcome, also when its connection has ended already, and the state tells the page (`homeControlLacksFeed`).
+  - It is set before any kept rows show, so no state has rows and the line together.
+  - A dropped connection keeps it, as it keeps the rows, so that a restart within the grace changes nothing on the TV.
+  - The next welcome reads it again, also when the same Home Control takes over without a drop between.
+  - When one without rows is welcomed, the rows shown go: another Home Control's, which it could not play, or the
+    kept ones of a warm start. Those kept on disk stay, for a Home Control with rows (F12).
+  - Unpairing clears it.
 - **The page gets the rows, never a link or a source's id** (decision H4 stands). Each tile reaches the page with:
   - an id made by the host for this feed;
   - its kind, title, subtitle, progress and live times;
@@ -97,7 +109,16 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **OK on a tile:**
   - `playableHere: no`: a toast says "Can't play on this TV" and nothing is sent;
   - otherwise the host sends `play`, and the tile shows a spinner until the answer;
-  - `ok`: the spinner goes. What plays comes to the front by itself, through Jellyfin's session or HC's `openLink`;
+  - `ok`: the spinner goes, except as below. What plays comes to the front by itself, through Jellyfin's session or
+    HC's `openLink`;
+  - `ok` with the route `jellyfin-session`, from the home screen (F14) [owner, 2026-12-13]:
+    - the host waits 15 s more for Jellyfin to start playing, unless it started already, and the spinner stays;
+    - the start ends the wait and its spinner, and brings Jellyfin to the front; the answer alone does not (J15 and
+      J18 of docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md);
+    - a new play, the home screen leaving the front (a surface or a handoff), the connection ending, a Home Control
+      taking over and unpairing stop the wait and its spinner; another surface's start does not;
+    - no start in time: the spinner goes, and a toast says "Jellyfin didn't start" (design §12.2);
+    - so the spinner shows for up to 30 s after OK, 15 s for each wait;
   - not `ok`: a toast with the reason, localised for known codes;
   - no answer in 15 s: a toast "Home Control didn't answer".
 
@@ -116,7 +137,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - The focus ring goes round the picture; the title below grows with it.
   - Until its picture loads, or when there is none, a tile shows a colour of the Apps row's.
   - A tile that cannot play here is dimmed under its ring, and its hero line says "Can't play on this TV".
-  - While its `play` waits for an answer, a tile shows a spinner.
+  - While its `play` waits for an answer, a tile shows a spinner, and after an answer through Jellyfin's session
+    until Jellyfin starts or its time is up (F14).
 - **The hero** shows the focused tile after the focus rests 250 ms (H5):
   - the backdrop, or else the artwork, behind the title, faded into the background as the glow is;
   - the title, and below it the subtitle;
@@ -132,10 +154,21 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   amended on 2026-12-11); after a pairing too, until the next key [owner, 2026-12-12].
 - **Unreachable:** after the page's 12 s grace, the rows go, and only the Apps row stays with the note. Within the
   grace, and once Home Control is back until its snapshot, the kept rows show.
+- **A Home Control without rows** gets design §19's line. How it shows (F13) [owner, 2026-12-13]:
+  - While it is connected, and within the grace after it drops, a quiet line where the rows would be, above the Apps
+    row, says "Update Home Control to see your rows here." ("Aktualisiere Home Control, um hier deine Reihen zu
+    sehen."). §19's words, with "here" for where the rows would be. It looks like a failed row's note.
+  - No rows show with it: those of a Home Control with rows, or kept ones, go when it is welcomed.
+  - It is no row: it takes no focus and no key, so focus never moves for it.
+  - It does not show while Home Control connects, nor once it is unreachable: the top bar and the note say so then. A
+    Home Control that sends rows never shows it, also while its rows load. It goes as soon as one is welcomed, before
+    any kept rows show.
 - **Toasts**, on the overlay:
   - "Can't play that on this TV" for a tile that cannot play here;
   - "Home Control didn't answer" after 15 s;
   - "Home Control can't play anything right now" when Home Control is not connected or does not take requests;
+  - "Jellyfin didn't start" ("Jellyfin hat die Wiedergabe nicht gestartet") when Jellyfin did not start playing in
+    time after an `ok` through its session [owner, 2026-12-13];
   - for a failed `play`, the page's words for its code, such as "Home Control doesn't have that anymore"; for
     `failed` with a reason, "Home Control couldn't play that: <reason>".
 - **Strings** in English and German.
@@ -145,6 +178,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - It lists `feed.v1` and `requests.v1`, keeps the feed, and serves `art/<token>` from its loopback server.
 - `play` prints `{"event":"play","source":…,"item":…}`; `playResult` prints `{"event":"playResult","id":…,"ok":…}`
   with the reason code when not ok. Toasts and the spinner show on its pages.
+- `--play-timeout <seconds>` (15 unless given) is how long it waits for the answer, and then for
+  `{"command":"surfacePlaying","surface":"jellyfin"}`; browser tests shorten it [owner, 2026-12-13].
 
 ## Tests
 
@@ -154,7 +189,24 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - the feed reaches the state with page ids and artwork tokens, no URLs;
   - `feed.rail` replaces one row of the same version, and ignores others;
   - unpair clears it, and a dropped connection keeps it;
+  - a hello with `control.v1` alone marks the state as without rows, also when its connection ends before the host
+    handles the welcome, kept while away, until a welcome that lists `feed.v1`, with or without a drop between;
+    unpairing clears it;
+  - no state has rows and that mark together (`HomeControlWithoutRowsTests`): a Home Control without rows that takes
+    over, or comes back, drops the rows shown, another one's or kept ones, which then ask nothing; the disk keeps
+    them, and kept rows show again for a Home Control with rows only once the mark has gone;
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
+  - after an `ok` through Jellyfin's session (`JellyfinStartWaitTests`, with a stand-in clock and the server named,
+    so that a start would come to the front):
+    - the spinner stays; no start in time shows "Jellyfin didn't start", the spinner goes, and nothing comes to the
+      front;
+    - a start in time brings Jellyfin to the front and shows nothing; one before the answer leaves nothing to wait
+      for, and the next play waits again;
+    - another route or a failure waits for nothing, checked by a bounded wait for no timer;
+    - a new play, leaving the home screen, a handoff, the connection ending, a Home Control taking over and unpairing
+      stop the wait and its spinner; another surface's start does not; an answer while a surface is in front starts
+      none;
+    - a timer that fired just as the next play was answered ends no wait but its own;
   - the artwork proxy serves only the feed's images, only images, and only small ones;
   - against a loopback server, the fetcher refuses a body too large by its head at the head, and cuts off one that goes
     on past 4 MiB, counted in the bytes the server got to write; it fetches whole, byte for byte, an image of exactly
@@ -165,11 +217,17 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **Browser, with mmc-sim and a Home Control stand-in, in WebKit and Chromium:**
   - rows render above the Apps row;
   - focus moves through them, and the hero follows;
-  - OK sends `play`, and the answer clears the spinner;
+  - OK sends `play`, and an answer through a link clears the spinner;
   - a failure shows its toast;
+  - an `ok` through Jellyfin's session, under `--play-timeout 2`, with the server named: with no start, the spinner
+    stays, then the overlay says "Jellyfin didn't start", the spinner goes, nothing comes to the front, and the focus
+    stays; with a start in time, Jellyfin comes to the front and the spinner goes;
   - unplayable tiles say so;
   - artwork loads through the MMC from a local image server;
   - after the grace, unreachable leaves only the Apps row;
+  - a Home Control without rows shows the line above the Apps row, which takes no focus, stays within the grace, gives
+    way to the unreachable note, and goes once a Home Control with rows takes over; rows of a Home Control with rows
+    go when one without takes over;
   - screenshots of the looks.
 - **macOS:** the app's scheme handler serves `art/<token>` with the host's artwork, 404 for any other token or a query,
   and answers nothing for a request WebKit stopped.
@@ -181,6 +239,10 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   byte-identical copy of the fixtures needs the same files.
 - Node: the page's model reads rows and tiles tolerantly (`model.js`), `feed.js` draws them and words the hero, and
   `prompt.js` words the toasts; their tests are `feed.test.mjs` and `prompt.test.mjs`.
+- A Home Control without rows: the hub's `lastWelcomeLacksFeed`, `HomeState.homeControlLacksFeed`, the page's
+  `asksForUpdate` (`model.js`) and the line in `render.js`. Tests: `FeedHubTests`, `HomeStateTests`, `HomeHostTests`,
+  `HomeControlWithoutRowsTests`, Node `model.test.mjs`, browser `update-note.spec.mjs`, and a layout look and
+  screenshot of the line.
 - Browser (`feed.spec.mjs`), with a loopback image server that makes its own PNGs (`images.mjs`): rows, focus and the
   hero; artwork through the MMC, a web page refused as artwork, an unknown token; OK, the answer and the spinner;
   failures and the unplayable tile, with the overlay's toasts; a changed row keeping the focus; unreachable after the
@@ -223,3 +285,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 | F5 | Artwork goes through the MMC, so the page's policy stays `img-src 'self'` and `http` servers on the local network (J6) show their posters; its limits hold while it downloads, 6 fetches at a time, one per link, 64 MiB kept |
 | F6 | One `play` at a time, 15 s to answer |
 | F7 | The feed is kept in memory across a dropped connection, and cleared by unpairing |
+| F13 | A Home Control without `feed.v1` gets design §19's line above the Apps row, read from each welcome: kept through the grace, no focus, and no rows with it |
+| F14 | After an `ok` through Jellyfin's session from the home screen, the spinner stays while Jellyfin has 15 s more to start; then "Jellyfin didn't start" |
+
+F8 to F12 are [part 2](2026-12-10-home-feed-part-2-design.md)'s; F13 and F14 came after it.

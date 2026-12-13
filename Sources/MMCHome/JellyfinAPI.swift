@@ -99,7 +99,8 @@ public enum JellyfinAPIError: Error, Equatable, Sendable {
     case unreachable
     /// The server no longer knows the Quick Connect request.
     case expired
-    /// The server refused: Quick Connect is turned off, for one.
+    /// The server refused: Quick Connect is turned off, for one, or not there at all (404 to the request that starts
+    /// it, as at a wrong base path).
     case refused(status: Int)
     /// The server answered something this build does not read.
     case unreadable
@@ -134,7 +135,9 @@ public struct URLSessionJellyfinAPI: JellyfinAPI {
     public func initiateQuickConnect(on server: JellyfinServer, as device: JellyfinDevice)
         async throws(JellyfinAPIError) -> QuickConnectStart
     {
-        let object = try await request("POST", "QuickConnect/Initiate", on: server, as: device)
+        // Nothing to have expired yet: a 404 here is a server without Quick Connect at that address, such as a wrong
+        // base path, and fails the sign-in.
+        let object = try await request("POST", "QuickConnect/Initiate", usesCode: false, on: server, as: device)
         guard let code = object["Code"] as? String, JellyfinV1.isQuickConnectCode(code),
             let secret = object["Secret"] as? String, Self.isSecret(secret)
         else { throw .unreadable }
@@ -145,7 +148,8 @@ public struct URLSessionJellyfinAPI: JellyfinAPI {
         async throws(JellyfinAPIError) -> Bool
     {
         let object = try await request(
-            "GET", "QuickConnect/Connect", query: [URLQueryItem(name: "secret", value: secret)], on: server, as: device)
+            "GET", "QuickConnect/Connect", query: [URLQueryItem(name: "secret", value: secret)], usesCode: true,
+            on: server, as: device)
         guard let authenticated = object["Authenticated"] as? Bool else { throw .unreadable }
         return authenticated
     }
@@ -154,7 +158,8 @@ public struct URLSessionJellyfinAPI: JellyfinAPI {
         async throws(JellyfinAPIError) -> JellyfinCredentials
     {
         let object = try await request(
-            "POST", "Users/AuthenticateWithQuickConnect", body: ["Secret": secret], on: server, as: device)
+            "POST", "Users/AuthenticateWithQuickConnect", body: ["Secret": secret], usesCode: true, on: server,
+            as: device)
         guard let user = object["User"] as? [String: Any], let userId = user["Id"] as? String, JellyfinV1.isID(userId),
             let serverId = object["ServerId"] as? String, JellyfinV1.isID(serverId),
             let token = object["AccessToken"] as? String, Self.isSecret(token)
@@ -176,8 +181,10 @@ public struct URLSessionJellyfinAPI: JellyfinAPI {
         return parts.url
     }
 
+    /// `usesCode`: the request names a Quick Connect request Jellyfin started, which it answers with 404 once it no
+    /// longer knows it (`expired`). Otherwise a 404 is refused like any other status.
     private func request(
-        _ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: String]? = nil,
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: String]? = nil, usesCode: Bool,
         on server: JellyfinServer, as device: JellyfinDevice
     ) async throws(JellyfinAPIError) -> [String: Any] {
         guard let url = Self.url(path, query: query, on: server) else { throw .unreadable }
@@ -198,7 +205,7 @@ public struct URLSessionJellyfinAPI: JellyfinAPI {
         }
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw .unreadable }
         // Jellyfin answers a request it no longer knows with 404.
-        if status == 404 { throw .expired }
+        if status == 404 && usesCode { throw .expired }
         guard (200..<300).contains(status) else { throw .refused(status: status) }
         guard data.count <= Self.maxAnswerBytes,
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

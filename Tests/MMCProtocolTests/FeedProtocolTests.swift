@@ -324,6 +324,32 @@ private func welcomedHub(features: [String]) async throws -> (ControlHub, EventL
         #expect(!otherEvents.value.contains { if case .refreshResult = $0 { true } else { false } })
     }
 
+    /// Home Control before the rows lists `control.v1` alone (v0.22.0, the first with the Mac adapter). The hub says so
+    /// for the connection welcomed last, from its welcome on, and still once that connection has ended: the host reads
+    /// it for the welcome's `connected`, however soon the connection ended.
+    @Test func theLastWelcomeSaysWhetherItsHelloListedControlWithoutFeed() async throws {
+        let (hub, events, a) = try await welcomedHub(features: ["control.v1"])
+        #expect(await hub.lastWelcomeLacksFeed)
+        #expect(!(await hub.controlSendsFeed))
+        await hub.closed(a.id)
+        try await events.waitFor { $0.contains(.disconnected) }
+        #expect(await hub.lastWelcomeLacksFeed)
+        // The same Home Control, updated, then rolled back: each welcome sets it.
+        let b = RecordingConnection(id: 2)
+        await hub.opened(b.handle)
+        await hub.received(try hello(features: ["control.v1", "feed.v1"]), from: b.id)
+        try await b.waitForSent(count: 2)
+        #expect(!(await hub.lastWelcomeLacksFeed))
+        let c = RecordingConnection(id: 3)
+        await hub.opened(c.handle)
+        await hub.received(try hello(features: ["control.v1"]), from: c.id)
+        try await c.waitForSent(count: 2)
+        #expect(await hub.lastWelcomeLacksFeed)
+        // Without `control.v1` Home Control decides itself whether it can use this Mac: nothing to say about rows.
+        let (other, _, _) = try await welcomedHub(features: ["x.notYetDefined"])
+        #expect(!(await other.lastWelcomeLacksFeed))
+    }
+
     @Test func theWelcomeListsEveryFeature() async throws {
         let (_, _, a) = try await welcomedHub(features: ["control.v1"])
         let welcome = try JSONTree.parse(a.sent[0])

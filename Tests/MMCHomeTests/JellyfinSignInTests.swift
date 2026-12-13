@@ -336,6 +336,8 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
         (JellyfinAPIError.refused(status: 401), JellyfinSignInReason.quickConnectOff),
         (.unreachable, .unreachable),
         (.unreadable, .failed),
+        // No Quick Connect at the server's address, such as a wrong base path: no code was ever shown to expire.
+        (.refused(status: 404), .failed),
     ])
     func aServerThatRefusesFailsWithItsReason(error: JellyfinAPIError, reason: JellyfinSignInReason) async throws {
         let api = StubJellyfin()
@@ -459,6 +461,30 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
         #expect(!URLSessionJellyfinAPI.isSecret(""))
         #expect(!URLSessionJellyfinAPI.isSecret("with space"))
         #expect(!URLSessionJellyfinAPI.isSecret("quote\"d"))
+    }
+
+    /// Over HTTP, against a server that answers 404 to everything: the request that starts a sign-in is refused, as at
+    /// a wrong base path or on a server without Quick Connect, and the sign-in fails; a request that uses a code reads
+    /// the 404 as a code Jellyfin no longer knows.
+    @Test func aServerWithoutQuickConnectRefusesTheStartAndAnUnknownCodeHasExpired() async throws {
+        try await withArtworkServer([:]) { stub in
+            let server = try #require(
+                JellyfinServer(serverUrl: "http://127.0.0.1:\(stub.port)/media", serverId: serverId, userId: userId))
+            let api = URLSessionJellyfinAPI()
+            let mac = try device()
+            await #expect(throws: JellyfinAPIError.refused(status: 404)) {
+                try await api.initiateQuickConnect(on: server, as: mac)
+            }
+            #expect(JellyfinSignInReason(JellyfinAPIError.refused(status: 404)) == .failed)
+            await #expect(throws: JellyfinAPIError.expired) {
+                try await api.isQuickConnectApproved(secret: "secret-1", on: server, as: mac)
+            }
+            // The sign-in with the secret (`AuthenticateWithQuickConnect`), a POST with a body, which the server reads
+            // whole before it answers.
+            await #expect(throws: JellyfinAPIError.expired) {
+                try await api.signIn(secret: "secret-1", on: server, as: mac)
+            }
+        }
     }
 
     @Test func idsCompareAsJellyfinWritesThem() {

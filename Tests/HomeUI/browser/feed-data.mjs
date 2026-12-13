@@ -96,9 +96,9 @@ export function snapshot(server, now, { version = 1, liveArt = null } = {}) {
   };
 }
 
-/** Pairs a Home Control that shows rows, and sends them. */
-export async function withRows(home, sim, server, options = {}) {
-  const control = await pairAndConnect(sim, FEED);
+/** Pairs a Home Control that shows rows, listing `features`, and sends them. */
+export async function withRows(home, sim, server, { features = FEED, ...options } = {}) {
+  const control = await pairAndConnect(sim, features);
   const now = await home.page.evaluate(() => Date.now());
   control.send(snapshot(server, now, options));
   await sim.event((event) => event.event === 'feed', 'feed line');

@@ -673,8 +673,18 @@ nobody has measured ECS per service (T1-F26); Phase 0 item 8 records it.
    is open, so the route is `jellyfin-session` (rung NATIVE_APP).
 3. HC's Jellyfin executor sends `PlayNow` with the resume position to that session through the Jellyfin server.
 4. jellyfin-web in the MMC receives it and starts playing. HC answers `playResult {ok, route: jellyfin-session}`.
-5. The MMC brings the Jellyfin surface to the front on `playResult` or on jellyfin-web's playback-start, whichever
-   comes first; if neither arrives before the play timeout (~15 s, §10), it shows "Jellyfin didn't start".
+5. The MMC brings the Jellyfin surface to the front on jellyfin-web's playback-start, not on `playResult` (J15 and
+   J18 of [the playback design](2026-12-10-jellyfin-playback-design.md)) [owner, 2026-12-13, changing the accepted step,
+   which brought it to the front on `playResult` or the playback-start, whichever came first, and said "Jellyfin
+   didn't start" if neither came within the play timeout]:
+   - from the home screen, after the `ok`, the MMC waits for the playback-start for the play timeout again (15 s,
+     §10), unless it came already, and the tile's spinner stays meanwhile (F14 of
+     [the home feed design](2026-12-10-home-feed-design.md));
+   - a new play, the home screen leaving the front, the connection ending, a Home Control taking over or unpairing
+     stops the wait and its spinner;
+   - with no playback-start in time, the spinner goes and the overlay shows "Jellyfin didn't start" ("Jellyfin hat
+     die Wiedergabe nicht gestartet"), as a toast like a failed play's;
+   - so the spinner can show for up to 30 s after OK, where the accepted step had about 15 s in all.
 
 **If no session is open** (after a reboot, before sign-in), HC must be able to start Jellyfin on the Mac. HC change
 (§14): a per-device launch recipe for non-Android devices: send `openLink` to a Mac-specific Jellyfin link, wait for
@@ -903,7 +913,8 @@ in every setup (§9.7), POWER is display sleep only and Wake-on-LAN is not offer
 - **Compatibility promise [proposed]**: each side supports the other's current and previous protocol version (N and
   N-1). Recorded in ADR 0009.
 - Old HC (no `mac` module): the MMC is an app launcher only. HC with `mac` but without `feed.v1`: Apps row plus
-  "Update Home Control to see your rows".
+  "Update Home Control to see your rows". Built as "Update Home Control to see your rows here.", a line above the
+  Apps row (F13 of [the home feed design](2026-12-10-home-feed-design.md)) [owner, 2026-12-13].
 - Golden JSON fixtures shared by both repositories; MMC CI runs against the last few HC Docker images **[builder]**.
 - The in-app updater (§9.10) keeps MMC versions current.
 

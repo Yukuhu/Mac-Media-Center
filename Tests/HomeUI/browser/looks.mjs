@@ -33,6 +33,10 @@ export const LOOKS = {
     await expect(home.nowPlaying).toHaveText('Big Buck Bunny');
     await home.press('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight');
   },
+  'connected, Home Control without rows': async (home, sim) => {
+    await pairAndConnect(sim, ['control.v1']);
+    await expect(home.updateNote).toBeVisible();
+  },
   unreachable: async (home) => {
     await home.pauseClock();
     await home.change({ command: 'home', paired: true });

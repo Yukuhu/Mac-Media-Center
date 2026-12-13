@@ -63,6 +63,8 @@ export function readState(message) {
     paired: message.paired === true,
     storeFailed: message.storeFailed === true,
     connected: message.paired === true && message.homeControl === 'connected',
+    // The Home Control last welcomed sends no rows: its hello listed `control.v1` without `feed.v1`.
+    homeControlLacksFeed: message.homeControlLacksFeed === true,
     nowPlaying,
     apps: Object.freeze(apps),
     address: typeof message.address === 'string' && message.address !== '' ? message.address : null,
@@ -330,6 +332,16 @@ export function linkView(model, now) {
   if (state.connected) return 'connected';
   if (now - downSince >= GRACE_MS) return 'unreachable';
   return model.seenConnected ? 'connected' : 'connecting';
+}
+
+/**
+ * Whether the home screen asks for a newer Home Control at `now`: the one connected, or gone less than the grace ago,
+ * sends no rows, as Home Control before them did. Not while it connects or once it is unreachable, which the top bar and
+ * the notice say; and never while one that sends rows is connected, its rows loading included. The note is no row, so
+ * it never takes the focus.
+ */
+export function asksForUpdate(model, now) {
+  return model.state !== null && model.state.homeControlLacksFeed && linkView(model, now) === 'connected';
 }
 
 /** Milliseconds until `linkView` changes by itself (the grace ends), or null if it will not. */

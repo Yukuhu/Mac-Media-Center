@@ -1,7 +1,15 @@
 // Home Control's rows on the home screen (docs/superpowers/specs/2026-12-10-home-feed-design.md): rows above the Apps
 // row, the hero for a tile, OK asking Home Control to play it, the answers, and the artwork through the MMC.
 import { GRACE_MS, expect, test } from './fixtures.mjs';
-import { closeFeedImages, feedImages, snapshot, withRows } from './feed-data.mjs';
+import { FEED, closeFeedImages, feedImages, snapshot, withRows } from './feed-data.mjs';
+
+/** Home Control naming its Jellyfin server: the values of docs/protocol/v1/fixtures/jellyfin.json. */
+const JELLYFIN_SERVER = {
+  type: 'jellyfin',
+  serverUrl: 'http://jf.local:8096',
+  serverId: '4c2a9e1f7b3d4a6e8c0f2b4d6a8e0c2f',
+  userId: 'b7e3f1a9c5d24e6f8a0b2c4d6e8f0a1b',
+};
 
 /** The `count`-th `play` Home Control has heard, waiting at most 5 s for it. */
 async function play(control, count) {
@@ -131,7 +139,9 @@ test('OK asks Home Control to play the tile; its answer clears the spinner', asy
   await expect(tile).toHaveClass(/is-pending/);
   await expect(tile.locator('.feed-spinner')).toBeVisible();
 
-  control.send({ type: 'playResult', id: asked.id, ok: true, route: 'jellyfin-session', service: 'Jellyfin' });
+  // Through a link Home Control opens: the spinner goes with the answer. Through Jellyfin's session, it stays until
+  // Jellyfin starts (below).
+  control.send({ type: 'playResult', id: asked.id, ok: true, route: 'app-link' });
   await sim.event((event) => event.event === 'playResult' && event.ok === true, 'playResult line');
   await expect(tile).not.toHaveClass(/is-pending/);
   await expect(tile.locator('.feed-spinner')).toBeHidden();
@@ -174,6 +184,62 @@ test('a play Home Control could not do shows why; a tile this TV cannot play say
   await expect(toast).toHaveAttribute('data-toast', 'cantPlayHere');
   expect(control.messages.filter((message) => message.type === 'play')).toHaveLength(2);
   control.drop();
+});
+
+test.describe('Jellyfin after an answer through its session', () => {
+  // mmc-sim's own clock, which the page's does not move: Home Control's answer, then Jellyfin's start, are waited for
+  // 2 s instead of 15.
+  test.use({ simArgs: ['--play-timeout', '2'] });
+
+  /**
+   * Rows from a Home Control that has named its Jellyfin server, so that Jellyfin's start would bring it to the front;
+   * OK on the first tile, and Home Control's answer through Jellyfin's session. Returns the connection and the tile.
+   */
+  async function playThroughJellyfin(home, sim, page) {
+    const control = await withRows(home, sim, server, { features: [...FEED, 'jellyfin.v1'] });
+    control.send(JELLYFIN_SERVER);
+    await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
+    const [first] = await itemsOf(page, 'feed:jellyfin.resume');
+    await home.press('Home');
+    await home.expectFocus(first);
+    await home.press('Enter');
+    const asked = await play(control, 1);
+    control.send({ type: 'playResult', id: asked.id, ok: true, route: 'jellyfin-session', service: 'Jellyfin' });
+    await sim.event((event) => event.event === 'playResult' && event.ok === true, 'playResult line');
+    return { control, first };
+  }
+
+  test('without Jellyfin starting, the spinner stays for its time, then the TV says so', async ({
+    home,
+    sim,
+    page,
+    context,
+  }) => {
+    const overlayPage = await context.newPage();
+    await overlayPage.goto(sim.overlayUrl);
+    const toast = overlayPage.locator('#toast');
+    const { control, first } = await playThroughJellyfin(home, sim, page);
+    const tile = page.locator(`[data-item="${first}"]`);
+    // Still on its way while Jellyfin has time to start.
+    await expect(tile).toHaveClass(/is-pending/);
+    // No {"command":"surfacePlaying","surface":"jellyfin"} within the 2 s: the TV says so, the spinner goes, and
+    // nothing came to the front, though Jellyfin's start would have brought it.
+    await expect(toast).toHaveText('Jellyfin didn’t start');
+    await expect(toast).toHaveAttribute('data-toast', 'jellyfinDidNotStart');
+    await expect(tile).not.toHaveClass(/is-pending/);
+    expect(sim.events.filter((event) => event.event === 'front')).toEqual([]);
+    // The toast takes no focus.
+    await home.expectFocus(first);
+    control.drop();
+  });
+
+  test('Jellyfin starting in time comes to the front, and the spinner goes', async ({ home, sim, page }) => {
+    const { control, first } = await playThroughJellyfin(home, sim, page);
+    sim.send({ command: 'surfacePlaying', surface: 'jellyfin' });
+    await sim.event((event) => event.event === 'front' && event.surface === 'jellyfin', 'Jellyfin in front');
+    await expect(page.locator(`[data-item="${first}"]`)).not.toHaveClass(/is-pending/);
+    control.drop();
+  });
 });
 
 test('a changed row keeps the focus on its tile', async ({ home, sim, page }) => {

@@ -78,6 +78,8 @@ part 1 changes, and a Home Control that never sends these answers is still serve
   - Once Home Control is connected and speaks `feed.v1`, the kept rows show until its first snapshot of that
     connection.
   - If none comes within 15 s, the kept rows go. Unpairing deletes the file.
+  - A Home Control without `feed.v1` welcomed while they show ends them, and they stay kept for one with it (F13 of
+    the [home feed design](2026-12-10-home-feed-design.md)) [owner, 2026-12-13].
   - While the kept rows show, nothing is previewed: Home Control's snapshot follows its welcome and clears what an
     answer said. Once that snapshot is taken, the page asks about the hero's tile as for any new snapshot.
   - OK on a kept tile sends `play` as usual; Home Control answers `notFound` if it no longer has the tile.
@@ -125,7 +127,8 @@ part 1 changes, and a Home Control that never sends these answers is still serve
     playback;
   - play from the start sends `from: start`; the other engine opens once and leaves Settings' choice;
   - the warm start shows kept rows while connected until the snapshot or 15 s, never while unreachable, and unpairing
-    deletes the file; a broken file is ignored.
+    deletes the file; a broken file is ignored; a Home Control without `feed.v1` that takes over ends them, and they
+    show again for one with it (`HomeControlWithoutRowsTests`).
 - **Router:** a long OK on the home screen is MENU; over a surface it still toggles pointer mode; with the setup or the
   keyboard open it stays OK.
 - **Node:** the hero's lines for each route; which tiles have a menu and its entries; the menu's keys.

@@ -5,6 +5,7 @@ import { LANGUAGES, t } from './i18n.js';
 import { claims, commandFor, hostKey } from './keys.js';
 import {
   appFor,
+  asksForUpdate,
   createModel,
   linkView,
   msUntilLinkChange,
@@ -453,6 +454,8 @@ function scene(now) {
         ? { title: t(language, `${NOTICES[link]}.title`), body: t(language, `${NOTICES[link]}.body`) }
         : null,
     rails: showsFeed(model, now) ? railsScene(state, language, now) : [],
+    // A quiet line above the Apps row while the Home Control connected sends no rows; it takes no focus.
+    update: asksForUpdate(model, now) ? t(language, 'feed.update') : null,
     appsTitle: t(language, 'row.apps'),
     apps: state.apps.map((app, index) => ({
       item: `app:${app.id}`,

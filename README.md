@@ -233,6 +233,7 @@ swift run mmc-sim --data-dir data
 | `--prompt-wake-arm <seconds>` | `4.5` | With `--pairing tv`, how long after the screen turns on with a prompt open the TV takes no Allow (0 to 3600); the browser tests that move the page's clock on set `0` |
 | `--ping-interval <seconds>` | `20` | How often the server sends a WebSocket ping and checks for a silent connection (0.1 to 3600, and shorter than `--idle-timeout`, so at most just under 3600) |
 | `--idle-timeout <seconds>` | `60` | How long a connection may send nothing before it is closed, at the next ping (0.1 to 3600, and longer than `--ping-interval`) |
+| `--play-timeout <seconds>` | `15` | How long OK on one of Home Control's tiles waits for its answer, and an answer through Jellyfin's session then for `{"command":"surfacePlaying","surface":"jellyfin"}` before the TV says that Jellyfin didn't start (0.1 to 3600); browser tests shorten it |
 | `--ui-port <port>` | off | Serve the TV home screen on this port, for a browser; `0` picks a free one |
 | `--ui-host <address>` | `127.0.0.1` | The address the home screen listens on |
 | `--language en\|de` | `en` | The home screen's language |

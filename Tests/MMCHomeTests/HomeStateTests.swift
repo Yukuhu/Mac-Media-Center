@@ -24,6 +24,20 @@ import Testing
         #expect(!state.paired && state.homeControl == .disconnected)
     }
 
+    @Test func aHomeControlWithoutRowsIsRememberedWhileAwayAndForgottenByUnpairing() throws {
+        var state = HomeState.sample()
+        state.homeControlLacksFeed = true
+        #expect(try JSONTree.parse(HomeBridge.message(for: state))["homeControlLacksFeed"] == true)
+        // The host sets it at each welcome; a drop keeps it, so that a restart within the grace changes nothing.
+        for event in [ControlEvent.connected(host: "10.0.0.7"), .disconnected, .paired(host: "10.0.0.7")] {
+            state.apply(event)
+            #expect(state.homeControlLacksFeed, "\(event)")
+        }
+        state.apply(.unpaired)
+        #expect(!state.homeControlLacksFeed)
+        #expect(!HomeState.sample().homeControlLacksFeed)
+    }
+
     @Test func aWelcomeMeansPairedEvenIfThePairingWasNotSeen() {
         var state = HomeState.sample(paired: false)
         state.apply(.connected(host: "::1"))
@@ -64,7 +78,8 @@ import Testing
         #expect(
             try JSONTree.parse(HomeBridge.message(for: state)) == [
                 "type": "state", "bridge": 1, "language": "de", "clock": "24h", "paired": true,
-                "storeFailed": false, "homeControl": "connected", "nowPlaying": ["title": "Big Buck Bunny", "state": "playing"],
+                "storeFailed": false, "homeControl": "connected", "homeControlLacksFeed": false,
+                "nowPlaying": ["title": "Big Buck Bunny", "state": "playing"],
                 "apps": [
                     ["id": "youtube", "name": "YouTube", "icon": "play", "opens": "website"],
                     ["id": "settings", "icon": "gear", "opens": "settings"],
