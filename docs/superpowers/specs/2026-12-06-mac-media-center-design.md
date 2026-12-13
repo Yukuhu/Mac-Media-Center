@@ -909,7 +909,8 @@ in every setup (§9.7), POWER is display sleep only and Wake-on-LAN is not offer
 - **Compatibility promise [proposed]**: each side supports the other's current and previous protocol version (N and
   N-1). Recorded in ADR 0009.
 - Old HC (no `mac` module): the MMC is an app launcher only. HC with `mac` but without `feed.v1`: Apps row plus
-  "Update Home Control to see your rows".
+  "Update Home Control to see your rows". Built as "Update Home Control to see your rows here.", a line above the
+  Apps row (F13 of [the home feed design](2026-12-10-home-feed-design.md)) [designer's call].
 - Golden JSON fixtures shared by both repositories; MMC CI runs against the last few HC Docker images **[builder]**.
 - The in-app updater (§9.10) keeps MMC versions current.
 
