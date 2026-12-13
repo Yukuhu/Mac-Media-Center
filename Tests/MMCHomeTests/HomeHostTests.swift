@@ -347,6 +347,24 @@ import Testing
         }
     }
 
+    /// Its connection ends before the host has handled its welcome: the state still says it sends no rows, from its
+    /// welcome, and keeps that while it is away.
+    @Test func aHomeControlWithoutRowsWhoseConnectionEndsAtOnceIsStillMarked() async throws {
+        try await withHost(pairedKey: true) { host in
+            let key = try #require(host.clientKey)
+            for round in 1...3 {
+                let control = await host.connect(from: "10.0.0.7")
+                await host.host.hub.received(helloPaired(key, features: ["control.v1"]), from: control.id)
+                await host.host.hub.closed(control.id)
+                try await host.wait(for: "disconnected \(round)") { records in
+                    records.filter { $0 == .event(.hub(.disconnected)) }.count == round
+                }
+                #expect(host.host.feed.state.homeControl == .disconnected)
+                #expect(host.host.feed.state.homeControlLacksFeed, "round \(round)")
+            }
+        }
+    }
+
     @Test func unpairingForgetsAHomeControlWithoutRows() async throws {
         try await withHost(pairedKey: true) { host in
             let control = await host.connect(from: "10.0.0.7")

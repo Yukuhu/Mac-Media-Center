@@ -428,6 +428,50 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
     }
 }
 
+/// A Home Control whose hello lists `control.v1` without `feed.v1` (v0.22.0) sends no rows, and the home screen asks
+/// for a newer one (docs/superpowers/specs/2026-12-10-home-feed-design.md): rows shown before, another Home Control's
+/// or kept from disk, never show with that line.
+@Suite struct HomeControlWithoutRowsTests {
+    private static let withoutRows = ["control.v1"]
+
+    /// Whether a state the pages got shows rows together with the line that asks for a newer Home Control, whatever it
+    /// says of the connection: the page shows both within its grace.
+    private func showedRowsWithTheLine(_ host: HostHarness) -> Bool {
+        host.pageMessages.compactMap { try? JSONTree.parse($0) }.contains { state in
+            state["type"] == "state" && state["homeControlLacksFeed"] == true && state["rails"] != []
+        }
+    }
+
+    /// The other way: rows kept on disk show for a Home Control with rows that follows one without, after the line has
+    /// gone, never with it.
+    @Test(arguments: [false, true])
+    func keptRowsShowForAHomeControlWithRowsOnlyOnceTheLineHasGone(dropFirst: Bool) async throws {
+        try await withFolder { folder in
+            let cache = HomeFeedCache(directory: folder)
+            cache.save(try snapshot(rows))
+            var options = FeedOptions()
+            options.cache = cache
+            try await withHost(pairedKey: true, feedOptions: options) { host in
+                let old = try await connectHomeControl(host, features: Self.withoutRows)
+                try await host.waitForState("the line") {
+                    $0["homeControl"] == "connected" && $0["homeControlLacksFeed"] == true
+                }
+                #expect(host.host.feed.state.rails.isEmpty)
+                if dropFirst {
+                    await host.host.hub.closed(old.id)
+                    try await host.wait(for: "disconnected") { $0.contains(.event(.hub(.disconnected))) }
+                }
+                _ = try await connectHomeControl(host)
+                try await host.waitForState("the kept rows") {
+                    $0["homeControl"] == "connected" && $0["rails"]?[0]?["key"] == "jellyfin.resume"
+                }
+                #expect(!host.host.feed.state.homeControlLacksFeed)
+                #expect(!showedRowsWithTheLine(host))
+            }
+        }
+    }
+}
+
 @Suite struct HomeFeedCacheTests {
     @Test func aSnapshotIsKeptAsHomeControlSentItAndOwnerOnly() async throws {
         try await withFolder { folder in

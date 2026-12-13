@@ -527,8 +527,7 @@ public final class HomeHost: Sendable {
     }
 
     private func handle(_ event: ControlEvent) async {
-        // Whether the Home Control welcomed sends no rows, for the state that says it is connected. Read from the hub
-        // as it is now: a connection that replaced it, or its end, is the next event, which reads or keeps it again.
+        // Whether the Home Control welcomed sends no rows, for the state that says it is connected.
         var lacksFeed: Bool?
         switch event {
         case .key(let key): self.key(key, from: .homeControl)
@@ -542,8 +541,12 @@ public final class HomeHost: Sendable {
         case .connected:
             // A Home Control that takes over from itself, restarted, ends the last connection without `disconnected`.
             endJellyfinWait()
+            // As its welcome said, kept by the hub when its connection ends at once, and read before any row shows: no
+            // state shows the kept rows together with the line that asks for a newer Home Control.
+            let lacks = await hub.lastWelcomeLacksFeed
+            lacksFeed = lacks
+            if !lacks { feed.update { $0.homeControlLacksFeed = false } }
             await showKeptRows()
-            lacksFeed = await hub.controlLacksFeed
         case .feed(let snapshot):
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)

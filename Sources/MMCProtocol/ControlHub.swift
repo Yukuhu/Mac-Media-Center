@@ -297,11 +297,11 @@ public actor ControlHub {
         connections.values.contains { $0.isWelcomed && $0.speaks(ProtocolV1.featureFeed) }
     }
 
-    /// Whether the welcomed control connection's `hello` listed `control.v1` but not `feed.v1`: a Home Control older
-    /// than the rows, which sends none.
-    public var controlLacksFeed: Bool {
-        connections.values.contains { $0.speaks(ProtocolV1.featureControl) && !$0.speaks(ProtocolV1.featureFeed) }
-    }
+    /// Whether the `hello` of the connection welcomed last listed `control.v1` but not `feed.v1`: a Home Control older
+    /// than the rows, which sends none. Set at each welcome, in the step that reports it as `connected`, and kept when
+    /// that connection ends: whoever handles the `connected` reads that welcome's, however soon its connection ended,
+    /// or a later welcome's, whose own `connected` comes next.
+    public private(set) var lastWelcomeLacksFeed = false
 
     /// Tells Home Control the Jellyfin device and user the MMC signed in as (`jellyfinClient`), on the control
     /// connection and only if its `hello` listed `jellyfin.v1`. Returns whether it was sent; ids that are not Jellyfin
@@ -352,6 +352,8 @@ public actor ControlHub {
             turnAway(previous, reason: CloseReason.replaced)
         }
         connections[connection.handle.id]?.phase = .welcomed(key, features: features)
+        lastWelcomeLacksFeed =
+            features.contains(ProtocolV1.featureControl) && !features.contains(ProtocolV1.featureFeed)
         let welcome = Welcome(mmcVersion: version, name: name, features: ProtocolV1.features)
         send(.welcome(welcome), on: connection)
         send(.state(state), on: connection)
