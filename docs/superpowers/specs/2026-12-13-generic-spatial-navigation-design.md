@@ -1,7 +1,8 @@
 # Generic spatial navigation for websites outside the catalogue
 
-**Status:** approved by the owner on 2026-12-13 as the short design below; details marked **[designer's call]** are
-for the owner to confirm in the pull request.
+**Status:** approved by the owner on 2026-12-13 as the short design below, and built in the same pull request; "As
+built", at the end, says what was built and what the build decided. Details marked **[designer's call]** are for the
+owner to confirm in the pull request.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers refer to it), §11.2's layer 2, and the
 [service surfaces design](2026-12-09-service-surfaces-design.md).
 
@@ -100,3 +101,177 @@ field the arrows cannot type in); a script that reaches a catalogue service's pa
 
 The scoring of candidates, how far beyond the view the scanner looks, the ring's exact look within the above, and the
 names of files and functions.
+
+## As built
+
+Built by [the plan](../plans/2026-12-13-generic-spatial-navigation.md), in four steps, each with its tests.
+
+### Files
+
+- `Sources/MMCHome/Resources/navigation/spatial.js`: the script, a classic script with no dependencies.
+  - Its pure core comes first: `skips` (whether a host is skipped) and `pick` (which candidate an arrow takes). With
+    the global `MMC_SPATIAL_CORE_ONLY` set to true, the script hands the core over as `mmcSpatialCore` and stops, so
+    that Node can test it without a page.
+  - The skipped hosts are written in as a JSON array, in place of `/* MMC_SKIPPED_HOSTS */ []`.
+  - In a page it adds one capturing `keydown` listener on `window`, and nothing else until an arrow first moves the
+    focus.
+- `Package.swift`: the `navigation` folder is one of MMCHome's resources.
+- `Sources/MMCHome/SpatialNavigation.swift`: `SpatialNavigation`, portable.
+  - `world`: `mmc-navigation`, the content world's name.
+  - `alwaysSkipped`: the fixed list, in the order above.
+  - `skippedHosts(in:)`: the hosts of the registry's websites and the fixed list, lowercased, each once, sorted.
+  - `script(skipping:)`: the resource with the hosts written in.
+  - `runs(in:)`: true for the `web` surface only.
+- `Sources/MMCMac/ServiceSurface.swift`: an init parameter, `navigationScript`. When it is given, it runs as a
+  `WKUserScript` at document start, in the main frame only, in the world `ServiceSurface.navigationWorld`.
+- `Sources/MMCMac/MacApp.swift`: builds the script once at start, from the bundled registry, and gives it to the
+  surface `SpatialNavigation.runs(in:)` names: the `web` surface only.
+
+### Tests
+
+- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (16 tests): the core, loaded in a context with no page.
+  - Skipped hosts: subdomains, case, a trailing dot, empty names.
+  - Picks: a grid, uneven layouts, cells that touch, reach, and a pick that does not depend on the candidates' order.
+  - The placeholder is there once.
+- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (17 tests, no mmc-sim): fixture pages served through
+  `page.route`, every other request refused, the script added with the fixed list written in, and real key presses.
+  - Beyond the list above: a focus scrolled out of sight, a part of the page that scrolls by itself, nested
+    pointer-style rows, editable text, what never counts as a candidate, containers that take focus, a page whose
+    whole body is pointer-style, a focus trap, and a modal dialog.
+  - CI runs it in its WebKit and Chromium jobs, in Playwright's builds of both engines on Linux. The machine it was
+    built on could run Chromium only.
+- **Swift on Linux**, `Tests/MMCHomeTests/SpatialNavigationTests.swift` (8 tests): the fixed list; the shipped
+  registry's hosts and a made-up registry's; the hosts written in, and those left out; a script without its
+  placeholder, or with it twice, refused; only `web` runs it.
+- **Swift on CI's macOS job**, `Tests/MMCMacTests/ServiceSurfaceTests.swift` (2 tests, which compile and run only
+  there), through the home window as the app sends the keys:
+  - ↓ three times moves the focus over two links onto a pointer-style row. After the first ↓ there is one ring
+    element, a child of `documentElement`, shown, whose shadow root the page cannot open. OK clicks the row once, and
+    no link opens. The page's own listener sees none of the keys the script used. The page replaces its own
+    `focus()`, and the script never calls it: in its own world it keeps WebKit's.
+  - The same page at `https://www.netflix.com/browse`: ↓ reaches the page's listener unprevented, the focus stays on
+    the body, there is no ring element, and the page's `focus()` is never called.
+
+### What the design left to the builder
+
+- **The scoring of candidates:** G1 and G2 below.
+- **How far beyond the view the scanner looks:** G3.
+- **The ring's exact look:** G12.
+- **Names:** the files above. The ring's element is `div[data-mmc-focus-ring]`.
+
+### Decisions made in the build [designer's call]
+
+Where one changes a line the owner approved above, it says so.
+
+- **G1, scoring.**
+  - A candidate counts only if it lies wholly beyond the focused one's edge that way, with 1 px allowed for rounding.
+  - Its score is the gap along the arrow plus twice the gap across it.
+  - One in line with the focused one (their spans across the arrow overlap by more than 1 px) comes first. For ← and
+    → it always wins, so that the arrows keep to a row. For ↑ and ↓ it wins unless one to the side lies wholly nearer
+    and scores lower, so that the next row is not skipped for being a little to the side.
+  - With none in line, the lowest score wins. Among equals, the page's order decides.
+- **G2, the first arrow.** Of the candidates on screen, the one whose top left corner is nearest the view's, in a
+  straight line.
+- **G3, reach.** With something focused, an arrow looks no further than one view's length beyond the view.
+  - It also leaves out candidates wholly behind the view (the user scrolled past them), and those wholly beside it
+    across the arrow: ↓ does not reach a carousel item hidden off to the right, but → does.
+  - With nothing within reach, the key goes to the page, so a long text with no link in it still scrolls.
+- **G4, where an arrow starts.** From the candidate that is, or holds, the focused element, if it is on screen. A focus
+  off screen, or on something that is not a candidate (a `main` or a heading that a single-page app focuses), starts
+  afresh, as with nothing focused.
+- **G5, a `tabindex`, changing "elements with a `tabindex`".** Only a tabindex of 0 or more makes a candidate. A
+  negative one lets the page's scripts focus an element, not the user, and would hold the focus. Neither `html` nor
+  `body` is ever a candidate.
+- **G6, nesting, changing "What can take focus" for what lies inside another stop.**
+  - A control (a link, a button, a form field, `summary`, editable text, an element with an interactive ARIA role) or
+    a pointer-style element that fits in the view is one stop. Nothing inside it is a candidate, so a button inside a
+    clickable card cannot be reached on its own: the arrows stop on the card.
+  - Any other candidate that holds candidates (a region with a tabindex, a pointer-style wrapper larger than the view)
+    gives way to them.
+- **G7, visible, beyond the rules above.**
+  - At least 2 px each way, and `pointer-events` not `none`.
+  - Not transparent, nor inside something transparent or a closed `details` (`checkVisibility`, where the engine has
+    it). So a real input laid transparently over a custom control is left out, unless its label is pointer-style.
+  - Not wholly outside the view in a fixed part of the page that nothing scrolls, such as a drawer parked off to the
+    side. A menu parked off the page by `position: absolute` or a transform stays reachable, unless it is hidden,
+    inert or `aria-hidden`.
+- **G8, where it looks.** The walk goes into open shadow roots; what lies in a closed one is out of its reach. While a
+  modal dialog is open, only what is in it counts.
+- **G9, keys.** None while an input method composes text. When the page does not let the focus go (a focus trap, an
+  inert part), the key goes on to the page.
+- **G10, OK, changing "OK (Return)" and "one that did not is left alone".**
+  - The click lands where a user's would: at the middle of the element's part on screen, on whatever lies there inside
+    it (the link that fills a clickable row), else on the element itself. An SVG element, which has no `click()`, gets
+    a click event.
+  - Only the element the arrows focused is clicked. If the page or the pointer has moved the focus since, Return goes
+    to the page.
+  - A Return that became a click goes no further, so that a page that also takes Return on the element does not act
+    twice. The design left alone every key that did not move the focus.
+  - Editable text keeps its Return, for a new line. The design would have clicked it.
+- **G11, text fields, changing "Text fields" for email and number fields.**
+  - The single-line fields are those of type text, search, url, tel, password, email and number.
+  - With text selected, ← and → stay in the field, to end the selection.
+  - An email or number field does not say where its caret is, so ← and → leave it only while it is empty.
+  - Range, radio, `select` and date fields get no rule of their own: an arrow moves the focus when a candidate lies
+    that way.
+- **G12, the ring.**
+  - 4 px of white (0.25rem at the browser's own text size, whatever size the page sets) just outside the element's
+    box, with rounded corners, a thin dark line on each side of the white, and a soft dark shadow.
+  - Its styles are inline and `!important`, set through the CSS object model.
+  - Its element, `div[data-mmc-focus-ring]` with `aria-hidden`, is appended to `document.documentElement` at the first
+    move, and again if the page drops it.
+  - Where the engine has popovers, it is one, shown again at each move so that it sits above modal dialogs. Elsewhere
+    it has the highest z-index.
+  - It is redrawn on any scroll, on resize, when the focus changes, on entering or leaving full screen, and when the
+    element or the page changes size.
+- **G13, skipped hosts.** A host with a trailing dot (`www.netflix.com.`) names the same host, and is skipped too. On a
+  skipped host the script still starts, as in any page of the `web` surface: it reads the host, and stops before it
+  listens to a key or touches the page.
+- **G14, the fixed list.** The code gives a reason for it that the design does not: it holds the catalogue's services,
+  and those the catalogue may hold one day. Today it adds Disney+ and Amazon's own sites (`amazon.com`, `amazon.de`,
+  `amazon.co.uk`) to the registry's hosts.
+- **G15, the hosts written in.**
+  - Only names of a-z, 0-9, dots and dashes, not empty, are written in, so that nothing can end the script's string.
+    Others are left out.
+  - Every host of the shipped registry passes, and a test checks it: a future website with a host outside those
+    characters would fail that test.
+  - The list is sorted, not in the order above.
+- **G16, building it.** The app builds the script once at start, from the bundled registry.
+  - If the resource is missing, or does not hold its placeholder exactly once, the app logs "the navigation script for
+    websites could not be built: websites get the native keys only", and no surface gets the script.
+  - So it fails closed: a script with its empty list would run on every host, Netflix's included.
+- **G17, the surface.** `ServiceSurface` takes the script as an argument and does not look at its own id: `MacApp`
+  decides, with `runs(in:)`. So a test can make a `web` surface with the script or without it.
+
+### Limits for the owner to look at
+
+- In a `textarea` or editable text, as approved, the remote's arrows never leave it; only the pointer does.
+- Return on a checkbox or a radio button goes to the browser, as the design says. It does not tick it, and in a form it
+  may submit the form.
+- Every arrow walks the whole page, reading each element's computed style once. It has not been timed on a large page.
+- A dialog or popover that the page opens after the last move shows above the ring until the next move.
+- A button inside a clickable card is reachable only with the pointer (G6).
+- On a catalogue service's page that a link led to in the `web` surface, Netflix's included, WebKit still runs the
+  script, which reads the host and stops at once (G13), as "Where" above says. The README's Legal section says that
+  nothing will be injected into Netflix's pages, in any engine. Whether stopping at once is close enough is the
+  owner's call.
+
+### What only CI's WebKit and macOS jobs check
+
+- **WebKit** (the browser tests, in CI's WebKit job): that the page scrolls after a ↓ with nothing below; that the
+  click from OK comes with the user's activation; popovers and `:modal`.
+- **The macOS tests:**
+  - that `focus()` moves the page's focus though CI's window is never key;
+  - that the page's world and the script's have prototypes of their own, which the check on the page's own `focus()`
+    relies on;
+  - that the ring shows in WebKit.
+- They record, but do not check, whether OK's click came with the user's activation. The browser tests check it,
+  where the engine has `navigator.userActivation`.
+- `MacApp`'s own wiring runs in no test: the macOS tests make their surfaces as it does, with `runs(in:)`, whose own
+  tests run on Linux.
+
+### Not done
+
+- CI's "Check the app's Jellyfin pieces" step checks that the built app holds Jellyfin's scripts, but not
+  `navigation/spatial.js`. One line in that step would:
+  `find "$APP/Contents/Resources" -path "*/navigation/spatial.js" | grep -q .`
