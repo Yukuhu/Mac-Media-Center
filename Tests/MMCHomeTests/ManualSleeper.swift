@@ -80,8 +80,9 @@ final class ManualSleeper: Sendable {
         return oldest.duration
     }
 
-    func waitForPending(_ count: Int) async throws {
-        try await watched.wait(for: "\(count) sleeping") { $0.count >= count }
+    /// Returns once `count` sleeps wait; throws `WaitTimedOut` after `timeout`, as a test that no sleep comes expects.
+    func waitForPending(_ count: Int, timeout: Duration = .seconds(5)) async throws {
+        try await watched.wait(for: "\(count) sleeping", timeout: timeout) { $0.count >= count }
     }
 
     func waitUntilNothingPending() async throws {
