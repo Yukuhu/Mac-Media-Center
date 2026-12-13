@@ -54,8 +54,12 @@ path: each service in its own web view on the TV, its sign-in kept, driven by th
   - Since [generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md) (owner, 2026-12-13), the `web`
     surface runs §11.2's generic layer for websites outside the catalogue: the remote's arrows move a focus ring
     between a page's clickable things, and OK clicks the focused one.
-  - The script stops at once on every host a catalogue website claims, and on a fixed list. It does so before it
-    listens to a key or changes the page, so D18's rule for catalogue services stands, wherever a link leads.
+  - WebKit injects the script into every page of the `web` surface, so a catalogue service's page that a link leads
+    to gets it too, Netflix's included. On every host a catalogue website claims, and on a fixed list, it reads the
+    host and stops before it listens to a key or changes the page.
+  - Whether that stop meets D18, and the README's promise that nothing will be injected into Netflix's pages, is the
+    owner's call ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), "Limits for the owner
+    to look at").
 - **Typing into a service with the on-screen keyboard.** A keyboard attached to the Mac types into the service, which
   is enough to sign in during setup (§17).
 - **Netflix, Disney+, Jellyfin, the Chromium helper and handoff** (Steam, §11.4): their tiles still only log.

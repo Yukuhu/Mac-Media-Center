@@ -568,8 +568,10 @@ the one above (T2):
    polyfill is archived and js-spatial-navigation dormant; Norigin's framework-agnostic core needs explicit
    registration (T2-F10). **[builder]**: write a small DOM scanner, or adapt one. Built as a small scanner of our own
    ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), owner, 2026-12-13). It runs only
-   in the `web` surface, for websites outside the catalogue, and stops at once on every host a catalogue website
-   claims. No catalogue service gets it before its terms are reviewed and allow it (D18), and Netflix never (§11.3).
+   in the `web` surface, for websites outside the catalogue. It stops at once on every host a catalogue website
+   claims, and on a fixed list: Disney+, Prime Video and Amazon's storefronts, DAZN, Apple TV+'s web app, and
+   YouTube's players. No catalogue service gets it before its terms are reviewed and allow it (D18), and Netflix never
+   (§11.3).
 3. **Pointer mode** (§9.4) when nothing else works.
 
 Helpers also report now-playing (media element, Media Session) and detect a focused text field (to open the on-screen keyboard, §9.4).

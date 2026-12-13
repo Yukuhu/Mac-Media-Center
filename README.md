@@ -154,8 +154,10 @@ meanwhile waits behind Steam, where HOME declines it; once the home screen is ba
 **Netflix** plays in the MMC's own web view, like the other services, or in Safari for 4K: Settings › Services chooses
 ([design](docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md)). In Safari, OK on the tile or a
 Netflix link from Home Control hands the screen over as for Steam: a remote for the Mac reaches Netflix there (F makes
-the player full screen), Home Control's remote does not, and browsing needs a mouse. Nothing is injected into Netflix,
-and its page's title is never read: Home Control hears whether it plays.
+the player full screen), Home Control's remote does not, and browsing needs a mouse. Nothing is injected into
+Netflix's own view, and its page's title is never read: Home Control hears whether it plays. (A Netflix page that a
+website's link opens in the MMC still loads the navigation script for websites, which reads the page's host and stops:
+see Legal.)
 
 **Jellyfin** opens the server's own web app, laid out for a TV, once Home Control has named its server
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-design.md), protocol feature `jellyfin.v1`). The Mac keeps the
@@ -455,9 +457,12 @@ its decisions, and ids such as T2-F5 to the [research notes](docs/research/READM
   T2-F5).
 - **Helper scripts.** Helper scripts, which add remote-control navigation to a service's web pages and report what is
   playing and when a text field has focus, will be used with a service only after its terms of use have been
-  reviewed, and only where they do not forbid them (§11.2, §15, D18). Nothing will be injected into Netflix's pages,
-  in any engine; Netflix will get key presses and pointer input only (§11.3, §11.4). A website outside the service
-  catalogue, opened from a Home Control pinned link, will get the generic navigation script (§11.1, §11.2).
+  reviewed, and only where they do not forbid them (§11.2, §15, D18). No script that acts on Netflix's pages will be
+  injected into them, in any engine; Netflix will get key presses and pointer input only (§11.3, §11.4). A website
+  outside the service catalogue, opened from a Home Control pinned link, gets the generic navigation script (§11.1,
+  §11.2). WebKit loads that script into every page shown where such websites are, so a catalogue service's page that
+  a website links to, Netflix's included, loads it too. There it reads the page's host and stops, before it listens to
+  a key or touches the page.
 
 Users are responsible for using each service within its terms.
 
