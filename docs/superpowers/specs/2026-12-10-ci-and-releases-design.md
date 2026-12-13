@@ -146,12 +146,12 @@ It shows a row per job, failed tests with their messages, and the version mergin
   refuse; `plan-version.sh` with nothing to release, a feat, a breaking change below 1.0 and from 1.0, no tag yet, on a
   pull request and on `main`, and refusing a malformed version or last release, a last release the action did not
   count from, a next version that does not follow it, and a version that is a tag already **[designer's call]**; and
-  the workflow, read as text: a step that runs on a failure
-  names the earlier step it is for (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one
-  test at a time wait on the tests, not on the build **[owner, 2026-12-12]**; the version step runs
-  `plan-version.sh` with the action's outputs and every tag; the release and its rehearsal run
-  `scripts/ci/sign-release.sh`, the release with its secrets in the environment, and no other step signs or packages
-  the app **[designer's call]**.
+  the workflow, read as text: a step that runs on a failure names the earlier step it is for
+  (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one test at a time wait on the tests,
+  not on the build **[owner, 2026-12-12]**; the version step runs `plan-version.sh` with the action's outputs and
+  every tag; the release and its rehearsal run `scripts/ci/sign-release.sh`, the release with its secrets in the
+  environment and the rehearsal on every run of the macOS job, and no other step signs the app with an identity, or
+  packages it **[designer's call]**.
 - `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
   untrusted text kept as code; the comment kept under GitHub's limit.
 - The workflow itself runs on this pull request; the release's signing script runs on it with the throwaway identity.

@@ -104,18 +104,27 @@ test('a release is signed by scripts/ci/sign-release.sh, which every run rehears
   ]) {
     assert.ok(release.env.split('\n').includes(line), `the release's signing step lacks ${line}`);
   }
-  // The rehearsal runs the same script on every run, before a release needs it, and cannot hang the job.
+  // The rehearsal runs the same script on every run of the macOS job, before a release needs it, and cannot hang the
+  // job. A condition would leave it out of some runs, and continue-on-error would let it fail unseen.
   const rehearsal = jobs.get('macos').find((step) => step.name === 'Rehearse a release with a throwaway identity');
   assert.match(rehearsal.run, /\bscripts\/ci\/sign-release\.sh "\$work\/unsigned"/);
+  assert.match(rehearsal.run, /^archive="\$\(sign_release /m, 'the rehearsal never signs a release');
+  assert.equal(rehearsal.if, undefined, 'the rehearsal runs only on some runs');
+  assert.equal(rehearsal['continue-on-error'], undefined, 'the rehearsal may fail without failing the job');
   assert.ok(!rehearsal.run.includes('${{'), rehearsal.run);
   assert.ok(rehearsal['timeout-minutes'], 'the rehearsal has no time limit');
-  // A step that signed or packaged the app itself would rehearse something other than what a release runs.
+  // A step that signed the app with an identity, or packaged it, would rehearse something other than what a release
+  // runs. scripts/sign-app.sh, which build-app.sh runs, signs with an identity whenever MMC_SIGNING_IDENTITY is in its
+  // environment: no step, job or workflow sets it.
   for (const [job, steps] of jobs) {
     for (const step of steps) {
       assert.doesNotMatch(step.run ?? '', /scripts\/(sign-app|package-release)\.sh|\bMMC_SIGNING_IDENTITY=/,
         `${job}: ${step.name ?? step.run}`);
+      assert.doesNotMatch(step.run ?? '', /\bcodesign\b[^\n]*\s(--sign|-s)\s+(?!-(\s|$))/m,
+        `${job}: ${step.name ?? step.run} signs with codesign`);
     }
   }
+  assert.doesNotMatch(workflow, /^\s*MMC_SIGNING_(IDENTITY|KEYCHAIN)\s*:/m, 'the workflow sets a signing identity');
   // The steps run it directly, so it must be executable.
   const mode = statSync(new URL('../ci/sign-release.sh', import.meta.url)).mode;
   assert.ok(mode & 0o100, 'scripts/ci/sign-release.sh is not executable');
