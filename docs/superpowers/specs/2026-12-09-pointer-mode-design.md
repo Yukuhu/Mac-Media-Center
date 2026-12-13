@@ -123,8 +123,24 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
 - **Node:** reading `pointer` from the state.
 - **Playwright, WebKit:** with a surface in front, the long press shows the pointer in the overlay's middle; an arrow
   moves it; Back hides it.
-- **Swift, on CI's macOS job:** a page in a surface gets a trusted `mousemove`, a `click` and a `wheel` event at the
-  pointer's position.
+- **Swift, on CI's macOS job:**
+  - the move, click and scroll events are built at the pointer in the surface's window, the scroll turned the right
+    way;
+  - a page in a surface, in a window on screen, gets them from the surface's own `pointerMove`, `pointerClick` and
+    `pointerScroll`, one test each: a trusted `mousemove` at the pointer's position in CSS pixels; a trusted
+    `mousedown`, `mouseup` and `click` there, with the left button and a `detail` of 1; and a trusted `wheel` there
+    that goes down the page (`deltaY` above 0) and scrolls it;
+  - the click gives the page the user's activation (`navigator.userActivation.isActive` in the click's handler), as
+    only a user's click does (T2-F18), where WebKit has `navigator.userActivation`;
+  - the same through the home window, as the app sends them, with the surface in front and the overlay above it:
+    the view under the pointer is the surface's, and its page gets all three.
+
+  **[designer's call]** These tests need a key window, which CI's test process has never had: without one, AppKit
+  keeps a window's first click from a web view, which does not accept it, and WebKit passes a move only to the
+  page's scroll bars. They stay strict anyway, with no retries: a failure prints every event the page saw, and
+  whether the window was key and the app active, so that CI's log says what WebKit got. If they fail for want of a
+  key window, that is a finding about the test process, not the app, whose window is key; the hand checks below
+  then remain the evidence for the move and the click.
 
 ## Checked by hand on a Mac
 
@@ -132,6 +148,11 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
    OK clicks.
 2. Pushing against the bottom edge scrolls the page; Back hides the pointer.
 3. A click on a video's full-screen button works, as a user gesture.
+
+What stays here **[designer's call]**: real services' menus (1), and full screen from a click (3). The macOS job
+checks that a click is a user gesture, but does not go full screen: WebKit shows full screen in a window of its own,
+with an animation, and on a runner whose test process cannot be the active app that would be slow and flaky to
+check and to leave.
 
 ## Decisions made here [designer's call]
 
@@ -143,6 +164,7 @@ The system cursor does not move. It stays hidden until the real mouse moves (§9
 | P4 | Pushing against an edge scrolls the page one step |
 | P5 | Back, Home, the long press again or another surface turns pointer mode off |
 | P6 | The overlay draws the pointer from the state; the Mac sends mouse events to the surface only |
+| P7 | The macOS job checks the events a page gets, strictly, and prints what it got on a failure; full screen stays a hand check |
 
 ## Open questions for the owner
 
