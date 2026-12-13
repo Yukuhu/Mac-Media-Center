@@ -121,8 +121,9 @@ sign-in.
   - the steps in order;
   - each of Home Control's failures;
   - no answer, and a code that expires;
-  - a 404 to the start fails the sign-in (`failed`), and a 404 to the poll is `expired`, over HTTP against a server
-    on loopback that answers 404 to everything;
+  - a 404 to the start fails the sign-in (`failed`), and a 404 to the poll and to the sign-in with the secret is
+    `expired`, over HTTP against a server on loopback that answers 404 to everything, once it has read the request's
+    body;
   - another user's token dropped;
   - `jellyfinClient` after a sign-in and after a welcome;
   - nothing logged or printed with a code or a token.
