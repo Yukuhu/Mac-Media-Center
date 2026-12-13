@@ -109,13 +109,16 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **OK on a tile:**
   - `playableHere: no`: a toast says "Can't play on this TV" and nothing is sent;
   - otherwise the host sends `play`, and the tile shows a spinner until the answer;
-  - `ok`: the spinner goes. What plays comes to the front by itself, through Jellyfin's session or HC's `openLink`;
-  - `ok` with the route `jellyfin-session`, from the home screen [designer's call]:
-    - the host waits 15 s more for Jellyfin to start playing, unless it started already;
-    - the start ends the wait and brings Jellyfin to the front; the answer alone does not (J15 of
-      docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md);
-    - a new play, the home screen leaving the front, or the connection ending stops the wait;
-    - no start in time: a toast "Jellyfin didn't start" (design §12.2);
+  - `ok`: the spinner goes, except as below. What plays comes to the front by itself, through Jellyfin's session or
+    HC's `openLink`;
+  - `ok` with the route `jellyfin-session`, from the home screen (F14) [designer's call]:
+    - the host waits 15 s more for Jellyfin to start playing, unless it started already, and the spinner stays;
+    - the start ends the wait and its spinner, and brings Jellyfin to the front; the answer alone does not (J15 and
+      J18 of docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md);
+    - a new play, the home screen leaving the front (a surface or a handoff), the connection ending, a Home Control
+      taking over and unpairing stop the wait and its spinner; another surface's start does not;
+    - no start in time: the spinner goes, and a toast says "Jellyfin didn't start" (design §12.2);
+    - so the spinner shows for up to 30 s after OK, 15 s for each wait;
   - not `ok`: a toast with the reason, localised for known codes;
   - no answer in 15 s: a toast "Home Control didn't answer".
 
@@ -134,7 +137,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   - The focus ring goes round the picture; the title below grows with it.
   - Until its picture loads, or when there is none, a tile shows a colour of the Apps row's.
   - A tile that cannot play here is dimmed under its ring, and its hero line says "Can't play on this TV".
-  - While its `play` waits for an answer, a tile shows a spinner.
+  - While its `play` waits for an answer, a tile shows a spinner, and after an answer through Jellyfin's session
+    until Jellyfin starts or its time is up (F14).
 - **The hero** shows the focused tile after the focus rests 250 ms (H5):
   - the backdrop, or else the artwork, behind the title, faded into the background as the glow is;
   - the title, and below it the subtitle;
@@ -192,10 +196,17 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     over, or comes back, drops the rows shown, another one's or kept ones, which then ask nothing; the disk keeps
     them, and kept rows show again for a Home Control with rows only once the mark has gone;
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
-  - after an `ok` through Jellyfin's session (`JellyfinStartWaitTests`, with a stand-in clock): no start in time shows
-    "Jellyfin didn't start", and nothing comes to the front; a start in time, or one before the answer, shows nothing;
-    another route or a failure waits for nothing; a new play, leaving the home screen and the connection ending stop
-    the wait, and an answer while a surface is in front starts none;
+  - after an `ok` through Jellyfin's session (`JellyfinStartWaitTests`, with a stand-in clock and the server named,
+    so that a start would come to the front):
+    - the spinner stays; no start in time shows "Jellyfin didn't start", the spinner goes, and nothing comes to the
+      front;
+    - a start in time brings Jellyfin to the front and shows nothing; one before the answer leaves nothing to wait
+      for, and the next play waits again;
+    - another route or a failure waits for nothing, checked by a bounded wait for no timer;
+    - a new play, leaving the home screen, a handoff, the connection ending, a Home Control taking over and unpairing
+      stop the wait and its spinner; another surface's start does not; an answer while a surface is in front starts
+      none;
+    - a timer that fired just as the next play was answered ends no wait but its own;
   - the artwork proxy serves only the feed's images, only images, and only small ones;
   - against a loopback server, the fetcher refuses a body too large by its head at the head, and cuts off one that goes
     on past 4 MiB, counted in the bytes the server got to write; it fetches whole, byte for byte, an image of exactly
@@ -206,10 +217,11 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 - **Browser, with mmc-sim and a Home Control stand-in, in WebKit and Chromium:**
   - rows render above the Apps row;
   - focus moves through them, and the hero follows;
-  - OK sends `play`, and the answer clears the spinner;
+  - OK sends `play`, and an answer through a link clears the spinner;
   - a failure shows its toast;
-  - an `ok` through Jellyfin's session with no start, under `--play-timeout 2`: the overlay says "Jellyfin didn't
-    start", nothing comes to the front, and the focus stays;
+  - an `ok` through Jellyfin's session, under `--play-timeout 2`, with the server named: with no start, the spinner
+    stays, then the overlay says "Jellyfin didn't start", the spinner goes, nothing comes to the front, and the focus
+    stays; with a start in time, Jellyfin comes to the front and the spinner goes;
   - unplayable tiles say so;
   - artwork loads through the MMC from a local image server;
   - after the grace, unreachable leaves only the Apps row;
@@ -274,5 +286,6 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
 | F6 | One `play` at a time, 15 s to answer |
 | F7 | The feed is kept in memory across a dropped connection, and cleared by unpairing |
 | F13 | A Home Control without `feed.v1` gets design §19's line above the Apps row, read from each welcome: kept through the grace, no focus, and no rows with it |
+| F14 | After an `ok` through Jellyfin's session from the home screen, the spinner stays while Jellyfin has 15 s more to start; then "Jellyfin didn't start" |
 
-F8 to F12 are [part 2](2026-12-10-home-feed-part-2-design.md)'s; F13 came after it.
+F8 to F12 are [part 2](2026-12-10-home-feed-part-2-design.md)'s; F13 and F14 came after it.
