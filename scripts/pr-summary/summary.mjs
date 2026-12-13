@@ -178,7 +178,7 @@ function release(version) {
     const since = /^v\d+\.\d+\.\d+$/.test(String(previous ?? "")) ? ` (now ${previous})` : " (the first release)";
     return releasable === "true"
         ? ["", `Merging this releases **v${next}**${since}.`]
-        : ["", "Merging this releases nothing: no `feat` or `fix` commits since the last release."];
+        : ["", "Merging this releases nothing: no `feat`, `fix`, `perf` or `revert` commits since the last release."];
 }
 
 function failedTest({ className, name, message, trace }, traces) {
