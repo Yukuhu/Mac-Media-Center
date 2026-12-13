@@ -135,6 +135,11 @@ public struct HomeState: Sendable, Equatable {
     /// offers (docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md). Once true, it stays true.
     public var storeFailed: Bool
     public var homeControl: HomeControlLink
+    /// The Home Control last welcomed listed `control.v1` but not `feed.v1` in its hello: it sends no rows, and the
+    /// home screen asks for a newer one while it is connected (docs/superpowers/specs/2026-12-10-home-feed-design.md).
+    /// Kept while it is away, as its rows would be, so that a restart within the page's grace changes nothing on the
+    /// screen; the next welcome sets it again, and unpairing clears it.
+    public var homeControlLacksFeed = false
     public var nowPlaying: HomeNowPlaying?
     /// The visible Apps tiles, in order.
     public var apps: [AppTile]
@@ -214,8 +219,9 @@ public struct HomeState: Sendable, Equatable {
         self.pointer = pointer
     }
 
-    /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both. A store that
-    /// could not be read stays failed. A Jellyfin server, once named, stays known.
+    /// Follows the hub: a pairing or a welcome means paired, a welcome connected; unpairing forgets both, and whether
+    /// Home Control lacked rows. A store that could not be read stays failed. A Jellyfin server, once named, stays
+    /// known.
     public mutating func apply(_ event: ControlEvent) {
         switch event {
         case .paired:
@@ -228,6 +234,7 @@ public struct HomeState: Sendable, Equatable {
         case .unpaired:
             paired = false
             homeControl = .disconnected
+            homeControlLacksFeed = false
         case .storeFailed:
             storeFailed = true
         case .jellyfin:

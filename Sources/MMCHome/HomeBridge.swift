@@ -281,9 +281,9 @@ private struct StateMessage: Encodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case type, bridge, language, clock, paired, storeFailed, homeControl, nowPlaying, apps, address, version,
-            fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin, jellyfinSignIn, rails,
-            snapshot, pendingPlay
+        case type, bridge, language, clock, paired, storeFailed, homeControl, homeControlLacksFeed, nowPlaying, apps,
+            address, version, fingerprint, idleOff, keyboard, prompt, pointer, setup, services, jellyfin,
+            jellyfinSignIn, rails, snapshot, pendingPlay
     }
 
     /// A row of Home Control's feed. Times go as milliseconds since 1970, as the page's clock counts.
@@ -502,6 +502,7 @@ private struct StateMessage: Encodable {
         try container.encode(state.paired, forKey: .paired)
         try container.encode(state.storeFailed, forKey: .storeFailed)
         try container.encode(state.homeControl.rawValue, forKey: .homeControl)
+        try container.encode(state.homeControlLacksFeed, forKey: .homeControlLacksFeed)
         if let nowPlaying = state.nowPlaying {
             try container.encode(Playing(nowPlaying: nowPlaying), forKey: .nowPlaying)
         } else {

@@ -32,6 +32,7 @@ export default Object.freeze({
   'feed.startPageAny': 'Öffnet die Startseite des Dienstes',
   'feed.cantPlay': 'Auf diesem Fernseher nicht abspielbar',
   'feed.failed': 'Diese Reihe konnte nicht geladen werden',
+  'feed.update': 'Aktualisiere Home Control, um hier deine Reihen zu sehen.',
 
   'menu.resume': 'Fortsetzen',
   'menu.start': 'Von vorn abspielen',

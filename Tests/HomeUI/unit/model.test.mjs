@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { js } from './ui.mjs';
 
-const { GRACE_MS, appFor, createModel, linkView, msUntilLinkChange, readState, receive, rowsFor } = await import(
-  js('model.js')
-);
+const { GRACE_MS, appFor, asksForUpdate, createModel, linkView, msUntilLinkChange, readState, receive, rowsFor } =
+  await import(js('model.js'));
 
 const T0 = 1_000_000;
 const APPS = [
@@ -64,6 +63,7 @@ test('the state message is read tolerantly', () => {
     storeFailed: false,
     // Connected means nothing without a pairing.
     connected: false,
+    homeControlLacksFeed: false,
     nowPlaying: null,
     apps: [{ id: 'ok', name: null, icon: 'play', opens: 'other' }],
     address: null,
@@ -178,6 +178,31 @@ test('unpairing forgets the grace and the connection', () => {
   // Paired again: never connected since, so connecting, with a new grace.
   assert.equal(linkView(model, T0 + 70_000), 'connecting');
   assert.equal(linkView(model, T0 + 70_000 + GRACE_MS), 'unreachable');
+});
+
+test('a Home Control without rows is asked to update while connected, also within the grace, and never as a row', () => {
+  const old = state({ homeControl: 'connected', homeControlLacksFeed: true });
+  const away = state({ homeControlLacksFeed: true });
+  assert.equal(old.homeControlLacksFeed, true);
+  assert.equal(state({ homeControlLacksFeed: 'yes' }).homeControlLacksFeed, false);
+  assert.equal(asksForUpdate(createModel(), T0), false);
+  let model = receive(createModel(), old, T0);
+  assert.equal(asksForUpdate(model, T0), true);
+  // The note is no row: the focus never goes to it.
+  assert.deepEqual(rowsFor(model, T0), [{ id: 'apps', items: ['app:youtube', 'app:settings'] }]);
+  // Gone within the grace, nothing changes; after it, the notice says it is not reachable, and the note goes.
+  model = receive(model, away, T0 + 1_000);
+  assert.equal(asksForUpdate(model, T0 + 1_000 + GRACE_MS - 1), true);
+  assert.equal(linkView(model, T0 + 1_000 + GRACE_MS), 'unreachable');
+  assert.equal(asksForUpdate(model, T0 + 1_000 + GRACE_MS), false);
+  // Back with rows: no note, while its rows load too.
+  model = receive(model, connected, T0 + 2_000);
+  assert.equal(asksForUpdate(model, T0 + 2_000), false);
+  // Not while it connects after the page loaded, nor unpaired, nor while the pairings cannot be read.
+  assert.equal(asksForUpdate(receive(createModel(), away, T0), T0), false);
+  assert.equal(asksForUpdate(receive(createModel(), state({ paired: false, homeControlLacksFeed: true }), T0), T0), false);
+  const failed = state({ homeControl: 'connected', homeControlLacksFeed: true, storeFailed: true });
+  assert.equal(asksForUpdate(receive(createModel(), failed, T0), T0), false);
 });
 
 test('pairings that cannot be read say so whatever the link, and need no grace', () => {

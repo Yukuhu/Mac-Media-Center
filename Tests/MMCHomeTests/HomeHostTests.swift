@@ -295,6 +295,69 @@ import Testing
         }
     }
 
+    /// A Home Control older than the rows lists `control.v1` without `feed.v1`: the state says so, from the welcome on,
+    /// while it is away, and until one that sends rows is welcomed.
+    @Test func aHomeControlWithoutRowsIsMarkedUntilOneWithRowsConnects() async throws {
+        try await withHost(pairedKey: true) { host in
+            let key = try #require(host.clientKey)
+            let old = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(key, features: ["control.v1"]), from: old.id)
+            try await host.waitForState("connected, without rows") {
+                $0["homeControl"] == "connected" && $0["homeControlLacksFeed"] == true
+            }
+            // Away, it is kept, so that a restart within the page's grace changes nothing on the screen.
+            await host.host.hub.closed(old.id)
+            try await host.wait(for: "disconnected") { $0.contains(.event(.hub(.disconnected))) }
+            #expect(host.host.feed.state.homeControl == .disconnected)
+            #expect(host.host.feed.state.homeControlLacksFeed)
+            // A newer one says hello with the rows: no state says connected without rows meanwhile.
+            let before = host.pageMessages.count
+            let new = await host.connect(from: "10.0.0.7")
+            let rows = helloPaired(key, features: ["control.v1", "feed.v1", "requests.v1"])
+            await host.host.hub.received(rows, from: new.id)
+            try await host.waitForState("connected, with rows") {
+                $0["homeControl"] == "connected" && $0["homeControlLacksFeed"] == false
+            }
+            let states = host.pageMessages.dropFirst(before).compactMap { try? JSONTree.parse($0) }
+            #expect(!states.contains { $0["homeControl"] == "connected" && $0["homeControlLacksFeed"] == true })
+        }
+    }
+
+    /// The same Home Control, restarted, takes over at once, without a `disconnected` between: the state follows the
+    /// hello that took over, either way.
+    @Test func aHomeControlThatTakesOverSetsWhetherItLacksRows() async throws {
+        try await withHost(pairedKey: true) { host in
+            let key = try #require(host.clientKey)
+            let connected = { @Sendable (records: [Record]) in
+                records.filter { $0 == .event(.hub(.connected(host: "10.0.0.7"))) }.count
+            }
+            let first = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(key, features: ["control.v1", "feed.v1"]), from: first.id)
+            try await host.wait(for: "the first welcome") { connected($0) == 1 }
+            #expect(!host.host.feed.state.homeControlLacksFeed)
+            let second = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(key, features: ["control.v1"]), from: second.id)
+            try await host.wait(for: "the second welcome") { connected($0) == 2 }
+            #expect(host.host.feed.state.homeControlLacksFeed)
+            let third = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(key, features: ["control.v1", "feed.v1"]), from: third.id)
+            try await host.wait(for: "the third welcome") { connected($0) == 3 }
+            #expect(!host.host.feed.state.homeControlLacksFeed)
+            #expect(!host.records.contains(.event(.hub(.disconnected))))
+        }
+    }
+
+    @Test func unpairingForgetsAHomeControlWithoutRows() async throws {
+        try await withHost(pairedKey: true) { host in
+            let control = await host.connect(from: "10.0.0.7")
+            let hello = helloPaired(try #require(host.clientKey), features: ["control.v1"])
+            await host.host.hub.received(hello, from: control.id)
+            try await host.waitForState("connected, without rows") { $0["homeControlLacksFeed"] == true }
+            host.page(.unpair)
+            try await host.waitForState("unpaired") { $0["paired"] == false && $0["homeControlLacksFeed"] == false }
+        }
+    }
+
     @Test func keysGoToThePageTheyAreForAndNativeCommandsInOrder() async throws {
         try await withHost { host in
             host.host.router.handle(KeyCommand(key: "DPAD_DOWN", press: .short))

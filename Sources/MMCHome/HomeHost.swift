@@ -517,13 +517,18 @@ public final class HomeHost: Sendable {
     }
 
     private func handle(_ event: ControlEvent) async {
+        // Whether the Home Control welcomed sends no rows, for the state that says it is connected. Read from the hub
+        // as it is now: a connection that replaced it, or its end, is the next event, which reads or keeps it again.
+        var lacksFeed: Bool?
         switch event {
         case .key(let key): self.key(key, from: .homeControl)
         case .disconnected: router.stop()
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
-        case .connected: await showKeptRows()
+        case .connected:
+            await showKeptRows()
+            lacksFeed = await hub.controlLacksFeed
         case .feed(let snapshot):
             // Kept first: once the page shows the rows, the next start shows them too.
             feedCache?.save(snapshot)
@@ -553,7 +558,10 @@ public final class HomeHost: Sendable {
         case .refreshResult(let result): await refreshed(result)
         default: break
         }
-        feed.update { $0.apply(event) }
+        feed.update {
+            $0.apply(event)
+            if let lacksFeed { $0.homeControlLacksFeed = lacksFeed }
+        }
         if let toast = HomeToast(for: event) {
             feed.announce(HomeBridge.toastMessage(toast))
         }

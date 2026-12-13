@@ -32,6 +32,7 @@ export default Object.freeze({
   'feed.startPageAny': 'Opens the service’s start page',
   'feed.cantPlay': 'Can’t play on this TV',
   'feed.failed': 'Couldn’t load this row',
+  'feed.update': 'Update Home Control to see your rows here.',
 
   'menu.resume': 'Resume',
   'menu.start': 'Play from the start',

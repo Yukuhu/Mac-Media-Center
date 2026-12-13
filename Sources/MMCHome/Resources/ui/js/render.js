@@ -69,10 +69,12 @@ export function createView(document) {
 
   // Home Control's rows, between the notice and the Apps row.
   view.feedRows = make('div', 'feed-rows');
+  // Where the rows would be, while the Home Control connected sends none: a line, never an item.
+  view.updateNote = make('p', 'row-note update-note');
 
   // The rows slide up and down in a track, as a row's tiles slide sideways, so that the focused row stays in view.
   view.rowsTrack = make('div', 'rows-track', view.rows);
-  view.rowsTrack.append(view.pairRow, view.notice, view.feedRows, view.appsRow);
+  view.rowsTrack.append(view.pairRow, view.notice, view.feedRows, view.updateNote, view.appsRow);
   // A picture shows once it has loaded; a missing one leaves the glow, never a broken image.
   view.heroBackdrop.addEventListener('load', () => {
     view.heroBackdrop.hidden = false;
@@ -182,6 +184,8 @@ export function render(view, scene) {
   }
 
   renderRails(view, scene.rails);
+  view.updateNote.hidden = scene.update === null;
+  view.updateNote.textContent = scene.update ?? '';
   view.appsTitle.textContent = scene.appsTitle;
   renderTiles(view, scene.apps);
 

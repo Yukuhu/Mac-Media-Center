@@ -127,6 +127,7 @@ class Home {
     this.clock = page.locator('#clock');
     this.pairCard = page.locator('[data-row="pair"]');
     this.notice = page.locator('#rows .notice');
+    this.updateNote = page.locator('#rows .update-note');
     this.tiles = page.locator('[data-row="apps"] .tile');
     this.panel = page.locator('#panel');
     this.panelTitle = page.locator('#panel-title');

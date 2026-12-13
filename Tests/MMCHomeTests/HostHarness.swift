@@ -18,6 +18,12 @@ func helloPaired(_ key: String) -> String {
     #"{"type":"hello","protocol":1,"hc":{"version":"0.42.0"},"features":["control.v1"],"clientKey":"\#(key)"}"#
 }
 
+/// A paired Home Control's hello that lists `features`.
+func helloPaired(_ key: String, features: [String]) -> String {
+    let list = features.map { "\"\($0)\"" }.joined(separator: ",")
+    return #"{"type":"hello","protocol":1,"features":[\#(list)],"clientKey":"\#(key)"}"#
+}
+
 /// What a host signs in to Jellyfin with, in a test.
 struct JellyfinSignInSetup {
     var device: JellyfinDevice

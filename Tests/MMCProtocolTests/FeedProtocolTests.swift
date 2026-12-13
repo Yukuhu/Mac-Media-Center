@@ -324,6 +324,20 @@ private func welcomedHub(features: [String]) async throws -> (ControlHub, EventL
         #expect(!otherEvents.value.contains { if case .refreshResult = $0 { true } else { false } })
     }
 
+    /// Home Control before the rows lists `control.v1` alone (v0.22.0, the first with the Mac adapter).
+    @Test func aHomeControlLacksTheFeedOnlyWhileItsWelcomedHelloListedControlWithoutFeed() async throws {
+        let (old, _, a) = try await welcomedHub(features: ["control.v1", "jellyfin.v1"])
+        #expect(await old.controlLacksFeed)
+        #expect(!(await old.controlSendsFeed))
+        await old.closed(a.id)
+        #expect(!(await old.controlLacksFeed))
+        let (new, _, _) = try await welcomedHub(features: ["control.v1", "feed.v1"])
+        #expect(!(await new.controlLacksFeed))
+        // Without `control.v1` Home Control decides itself whether it can use this Mac: nothing to say about rows.
+        let (other, _, _) = try await welcomedHub(features: ["x.notYetDefined"])
+        #expect(!(await other.controlLacksFeed))
+    }
+
     @Test func theWelcomeListsEveryFeature() async throws {
         let (_, _, a) = try await welcomedHub(features: ["control.v1"])
         let welcome = try JSONTree.parse(a.sent[0])
