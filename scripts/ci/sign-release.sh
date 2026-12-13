@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Signs and packages a release (docs/dev/ci-and-releases.md): the app "Build and test on macOS" built, signed with the
 # project's identity, then archived, the archive signed with the update key. CI's "Sign the release" job runs it with
-# the release's secrets; every pull request rehearses it with a throwaway identity and update key.
+# the release's secrets; every run that builds the app, on every push to main and every pull request that changes
+# code, rehearses it with a throwaway identity and update key.
 #
 # Usage: scripts/ci/sign-release.sh <unsigned> <folder>
 #   unsigned  what "Keep the app for signing" keeps: app.zip, the app zipped with ditto, and mmc-release

@@ -63,11 +63,12 @@ A push to `main` with releasable commits, once every test, the app build and the
 
 1. **Sign the release** (macOS, environment `release`) checks the secrets, then runs `scripts/ci/sign-release.sh`
    with them in its environment. The script checks the update key against `MMC_UPDATE_PUBLIC_KEY`, and that the app
-   is at the release's version and was built with that key, imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`), signs the app that "Build and test on
-   macOS" built (`scripts/sign-app.sh`), checks that the signature requires the identity's certificate, by its SHA-1,
-   and archives and signs it (`scripts/package-release.sh`). The keychain and the key file are deleted whatever
-   happens. Every pull request runs the same script with a throwaway identity and update key, so the first release is
-   not its first run.
+   is at the release's version and was built with that key, imports the identity into a temporary keychain
+   (`scripts/ci/import-signing-identity.sh`), signs the app that "Build and test on macOS" built
+   (`scripts/sign-app.sh`), checks that the signature requires the identity's certificate, by its SHA-1, and archives
+   and signs it (`scripts/package-release.sh`). The keychain and the key file are deleted whatever happens. Every run
+   that builds the app, on every push to `main` and every pull request that changes code, runs the same script with a
+   throwaway identity and update key, so the first release is not its first run.
 2. **Release** tags the commit `v<version>`, publishes `Mac-Media-Center-<version>.zip` and `.zip.sig` with the notes,
    and attests the archive. Anyone can check where it was built:
 

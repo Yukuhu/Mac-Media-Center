@@ -414,8 +414,8 @@ jobs:
           path: .build
           key: ${{ steps.cache.outputs.key }}
 
-      # The app: a release build at this run's version. Every run rehearses a release's signing with a throwaway
-      # identity and update key; a release uploads the app to be signed.
+      # The app: a release build at this run's version. Every run of this job rehearses a release's signing with a
+      # throwaway identity and update key; a release uploads the app to be signed.
       - id: release-cache
         uses: ./.github/actions/swift-build-cache
         with:
@@ -815,8 +815,8 @@ jobs:
           name: unsigned-app
           path: ${{ runner.temp }}/unsigned
 
-      # The script every pull request rehearses: the secrets come in through the environment only, and neither the
-      # key nor the identity outlives it.
+      # The script every build of the app rehearses: the secrets come in through the environment only, and neither
+      # the key nor the identity outlives it.
       - name: Sign and package the release
         env:
           P12: ${{ secrets.MMC_SIGNING_IDENTITY_P12 }}

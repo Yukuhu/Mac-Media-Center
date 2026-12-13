@@ -89,7 +89,7 @@ test('the version is decided by scripts/ci/plan-version.sh, from the action and 
   assert.ok(mode & 0o100, 'scripts/ci/plan-version.sh is not executable');
 });
 
-test('a release is signed by scripts/ci/sign-release.sh, which every run rehearses, and by nothing else', () => {
+test('a release is signed by scripts/ci/sign-release.sh, which every app build rehearses, and by nothing else', () => {
   const jobs = jobSteps(workflow);
   const release = jobs.get('sign').find((step) => step.name === 'Sign and package the release');
   assert.match(release.run, /^scripts\/ci\/sign-release\.sh "\$RUNNER_TEMP\/unsigned" "\$RUNNER_TEMP\/release"$/m);

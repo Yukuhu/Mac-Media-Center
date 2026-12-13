@@ -52,7 +52,7 @@ The display names are what the summary and the job list show.
 | Browser tests (WebKit), Browser tests (Chromium) | Linux | Playwright in one browser each, against the mmc-sim of this run. |
 | Build and test on macOS | macOS | The package with the Mac app's code, and its tests; on a crash, the crash report and a run one test at a time. Never after a failed build, when the test binary would be the build cache's, an older commit's **[owner, 2026-12-12]**. |
 | Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: the release's own signing script, `scripts/ci/sign-release.sh`, with a throwaway identity and update key. On a release, uploads the app for signing. *Since folded into "Build and test on macOS", after its tests, so that a run needs one macOS runner: GitHub's macOS runners can be scarce, and the app's own job sometimes never got one.* |
-| Test the CI scripts | Linux | The tests of `check-commits.sh`, `code-changed.sh`, the summary script and the workflow's steps for a failed test run. |
+| Test the CI scripts | Linux | shellcheck on `scripts/`, and the tests of `check-commits.sh`, `code-changed.sh`, `plan-version.sh`, the summary script, and the workflow's steps for a failed test run, for the version and for signing. |
 | Dependency review | Linux | Pull requests only: fails on a vulnerable dependency the pull request adds or changes (Swift packages and npm). |
 | Scan the code (actions), (javascript-typescript) | Linux | CodeQL on the workflow and the JavaScript; a finding shows on the pull request, a scan that cannot run fails. |
 | Summarise the run on the pull request | Linux | One comment per pull request, replaced on every run. |
@@ -103,8 +103,9 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 - **Signing**, in "Sign the release" (macOS, `release` environment), checks that the secrets and the public key are
   there, and stops with what to add if not. Then `scripts/ci/sign-release.sh`, with the secrets in its environment
   only:
-  1. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and that the app was built
-     with it: one built before the variable was set carries no key, and re-running only this job would sign it;
+  1. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, that the app is at the
+     release's version, and that it was built with that key: one built before the variable was set carries no key,
+     and re-running only this job would sign it;
   2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
   3. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
   4. checks that the signature's designated requirement names the identity's certificate, by the SHA-1 the import
@@ -121,12 +122,14 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   - `MMC_UPDATE_KEY`: the one line of `~/.config/mac-media-center/update-key`;
 
   and one repository variable, `MMC_UPDATE_PUBLIC_KEY`, the key's public half, which every build carries.
-- **The rehearsal** on every pull request runs the release's own script, `scripts/ci/sign-release.sh`, on a throwaway
-  set given to it as the release's secrets are: an identity made and exported as a `.p12`, an update key, and an app
-  built with the key's public half and zipped as the release's is. It checks the archive and its signature, that
-  another update key is refused before the import, whether its public half is not `PUBLIC_KEY` or the app was not
-  built with it, and that the script left nothing behind **[designer's call]**. So the script a release runs has run before it is needed. Only the identity check's
-  refusal is not rehearsed: the script always signs with the identity it imported.
+- **The rehearsal**, in every run that builds the app (every push to `main`, and every pull request that changes
+  code), runs the release's own script, `scripts/ci/sign-release.sh`, on a throwaway set given to it as the release's
+  secrets are: an identity made and exported as a `.p12`, an update key, and an app built with the key's public half
+  and zipped as the release's is. It checks the archive and its signature, that another update key is refused before
+  the import, whether its public half is not `PUBLIC_KEY` or the app was not built with it, and that the script left
+  nothing behind **[designer's call]**. So the script a release runs has run before it is needed. Of its refusals,
+  only those two are rehearsed: not the app's version, the certificate's SHA-1 or the identity check, which the
+  rehearsal's own app, identity and signature always pass.
 - `scripts/release.sh` goes: a release from a Mac would race CI's versions. `scripts/package-release.sh` still
   packages a signed app by hand, for a test.
 
