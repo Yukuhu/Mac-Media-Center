@@ -354,13 +354,28 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// The deadline still holds once TLS is done and a request has begun: a connection that sent the start of a request
+    /// and never ends it is closed at the deadline.
+    ///
+    /// An attempt counts once TLS is done and the start is sent, which must happen within the 1 s deadline. A test
+    /// process that got no CPU for longer than that (macOS CI) saw the deadline close the connection during TLS
+    /// instead: closed, as it should be, but before the request began, so such an attempt is made again. Nothing else
+    /// closes a connection before its upgrade, so the wait for the close is long; it only runs out when the deadline
+    /// is broken. With a wait of 3 s, the client's timer and the server's deadline were both overdue after such a
+    /// stall, and the timer could go first.
     @Test func aRequestThatNeverFinishesTheUpgradeIsClosed() async throws {
-        // Long enough for a slow runner to finish TLS in time.
         try await withServer(limits: ControlServer.Limits(handshakeTimeout: .seconds(1))) { server in
-            // TLS is done once the start of the request is sent; the request never ends.
-            let socket = try await TestWebSocketClient.openTLS(port: server.port, sending: "GET /hc HTTP/1.1\r\n")
-
-            #expect(await socket.waitUntilClosed(timeout: .seconds(3)))
+            for attempt in 1...5 {
+                let socket: RawSocket
+                do {
+                    // The request never ends.
+                    socket = try await TestWebSocketClient.openTLS(port: server.port, sending: "GET /hc HTTP/1.1\r\n")
+                } catch is TestWebSocketClient.ClosedBeforeSending where attempt < 5 {
+                    continue
+                }
+                #expect(await socket.waitUntilClosed(timeout: .seconds(20)))
+                return
+            }
         }
     }
 
