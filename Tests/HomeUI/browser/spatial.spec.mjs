@@ -848,6 +848,62 @@ test('an open menu’s panel covers the links under it: ↓ goes into the panel'
   await expectFocus(page, 'item');
 });
 
+test('a layer the page marks as modal holds the arrows while it shows something to focus', async ({ page }) => {
+  // A consent banner built of divs, and a closed drawer still marked modal but parked off the view.
+  await open(page, {
+    [SITE]: `<a id="logo" href="#logo" ${place(10, 10, 120, 60)}>Logo</a>
+      <a id="story" href="#story" ${place(100, 200, 300, 60)}>Story</a>
+      <nav aria-modal="true" role="dialog" style="position:fixed;left:0;top:0;width:300px;height:100%;
+        transform:translateX(-100%)">
+        <a id="drawn" href="#drawn" style="display:block;height:50px">In the closed drawer</a>
+      </nav>
+      <div id="consent" role="dialog" aria-modal="true"
+        style="position:fixed;left:0;bottom:0;width:100%;height:200px;background:#eee">
+        <button id="accept" style="position:absolute;left:600px;top:50px;width:200px;height:60px">Accept</button>
+        <button id="reject" style="position:absolute;left:900px;top:50px;width:200px;height:60px">Reject</button>
+      </div>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'accept');
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'reject');
+  await press(page, 'ArrowUp');
+  await expectSeen(page, ['ArrowUp']);
+  // Gone, with the button the arrows had focused, the page's own links are stops again, from where that button was.
+  await page.evaluate(() => document.getElementById('consent').remove());
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'story');
+});
+
+test('a modal dialog inside a shadow root holds the arrows', async ({ page }) => {
+  // As Material's md-dialog does: the native dialog, opened modal, lies in the element's own shadow root. The page's
+  // link lies under the dialog's empty middle, which lets the pointer through, between two of its buttons: it is
+  // inert, so it is no stop, and ← goes on to the dialog's other button.
+  await open(page, {
+    [SITE]: `<a id="behind" href="#behind" ${place(600, 400, 50, 50)}>Behind</a>
+      <md-dialog id="host"></md-dialog>
+      <script>
+        const host = document.getElementById('host');
+        const root = host.attachShadow({ mode: 'open' });
+        const button = (id, left, top) => '<button id="' + id + '" style="position:absolute;pointer-events:auto;' +
+          'left:' + left + 'px;top:' + top + 'px;width:150px;height:50px">' + id + '</button>';
+        root.innerHTML = '<dialog style="position:fixed;left:500px;top:100px;width:400px;height:400px;margin:0;' +
+          'padding:0;border:0;max-width:none;max-height:none;background:transparent;pointer-events:none">' +
+          button('first', 250, 0) + button('second', 250, 300) + button('third', 0, 300) + '</dialog>';
+        root.querySelector('dialog').showModal();
+      </script>`,
+  });
+  const inner = () => page.evaluate(() => document.getElementById('host').shadowRoot.activeElement?.id ?? '');
+  await expect.poll(inner).toBe('first');
+  await press(page, 'ArrowDown');
+  await expect.poll(inner).toBe('second');
+  await press(page, 'ArrowLeft');
+  await expect.poll(inner).toBe('third');
+  await press(page, 'ArrowLeft');
+  await expectSeen(page, ['ArrowLeft']);
+  expect(await inner()).toBe('third');
+});
+
 test('a candidate that will not keep the focus is skipped for the next, and the page is left as it was', async ({
   page,
 }) => {
@@ -912,14 +968,120 @@ test('with smooth scrolling asked for, the arrows scroll at once: the next arrow
   await expectFocus(page, 'c');
 });
 
+test('what a box clips away is no stop: a closed accordion, a carousel’s other slides, a parked drawer', async ({
+  page,
+}) => {
+  // The drawer lies past the right of a page that cannot be scrolled sideways.
+  const slide = (id, left) =>
+    `<a id="${id}" href="#${id}" style="position:absolute;left:${left}px;top:0;width:600px;height:200px">${id}</a>`;
+  await open(page, {
+    [SITE]: `<style>body { overflow-x: hidden; }</style>
+      <div style="position:absolute;left:100px;top:100px;width:400px">
+        <button id="h1" style="display:block;width:400px;height:50px;margin:0">One</button>
+        <div style="max-height:0;overflow:hidden">
+          <a id="p1" href="#p1" style="display:block;height:50px">In the closed panel</a>
+        </div>
+        <button id="h2" style="display:block;width:400px;height:50px;margin:0">Two</button>
+      </div>
+      <div id="carousel" style="position:absolute;left:100px;top:300px;width:600px;height:200px;overflow:hidden">
+        <div style="position:absolute;left:0;top:0;width:1800px;height:200px;transform:translateX(-600px)">
+          ${slide('s0', 0)}${slide('s1', 600)}${slide('s2', 1200)}
+        </div>
+      </div>
+      <a id="icon" href="#icon" ${place(1800, 600, 100, 50)}>Cart</a>
+      <div style="position:absolute;right:-320px;top:600px;width:300px;height:400px">
+        <a id="drawn" href="#drawn" style="display:block;height:50px">In the parked cart</a>
+      </div>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'h1');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'h2');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 's1');
+  // Nothing left of the slide on show; right of it, the next slide is cut off, so → takes the cart's icon.
+  await press(page, 'ArrowLeft');
+  await expectSeen(page, ['ArrowLeft']);
+  expect(await focused(page)).toBe('s1');
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'icon');
+  await press(page, 'ArrowRight');
+  await expectSeen(page, ['ArrowLeft', 'ArrowRight']);
+  const state = await page.evaluate(() => [
+    document.activeElement.id,
+    scrollX,
+    document.getElementById('carousel').scrollLeft,
+  ]);
+  expect(state).toEqual(['icon', 0, 0]);
+});
+
+test('a link is measured by what it shows: an image floated in it, an image on its line, its first line', async ({
+  page,
+}) => {
+  await open(page, {
+    [SITE]: `<a id="top" href="#top" ${place(100, 10, 200, 40)}>Top</a>
+      <div style="position:absolute;left:100px;top:100px;width:600px">
+        <a id="teaser" href="#teaser" style="display:block">
+          <div id="teaser-image" style="float:left;width:200px;height:100px;background:#ccc"></div>
+        </a>
+      </div>
+      <p style="position:absolute;left:100px;top:300px;margin:0">
+        <a id="pic" href="#pic"><span id="pic-image" style="display:inline-block;width:200px;height:120px;
+          background:#ccc"></span></a>
+      </p>
+      <p style="position:absolute;left:100px;top:500px;width:300px;margin:0">
+        <a id="pre" href="#pre">Pre</a> <a id="wrap" href="#wrap">a link long enough to wrap onto the next line</a>
+      </p>`,
+  });
+  await press(page, 'ArrowDown', 'ArrowDown');
+  await expectFocus(page, 'teaser');
+  await expectRingOver(page, 'teaser-image');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'pic');
+  const ringBox = () =>
+    page.evaluate(() => {
+      const box = document.querySelector('[data-mmc-focus-ring]').getBoundingClientRect();
+      return { top: box.top, height: box.height };
+    });
+  const image = await page.evaluate(() => document.getElementById('pic-image').getBoundingClientRect().toJSON());
+  await expect.poll(async () => (await ringBox()).height).toBeGreaterThanOrEqual(image.height);
+  expect(Math.abs((await ringBox()).top - image.top)).toBeLessThanOrEqual(4);
+  await press(page, 'ArrowDown', 'ArrowRight');
+  await expectFocus(page, 'wrap');
+  // One line high, not two.
+  await expect.poll(async () => (await ringBox()).height).toBeLessThan(40);
+});
+
+test('a pointer-style backdrop as large as the view gives way to the dialog on it', async ({ page }) => {
+  await open(page, {
+    [SITE]: `<a id="behind" href="#behind" ${place(10, 10, 200, 50)}>Behind</a>
+      <div id="backdrop" style="position:fixed;left:0;top:0;width:100%;height:100%;cursor:pointer;
+        background:rgb(0 0 0 / 40%)">
+        <div style="position:absolute;left:600px;top:300px;width:600px;height:400px;background:#fff">
+          <button id="ok" style="position:absolute;left:50px;top:50px;width:200px;height:50px">OK</button>
+          <button id="cancel" style="position:absolute;left:300px;top:50px;width:200px;height:50px">Cancel</button>
+        </div>
+      </div>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'ok');
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'cancel');
+});
+
 test('nothing a user cannot see or click is a candidate', async ({ page }) => {
   // Each lies left of #from, in its row, and nearer the top left than it, but for a drawer parked off to the right:
-  // fixed, so no scrolling brings it into view. The closed `details`' own summary is a candidate, straight below.
+  // fixed, so no scrolling brings it into view. So do a link parked before the page's start, and a drawer that scrolls
+  // but is parked off the view. The closed `details`' own summary is a candidate, straight below.
   const left = (more) => place(10, 230, 50, 50, more);
   await open(page, {
     [SITE]: `<a id="from" href="#from" ${place(100, 220)}>From</a>
       <a id="reader" href="#reader" ${place(10, 230, 1, 1, 'overflow:hidden;clip:rect(0 0 0 0)')}>Skip</a>
       <a id="parked" href="#parked" style="position:fixed;left:-400px;top:230px;width:300px;height:50px">Menu</a>
+      <a id="off-page" href="#off-page" style="position:absolute;left:-400px;top:230px;width:300px;height:50px">Off</a>
+      <nav style="position:fixed;left:0;top:0;bottom:0;width:300px;transform:translateX(-100%);overflow-y:auto">
+        <a id="scrolling-drawer" href="#scrolling-drawer" style="display:block;height:2000px">Scrolling drawer</a>
+      </nav>
       <nav style="position:fixed;left:2000px;top:230px;width:300px;height:50px">
         <a id="drawer" href="#drawer" style="display:block;height:50px">Drawer</a>
       </nav>
@@ -1020,16 +1182,29 @@ test('a container that takes focus does not trap the arrows', async ({ page }) =
   await expectFocus(page, 'one');
 });
 
-test('a page that makes its whole body pointer-style still has its links as stops', async ({ page }) => {
+test('a page that makes its whole body pointer-style still has its links as stops, but not its cards', async ({
+  page,
+}) => {
+  // Under a pointer-style body every element is pointer-style, so a card the page made clickable cannot be told from
+  // the rest: only links and other controls are stops there (a limit). So it is in a list taller than the view that
+  // is pointer-style as a whole: its rows are not stops, a link in one is.
   await open(page, {
     [SITE]: `<style>body { cursor: pointer; min-height: 100vh; }</style>
       <a id="one" href="#one" ${place(100, 100, 200, 50)}>One</a>
-      <a id="two" href="#two" ${place(100, 300, 200, 50)}>Two</a>`,
+      <div id="card" ${place(100, 200, 200, 50, 'cursor:pointer')}>Card</div>
+      <a id="two" href="#two" ${place(100, 300, 200, 50)}>Two</a>
+      <ul style="position:absolute;left:600px;top:0;width:400px;height:3000px;margin:0;padding:0;cursor:pointer;
+        list-style:none;background:#fff">
+        <li id="row" style="height:100px">Row</li>
+        <li style="height:100px"><a id="in-row" href="#in-row">A link in a row</a></li>
+      </ul>`,
   });
   await press(page, 'ArrowDown');
   await expectFocus(page, 'one');
   await press(page, 'ArrowDown');
   await expectFocus(page, 'two');
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'in-row');
 });
 
 test('where the page will not let the focus go, the key goes on to the page', async ({ page }) => {

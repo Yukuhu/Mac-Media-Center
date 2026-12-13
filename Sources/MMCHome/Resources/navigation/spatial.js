@@ -235,6 +235,8 @@
   const TEXT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password', 'email', 'number']);
   /** Narrower or lower than this, an element is text for screen readers (1 px, clipped), not something to click. */
   const MIN_SIZE = 2;
+  /** At most this many elements inside a candidate are looked at for its rect (`rectOf`). */
+  const MAX_INSIDE = 50;
   /** At most this many picks per arrow, and of them at most this many the page refuses the focus to. */
   const MAX_TRIES = 20;
   const MAX_REFUSED = 3;
@@ -515,7 +517,7 @@
   /** Whether the middle of `element`'s part on screen lies under a fixed or sticky part of the page, not its own. */
   function coveredByPinned(element) {
     const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const rect = element.getBoundingClientRect();
+    const rect = rectOf(element, getComputedStyle(element));
     if (!intersects(rect, view)) return false;
     const box = onScreen(rect, view);
     const root = element.getRootNode();
@@ -605,7 +607,7 @@
    * user's key, so full screen, sound and pop-ups it starts are allowed as after a user's click.
    */
   function clickAsAUser(element) {
-    const box = element.getBoundingClientRect();
+    const box = rectOf(element, getComputedStyle(element));
     const x = (Math.max(box.left, 0) + Math.min(box.right, window.innerWidth)) / 2;
     const y = (Math.max(box.top, 0) + Math.min(box.bottom, window.innerHeight)) / 2;
     const root = element.getRootNode();
@@ -628,42 +630,77 @@
   }
 
   /**
-   * The candidates in the page's order, each with its rect in view coordinates: in the topmost modal dialog while one
-   * is open (the page around it is inert then), else in the whole page.
+   * The candidates in the page's order, each with its rect in view coordinates and whether it lies in a part of the
+   * page that stays put (`pinned`): in the topmost modal dialog while one is open (the page around it is inert then),
+   * else in the whole page; and then, while a layer the page marks as modal (`aria-modal`) shows something to focus,
+   * only in the last such layer.
    */
   function candidates(view) {
     const found = [];
+    // As far as any arrow looks: one view's length beyond each edge of the view.
+    const width = view.right - view.left;
+    const height = view.bottom - view.top;
+    const reach = {
+      left: view.left - width,
+      top: view.top - height,
+      right: view.right + width,
+      bottom: view.bottom + height,
+    };
+    /** Modal dialogs inside shadow roots, which `:modal` on the document does not find. */
+    const modals = [];
+    /** Layers the page marks as modal, as consent walls and lightboxes built of `div`s are. */
+    const layers = [];
     /**
-     * Adds the candidates in `element` and below it; true when there was one. `parentPointer` says whether the
-     * parent's computed cursor is `pointer`: as `cursor` is inherited, an element whose parent has it too is not the
-     * outermost of its run. `parentPinned` says whether the parent lies in a fixed part of the page with nothing
-     * between that scrolls: no scrolling moves what lies there.
+     * Adds the candidates in `element` and below it; true when there was one. `context` holds what the walk knows of
+     * the parent:
+     * - `pointer`: whether its computed cursor is `pointer`. As `cursor` is inherited, an element whose parent has it
+     *   too is not the outermost of its run.
+     * - `stuck`: whether it lies in a fixed or sticky part of the page.
+     * - `clip`: the part of the view, in view coordinates, where what lies in it can be seen, now or by scrolling;
+     *   `positioned` the same for what is placed absolutely in it, which only a positioned box clips.
+     * - `transformed`: whether it lies in a transformed box, where `fixed` places as `absolute` does.
      */
-    const visit = (element, parentPointer, parentPinned, parentStuck) => {
+    const visit = (element, context) => {
       if (element === ring?.host || element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true') {
         return false;
       }
       const style = getComputedStyle(element);
       if (style.display === 'none') return false;
+      if (element.getAttribute('aria-modal') === 'true') layers.push(element);
+      if (element.localName === 'dialog' && isModal(element)) modals.push(element);
+      const position = style.position;
+      const fixed = position === 'fixed' && !context.transformed;
+      // What a fixed part holds stays where it is: only what is on screen can be seen. What is placed absolutely is
+      // clipped by the box it is placed in, not by those it lies in on the way.
+      const clip = fixed ? view : position === 'absolute' ? context.positioned : context.clip;
       const pointer = style.cursor.endsWith('pointer');
-      const pinned = parentPinned || style.position === 'fixed';
       // In a part of the page that stays put on screen (fixed, or sticky), scrolled or not: a header, a bar.
-      const stuck = parentStuck || style.position === 'fixed' || style.position === 'sticky';
-      const kind = kindOf(element, pointer && !parentPointer);
-      const rect = kind === null ? null : element.getBoundingClientRect();
-      const usable = kind !== null && shows(element, style, rect, pinned, view);
+      const stuck = context.stuck || position === 'fixed' || position === 'sticky';
+      const kind = kindOf(element, pointer && !context.pointer);
+      const rect = kind === null ? null : rectOf(element, style, reach);
+      const usable = kind !== null && shows(element, style, rect, clip);
       // A link, a button or a pointer-style row is one stop: what lies inside it is clicked with it, and the arrows
-      // do not go into it.
-      if (usable && kind !== 'tabindex' && fits(rect, view)) {
+      // do not go into it. A pointer-style element as large as the view (the backdrop behind a dialog) is not.
+      if (usable && kind !== 'tabindex' && fits(rect, view) && !(kind === 'pointer' && fills(rect, view))) {
         found.push({ element, rect, pinned: stuck });
         return true;
       }
-      const pinnedInside = pinned && !scrolls(style);
+      // What lies inside: looked at only where there is something, as reading the styles below costs.
+      const parent = element.firstElementChild !== null || element.shadowRoot;
+      const inner = parent ? clipInside(element, style, clip) : null;
       let inside = false;
-      for (const child of element.shadowRoot?.children ?? []) {
-        inside = visit(child, pointer, pinnedInside, stuck) || inside;
+      if (inner !== null) {
+        const transformed = context.transformed || style.transform !== 'none';
+        const below = {
+          pointer,
+          stuck,
+          clip: inner,
+          positioned: position !== 'static' || transformed ? inner : context.positioned,
+          transformed,
+        };
+        for (const child of element.shadowRoot?.children ?? []) inside = visit(child, below) || inside;
+        for (const child of element.children) inside = visit(child, below) || inside;
       }
-      for (const child of element.children) inside = visit(child, pointer, pinnedInside, stuck) || inside;
       // Any other candidate (a region with a tabindex, a pointer-style wrapper larger than the view) counts only with
       // no candidate inside it: otherwise it would hold the focus, and nothing would lie wholly beyond it.
       if (usable && !inside) {
@@ -673,8 +710,133 @@
       return inside;
     };
     const scope = topModal() ?? document.documentElement;
-    if (scope) visit(scope, false, false, false);
-    return found;
+    if (!scope) return found;
+    const page = pageClip(view);
+    visit(scope, { pointer: false, stuck: false, clip: page, positioned: page, transformed: false });
+    let shown = found;
+    const modal = modals.at(-1);
+    if (modal) shown = shown.filter((candidate) => holds(modal, candidate.element));
+    for (const layer of layers.reverse()) {
+      const inLayer = shown.filter((candidate) => holds(layer, candidate.element));
+      if (inLayer.some((candidate) => intersects(candidate.rect, view))) return inLayer;
+    }
+    return shown;
+  }
+
+  /**
+   * Where what the page holds can be seen, now or by scrolling the page: not before the page's start (a menu parked
+   * at a negative position), and only in the view along a way the page cannot be scrolled (`overflow: hidden`).
+   */
+  function pageClip(view) {
+    const root = document.documentElement;
+    const body = document.body;
+    const rootStyle = getComputedStyle(root);
+    // The page's overflow is the root's, or the body's while the root's is visible.
+    const fromBody = body && rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible';
+    const style = fromBody ? getComputedStyle(body) : rootStyle;
+    const rtl = rootStyle.direction === 'rtl';
+    const clip = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity };
+    if (shut(style.overflowX)) Object.assign(clip, { left: view.left, right: view.right });
+    else if (rtl) clip.right = view.right - window.scrollX;
+    else clip.left = view.left - window.scrollX;
+    if (shut(style.overflowY)) Object.assign(clip, { top: view.top, bottom: view.bottom });
+    else clip.top = view.top - window.scrollY;
+    return clip;
+  }
+
+  /**
+   * The clip for what lies in `element`, from its own: null when nothing in it can be seen (a closed accordion's
+   * panel, a box that scrolls but lies wholly where no one can see it).
+   * - `overflow: hidden` or `clip` cuts what lies in it to its box, along that way.
+   * - `auto` or `scroll` lets the user scroll it into its box, but not before its start; and nothing in a box that
+   *   lies wholly where no one can see it (a fixed drawer that scrolls, parked off the view).
+   * The root's and the body's overflow belong to the page (`pageClip`), unless the root has its own.
+   */
+  function clipInside(element, style, clip) {
+    if (element === document.documentElement) return clip;
+    if (element === document.body) {
+      const root = getComputedStyle(document.documentElement);
+      if (root.overflowX === 'visible' && root.overflowY === 'visible') return clip;
+    }
+    if (!holdsOverflow(style)) return clip;
+    const x = style.overflowX;
+    const y = style.overflowY;
+    if (x === 'visible' && y === 'visible') return clip;
+    const outer = element.getBoundingClientRect();
+    const box = {
+      left: outer.left + element.clientLeft,
+      top: outer.top + element.clientTop,
+      right: outer.left + element.clientLeft + element.clientWidth,
+      bottom: outer.top + element.clientTop + element.clientHeight,
+    };
+    const inner = { ...clip };
+    if (shut(x)) Object.assign(inner, { left: Math.max(clip.left, box.left), right: Math.min(clip.right, box.right) });
+    if (shut(y)) Object.assign(inner, { top: Math.max(clip.top, box.top), bottom: Math.min(clip.bottom, box.bottom) });
+    if (inner.right - inner.left < MIN_SIZE || inner.bottom - inner.top < MIN_SIZE) return null;
+    if (!shut(x) && x !== 'visible') {
+      if (box.right <= clip.left || box.left >= clip.right) return null;
+      const rtl = style.direction === 'rtl';
+      if (rtl) Object.assign(inner, { left: -Infinity, right: box.right - element.scrollLeft });
+      else Object.assign(inner, { left: box.left - element.scrollLeft, right: Infinity });
+    }
+    if (!shut(y) && y !== 'visible') {
+      if (box.bottom <= clip.top || box.top >= clip.bottom) return null;
+      Object.assign(inner, { top: box.top - element.scrollTop, bottom: Infinity });
+    }
+    return inner;
+  }
+
+  /** Whether an overflow cuts what lies beyond the box, so that no one can scroll to it. */
+  function shut(overflow) {
+    return overflow === 'hidden' || overflow === 'clip';
+  }
+
+  /** Whether `overflow` applies to a box of this display: not to an inline box, nor to a table's rows and columns. */
+  function holdsOverflow(style) {
+    const display = style.display;
+    if (display === 'inline' || display === 'contents') return false;
+    return !display.startsWith('table-') || display === 'table-cell' || display === 'table-caption';
+  }
+
+  /**
+   * The element's rect as a user sees it, in view coordinates:
+   * - for a link that wraps onto a second line, its part on the first line rather than a box round both lines;
+   * - for an inline element, or one with next to no size of its own, the box round what it shows inside it too (an
+   *   image in a link, which sits on the link's line; an image floated in a block link with no height).
+   */
+  function rectOf(element, style, reach = null) {
+    const own = element.getBoundingClientRect();
+    const inline = style.display === 'inline';
+    if (!inline && own.width >= MIN_SIZE && own.height >= MIN_SIZE) return own;
+    // Further away than any arrow reaches, its own box will do: it is never picked from there.
+    if (reach !== null && !intersects(own, reach)) return own;
+    if (inline) {
+      const lines = Array.from(element.getClientRects()).filter((r) => r.width >= MIN_SIZE && r.height >= MIN_SIZE);
+      if (lines.length > 1 && lines[1].top >= lines[0].bottom - TOLERANCE) return lines[0];
+    }
+    let box = own.width >= MIN_SIZE && own.height >= MIN_SIZE ? plain(own) : null;
+    if (element.firstElementChild === null) return own;
+    let looked = 0;
+    for (const inner of element.querySelectorAll('*')) {
+      looked += 1;
+      if (looked > MAX_INSIDE) break;
+      const r = inner.getBoundingClientRect();
+      if (r.width < MIN_SIZE || r.height < MIN_SIZE) continue;
+      box = box
+        ? {
+            left: Math.min(box.left, r.left),
+            top: Math.min(box.top, r.top),
+            right: Math.max(box.right, r.right),
+            bottom: Math.max(box.bottom, r.bottom),
+          }
+        : plain(r);
+    }
+    if (!box) return own;
+    return { ...box, width: box.right - box.left, height: box.bottom - box.top };
+  }
+
+  function plain(r) {
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
   }
 
   /** 'control', 'pointer' (the outermost of a pointer-style run), 'tabindex', or null for no candidate. */
@@ -688,11 +850,12 @@
     return null;
   }
 
-  /** Whether a user could see the element and click it; `pinned` as `parentPinned` in `candidates`, for itself. */
-  function shows(element, style, rect, pinned, view) {
+  /** Whether a user could see the element and click it, where what lies in its parent can be seen in `clip`. */
+  function shows(element, style, rect, clip) {
     if (rect.width < MIN_SIZE || rect.height < MIN_SIZE) return false;
-    // A drawer parked off to the side in a fixed part of the page: no scrolling brings it into view.
-    if (pinned && !intersects(rect, view)) return false;
+    // Cut off by a box it lies in (a carousel's other slides), parked where the page cannot scroll, or in a fixed part
+    // off the view (a drawer parked off to the side).
+    if (!intersects(rect, clip)) return false;
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') return false;
     if (element.matches(':disabled')) return false;
     // Transparent itself or inside something transparent, or in a part the browser skips (a closed `details`). Both
@@ -706,14 +869,18 @@
     });
   }
 
-  /** Whether the element scrolls what it holds, by the user or by `scrollIntoView` (`hidden` does too). */
-  function scrolls(style) {
-    const scrolling = (overflow) => overflow !== 'visible' && overflow !== 'clip';
-    return scrolling(style.overflowX) || scrolling(style.overflowY);
-  }
-
   function fits(rect, view) {
     return rect.width <= view.right - view.left + TOLERANCE && rect.height <= view.bottom - view.top + TOLERANCE;
+  }
+
+  /** Whether `rect` covers the whole view. */
+  function fills(rect, view) {
+    return (
+      rect.left <= view.left + TOLERANCE &&
+      rect.top <= view.top + TOLERANCE &&
+      rect.right >= view.right - TOLERANCE &&
+      rect.bottom >= view.bottom - TOLERANCE
+    );
   }
 
   /** The modal dialog on top, or null; null too in an engine without `:modal`. */
@@ -723,6 +890,14 @@
       return open.length > 0 ? open[open.length - 1] : null;
     } catch {
       return null;
+    }
+  }
+
+  function isModal(element) {
+    try {
+      return element.matches(':modal');
+    } catch {
+      return false;
     }
   }
 
@@ -827,7 +1002,7 @@
       important(host, [['display', 'none']]);
       return;
     }
-    const box = element.getBoundingClientRect();
+    const box = rectOf(element, getComputedStyle(element));
     seen = { rect: box, scrollX: window.scrollX, scrollY: window.scrollY };
     important(host, [
       ['left', `${box.left}px`],
