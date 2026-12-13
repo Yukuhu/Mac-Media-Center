@@ -19,6 +19,12 @@ struct TestWebSocketClient {
     /// The connection ended before the upgrade, or before the server answered a close.
     struct ConnectionLost: Error {}
 
+    /// The connection closed before `openTLS(port:sending:)` could send its text: during TLS, or right after it.
+    struct ClosedBeforeSending: Error {
+        /// How the write failed.
+        let cause: any Error
+    }
+
     /// SHA-256 of the server certificate's DER, 64 uppercase hex characters.
     let peerFingerprint: String
     private let channel: any Channel
@@ -230,7 +236,8 @@ struct TestWebSocketClient {
     }
 
     /// Opens a TLS connection to `127.0.0.1:<port>` and sends `text`, for example the start of an HTTP request that is
-    /// never finished. Returns once `text` is sent, which is after the TLS handshake. Gives up after 5 s.
+    /// never finished. Returns once `text` is sent, which is after the TLS handshake; throws `ClosedBeforeSending` when
+    /// the connection closed first, at the server's handshake deadline for one. Gives up after 5 s.
     static func openTLS(port: Int, sending text: String) async throws -> RawSocket {
         let sslContext = try NIOSSLContext(configuration: clientTLS)
         let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
@@ -251,8 +258,11 @@ struct TestWebSocketClient {
         do {
             try await sent.get()
         } catch {
+            // A close fails the write that TLS holds back, or one to a connection that is already closed; the close
+            // has then begun, so it completes at once.
+            let closed = await completes(channel.closeFuture, within: .seconds(5))
             try? await channel.close()
-            throw error
+            throw closed ? ClosedBeforeSending(cause: error) : error
         }
         return RawSocket(channel: channel)
     }

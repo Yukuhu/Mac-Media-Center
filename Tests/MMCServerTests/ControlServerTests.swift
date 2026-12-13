@@ -39,16 +39,23 @@ private func expectServed(_ client: TestWebSocketClient) async throws {
     #expect(pongID(try await client.next(timeout: .seconds(5))) == 7)
 }
 
-/// With two connections open on a server whose caps allow two from 127.0.0.1, a third is closed at once (the handshake
-/// deadline is 10 s, so nothing else closes it this soon), and the first two are still served.
+/// With two connections open on a server whose caps allow two from 127.0.0.1, a third is closed at once, and the first
+/// two are still served.
+///
+/// Only the refusal can close the third connection while the test waits: the handshake deadline is 60 s, so a third
+/// connection that was wrongly served stays open. The wait is 20 s, which a refused connection never needs, so a test
+/// process that got no CPU for several seconds (macOS CI) still sees the refusal. With the 10 s deadline the wait was
+/// 2 s, and a longer stall ran the client's timer out before the refusal reached it.
 private func expectTheThirdConnectionClosedAtOnce(limits: ControlServer.Limits) async throws {
+    var limits = limits
+    limits.handshakeTimeout = .seconds(60)
     try await withServer(limits: limits) { server in
         // Upgraded connections: the server has certainly counted them before the third one arrives.
         let first = try await TestWebSocketClient.connect(port: server.port)
         let second = try await TestWebSocketClient.connect(port: server.port)
 
         let third = try await TestWebSocketClient.openRawTCP(port: server.port)
-        #expect(await third.waitUntilClosed(timeout: .seconds(2)))
+        #expect(await third.waitUntilClosed(timeout: .seconds(20)), "the third connection was not refused")
 
         try await expectServed(first)
         try await expectServed(second)
@@ -354,13 +361,28 @@ private final class SentMessages: Sendable {
         }
     }
 
+    /// The deadline still holds once TLS is done and a request has begun: a connection that sent the start of a request
+    /// and never ends it is closed at the deadline.
+    ///
+    /// An attempt counts once TLS is done and the start is sent, which must happen within the 1 s deadline. A test
+    /// process that got no CPU for longer than that (macOS CI) saw the deadline close the connection during TLS
+    /// instead: closed, as it should be, but before the request began, so such an attempt is made again. Nothing else
+    /// closes a connection before its upgrade, so the wait for the close is long; it only runs out when the deadline
+    /// is broken. With a wait of 3 s, the client's timer and the server's deadline were both overdue after such a
+    /// stall, and the timer could go first.
     @Test func aRequestThatNeverFinishesTheUpgradeIsClosed() async throws {
-        // Long enough for a slow runner to finish TLS in time.
         try await withServer(limits: ControlServer.Limits(handshakeTimeout: .seconds(1))) { server in
-            // TLS is done once the start of the request is sent; the request never ends.
-            let socket = try await TestWebSocketClient.openTLS(port: server.port, sending: "GET /hc HTTP/1.1\r\n")
-
-            #expect(await socket.waitUntilClosed(timeout: .seconds(3)))
+            for attempt in 1...5 {
+                let socket: RawSocket
+                do {
+                    // The request never ends.
+                    socket = try await TestWebSocketClient.openTLS(port: server.port, sending: "GET /hc HTTP/1.1\r\n")
+                } catch is TestWebSocketClient.ClosedBeforeSending where attempt < 5 {
+                    continue
+                }
+                #expect(await socket.waitUntilClosed(timeout: .seconds(20)))
+                return
+            }
         }
     }
 
