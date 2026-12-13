@@ -279,9 +279,14 @@ import WebKit
 
 // MARK: Pointer events in a page (docs/superpowers/specs/2026-12-09-pointer-mode-design.md)
 
-/// The pointer's move, click and scroll as a page gets them, from the surface's own `pointerMove(to:)`,
-/// `pointerClick(at:)` and `pointerScroll(dx:dy:at:)`, and as the app sends them, through the home window. The pointer
-/// is a quarter across and 30 % down: off the middle, so that a point read upside down shows.
+/// The pointer's move, click and scroll as a page gets them, as the app sends them: through the home window, whose
+/// `pointer(_:)` calls the surface's own `pointerMove(to:)`, `pointerClick(at:)` and `pointerScroll(dx:dy:at:)`. The
+/// pointer is a quarter across and 30 % down: off the middle, so that a point read upside down shows.
+///
+/// Only through the home window. On CI, a wheel sent at once after the load to the same page in a surface that was a
+/// window's own content view was lost in two runs, in a window of 800 by 600 and in one over the whole screen; in a
+/// third, that page did not draw twice within 10 s, so no wheel was sent. The home window's page got its wheel in all
+/// three, with the real cursor in the same place, over another window.
 ///
 /// The move and the click need what the test process may not have: a key window. AppKit gives a view in a window that
 /// is not key its first mouse-down only if the view accepts it, which WebKit's does not over an ordinary page, and
@@ -290,54 +295,6 @@ import WebKit
 /// still shows everything the page saw, and whether the window was key and the app active, so that CI's log says what
 /// WebKit got. The scroll and the view under the pointer need no key window: their checks are always strict.
 @MainActor extension ServiceSurfaceTests {
-    @Test func thePointersMoveReachesThePageAsATrustedMousemoveAtThePointer() async throws {
-        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
-        let window = pointerWindow(showing: surface)
-        defer { closePointerWindow(window, with: surface) }
-        try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
-        let pointer = HomePointer(x: 0.25, y: 0.3)
-        let keyWhenSent: Bool = window.isKeyWindow
-        let whenSent = keyState(of: window)
-        surface.pointerMove(to: pointer)
-
-        let (json, record) = try await pointerRecord(in: surface, once: ["mousemove"])
-        let seen = pointerContext(json, window: window, whenSent: whenSent)
-        strictIfKey(keyWhenSent) { expectAMove(in: record, at: pointer, seen) }
-    }
-
-    @Test func thePointersClickIsATrustedClickAtThePointerAndAUserGesture() async throws {
-        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
-        let window = pointerWindow(showing: surface)
-        defer { closePointerWindow(window, with: surface) }
-        try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
-        let pointer = HomePointer(x: 0.25, y: 0.3)
-        let keyWhenSent: Bool = window.isKeyWindow
-        let whenSent = keyState(of: window)
-        surface.pointerClick(at: pointer)
-
-        let (json, record) = try await pointerRecord(in: surface, once: clickTypes)
-        let seen = pointerContext(json, window: window, whenSent: whenSent)
-        strictIfKey(keyWhenSent) { expectAClick(in: record, at: pointer, seen) }
-    }
-
-    @Test func thePointersScrollIsATrustedWheelThatScrollsThePageDown() async throws {
-        let surface = ServiceSurface(id: Surfaces.web, store: .nonPersistent(), applicationName: nil)
-        let window = pointerWindow(showing: surface)
-        defer { closePointerWindow(window, with: surface) }
-        try await load(surface) { surface.webView.loadHTMLString(pointerPage, baseURL: pointerBase) }
-        let pointer = HomePointer(x: 0.25, y: 0.3)
-        // As in the app: the pointer shows with a move, and the remote scrolls it later, once the page has drawn. On
-        // CI, a wheel sent at once after the load was lost, where one sent seconds later, after a move, arrived.
-        surface.pointerMove(to: pointer)
-        try await pageHasDrawn(surface)
-        let whenSent = keyState(of: window)
-        surface.pointerScroll(dx: 0, dy: 1, at: pointer)
-
-        let (json, record) = try await pointerRecord(in: surface, once: ["wheel"], scrolled: true)
-        let seen = pointerContext(json, window: window, whenSent: whenSent)
-        expectAWheelDown(in: record, at: pointer, seen)
-    }
-
     /// As the app sends them: through the home window, with the surface in front and the overlay above it. With no
     /// prompt and no keyboard, the overlay lets the click through to the surface's page.
     @Test func thePointerReachesThePageInFrontThroughTheHomeWindowUnderTheOverlay() async throws {
@@ -521,10 +478,6 @@ private let pointerPage = """
     addEventListener('wheel', (event) => note(event, { deltaX: event.deltaX, deltaY: event.deltaY }), {
       passive: true,
     });
-    // Resolves once the page has drawn twice since it was asked.
-    window.drawn = () => new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
-    });
     // The page scrolls after its wheel event, so a read waiting for the scroll looks again then.
     addEventListener('scroll', look, { passive: true });
     window.pointerRecord = (types, scrolled, deadline) => new Promise((resolve) => {
@@ -584,38 +537,6 @@ private struct PointerRecord: Decodable, Sendable {
     }
 }
 
-/// Puts `surface` in a window over the main screen, in front, as the app's window is. The caller orders it out.
-@MainActor
-private func pointerWindow(showing surface: ServiceSurface) -> NSWindow {
-    NSApplication.shared.activate()
-    // Over the whole main screen, as the app's window is. `keyState(of:)` prints where the real cursor is, and which
-    // window is under it: on CI, another window's, at the screen's top left.
-    let screen: NSRect = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
-    let window: NSWindow = ScreenWindow(
-        contentRect: screen, styleMask: [.borderless], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = surface.webView
-    // Key if the test process can have a key window; on screen either way, as the app's window always is.
-    window.makeKeyAndOrderFront(nil)
-    window.orderFrontRegardless()
-    return window
-}
-
-/// A borderless window that can be key, as the app's is.
-private final class ScreenWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-}
-
-/// Orders out a window `pointerWindow(showing:)` made, and closes its surface.
-@MainActor
-private func closePointerWindow(_ window: NSWindow, with surface: ServiceSurface) {
-    window.orderOut(nil)
-    // The surface's web view leaves the window as its content view, before the surface closes.
-    window.contentView = nil
-    surface.close()
-}
-
 /// What the pointer page saw once it has every one of `types`, and has scrolled if `scrolled`, or after
 /// `pointerDeadline`: as the page wrote it, for failure messages, and read.
 @MainActor
@@ -631,17 +552,6 @@ private func pointerRecord(
     let text = try #require(json, "the pointer page gave no record")
     let record = try JSONDecoder().decode(PointerRecord.self, from: Data(text.utf8))
     return (json: text, record: record)
-}
-
-/// Waits, at most 10 s, until the pointer page has drawn twice.
-@MainActor
-private func pageHasDrawn(_ surface: ServiceSurface) async throws {
-    let drawn = try await within(.seconds(10), "the pointer page to draw") {
-        let drawn = try await surface.webView.callAsyncJavaScript(
-            "return await window.drawn();", arguments: [:], contentWorld: .page)
-        return drawn as? Bool
-    }
-    #expect(drawn == true, "the pointer page did not say that it had drawn")
 }
 
 /// Whether `window` is key and the app active, which decide whether AppKit and WebKit pass a click and a move on to
