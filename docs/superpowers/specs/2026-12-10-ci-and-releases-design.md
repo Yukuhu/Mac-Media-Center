@@ -51,8 +51,8 @@ The display names are what the summary and the job list show.
 | Home screen unit tests | Linux | `node --test` on the page's modules, with JUnit results. |
 | Browser tests (WebKit), Browser tests (Chromium) | Linux | Playwright in one browser each, against the mmc-sim of this run. |
 | Build and test on macOS | macOS | The package with the Mac app's code, and its tests; on a crash, the crash report and a run one test at a time. Never after a failed build, when the test binary would be the build cache's, an older commit's **[owner, 2026-12-12]**. |
-| Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: a throwaway identity and update key go through the same scripts as a release. On a release, uploads the app for signing. *Since folded into "Build and test on macOS", after its tests, so that a run needs one macOS runner: GitHub's macOS runners can be scarce, and the app's own job sometimes never got one.* |
-| Test the CI scripts | Linux | The tests of `check-commits.sh`, `code-changed.sh`, the summary script and the workflow's steps for a failed test run. |
+| Build the app | macOS | The app bundle at this run's version, the Jellyfin checks, and the release rehearsal: the release's own signing script, `scripts/ci/sign-release.sh`, with a throwaway identity and update key. On a release, uploads the app for signing. *Since folded into "Build and test on macOS", after its tests, so that a run needs one macOS runner: GitHub's macOS runners can be scarce, and the app's own job sometimes never got one.* |
+| Test the CI scripts | Linux | shellcheck on `scripts/`, and the tests of `check-commits.sh`, `code-changed.sh`, `plan-version.sh`, the summary script, and the workflow's steps for a failed test run, for the version and for signing. |
 | Dependency review | Linux | Pull requests only: fails on a vulnerable dependency the pull request adds or changes (Swift packages and npm). |
 | Scan the code (actions), (javascript-typescript) | Linux | CodeQL on the workflow and the JavaScript; a finding shows on the pull request, a scan that cannot run fails. |
 | Summarise the run on the pull request | Linux | One comment per pull request, replaced on every run. |
@@ -82,10 +82,16 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 
 ## Versions [designer's call]
 
-- **From the commits**, as in Home Control: since the last `v*` tag, a `feat` raises the minor version, a `fix` or
-  `perf` the patch; a breaking change raises the minor version while the project is below 1.0, and CI refuses to
-  reach 1.0 by accident. `docs`, `test`, `ci`, `build`, `refactor` and `chore` release nothing. The first release,
-  with no tag yet, is `v0.1.0`.
+- **From the commits**, as in Home Control: since the last `v*` tag, a `feat` raises the minor version, a `fix`,
+  `perf` or `revert` the patch; a breaking change raises the minor version while the project is below 1.0. `docs`,
+  `test`, `ci`, `build`, `refactor` and `chore` release nothing. The first release, with no tag yet, is `v0.1.0`.
+- **Below 1.0:** the action works out 1.0.0 for a breaking change. `scripts/ci/plan-version.sh` makes that the next
+  minor version, 0.3.2 → 0.4.0, and says so in the run's summary; with no tag yet, the action gives 0.1.0 whatever
+  the commits. Reaching 1.0 is a deliberate change to that script; from 1.0 on, the action's version stands. The job
+  fails when the last release's tag is not major.minor.patch, or is not the version the action counted from (the
+  action finds it in `git log`'s output, where a commit message can read like a tag); when the next version is not
+  major.minor.patch, or not the last release's next patch, minor or major version; and when `v<version>` is a tag
+  already **[owner, 2026-12-13]**.
 - **Into the app:** `scripts/build-app.sh` takes the version from `MMC_VERSION`, else from the latest `v*` tag, else
   `0.0.0`. `MacApp.version` reads the bundle's `CFBundleShortVersionString`, as the updater already does, instead of
   a constant in the source that someone had to raise. mmc-sim keeps its own version: it is never released.
@@ -94,14 +100,18 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 
 - **When:** a push to `main` whose commits release something, once every test job, the app build and the scripts'
   tests passed.
-- **Signing**, in "Sign the release" (macOS, `release` environment):
-  1. checks that the secrets and the public key are there, and stops with what to add if not;
+- **Signing**, in "Sign the release" (macOS, `release` environment), checks that the secrets and the public key are
+  there, and stops with what to add if not. Then `scripts/ci/sign-release.sh`, with the secrets in its environment
+  only:
+  1. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, that the app is at the
+     release's version, and that it was built with that key: one built before the variable was set carries no key,
+     and re-running only this job would sign it;
   2. imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`);
-  3. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, and the one the app
-     carries;
-  4. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
-  5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures
-     (`scripts/package-release.sh`);
+  3. signs the app built by "Build the app" (now "Build and test on macOS") with the identity (`scripts/sign-app.sh`);
+  4. checks that the signature's designated requirement names the identity's certificate, by the SHA-1 the import
+     printed, so that an app signed by another identity is never packaged **[owner, 2026-12-13]**;
+  5. archives and signs it as `Mac-Media-Center-<version>.zip` and `.zip.sig`, and checks both signatures and,
+     again, the key the app carries (`scripts/package-release.sh`);
   6. deletes the keychain and the key file, whatever happened.
 - **Publishing**, in "Release" (Linux, the only job that may write to the repository): tags the tested commit
   `v<version>`, creates the release "Mac Media Center <version>" with the notes and both files, and attests the
@@ -112,9 +122,14 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
   - `MMC_UPDATE_KEY`: the one line of `~/.config/mac-media-center/update-key`;
 
   and one repository variable, `MMC_UPDATE_PUBLIC_KEY`, the key's public half, which every build carries.
-- **The rehearsal** on every pull request makes a throwaway identity, exports it as a `.p12` and imports it with the
-  release's script, signs, packages and verifies with a throwaway key. So a release's path is tested before it is
-  needed.
+- **The rehearsal**, in every run that builds the app (every push to `main`, and every pull request that changes
+  code), runs the release's own script, `scripts/ci/sign-release.sh`, on a throwaway set given to it as the release's
+  secrets are: an identity made and exported as a `.p12`, an update key, and an app built with the key's public half
+  and zipped as the release's is. It checks the archive and its signature, that another update key is refused before
+  the import, whether its public half is not `PUBLIC_KEY` or the app was not built with it, and that the script left
+  nothing behind **[owner, 2026-12-13]**. So the script a release runs has run before it is needed. Of its refusals,
+  only those two are rehearsed: not the app's version, the certificate's SHA-1 or the identity check, which the
+  rehearsal's own app, identity and signature always pass.
 - `scripts/release.sh` goes: a release from a Mac would race CI's versions. `scripts/package-release.sh` still
   packages a signed app by hand, for a test.
 
@@ -131,14 +146,20 @@ It shows a row per job, failed tests with their messages, and the version mergin
 ## Tests
 
 - `scripts/tests`: `check-commits.sh` and `code-changed.sh` against the subjects and file lists they must take and
-  refuse; and the workflow, read as text: a step that runs on a failure names the earlier step it is for
+  refuse; `plan-version.sh` with nothing to release, a feat, a breaking change below 1.0 and from 1.0, no tag yet, on a
+  pull request and on `main`, and refusing a malformed version or last release, a last release the action did not
+  count from, a next version that does not follow it, and a version that is a tag already **[owner, 2026-12-13]**; and
+  the workflow, read as text: a step that runs on a failure names the earlier step it is for
   (`steps.<id>.outcome == 'failure'`), and the macOS job's crash report and run one test at a time wait on the tests,
-  not on the build **[owner, 2026-12-12]**.
+  not on the build **[owner, 2026-12-12]**; the version step runs `plan-version.sh` with the action's outputs and
+  every tag; the release and its rehearsal run `scripts/ci/sign-release.sh`, the release with its secrets in the
+  environment and the rehearsal on every run of the macOS job, and no other step signs the app with an identity, or
+  packages it **[owner, 2026-12-13]**.
 - `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
   untrusted text kept as code; the comment kept under GitHub's limit.
-- The workflow itself runs on this pull request; its release path is rehearsed on it with the throwaway identity.
+- The workflow itself runs on this pull request; the release's signing script runs on it with the throwaway identity.
 - After merging, the first push to `main` shows the release path for real: it fails with instructions until the
-  secrets are added, and then publishes `v0.1.0`.
+  secrets are added, and then, run again in full or after another push, publishes `v0.1.0`.
 
 ## For the owner, once
 
@@ -155,7 +176,7 @@ It shows a row per job, failed tests with their messages, and the version mergin
 | C3 | SwiftPM's build folder cached per toolchain, configuration and lockfile, saved only from `main` |
 | C4 | One mmc-sim per run, for a WebKit and a Chromium job |
 | C5 | The app built beside the macOS tests, not after them |
-| C6 | Versions from Conventional Commits; below 1.0 a breaking change raises the minor version |
+| C6 | Versions from Conventional Commits; below 1.0 a breaking change raises the minor version, in `scripts/ci/plan-version.sh` |
 | C7 | Signing in its own job in the `release` environment; publishing in another that builds nothing |
 | C8 | `scripts/release.sh` retired; `MacApp.version` read from the bundle |
 | C9 | CodeQL for the workflow and JavaScript now; Swift once CodeQL supports CI's toolchain |

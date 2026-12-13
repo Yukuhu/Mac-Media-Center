@@ -151,10 +151,11 @@ release.
     `public-key` prints the file's public half; `verify` passes for what `sign` printed, written next to the archive
     as its `.sig`, and exits with status 1 for a changed archive or another key's signature.
 - **Swift, on CI's macOS job:** the update settings are read from a bundle's `Info.plist`, and none means no updater;
-  the running app's designated requirement is read; an app signed ad hoc does not satisfy another's requirement; an
-  archive that holds more than the app is refused and remembered, and one that `ditto` cannot unpack is not; an
-  updater made while the screen is off may install at once, one made while it is on only once it turns off, and
-  neither while something plays; a network error is logged by its code, without the link it failed on.
+  the running app's designated requirement is read; an app signed ad hoc with Calculator's bundle identifier
+  satisfies its own requirement, but not Calculator's, and Calculator does not satisfy the ad hoc app's; an archive
+  that holds more than the app is refused and remembered, and one that `ditto` cannot unpack is not; an updater made
+  while the screen is off may install at once, one made while it is on only once it turns off, and neither while
+  something plays; a network error is logged by its code, without the link it failed on.
 - **Not tested:** no test runs a whole check, as it asks GitHub. That a refused release is kept in the defaults and
   skipped is checked by hand (3 and 4 below), as is the app telling the updater that the screen is off as it starts
   (5). That a check's network errors are logged through `Updater.logged` is not checked.
@@ -165,8 +166,8 @@ release.
 
 1. `scripts/make-signing-identity.sh`, then two builds signed with it: the second keeps the permissions and the
    Keychain access the first was given (Phase 0 item 3).
-2. `scripts/release.sh` publishes a release; an older build installed in `/Applications` finds it, downloads it,
-   and installs it the next time the screen turns off; it comes back with the screen off and Home Control connected.
+2. A release published by CI: an older build installed in `/Applications` finds it, downloads it, and installs it the
+   next time the screen turns off; it comes back with the screen off and Home Control connected.
 3. A release with a wrong signature, or an app signed ad hoc, is skipped, and the log says why.
 4. After 3, the next day's check downloads nothing and logs nothing more of that release. After a restart, its first
    check downloads nothing either, and the log says once that the release is skipped. A newer release with a good
