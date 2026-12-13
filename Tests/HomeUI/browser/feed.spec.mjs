@@ -176,6 +176,41 @@ test('a play Home Control could not do shows why; a tile this TV cannot play say
   control.drop();
 });
 
+test.describe('Jellyfin that does not start', () => {
+  // mmc-sim's own clock, which the page's does not move: Home Control's answer, then Jellyfin's start, are waited for
+  // 2 s instead of 15.
+  test.use({ simArgs: ['--play-timeout', '2'] });
+
+  test('an answer through Jellyfin’s session without Jellyfin starting says so', async ({
+    home,
+    sim,
+    page,
+    context,
+  }) => {
+    const overlayPage = await context.newPage();
+    await overlayPage.goto(sim.overlayUrl);
+    const toast = overlayPage.locator('#toast');
+    const control = await withRows(home, sim, server);
+    const [first] = await itemsOf(page, 'feed:jellyfin.resume');
+    await home.press('Home');
+    await home.expectFocus(first);
+    await home.press('Enter');
+
+    const asked = await play(control, 1);
+    control.send({ type: 'playResult', id: asked.id, ok: true, route: 'jellyfin-session', service: 'Jellyfin' });
+    await sim.event((event) => event.event === 'playResult' && event.ok === true, 'playResult line');
+    await expect(page.locator(`[data-item="${first}"]`)).not.toHaveClass(/is-pending/);
+    // No {"command":"surfacePlaying","surface":"jellyfin"} within the 2 s: the TV says so, and nothing came to the
+    // front.
+    await expect(toast).toHaveText('Jellyfin didn’t start');
+    await expect(toast).toHaveAttribute('data-toast', 'jellyfinDidNotStart');
+    expect(sim.events.filter((event) => event.event === 'front')).toEqual([]);
+    // The note takes no focus.
+    await home.expectFocus(first);
+    control.drop();
+  });
+});
+
 test('a changed row keeps the focus on its tile', async ({ home, sim, page }) => {
   const control = await withRows(home, sim, server);
   const [, second] = await itemsOf(page, 'feed:jellyfin.resume');

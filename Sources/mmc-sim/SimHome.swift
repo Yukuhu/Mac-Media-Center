@@ -80,8 +80,8 @@ extension SimCommand {
     static func makeHost(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
         reported: ReportedState, fixedVolume: Bool = false, jellyfinDevice: JellyfinDevice? = nil,
-        jellyfinAPI: (any JellyfinAPI)? = nil, feedCache: HomeFeedCache? = nil,
-        output: @escaping @Sendable (String) -> Void
+        jellyfinAPI: (any JellyfinAPI)? = nil, playTimeout: Duration = HomeHost.standardPlayTimeout,
+        feedCache: HomeFeedCache? = nil, output: @escaping @Sendable (String) -> Void
     ) -> HomeHost {
         let volume = SimOutputVolume()
         return HomeHost(
@@ -96,7 +96,7 @@ extension SimCommand {
                 back: { false },
                 pointer: { action in output(pointerLine(action)) },
                 report: { event in output(hostEventLine(event)) }),
-            jellyfinDevice: jellyfinDevice, jellyfinAPI: jellyfinAPI, feedCache: feedCache)
+            jellyfinDevice: jellyfinDevice, jellyfinAPI: jellyfinAPI, playTimeout: playTimeout, feedCache: feedCache)
     }
 }
 
