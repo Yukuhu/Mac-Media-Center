@@ -51,11 +51,15 @@ import Testing
     }
 
     @Test func theMediaKeysAreRegisteredAndTheMMCIsTheNowPlayingApp() {
+        let center = MPRemoteCommandCenter.shared()
+        // Off first, as MediaPlayer enables them by default: enabled below, they show that `start` enabled them.
+        for command in [center.togglePlayPauseCommand, center.nextTrackCommand, center.seekForwardCommand] {
+            command.isEnabled = false
+        }
         let media = MediaKeys()
         media.start { _ in }
         defer { media.stop() }
         #expect(media.isRegistered)
-        let center = MPRemoteCommandCenter.shared()
         #expect(center.togglePlayPauseCommand.isEnabled)
         #expect(center.nextTrackCommand.isEnabled)
         #expect(center.seekForwardCommand.isEnabled)
