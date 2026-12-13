@@ -1,8 +1,10 @@
 // Generic remote navigation for websites outside the catalogue
 // (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md). The Mac runs it in the `web` surface only,
 // in the main frame, in a content world of its own, at every load: the page's own scripts can neither reach it nor
-// change it. The remote's arrows move a visible focus between the things on the page a user could click, by where they
-// are on screen, and OK activates the focused one.
+// change the functions and prototypes it calls. The page's markup can still put an element in place of a document's
+// or a form's property by its name, so the script reads those from the prototypes. The remote's arrows move a visible
+// focus between the things on the page a user could click, by where they are on screen, and OK activates the focused
+// one.
 //
 // It stays off every skipped host, and their subdomains: the hosts the catalogue's websites claim, and a fixed list
 // (D18: no helper script on a catalogue service, Netflix's never). The MMC writes them as a JSON array in place of the
@@ -195,6 +197,39 @@
   // In a page from here on. On a skipped host the script stops before it listens to anything.
   if (core.skips(location.hostname, SKIPPED)) return;
 
+  // A page's markup can put an element in place of a document's property by its name (`<img name="createElement">`),
+  // and of a form's (`<select name="children">`), in every world: the script reads those from the prototypes instead,
+  // as they were when it started.
+  const getterOf = (proto, name) => {
+    const get = Object.getOwnPropertyDescriptor(proto, name)?.get;
+    return get ? (target) => get.call(target) : (target) => target[name];
+  };
+  const methodOf = (proto, name) => {
+    const method = proto[name];
+    return typeof method === 'function'
+      ? (target, ...args) => method.apply(target, args)
+      : (target, ...args) => target[name](...args);
+  };
+  const activeOf = getterOf(Document.prototype, 'activeElement');
+  const rootOf = getterOf(Document.prototype, 'documentElement');
+  const bodyOf = getterOf(Document.prototype, 'body');
+  const fullScreenOf = getterOf(Document.prototype, 'fullscreenElement');
+  const webkitFullScreenOf = getterOf(Document.prototype, 'webkitFullscreenElement');
+  const createElement = methodOf(Document.prototype, 'createElement');
+  const createRange = methodOf(Document.prototype, 'createRange');
+  const queryAll = methodOf(Document.prototype, 'querySelectorAll');
+  const listen = methodOf(EventTarget.prototype, 'addEventListener');
+  const childrenOf = getterOf(Element.prototype, 'children');
+  const firstChildOf = getterOf(Element.prototype, 'firstElementChild');
+  const shadowOf = getterOf(Element.prototype, 'shadowRoot');
+  const nameOf = getterOf(Element.prototype, 'localName');
+  const matches = methodOf(Element.prototype, 'matches');
+  const hasAttribute = methodOf(Element.prototype, 'hasAttribute');
+  const attribute = methodOf(Element.prototype, 'getAttribute');
+  const boxOf = methodOf(Element.prototype, 'getBoundingClientRect');
+  const pageRoot = () => rootOf(document);
+  const pageBody = () => bodyOf(document);
+
   /** The remote's arrows, as `KeyboardEvent.key` names them. */
   const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
   /** The ARIA roles of things a user could click. */
@@ -261,10 +296,10 @@
   // used reaches none of the page's handlers. An arrow is decided once it has been through the page, on its way back
   // up to the window: a widget that takes the arrows itself (a slideshow, tabs, a slider, a game) calls
   // preventDefault, or moves the focus itself, and then keeps them.
-  window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('keydown', onArrow, false);
-  window.addEventListener('keyup', (event) => onKeyUp(event, true), true);
-  window.addEventListener('keyup', (event) => onKeyUp(event, false), false);
+  listen(window, 'keydown', onKeyDown, true);
+  listen(window, 'keydown', onArrow, false);
+  listen(window, 'keyup', (event) => onKeyUp(event, true), true);
+  listen(window, 'keyup', (event) => onKeyUp(event, false), false);
 
   function onKeyDown(event) {
     pending = null;
@@ -365,7 +400,7 @@
 
   /** Whether the arrows' focus left with the element that had it: it was on the page, and now nothing is focused. */
   function lostFocus(active) {
-    const nothing = active === null || active === document.body || active === document.documentElement;
+    const nothing = active === null || active === pageBody() || active === pageRoot();
     return nothing && focused !== null && seen !== null && !holds(focused, active);
   }
 
@@ -378,7 +413,7 @@
   }
 
   function writtenRightToLeft() {
-    const root = document.body ?? document.documentElement;
+    const root = pageBody() ?? pageRoot();
     return root !== null && getComputedStyle(root).direction === 'rtl';
   }
 
@@ -429,7 +464,7 @@
     const range = selection.getRangeAt(0);
     if (!holds(element, range.startContainer) || !holds(element, range.endContainer)) return true;
     if (!range.collapsed) return true;
-    const rest = document.createRange();
+    const rest = createRange(document);
     rest.selectNodeContents(element);
     if (forward) rest.setStart(range.endContainer, range.endOffset);
     else rest.setEnd(range.startContainer, range.startOffset);
@@ -476,7 +511,7 @@
   }
 
   function restore(before, after) {
-    const nothing = before === null || before === document.body || before === document.documentElement;
+    const nothing = before === null || before === pageBody() || before === pageRoot();
     if (!nothing && typeof before.focus === 'function') before.focus({ preventScroll: true });
     else if (after && typeof after.blur === 'function') after.blur();
   }
@@ -661,13 +696,13 @@
      * - `transformed`: whether it lies in a transformed box, where `fixed` places as `absolute` does.
      */
     const visit = (element, context) => {
-      if (element === ring?.host || element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true') {
+      if (element === ring?.host || hasAttribute(element, 'inert') || attribute(element, 'aria-hidden') === 'true') {
         return false;
       }
       const style = getComputedStyle(element);
       if (style.display === 'none') return false;
-      if (element.getAttribute('aria-modal') === 'true') layers.push(element);
-      if (element.localName === 'dialog' && isModal(element)) modals.push(element);
+      if (attribute(element, 'aria-modal') === 'true') layers.push(element);
+      if (nameOf(element) === 'dialog' && isModal(element)) modals.push(element);
       const position = style.position;
       const fixed = position === 'fixed' && !context.transformed;
       // What a fixed part holds stays where it is: only what is on screen can be seen. What is placed absolutely is
@@ -686,7 +721,8 @@
         return true;
       }
       // What lies inside: looked at only where there is something, as reading the styles below costs.
-      const parent = element.firstElementChild !== null || element.shadowRoot;
+      const shadow = shadowOf(element);
+      const parent = firstChildOf(element) !== null || shadow;
       const inner = parent ? clipInside(element, style, clip) : null;
       let inside = false;
       if (inner !== null) {
@@ -698,8 +734,8 @@
           positioned: position !== 'static' || transformed ? inner : context.positioned,
           transformed,
         };
-        for (const child of element.shadowRoot?.children ?? []) inside = visit(child, below) || inside;
-        for (const child of element.children) inside = visit(child, below) || inside;
+        for (const child of shadow?.children ?? []) inside = visit(child, below) || inside;
+        for (const child of childrenOf(element)) inside = visit(child, below) || inside;
       }
       // Any other candidate (a region with a tabindex, a pointer-style wrapper larger than the view) counts only with
       // no candidate inside it: otherwise it would hold the focus, and nothing would lie wholly beyond it.
@@ -709,7 +745,7 @@
       }
       return inside;
     };
-    const scope = topModal() ?? document.documentElement;
+    const scope = topModal() ?? pageRoot();
     if (!scope) return found;
     const page = pageClip(view);
     visit(scope, { pointer: false, stuck: false, clip: page, positioned: page, transformed: false });
@@ -728,8 +764,8 @@
    * at a negative position), and only in the view along a way the page cannot be scrolled (`overflow: hidden`).
    */
   function pageClip(view) {
-    const root = document.documentElement;
-    const body = document.body;
+    const root = pageRoot();
+    const body = pageBody();
     const rootStyle = getComputedStyle(root);
     // The page's overflow is the root's, or the body's while the root's is visible.
     const fromBody = body && rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible';
@@ -753,16 +789,16 @@
    * The root's and the body's overflow belong to the page (`pageClip`), unless the root has its own.
    */
   function clipInside(element, style, clip) {
-    if (element === document.documentElement) return clip;
-    if (element === document.body) {
-      const root = getComputedStyle(document.documentElement);
+    if (element === pageRoot()) return clip;
+    if (element === pageBody()) {
+      const root = getComputedStyle(pageRoot());
       if (root.overflowX === 'visible' && root.overflowY === 'visible') return clip;
     }
     if (!holdsOverflow(style)) return clip;
     const x = style.overflowX;
     const y = style.overflowY;
     if (x === 'visible' && y === 'visible') return clip;
-    const outer = element.getBoundingClientRect();
+    const outer = boxOf(element);
     const box = {
       left: outer.left + element.clientLeft,
       top: outer.top + element.clientTop,
@@ -805,7 +841,7 @@
    *   image in a link, which sits on the link's line; an image floated in a block link with no height).
    */
   function rectOf(element, style, reach = null) {
-    const own = element.getBoundingClientRect();
+    const own = boxOf(element);
     const inline = style.display === 'inline';
     if (!inline && own.width >= MIN_SIZE && own.height >= MIN_SIZE) return own;
     // Further away than any arrow reaches, its own box will do: it is never picked from there.
@@ -815,7 +851,7 @@
       if (lines.length > 1 && lines[1].top >= lines[0].bottom - TOLERANCE) return lines[0];
     }
     let box = own.width >= MIN_SIZE && own.height >= MIN_SIZE ? plain(own) : null;
-    if (element.firstElementChild === null) return own;
+    if (firstChildOf(element) === null) return own;
     let looked = 0;
     for (const inner of element.querySelectorAll('*')) {
       looked += 1;
@@ -842,11 +878,11 @@
   /** 'control', 'pointer' (the outermost of a pointer-style run), 'tabindex', or null for no candidate. */
   function kindOf(element, outermostPointer) {
     // Never the whole page, whatever its cursor or tabindex.
-    if (element === document.documentElement || element === document.body) return null;
-    if (element.matches(CONTROLS)) return 'control';
+    if (element === pageRoot() || element === pageBody()) return null;
+    if (matches(element, CONTROLS)) return 'control';
     if (outermostPointer) return 'pointer';
     // A negative tabindex lets the page's scripts focus an element (`main`, a heading), not the user.
-    if (element.hasAttribute('tabindex') && element.tabIndex >= 0) return 'tabindex';
+    if (hasAttribute(element, 'tabindex') && element.tabIndex >= 0) return 'tabindex';
     return null;
   }
 
@@ -857,7 +893,7 @@
     // off the view (a drawer parked off to the side).
     if (!intersects(rect, clip)) return false;
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') return false;
-    if (element.matches(':disabled')) return false;
+    if (matches(element, ':disabled')) return false;
     // Transparent itself or inside something transparent, or in a part the browser skips (a closed `details`). Both
     // spellings of the options, for engines that know only one.
     if (typeof element.checkVisibility !== 'function') return true;
@@ -886,7 +922,7 @@
   /** The modal dialog on top, or null; null too in an engine without `:modal`. */
   function topModal() {
     try {
-      const open = document.querySelectorAll(':modal');
+      const open = queryAll(document, ':modal');
       return open.length > 0 ? open[open.length - 1] : null;
     } catch {
       return null;
@@ -895,7 +931,7 @@
 
   function isModal(element) {
     try {
-      return element.matches(':modal');
+      return matches(element, ':modal');
     } catch {
       return false;
     }
@@ -903,7 +939,7 @@
 
   /** The focused element, inside open shadow roots too; the body or null with nothing focused. */
   function deepActive() {
-    let element = document.activeElement;
+    let element = activeOf(document);
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
     return element;
   }
@@ -917,7 +953,7 @@
   }
 
   function fullScreen() {
-    return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    return Boolean(fullScreenOf(document) || webkitFullScreenOf(document));
   }
 
   // The focus ring (the design's "focus ring"): white, with a dark shadow so that it shows on any page, as the
@@ -931,7 +967,7 @@
   }
 
   function makeRing() {
-    const host = document.createElement('div');
+    const host = createElement(document, 'div');
     host.setAttribute('data-mmc-focus-ring', '');
     host.setAttribute('aria-hidden', 'true');
     // A popover of its own where the engine has them: the top layer, above the page's modal dialogs too.
@@ -951,7 +987,7 @@
       ['background', 'transparent'],
       ['pointer-events', 'none'],
     ]);
-    const outline = document.createElement('div');
+    const outline = createElement(document, 'div');
     important(outline, [
       ['position', 'absolute'],
       ['left', `-${RING_WIDTH}px`],
@@ -971,10 +1007,10 @@
     // to say so (a carousel that slides on by itself, a transform). While it is hidden, these bring it back.
     const later = () => nextFrame();
     // The focus may come back by other means than the arrows (the page, the pointer).
-    window.addEventListener('focusin', later, true);
-    window.addEventListener('focusout', later, true);
-    document.addEventListener('fullscreenchange', later);
-    document.addEventListener('webkitfullscreenchange', later);
+    listen(window, 'focusin', later, true);
+    listen(window, 'focusout', later, true);
+    listen(document, 'fullscreenchange', later);
+    listen(document, 'webkitfullscreenchange', later);
     return { host, shown: false, drawn: null, frame: 0 };
   }
 
@@ -1017,7 +1053,7 @@
       ring.drawn = place;
     }
     // The first time, or a page that rebuilt its document and dropped the ring with the rest.
-    if (!host.isConnected) document.documentElement.append(host);
+    if (!host.isConnected) pageRoot().append(host);
     raiseRing(raise);
     nextFrame();
   }

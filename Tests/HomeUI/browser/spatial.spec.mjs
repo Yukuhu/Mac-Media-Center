@@ -59,12 +59,16 @@ const fixture = (body) => `<!doctype html>
 </script>
 </head><body>${body}</body></html>`;
 
-/** Serves `pages` (URL to body) and nothing else, adds the script, and opens the first. Nothing reaches a real host. */
-async function open(page, pages) {
+/**
+ * Serves `pages` (URL to body) and nothing else, adds the script, and opens the first. Nothing reaches a real host.
+ * `before`, a function, runs in each page before the script does.
+ */
+async function open(page, pages, { before } = {}) {
   await page.route('**/*', (route) => {
     const body = pages[route.request().url()];
     return body === undefined ? route.abort() : route.fulfill({ contentType: 'text/html', body: fixture(body) });
   });
+  if (before) await page.addInitScript(before);
   await page.addInitScript({ content: script(SKIPPED) });
   await page.goto(Object.keys(pages)[0]);
 }
@@ -1164,37 +1168,89 @@ test('nothing a user cannot see or click is a candidate', async ({ page }) => {
   expect(await focused(page)).toBe('from');
 });
 
+/**
+ * Stands in for full screen, as the page cannot enter it in a test: `window.full` names which of the document's
+ * properties says so, `fullscreenElement` or WebKit's older `webkitFullscreenElement`. It changes the prototype
+ * before the script starts, as the script reads it from there.
+ */
+const fakeFullScreen = () => {
+  window.full = null;
+  for (const name of ['fullscreenElement', 'webkitFullscreenElement']) {
+    Object.defineProperty(Document.prototype, name, {
+      configurable: true,
+      get() {
+        return window.full === name ? this.body : null;
+      },
+    });
+  }
+};
+
 test('in full screen every key goes to the page, and the ring hides', async ({ page }) => {
+  // A link and a pointer-style element side by side, with links below: every key would do something outside full
+  // screen. In full screen none does, whichever of the two properties says so.
+  await open(
+    page,
+    {
+      [SITE]: `<div id="tile" ${place(100, 100, 200, 100, 'cursor:pointer')}>Tile</div>
+        <a id="beside" href="#beside" ${place(400, 100, 200, 100)}>Beside</a>
+        <a id="two" href="#two" ${place(100, 300, 200, 100)}>Two</a>
+        <script>
+          window.clicks = 0;
+          document.getElementById('tile').addEventListener('click', () => { clicks += 1; });
+        </script>`,
+    },
+    { before: fakeFullScreen },
+  );
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'tile');
+  await expectRingOver(page, 'tile');
+
+  const fullScreen = (name) =>
+    page.evaluate((name) => {
+      window.full = name;
+      const type = name === 'webkitFullscreenElement' ? 'webkitfullscreenchange' : 'fullscreenchange';
+      document.dispatchEvent(new Event(type));
+    }, name);
+  const keys = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter'];
+  for (const name of ['fullscreenElement', 'webkitFullscreenElement']) {
+    await fullScreen(name);
+    await expect.poll(() => ring(page)).toBe('hidden');
+    await page.evaluate(() => { window.seen = []; });
+    await press(page, ...keys);
+    await expectSeen(page, keys);
+    expect(await page.evaluate(() => [document.activeElement.id, window.clicks])).toEqual(['tile', 0]);
+    await fullScreen(null);
+    await expectRingOver(page, 'tile');
+  }
+  await press(page, 'ArrowRight');
+  await expectFocus(page, 'beside');
+});
+
+test('markup that takes a document’s or a form’s property by its name changes nothing', async ({ page }) => {
+  // Each element below puts itself in place of a property of the document or of its form, in every world.
   await open(page, {
-    [SITE]: `<a id="one" href="#one" ${place(100, 100, 200, 100)}>One</a>
-      <a id="two" href="#two" ${place(100, 300, 200, 100)}>Two</a>
-      <script>
-        window.full = false;
-        Object.defineProperty(document, 'fullscreenElement', {
-          configurable: true,
-          get: () => (window.full ? document.body : null),
-        });
-      </script>`,
+    [SITE]: `<img name="createElement"><img name="activeElement"><img name="addEventListener">
+      <img name="querySelectorAll"><img name="documentElement"><img name="body"><img name="fullscreenElement">
+      <a id="first" href="#first" ${place(100, 100, 200, 50)}>First</a>
+      <form ${place(100, 300, 600, 200)}>
+        <select name="children" style="position:absolute;left:0;top:0;width:200px;height:50px">
+          <option>0</option><option>1</option>
+        </select>
+        <button id="search" type="button" style="position:absolute;left:0;top:100px;width:200px;height:50px">
+          Search
+        </button>
+      </form>`,
   });
+  // The test reads the focus as the script does: `document.activeElement` is an image here.
+  const active = () =>
+    page.evaluate(() => Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get.call(document).id);
   await press(page, 'ArrowDown');
-  await expectFocus(page, 'one');
-  await expectRingOver(page, 'one');
-
-  const fullScreen = (full) =>
-    page.evaluate((full) => {
-      window.full = full;
-      document.dispatchEvent(new Event('fullscreenchange'));
-    }, full);
-  await fullScreen(true);
-  await expect.poll(() => ring(page)).toBe('hidden');
-  await press(page, 'ArrowDown', 'Enter');
-  await expectSeen(page, ['ArrowDown', 'Enter']);
-  expect(await focused(page)).toBe('one');
-
-  await fullScreen(false);
-  await expectRingOver(page, 'one');
-  await press(page, 'ArrowDown');
-  await expectFocus(page, 'two');
+  await expect.poll(active).toBe('first');
+  await expectRingOver(page, 'first');
+  await press(page, 'ArrowDown', 'ArrowDown');
+  await expect.poll(active).toBe('search');
+  await expectRingOver(page, 'search');
+  await expectSeen(page, []);
 });
 
 test('on a skipped host and its subdomains the script does nothing', async ({ page }) => {

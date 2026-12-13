@@ -5,7 +5,8 @@ import Foundation
 /// (`Resources/navigation/spatial.js`), with the hosts it stays off written in.
 public enum SpatialNavigation {
     /// The content world the script runs in, a world of its own: the page's own scripts can neither reach it nor
-    /// change it.
+    /// change the functions it calls. The page's markup can still shadow a document's property by its name, which the
+    /// script reads from the prototypes for that reason.
     public static let world = "mmc-navigation"
 
     /// The hosts the script stays off whatever the registry holds: the catalogue's services, and those the catalogue
