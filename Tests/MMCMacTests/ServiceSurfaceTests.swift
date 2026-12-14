@@ -475,11 +475,14 @@ import WebKit
         #expect(heldLeaving == 1, "leaving Netflix: \(leaving)")
         #expect(leaving.loaded == false, "leaving Netflix: \(leaving)")
         #expect(leaving.page.hasPrefix("https://www.netflix.com./"), "leaving Netflix: \(leaving)")
-        // Stopped, the load never arrives. CI's WebKit once showed about:blank, with the script, after a load to a
-        // port it blocks was stopped: whatever the web view shows then, Netflix's page has no script.
+        // Stopped, the load never arrives. Whatever the web view shows then, Netflix's page has no script. A load to
+        // port 1 once left about:blank, with the script, on CI: by WebKit's source, an older WebKit shows an empty
+        // about:blank for a port it blocks, before any stop.
         surface.webView.stopLoading()
         let stopped = try await navigationState(of: surface, source: source)
-        #expect(!(stopped.loaded && stopped.page.hasPrefix("https://www.netflix.com./")), "stopped: \(stopped)")
+        let marked: Bool = stopped.loaded == true
+        let atNetflix: Bool = stopped.page.hasPrefix("https://www.netflix.com./")
+        #expect(!(marked && atNetflix), "stopped: \(stopped)")
     }
 
     /// While a link's catalogue page loads, the website still shown may make a navigation of its own: a fragment (an
@@ -1054,7 +1057,7 @@ private func mainFrameActionAllowed(in surface: ServiceSurface, after count: Int
 }
 
 /// A page with a frame in it, which loads from `https://127.0.0.1:1/`: WebKit asks about that frame's navigation, at a
-/// host the app's navigation script runs on, and the load then fails at once, as nothing may listen at port 1.
+/// host the app's navigation script runs on. WebKit then refuses port 1 itself, before any connection is made.
 private let framedPage = """
     <!DOCTYPE html>
     <html><body><iframe src="https://127.0.0.1:1/"></iframe></body></html>
