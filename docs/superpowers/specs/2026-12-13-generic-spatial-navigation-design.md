@@ -192,8 +192,12 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
       focus.
     - Then at `https://WWW.NETFLIX.COM./browse`, which WebKit keeps with its trailing dot: neither again, though a
       frame in that page loads from `127.0.0.1`, a host the script runs on.
-    - Last, a load away from Netflix to `https://127.0.0.1:1/`, where nothing listens, is allowed: the controller
-      holds the script again, and once the load is stopped the Netflix page still has no mark.
+    - Last, a load away from Netflix to a loopback socket that never answers is allowed. While it waits, the
+      controller holds the script again, and the Netflix page is still shown, with no mark. Then the load is
+      stopped, and the test checks only that the web view does not show Netflix's page with the mark: it does not
+      say which page is shown.
+    - Before, this step loaded `https://127.0.0.1:1/`. On CI's macOS job, once that load was started and stopped,
+      the web view showed `about:blank`, with the mark (G21).
   - A website, then a load from a loopback socket that never answers, with the script built to skip `127.0.0.1` as
     well: the controller lets the script go. A fragment of the website, which WebKit asks about for the main frame
     (the test waits until the surface has counted it), leaves the script out, and the website keeps its own.
@@ -390,8 +394,23 @@ Where one changes a line the owner approved above, it says so.
     included: allow what WebKit can show (`canShowMIMEType`), cancel the rest. That is what WebKit's
     `NavigationState` does without the method; Apple's page on `response` says that allowing a type WebKit cannot
     show makes the navigation fail.
-  - A page already shown keeps what it was loaded with, even when the navigation away from it never arrives, as far
-    as the macOS test shows.
+  - A page already shown keeps what it was loaded with while the navigation away from it waits. The macOS test
+    checks it, though CI has not yet run that check: while a load from a loopback socket that never answers waits,
+    the Netflix page has no mark. Once that load is stopped, the test checks only that the web view does not show
+    Netflix's page with the mark.
+  - What the web view shows when that navigation never arrives depends on how it ends. On CI's macOS job, a load
+    from the Netflix page to `https://127.0.0.1:1/` was started and then stopped. The web view then showed
+    `about:blank`, not the Netflix page, and that empty page had the script and its mark. `about:blank` has no host,
+    so it keeps the script by design (G13).
+    - The cause, by WebKit's source: port 1 is on WebKit's list of blocked ports, and WebKit refuses a main-frame
+      load to such a port at once. A WebKit older than a fix of June 2026 (315513@main) then commits an empty
+      `about:blank` page in place of the page shown, and a script the controller holds runs in it at document
+      start. By the source, the blocked port alone does it, not the stop. Newer WebKit fails such a load and
+      commits nothing.
+    - By the same source, an ordinary failure (no answer, a refused connection, a bad certificate) or a stop of a
+      waiting load commits no page, so the page shown stays.
+    - All of this is read from WebKit's source, not from Apple's documentation, and was not run on macOS. CI's log
+      does not name its WebKit build: its result matches the code before the fix, which is not a proof.
   - A surface without the navigation script, as the Jellyfin surface, is never touched.
   - A link that asks for a new window (`window.open`, `target="_blank"`) comes back as a load in the same web view
     (`webView(_:createWebViewWith:for:windowFeatures:)`), which is decided as any other main-frame navigation.
@@ -423,10 +442,11 @@ Where one changes a line the owner approved above, it says so.
     [`addUserScript(_:)`](https://developer.apple.com/documentation/webkit/wkusercontentcontroller/adduserscript(_:))
     even calls its parameter the script to add "to the web view's current page". The macOS test checks it both ways,
     for a change made at an action: the change applies to the page the allowed navigation loads, and not to the page
-    being left. Until CI's macOS job runs it, that is not verified. Nor does Apple say which navigations get an action
-    or a response question. By WebKit's source, data it is given (`loadHTMLString`) is shown without a response
-    question (`DocumentLoader::responseReceived`), and every page the macOS tests check comes from such data. So a
-    change made at a response is never exercised on macOS.
+    being left. CI's macOS job has shown the first: no script and no mark at Netflix, both at a website. The second
+    is the test's last step, which CI has not yet run with a load that waits; until it does, that is not verified.
+    Nor does Apple say which navigations get an action or a response question. By WebKit's source, data it is given
+    (`loadHTMLString`) is shown without a response question (`DocumentLoader::responseReceived`), and every page the
+    macOS tests check comes from such data. So a change made at a response is never exercised on macOS.
 
 ### Limits for the owner to look at
 
@@ -467,12 +487,16 @@ Where one changes a line the owner approved above, it says so.
     being left (G21). An action that adds the script just after a skipped page commits, before WebKit makes that
     page's root element, is such a case;
   - a skipped page still shown while the controller holds the script. From an allowed navigation away from it until
-    the next page is made, the controller holds what that next page gets. If that navigation never arrives (it fails,
-    is stopped, becomes a download, or gets a response WebKit cannot show), the controller keeps the script while the
-    skipped page stays, until the next navigation. The macOS test's last step makes this state. If the page then
-    makes a new document without a navigation (`document.open()` and a new root element), WebKit may run the scripts
-    at document start again: its source does so when a document element becomes available
-    (`HTMLConstructionSite`). Apple does not say.
+    the next page is made, the controller holds what that next page gets. The macOS test's last step makes this
+    state, and checks that the Netflix page has no mark while the load away from it waits. If that navigation never
+    arrives (it fails, is stopped, becomes a download, or gets a response WebKit cannot show), the surface does not
+    set the controller back, so the controller keeps the script until the next navigation. By WebKit's source, an
+    ordinary failure or stop commits no page, so the skipped page stays (G21). On CI's macOS job, a load to a port
+    WebKit blocks, started and stopped, left `about:blank` instead, with the script: that is not the skipped page.
+    Whatever page WebKit keeps showing, the in-page check stands behind a skipped one. If the skipped page makes a
+    new document without a navigation (`document.open()` and a new root element) while the controller holds the
+    script, WebKit may run the scripts at document start again: its source does so when a document element becomes
+    available (`HTMLConstructionSite`). Apple does not say, and no test makes it.
 
   Now decided by the surface:
   - a fragment, or any other action that makes no page, while a skipped page is on its way: the hold fails closed
@@ -503,7 +527,10 @@ Where one changes a line the owner approved above, it says so.
   - that the script is added before the page's own scripts run (Return, decided first, never reaches a listener in
     the page's head);
   - that a change to the content controller, made as a navigation's action is allowed, applies to the page that
-    navigation loads, and not to the page being left: no script and no mark at Netflix, both at a website (G21);
+    navigation loads, and not to the page being left: no script and no mark at Netflix, both at a website, and still
+    no mark in Netflix's page while a load away from it waits (G21);
+  - that once that load is stopped, the web view does not show Netflix's page with the mark. Which page it shows,
+    the test does not check: on CI, a load to a port WebKit blocks left `about:blank`, with the script (G21);
   - that a frame's navigation leaves the controller alone, and that a fragment of the website left, while a skipped
     page loads, does not put the script back (G21).
 - They record, but do not check, whether OK's click came with the user's activation. The browser tests check it,
@@ -524,12 +551,14 @@ Where one changes a line the owner approved above, it says so.
   Only Apple's documentation is silent on redirects: WebKit's own source asks the delegate about one, and about the
   response after it (the limits above). The in-page check is a second guard there too (G13).
 - No macOS test reaches the response question. By WebKit's source, data given with `loadHTMLString` is shown without
-  one, and each page the tests check comes from such data; the other loads never answer or fail at once. The Linux
-  tests cover the hold's rule for responses.
+  one, and each page the tests check comes from such data; the other loads never answer, or go to port 1, which
+  WebKit refuses before it connects. The Linux tests cover the hold's rule for responses.
 - The macOS tests reach each page with `loadHTMLString` and a base URL. A link the page follows to a skipped host,
   which WebKit may continue in a new web process, is not exercised, because a test cannot serve `https`.
 - The controller is not set back to the shown page's host when a navigation away from it fails or is stopped. A
   navigation that a later one replaced can report its failure after the later one's action, and telling the two
   apart needs more than the hold keeps. The state this leaves is in the limits above.
+- No macOS test makes a load away from a skipped page fail at the network, nor checks which page the web view shows
+  after the last step's stop. By WebKit's source, the skipped page stays in both cases (G21).
 - Arrows held down are not thinned out when a walk takes longer than the remote's repeats: at the time measured, it
   does not.
