@@ -133,9 +133,12 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
   - `runs(in:)`: true for the `web` surface only.
   - `skips(host:in:)`: the twin of the script's `skips`, by the same rule (G13).
   - `Script`: the built source and every host given; `runs(at:)` says whether the script runs on a page at a link.
+  - `Hold`: whether the `web` surface's content controller holds the script, from the main frame's actions and
+    responses the surface allows and the pages it commits (G21).
 - `Sources/MMCMac/ServiceSurface.swift`: an init parameter, `navigation`, a `SpatialNavigation.Script`. When it is
   given, it runs as a `WKUserScript` at document start, in the main frame only, in the world
-  `ServiceSurface.navigationWorld`, on the pages the surface loads it into (G21).
+  `ServiceSurface.navigationWorld`, on the pages the surface loads it into (G21). The surface tells a
+  `SpatialNavigation.Hold` of each main-frame action and response it allows, and of each commit.
 - `Sources/MMCMac/MacApp.swift`: builds the `Script` once at start, from the bundled registry, and gives it to the
   surface `SpatialNavigation.runs(in:)` names: the `web` surface only.
 
@@ -163,15 +166,18 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
     the style reads of an arrow on a page of 20,000 elements.
   - CI runs it in its WebKit and Chromium jobs, in Playwright's builds of both engines on Linux. The machine it was
     built on could run Chromium only.
-- **Swift on Linux**, `Tests/MMCHomeTests/SpatialNavigationTests.swift` (15 tests): the fixed list; the shipped
-  registry's hosts and a made-up registry's; the hosts written in, and those left out; a script without its
+- **Swift on Linux**, `Tests/MMCHomeTests/SpatialNavigationTests.swift` (22 tests in two suites): the fixed list; the
+  shipped registry's hosts and a made-up registry's; the hosts written in, and those left out; a script without its
   placeholder, or with it twice, refused; only `web` runs it.
   - `skips(host:in:)` with the Node tests' cases (`netflix.com.evil.test` not skipped, `WWW.NETFLIX.COM.` skipped,
     an empty host or entry skipping nothing).
   - `Script`: its source; that it runs on no catalogue website's own link and on no host of the fixed list; that a
     link with no host, as `about:blank`, keeps it; that a host left out of the script's own list for its characters
     is kept out all the same.
-- **Swift on CI's macOS job**, `Tests/MMCMacTests/ServiceSurfaceTests.swift` (2 tests, which compile and run only
+  - `Hold` (7 tests): a fragment of the website left while Netflix loads; a second try at a failed load, and a link
+    from one of Netflix's pages to another, each with the script already out; redirects both ways; an earlier
+    navigation's response; a page made from data, with no response.
+- **Swift on CI's macOS job**, `Tests/MMCMacTests/ServiceSurfaceTests.swift` (3 tests, which compile and run only
   there), through the home window as the app sends the keys:
   - ↓ three times moves the focus over two links onto a pointer-style row. After the first ↓ there is one ring
     element, a child of `documentElement`, shown, lying on the focused link, with a shadow root the page cannot open.
@@ -184,9 +190,13 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
     no ring element, and the page's `focus()` is never called.
     - Then the page at `https://site.test/`: the controller holds the script, the mark is there, and ↓ moves the
       focus.
-    - Then at `https://WWW.NETFLIX.COM./browse`, which WebKit keeps with its trailing dot: neither again.
+    - Then at `https://WWW.NETFLIX.COM./browse`, which WebKit keeps with its trailing dot: neither again, though a
+      frame in that page loads from `127.0.0.1`, a host the script runs on.
     - Last, a load away from Netflix to `https://127.0.0.1:1/`, where nothing listens, is allowed: the controller
       holds the script again, and once the load is stopped the Netflix page still has no mark.
+  - A website, then a load from a loopback socket that never answers, with the script built to skip `127.0.0.1` as
+    well: the controller lets the script go. A fragment of the website, which WebKit asks about for the main frame
+    (the test waits until the surface has counted it), leaves the script out, and the website keeps its own.
 
 ### What the design left to the builder
 
@@ -323,7 +333,8 @@ Where one changes a line the owner approved above, it says so.
   - The script (`skips`) and the surface (`SpatialNavigation.skips(host:in:)`) each apply it, and their tests share
     the cases.
   - The `web` surface loads the script into no page on a skipped host (G21). Should it run on one all the same, it
-    reads the host and stops before it listens to a key or touches the page: the second guard.
+    reads the host and stops before it listens to a key or touches the page: the second guard. By then it has been
+    loaded into that page, and has set its mark there.
 - **G14, the fixed list, changing the list in "Where".** The code gives a reason for it that the design does not: it
   holds the catalogue's services, and those the catalogue may hold one day. After the design's nine it holds
   `tv.apple.com` (Apple TV+, in the main design's catalogue), `youtube-nocookie.com` and `youtubekids.com` (YouTube's
@@ -357,24 +368,47 @@ Where one changes a line the owner approved above, it says so.
     shows inside it too, such as an image. Not for one further than any arrow reaches.
 - **G21, the surface keeps the script out of a skipped host's page, changing "at every load" in "Where".** This is
   how the owner's ruling below is built **[owner, 2026-12-13]**.
-  - The `web` surface keeps its other scripts and the navigation script apart. Its content controller holds the
-    navigation script exactly when the last main-frame navigation the surface allowed goes to a page the script runs
-    on. A page already shown keeps what it was loaded with, even when that navigation never arrives (the macOS test
-    checks it).
-  - In `webView(_:decidePolicyFor:)` (the navigation action), for a main-frame navigation it allows, the surface
-    makes the controller hold the script exactly when the destination's host is not skipped (G13), before it answers
-    `.allow`. It removes every script and adds back the others, in their order, with the navigation script or
-    without it. It does so only when the answer changes.
+  - The `web` surface keeps its other scripts and the navigation script apart. Whether its content controller holds
+    the navigation script is `SpatialNavigation.Hold`'s answer, from what WebKit tells the surface of the main
+    frame's navigations. The surface changes the controller before it answers a question.
+    - An action it allows (`webView(_:decidePolicyFor:)`, the navigation action) to a skipped host (G13) takes the
+      script away, and marks a skipped page as on its way. An action to another host adds the script, unless a
+      skipped page is on its way. Every action to a skipped host marks one, even with the script already out.
+    - A response it allows (`webView(_:decidePolicyFor:)`, the navigation response) belongs to the navigation that
+      makes the next page. The controller follows its host, whatever came before, and the mark says whether that
+      host is skipped.
+    - A commit (`webView(_:didCommit:)`) clears the mark: a page is made.
+  - So it fails closed. An action does not say whether it makes a page. A fragment of the page shown makes none, and
+    WebKit asks about it too, for the main frame (`FrameLoader::loadURL` in WebKit's source). A redirect comes from
+    a load already under way. Before this rule, a fragment of the website left, made while a link's Netflix page
+    loaded, put the script back before that page was made.
+  - What failing closed costs: a website's page made with no response of its own, while a skipped page is on its way,
+    has no script. Every page from the network has a response; the app gives no page as data.
+  - When the answer changes, the surface removes every script and adds back the others, in their order, with the
+    navigation script or without it.
+  - The response's answer is WebKit's own for a delegate that does not decide, for every surface, Jellyfin's
+    included: allow what WebKit can show (`canShowMIMEType`), cancel the rest. That is what WebKit's
+    `NavigationState` does without the method; Apple's page on `response` says that allowing a type WebKit cannot
+    show makes the navigation fail.
+  - A page already shown keeps what it was loaded with, even when the navigation away from it never arrives, as far
+    as the macOS test shows.
   - A surface without the navigation script, as the Jellyfin surface, is never touched.
   - A link that asks for a new window (`window.open`, `target="_blank"`) comes back as a load in the same web view
     (`webView(_:createWebViewWith:for:windowFeatures:)`), which is decided as any other main-frame navigation.
-  - The script is for the main frame only, so a skipped host's page in a frame never gets it.
+  - The script is for the main frame only, so a skipped host's page in a frame never gets it. A frame's own
+    navigations do not change what the controller holds (the macOS test checks it).
   - The surface makes its `WKUserContentController` and assigns it to the configuration before it makes the web
     view, as Apple's page on the class says. Tests read what it holds from the surface, since `WKWebView`'s
     `configuration` is documented as a copy.
   - What Apple's documentation says, which this relies on:
     - [`webView(_:decidePolicyFor:decisionHandler:)`](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webview(_:decidepolicyfor:decisionhandler:)-2ni62):
       the web view calls it "after the interaction occurs but before it attempts to load any content".
+    - [`webView(_:decidePolicyFor:decisionHandler:)` for a response](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webview(_:decidepolicyfor:decisionhandler:)-19mn2):
+      it asks "after the response to the navigation request is known";
+      [`isForMainFrame`](https://developer.apple.com/documentation/webkit/wknavigationresponse/isformainframe) says
+      whether the response targets the main frame.
+    - [`webView(_:didCommit:)`](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webview(_:didcommit:)):
+      after the response is approved, the web view calls it "immediately before it starts to update the main frame".
     - [`WKUserScriptInjectionTime.atDocumentStart`](https://developer.apple.com/documentation/webkit/wkuserscriptinjectiontime/atdocumentstart):
       the script is injected "after the creation of the webpage's document element".
     - [`WKNavigationAction.targetFrame`](https://developer.apple.com/documentation/webkit/wknavigationaction/targetframe):
@@ -387,9 +421,11 @@ Where one changes a line the owner approved above, it says so.
       "removes all user scripts from the web view".
   - What it does not say: when a change to the content controller takes effect.
     [`addUserScript(_:)`](https://developer.apple.com/documentation/webkit/wkusercontentcontroller/adduserscript(_:))
-    even calls its parameter the script to add "to the web view's current page". The macOS test checks it both ways:
-    the change applies to the page the allowed navigation loads, and not to the page being left. Until CI's macOS
-    job runs it, that is not verified.
+    even calls its parameter the script to add "to the web view's current page". The macOS test checks it both ways,
+    for a change made at an action: the change applies to the page the allowed navigation loads, and not to the page
+    being left. Until CI's macOS job runs it, that is not verified. Nor does Apple say which navigations get an action
+    or a response question. By WebKit's source, data it is given (`loadHTMLString`) is shown without a response
+    question (`DocumentLoader::responseReceived`), and every page the macOS tests check comes from such data.
 
 ### Limits for the owner to look at
 
@@ -410,16 +446,44 @@ Where one changes a line the owner approved above, it says so.
 - **[owner, 2026-12-13]** A catalogue service's page that a link leads to in the `web` surface, Netflix's included:
   the README's promise stands, "Nothing will be injected into Netflix's pages, in any engine". So the `web` surface
   loads the navigation script into no page on a skipped host (G21). The script's own check of the host stays, as a
-  second guard (G13). These cases are left to that guard, because Apple's documentation does not settle them:
-  - a server redirect: Apple does not say that WebKit asks the navigation delegate again for one. If it does not, a
-    website that redirects to a skipped host leaves the script in the controller, and the page there loads it;
-  - two main-frame navigations allowed before the first one's page is made: the controller holds what the later
-    decision chose, and if the earlier one's page is the one that arrives, it gets that choice;
-  - a main-frame page WebKit makes without asking the delegate. Apple does not list the navigations it asks for, nor
+  second guard (G13). Said plainly:
+  - The surface keeps the script out.
+  - In the cases below, keeping it out rests on WebKit behaviour that Apple does not document.
+  - Where that fails, the script is loaded into the page. It sets its mark and stops at once, before it listens to a
+    key or changes the page. The promise is then broken, and the harm kept to that: the in-page check does not keep
+    the promise a second way.
+
+  These cases are left to that guard:
+  - a page made with no response question. By WebKit's source, data it is given (`loadHTMLString`) is shown without
+    one, and Apple does not list which loads get one. Such a page rests on its action alone: if another main-frame
+    page is committed between that action and this page, a later action may add the script back first. The app gives
+    no page as data; the macOS tests do;
+  - a main-frame page WebKit makes without asking the delegate. Apple does not list the navigations it asks about, nor
     what a page restored from the back/forward cache does with user scripts;
   - a host that Foundation's `URL` reads differently from the page's `location.hostname`: the surface reads the one,
     the script the other;
-  - the timing itself, should a change to the controller not reach the page the navigation loads (G21).
+  - the timing itself, should a change to the controller not reach the page the navigation loads, or reach the page
+    being left (G21). An action that adds the script just after a skipped page commits, before WebKit makes that
+    page's root element, is such a case;
+  - a skipped page still shown while the controller holds the script. From an allowed navigation away from it until
+    the next page is made, the controller holds what that next page gets. If that navigation never arrives (it fails,
+    is stopped, becomes a download, or gets a response WebKit cannot show), the controller keeps the script while the
+    skipped page stays, until the next navigation. The macOS test's last step makes this state. If the page then
+    makes a new document without a navigation (`document.open()` and a new root element), WebKit may run the scripts
+    at document start again: its source does so when a document element becomes available
+    (`HTMLConstructionSite`). Apple does not say.
+
+  No longer left to the guard:
+  - a fragment, or any other action that makes no page, while a skipped page is on its way: the hold fails closed
+    (G21), and a macOS test checks it;
+  - two main-frame navigations allowed before the first one's page is made, when the pages come from the network: the
+    response question comes from the navigation that makes the page, and decides for it;
+  - a server redirect. Only Apple's documentation is silent. WebKit's own source asks the navigation delegate about a
+    server redirect, and picks the redirected page's process after that decision; the response question, which comes
+    after every redirect, decides for the final page too. So the surface's choice should reach the redirected page,
+    and the in-page check is a second guard there too. No test follows one ("Not done").
+- **Open for the owner:** is the risk left in the cases above acceptable under the D18 ruling? The ruling says that
+  nothing is injected into Netflix's pages. In those cases the script may be loaded into one, and stops at once.
 
 ### What only CI's WebKit and macOS jobs check
 
@@ -433,8 +497,10 @@ Where one changes a line the owner approved above, it says so.
   - that the ring shows in WebKit, on the focused element, with a closed shadow root;
   - that the script is added before the page's own scripts run (Return, decided first, never reaches a listener in
     the page's head);
-  - that a change to the content controller, made as a navigation is allowed, applies to the page that navigation
-    loads, and not to the page being left: no script and no mark at Netflix, both at a website (G21).
+  - that a change to the content controller, made as a navigation's action is allowed, applies to the page that
+    navigation loads, and not to the page being left: no script and no mark at Netflix, both at a website (G21);
+  - that a frame's navigation leaves the controller alone, and that a fragment of the website left, while a skipped
+    page loads, does not put the script back (G21).
 - They record, but do not check, whether OK's click came with the user's activation. The browser tests check it,
   where the engine has `navigator.userActivation`.
 - `MacApp`'s own wiring runs in no test: the macOS tests make their surfaces as it does, with `runs(in:)`, whose own
@@ -450,6 +516,15 @@ Where one changes a line the owner approved above, it says so.
 - No test follows a server redirect to a skipped host: a test cannot serve `https://www.netflix.com/`, and an app may
   not handle `https` itself
   ([`setURLSchemeHandler(_:forURLScheme:)`](https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/seturlschemehandler(_:forurlscheme:))).
-  The in-page check covers it (G13).
+  Only Apple's documentation is silent on redirects: WebKit's own source asks the delegate about one, and about the
+  response after it (the limits above). The in-page check is a second guard there too (G13).
+- No macOS test reaches the response question. By WebKit's source, data given with `loadHTMLString` is shown without
+  one, and each page the tests check comes from such data; the other loads never answer or fail at once. The Linux
+  tests cover the hold's rule for responses.
+- The macOS tests reach each page with `loadHTMLString` and a base URL. A link the page follows to a skipped host,
+  which WebKit may continue in a new web process, is not exercised, because a test cannot serve `https`.
+- The controller is not set back to the shown page's host when a navigation away from it fails or is stopped. A
+  navigation that a later one replaced can report its failure after the later one's action, and telling the two
+  apart needs more than the hold keeps. The state this leaves is in the limits above.
 - Arrows held down are not thinned out when a walk takes longer than the remote's repeats: at the time measured, it
   does not.
