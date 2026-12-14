@@ -182,11 +182,11 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
   - The same page at `https://www.netflix.com/`: the content controller does not hold the script, and the script's
     world has no mark. ↓ and its key-up reach the page's listeners unprevented, the focus stays on the body, there is
     no ring element, and the page's `focus()` is never called.
-    - A load away from Netflix to `https://127.0.0.1:1/`, where nothing listens, is allowed: the controller holds the
-      script again, and once the load is stopped the Netflix page still has no mark.
     - Then the page at `https://site.test/`: the controller holds the script, the mark is there, and ↓ moves the
       focus.
     - Then at `https://WWW.NETFLIX.COM./browse`, which WebKit keeps with its trailing dot: neither again.
+    - Last, a load away from Netflix to `https://127.0.0.1:1/`, where nothing listens, is allowed: the controller
+      holds the script again, and once the load is stopped the Netflix page still has no mark.
 
 ### What the design left to the builder
 
