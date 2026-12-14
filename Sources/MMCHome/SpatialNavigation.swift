@@ -92,6 +92,47 @@ public enum SpatialNavigation {
         }
     }
 
+    /// Whether the `web` surface's content controller holds the script, as the main frame's navigations are allowed
+    /// and made (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md, G21). The script runs on a
+    /// page with what the controller holds as that page is made.
+    ///
+    /// It fails closed. WebKit asks about a navigation action before it loads anything, but an action may make no page
+    /// (a fragment of the page shown) or come from a load under way (a redirect). So once an action to a page the
+    /// script skips is allowed, no action adds the script back until a page is made. A response, which WebKit asks
+    /// about once it is known, belongs to the navigation that makes the next page, so the controller follows it either
+    /// way.
+    public struct Hold: Sendable, Equatable {
+        /// Whether the content controller holds the script.
+        public private(set) var holdsScript = false
+        /// Whether an action to a page the script skips was allowed, and that page may still be made.
+        public private(set) var skippedPageMayCome = false
+
+        public init() {}
+
+        /// A main-frame navigation action was allowed, to a page the script runs on (`runs`) or not. One to a skipped
+        /// page takes the script away. One to another page adds it, unless a skipped page may still come.
+        public mutating func allowAction(runs: Bool) {
+            if !runs {
+                holdsScript = false
+                skippedPageMayCome = true
+            } else if !skippedPageMayCome {
+                holdsScript = true
+            }
+        }
+
+        /// A main-frame response was allowed, from a page the script runs on (`runs`) or not: its navigation makes the
+        /// next page, whatever was allowed before it.
+        public mutating func allowResponse(runs: Bool) {
+            holdsScript = runs
+            skippedPageMayCome = !runs
+        }
+
+        /// The main frame committed a navigation: its page is made.
+        public mutating func commit() {
+            skippedPageMayCome = false
+        }
+    }
+
     /// Where the script's list of skipped hosts is written: an empty list as it ships.
     static let placeholder = "/* MMC_SKIPPED_HOSTS */ []"
 

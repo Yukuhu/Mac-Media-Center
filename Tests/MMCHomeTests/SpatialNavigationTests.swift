@@ -203,3 +203,110 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         #expect(!script.runs(at: URL(string: "https://www.my_site.example/")))
     }
 }
+
+// When the web surface's content controller holds the script (G21): `SpatialNavigation.Hold`, which the surface feeds
+// with the main frame's navigations as WebKit tells it of them. `runs` is whether the script runs on the page the step
+// leads to: false for Netflix's.
+@Suite struct NavigationHoldTests {
+    @Test func atFirstTheControllerHoldsNothingAndNoSkippedPageIsOnItsWay() {
+        let hold = SpatialNavigation.Hold()
+        #expect(!hold.holdsScript)
+        #expect(!hold.skippedPageMayCome)
+    }
+
+    @Test func anActionToAWebsiteAddsTheScriptAndOneToNetflixTakesItAway() {
+        var hold = SpatialNavigation.Hold()
+        hold.allowAction(runs: true)
+        #expect(hold.holdsScript)
+        #expect(!hold.skippedPageMayCome)
+        hold.allowAction(runs: false)
+        #expect(!hold.holdsScript)
+        #expect(hold.skippedPageMayCome)
+    }
+
+    @Test func aFragmentOfTheWebsiteLeftDoesNotAddItBackWhileNetflixLoads() {
+        // OK on a link to Netflix, then the website still shown moves to a fragment of its own (an in-page link, or a
+        // router), which makes no page: WebKit asks about it too, for the main frame, at the website's host.
+        var hold = SpatialNavigation.Hold()
+        hold.allowAction(runs: true)
+        hold.allowAction(runs: false)
+        hold.allowAction(runs: true)
+        #expect(!hold.holdsScript)
+        #expect(hold.skippedPageMayCome)
+        // Netflix's response, then its page: still without it.
+        hold.allowResponse(runs: false)
+        #expect(!hold.holdsScript)
+        hold.commit()
+        #expect(!hold.holdsScript)
+        #expect(!hold.skippedPageMayCome)
+        // Once Netflix's page is made, a link from it to a website adds the script for that website.
+        hold.allowAction(runs: true)
+        #expect(hold.holdsScript)
+    }
+
+    @Test func everyActionToASkippedPageMarksItOnItsWayEvenWithTheScriptAlreadyOut() {
+        // Netflix's load fails, which tells the hold nothing, and the person tries again: the script is already out,
+        // and a fragment of the website shown must still not add it back.
+        var hold = SpatialNavigation.Hold()
+        hold.allowAction(runs: true)
+        hold.allowAction(runs: false)
+        hold.allowAction(runs: false)
+        hold.allowAction(runs: true)
+        #expect(!hold.holdsScript)
+        #expect(hold.skippedPageMayCome)
+        // Netflix's page is made, and a link on it leads to another of Netflix's pages: the script is out already, and
+        // that page is on its way all the same.
+        hold.commit()
+        hold.allowAction(runs: false)
+        #expect(hold.skippedPageMayCome)
+        hold.allowAction(runs: true)
+        #expect(!hold.holdsScript)
+    }
+
+    @Test func aMainFrameResponseDecidesForThePageItMakes() {
+        // A link to Netflix that the server sends on to a website, or that a later link replaced: the response is the
+        // next page's, so the script is added for it.
+        var hold = SpatialNavigation.Hold()
+        hold.allowAction(runs: false)
+        hold.allowResponse(runs: true)
+        #expect(hold.holdsScript)
+        #expect(!hold.skippedPageMayCome)
+        // A link to a website that the server sends on to Netflix: its action added the script, its response takes it
+        // away, and a fragment of the page shown does not add it back.
+        hold.allowAction(runs: true)
+        hold.allowResponse(runs: false)
+        #expect(!hold.holdsScript)
+        #expect(hold.skippedPageMayCome)
+        hold.allowAction(runs: true)
+        #expect(!hold.holdsScript)
+    }
+
+    @Test func anEarlierNavigationsResponseLeavesNetflixsOwnToDecide() {
+        // A website's link under way, then OK on a link to Netflix before the website answers: the website's response,
+        // which comes first, adds the script, and Netflix's, which comes once Netflix's load has replaced it, takes it
+        // away again before Netflix's page is made.
+        var hold = SpatialNavigation.Hold()
+        hold.allowAction(runs: true)
+        hold.allowAction(runs: false)
+        hold.allowResponse(runs: true)
+        #expect(hold.holdsScript)
+        hold.allowResponse(runs: false)
+        hold.allowAction(runs: true)
+        #expect(!hold.holdsScript)
+        hold.commit()
+        #expect(!hold.holdsScript)
+    }
+
+    @Test func aPageMadeWithNoResponseIsClearedByItsCommit() {
+        // Data the surface is given, as the tests give it, makes a page with no response decision: its commit says the
+        // page is made, and a website's page after it gets the script from its action.
+        var hold = SpatialNavigation.Hold()
+        hold.allowAction(runs: false)
+        hold.commit()
+        #expect(!hold.holdsScript)
+        hold.allowAction(runs: true)
+        #expect(hold.holdsScript)
+        hold.commit()
+        #expect(hold.holdsScript)
+    }
+}
