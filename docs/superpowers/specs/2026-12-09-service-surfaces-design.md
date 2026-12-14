@@ -48,8 +48,21 @@ path: each service in its own web view on the TV, its sign-in kept, driven by th
 - Tests, docs.
 
 **Out:**
-- **Helper scripts** (§11.2): the terms-of-use review of D18 has not been done, so no script is injected anywhere. A
-  surface gets native key events only, as §11.2 prescribes where scripts are not allowed. Pointer mode comes later.
+- **Helper scripts** (§11.2): the terms-of-use review of D18 has not been done, so no script is injected into a
+  catalogue website's surface. Such a surface gets native key events only, as §11.2 prescribes where scripts are not
+  allowed. Pointer mode comes later.
+  - Since [generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md) (owner, 2026-12-13), the `web`
+    surface runs §11.2's generic layer for websites outside the catalogue: the remote's arrows move a focus ring
+    between a page's clickable things, and OK clicks the focused one.
+  - **[owner, 2026-12-13]** Nothing is injected into Netflix's pages, as the README promises. The `web` surface
+    keeps the script out of every page on a host a catalogue website claims, and on a fixed list, Netflix's
+    included, even where a website's link leads: it decides as the main frame's navigations are allowed and made
+    ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), G21).
+  - In a few cases, keeping it out rests on WebKit behaviour that Apple does not document. They are listed in that
+    design's [limits](2026-12-13-generic-spatial-navigation-design.md#limits-for-the-owner-to-look-at). Where it
+    fails, the script is loaded into the page, reads the host and stops at once, before it listens to a key or
+    changes the page (G13). The promise is then broken, with the harm kept to that. **[owner, 2026-12-14]** The
+    owner accepts that risk.
 - **Typing into a service with the on-screen keyboard.** A keyboard attached to the Mac types into the service, which
   is enough to sign in during setup (§17).
 - **Netflix, Disney+, Jellyfin, the Chromium helper and handoff** (Steam, §11.4): their tiles still only log.
@@ -106,6 +119,11 @@ Native key events, as a keyboard attached to the Mac would send them (§9.4, §1
 | `rewind`, `fastForward` | ← and →, which their players take as seeking back and forward |
 | `back` | none: the Back rule below |
 | `menu`, `info`, `next`, `previous`, `stop` | none: ignored until helper scripts (§11.2) map them per service |
+
+The `web` surface gets the same keys. On a website outside the catalogue, the generic layer hears ↑ ↓ ← → and Return
+first; a key it used, to move its focus or to click, goes no further. So there, rewind and fast-forward move the focus
+as ← and → do, unless the page is in full screen
+([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md)).
 
 ### Back [designer's call]
 
@@ -226,7 +244,7 @@ A website tile's `open` line and the hub's `openLink` line print as before.
 | V6 | At most 3 surfaces stay alive, least recently used closed first; leaving one pauses its media |
 | V7 | Each service has its own persistent data store, by a UUID kept in the user defaults; `web`'s is not persistent |
 | V8 | A Safari-style user agent from the installed Safari's version |
-| V9 | No helper scripts until the terms-of-use review (D18) |
+| V9 | No helper scripts on a catalogue website until the terms-of-use review (D18). Websites outside the catalogue get the generic layer in the `web` surface, which loads it into no catalogue host's page ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md); this second half **[owner, 2026-12-13]**) |
 | V10 | A pairing prompt takes a player out of full screen, which on macOS covers the overlay **[owner, 2026-12-12]** |
 | V11 | Leaving a surface takes its player out of full screen first, so that WebKit's window does not stay over the home screen **[owner, 2026-12-12]** |
 

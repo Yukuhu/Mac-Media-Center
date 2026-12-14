@@ -20,9 +20,27 @@ public final class ServiceSurface: NSObject {
     public var onPlaybackStart: (() -> Void)?
     /// The content world the playback script and its handler live in: the page's own scripts cannot reach either.
     static let playbackWorld = WKContentWorld.world(name: "mmc-playback")
+    /// The content world the navigation script for websites lives in: the page's own scripts can neither reach it nor
+    /// change what it calls (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md).
+    static let navigationWorld = WKContentWorld.world(name: SpatialNavigation.world)
     /// The origin of the plain-`http` link `load(_:)` last loaded, nil if it was none: the main frame may stay on it
     /// (`SurfaceNavigation`). Only the Jellyfin server's links are plain `http`.
     private(set) var plainHTTPOrigin: String?
+    /// The content controller the surface gives its web view, made and assigned before the web view as Apple's
+    /// `WKUserContentController` page says: it holds the scripts below.
+    private let contentController: WKUserContentController
+    /// Every script the surface runs, in the order given, the navigation script among them if there is one.
+    private let scripts: [WKUserScript]
+    /// The navigation script for websites, and the hosts it stays off; nil but in the `web` surface.
+    private let navigation: SpatialNavigation.Script?
+    /// `navigation` as a user script, in `navigationWorld`.
+    private let navigationUserScript: WKUserScript?
+    /// When the content controller holds `navigationUserScript`, as the main frame's navigations are allowed and made
+    /// (`holdNavigation(after:)`). It fails closed: from an allowed action to a skipped host until a page is made, no
+    /// action adds the script back. A page already shown keeps what it was loaded with.
+    private var hold = SpatialNavigation.Hold()
+    /// How many main-frame navigation actions the surface has allowed; for tests, which wait for WebKit to have asked.
+    private(set) var allowedMainFrameActions = 0
 
     /// - Parameters:
     ///   - store: the service's data store: persistent for a service, not for the web surface (`store(for:)`).
@@ -33,30 +51,53 @@ public final class ServiceSurface: NSObject {
     ///     surface, whose session Home Control plays to).
     ///   - playbackScript: run in `playbackWorld` at every load (`JellyfinWeb.playbackScript()`); what it posts to its
     ///     handler there calls `onPlaybackStart`.
+    ///   - navigation: run in `navigationWorld`, in the main frame, before the page's own scripts
+    ///     (`SpatialNavigation.Script`): the remote's arrows and OK on a website. It is loaded only into a page whose
+    ///     host it does not skip: the surface keeps it out of a catalogue service's page that a link leads to,
+    ///     Netflix's included (D18). The app gives it to the `web` surface only (`SpatialNavigation.runs(in:)`).
     public init(
         id: String, store: WKWebsiteDataStore, applicationName: String?, userScripts: [String] = [],
-        keptAlive: Bool = false, playbackScript: String? = nil
+        keptAlive: Bool = false, playbackScript: String? = nil, navigation: SpatialNavigation.Script? = nil
     ) {
         self.id = id
         let configuration = WKWebViewConfiguration()
         if keptAlive {
             configuration.preferences.inactiveSchedulingPolicy = WKPreferences.InactiveSchedulingPolicy.none
         }
+        let controller = WKUserContentController()
+        configuration.userContentController = controller
+        var scripts: [WKUserScript] = []
         let playback = PlaybackRelay()
         if let playbackScript {
-            let controller = configuration.userContentController
-            controller.addUserScript(
+            scripts.append(
                 WKUserScript(
                     source: playbackScript, injectionTime: .atDocumentStart, forMainFrameOnly: true,
                     in: Self.playbackWorld))
             controller.add(playback, contentWorld: Self.playbackWorld, name: JellyfinWeb.playbackHandler)
         }
+        // At document start, so that it hears each key before the page's own listeners do, and can keep one it used.
+        var navigationUserScript: WKUserScript?
+        if let navigation {
+            let script = WKUserScript(
+                source: navigation.source, injectionTime: .atDocumentStart, forMainFrameOnly: true,
+                in: Self.navigationWorld)
+            scripts.append(script)
+            navigationUserScript = script
+        }
+        for source in userScripts {
+            scripts.append(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        // Every script but the navigation script: the controller holds that one only once a navigation to a page it
+        // runs on is allowed.
+        for script in scripts where script !== navigationUserScript {
+            controller.addUserScript(script)
+        }
+        contentController = controller
+        self.scripts = scripts
+        self.navigation = navigation
+        self.navigationUserScript = navigationUserScript
         configuration.websiteDataStore = store
         configuration.applicationNameForUserAgent = applicationName
-        for source in userScripts {
-            configuration.userContentController.addUserScript(
-                WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
         // Players may go full screen, as in Safari. On macOS WebKit shows full screen in a window of its own, above the
         // MMC's and the overlay in it: a pairing prompt takes the player out of it (`leaveFullScreen()`).
         configuration.preferences.isElementFullscreenEnabled = true
@@ -284,6 +325,46 @@ public final class ServiceSurface: NSObject {
     }
 }
 
+extension ServiceSurface {
+    /// The scripts the content controller holds now, in its order; for tests.
+    var heldScripts: [WKUserScript] {
+        contentController.userScripts
+    }
+
+    /// A step of the main frame's navigation, as WebKit tells the surface of it.
+    private enum MainFrameStep {
+        /// An action to `url` is allowed.
+        case action(to: URL?)
+        /// A response from `url` is allowed.
+        case response(from: URL?)
+        /// A navigation committed.
+        case commit
+    }
+
+    /// Tells `hold` of `step`, and makes the content controller hold the navigation script exactly when `hold` says,
+    /// and every other script as before, in their order. Apple's documentation says WebKit asks about an action
+    /// "before it attempts to load any content", about a response "after the response to the navigation request is
+    /// known", and that a script at document start runs "after the creation of the webpage's document element". It
+    /// does not say when a change to the controller takes effect: the macOS tests check that it applies to the page
+    /// the navigation loads, and not to the page being left. Where it would not, the script's own check of the host is
+    /// the second guard. A surface without the navigation script, as the Jellyfin surface, is never touched
+    /// (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md, G21).
+    private func holdNavigation(after step: MainFrameStep) {
+        guard let navigation, let navigationUserScript else { return }
+        let held = hold.holdsScript
+        switch step {
+        case .action(let url): hold.allowAction(runs: navigation.runs(at: url))
+        case .response(let url): hold.allowResponse(runs: navigation.runs(at: url))
+        case .commit: hold.commit()
+        }
+        if hold.holdsScript == held { return }
+        contentController.removeAllUserScripts()
+        for script in scripts where hold.holdsScript || script !== navigationUserScript {
+            contentController.addUserScript(script)
+        }
+    }
+}
+
 extension ServiceSurface: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
         -> WKNavigationActionPolicy
@@ -295,7 +376,30 @@ extension ServiceSurface: WKNavigationDelegate {
             Log.pages.notice("cancelled a navigation to \(link, privacy: .public) in \(self.id, privacy: .public)")
             return .cancel
         }
+        // The main frame's next page, a fragment of the page shown, or a redirect of a load under way: the action does
+        // not say which. A navigation for a new window comes back as a load of its own
+        // (`webView(_:createWebViewWith:for:windowFeatures:)`), and is decided then.
+        if navigationAction.targetFrame?.isMainFrame == true {
+            allowedMainFrameActions += 1
+            holdNavigation(after: .action(to: url))
+        }
         return .allow
+    }
+
+    /// WebKit's own answer for a delegate that does not decide, for every surface: a response it cannot show is
+    /// cancelled. A main-frame response it shows belongs to the navigation that makes the next page.
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async
+        -> WKNavigationResponsePolicy
+    {
+        guard navigationResponse.canShowMIMEType else { return .cancel }
+        if navigationResponse.isForMainFrame {
+            holdNavigation(after: .response(from: navigationResponse.response.url))
+        }
+        return .allow
+    }
+
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        holdNavigation(after: .commit)
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

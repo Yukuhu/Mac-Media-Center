@@ -457,7 +457,7 @@ its decisions, and ids such as T2-F5 to the [research notes](docs/research/READM
   playing and when a text field has focus, will be used with a service only after its terms of use have been
   reviewed, and only where they do not forbid them (§11.2, §15, D18). Nothing will be injected into Netflix's pages,
   in any engine; Netflix will get key presses and pointer input only (§11.3, §11.4). A website outside the service
-  catalogue, opened from a Home Control pinned link, will get the generic navigation script (§11.1, §11.2).
+  catalogue, opened from a Home Control pinned link, gets the generic navigation script (§11.1, §11.2).
 
 Users are responsible for using each service within its terms.
 

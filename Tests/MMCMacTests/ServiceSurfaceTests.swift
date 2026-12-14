@@ -354,6 +354,177 @@ import WebKit
     }
 }
 
+// MARK: The remote on a website (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md)
+
+/// The remote's arrows and OK on a website in the `web` surface, as the app sends them: through the home window, to
+/// surfaces made with the navigation script as the app builds it and given where the app gives it. None of this should
+/// need a key window: the keys reach the page through the window as `aSurfaceGetsTheRemotesKeysAsKeyEvents` shows,
+/// and by our reading of WebKit an element's `focus()` sets the page's focused element whether or not the window is
+/// key. If it does not, the record shows the page getting each ↓ unprevented, with no call to its own `focus()`.
+@MainActor extension ServiceSurfaceTests {
+    /// The page changes its own `focus()`, as any page may. The navigation script, in a world of its own, keeps
+    /// WebKit's: run in the page's world, it would call the page's and move nothing. A key the script used never
+    /// reaches the page's own listener.
+    @Test func theRemotesArrowsMoveTheFocusOnAWebsiteAndOKClicksIt() async throws {
+        let firstLoad = Finished(what: "the surface's first page")
+        let home = try navigationHome(firstLoad: firstLoad)
+        defer { closeWindow(of: home) }
+        let surface = try await webSurface(in: home, after: firstLoad, on: navigationPage, at: navigationBase)
+
+        // With nothing focused, ↓ focuses the link nearest the top left, and the ring shows on it. The page sees the
+        // ring's element, but not inside it.
+        home.press(.down, isRepeat: false)
+        let (first, atFirst) = try await navigationRecord(in: surface, focusOn: "first")
+        #expect(atFirst.active == "first", "the first ↓: \(first)")
+        #expect(atFirst.rings == 1, "the first ↓: \(first)")
+        #expect(atFirst.ring?.inRoot == true, "the first ↓: \(first)")
+        // It has a shadow root, which the page cannot open: a closed one.
+        #expect(atFirst.ring?.hasRoot == true, "the first ↓: \(first)")
+        #expect(atFirst.ring?.open == false, "the first ↓: \(first)")
+        #expect(atFirst.ring?.shown == true, "the first ↓: \(first)")
+        #expect(atFirst.ring?.over == true, "the first ↓: \(first)")
+
+        // Then one down at each ↓, onto the row, which is neither a link nor a button.
+        home.press(.down, isRepeat: false)
+        let (second, atSecond) = try await navigationRecord(in: surface, focusOn: "second")
+        #expect(atSecond.active == "second", "the second ↓: \(second)")
+        home.press(.down, isRepeat: false)
+        let (row, atRow) = try await navigationRecord(in: surface, focusOn: "row")
+        #expect(atRow.active == "row", "the third ↓: \(row)")
+
+        // OK clicks the row, once. Play/pause, which the script leaves alone, then reaches the page: WebKit handles
+        // the keys in order, so once the page has it, the OK has done all it does.
+        home.press(.ok, isRepeat: false)
+        home.press(.playPause, isRepeat: false)
+        let (json, record) = try await navigationRecord(in: surface, clicks: 1, key: " ")
+        #expect(record.clicks.count == 1, "OK: \(json)")
+        #expect(record.active == "row", "OK: \(json)")
+        // No link was opened on the way.
+        #expect(record.hash == "", "OK: \(json)")
+        // The page saw none of the keys the script used, nor their key-ups, and the script never called the page's
+        // own focus().
+        #expect(record.keys.map(\.key) == [" "], "\(json)")
+        #expect(record.keyups == [" "], "\(json)")
+        #expect(record.focusCalls.isEmpty, "\(json)")
+        // The arrows went through the page before the script moved the focus, so a listener in the page's head that
+        // captures heard them. Return the script decides first: added at the document's start, before the page's own
+        // listeners, it kept it from that one too.
+        #expect(record.early == ["ArrowDown", "ArrowDown", "ArrowDown", " "], "\(json)")
+    }
+
+    /// A link from a website may lead to a catalogue service's page in the `web` surface, Netflix's included (D18):
+    /// the surface keeps the navigation script out of it. As the page loads, the content controller does not hold the
+    /// script, and the script's own world says it never ran there; the page gets ↓ as it would without it. A website
+    /// outside the catalogue, next in the same surface, has the script back, and its ↓ moves the focus: so the
+    /// controller's change applies to the page the navigation loads, both ways. Netflix again, its host written with
+    /// a trailing dot, which WebKit keeps, is without it again, though a frame in it loads from a host the script runs
+    /// on: only the main frame's navigations change what the controller holds. Last, a load away from Netflix that is
+    /// allowed and still waits for an answer puts the script back in the controller, and not into the Netflix page
+    /// still shown: the change does not apply to the page being left. Stopped, it leaves no script in Netflix's page.
+    @Test func aCatalogueServicesPageInTheWebSurfaceGetsNoNavigation() async throws {
+        let firstLoad = Finished(what: "the surface's first page")
+        let home = try navigationHome(firstLoad: firstLoad)
+        defer { closeWindow(of: home) }
+        let source = try appNavigation().source
+        // The surface's first page, about:blank, has no host to skip: the controller holds the script as Netflix's
+        // page starts to load, and must let it go.
+        let netflix = URL(string: "https://www.netflix.com/")
+        let surface = try await webSurface(in: home, after: firstLoad, on: navigationPage, at: netflix)
+
+        let atNetflix = try await navigationState(of: surface, source: source)
+        #expect(atNetflix.held == 0, "at Netflix: \(atNetflix)")
+        #expect(atNetflix.loaded == false, "at Netflix: \(atNetflix)")
+        home.press(.down, isRepeat: false)
+        // The script would hear the key before the page's own listener: once the page has it, the script has done all
+        // it would.
+        let (json, record) = try await navigationRecord(in: surface, key: "ArrowDown")
+        #expect(record.keys.map(\.key) == ["ArrowDown"], "\(json)")
+        #expect(record.keyups == ["ArrowDown"], "\(json)")
+        #expect(record.keys.first?.defaultPrevented == false, "\(json)")
+        #expect(record.activeTag == "body", "\(json)")
+        #expect(record.rings == 0, "\(json)")
+        #expect(record.focusCalls.isEmpty, "\(json)")
+
+        try await load(surface) { surface.webView.loadHTMLString(navigationPage, baseURL: navigationBase) }
+        let atSite = try await navigationState(of: surface, source: source)
+        #expect(atSite.held == 1, "at the website: \(atSite)")
+        #expect(atSite.loaded == true, "at the website: \(atSite)")
+        home.press(.down, isRepeat: false)
+        let (site, atFirst) = try await navigationRecord(in: surface, focusOn: "first")
+        #expect(atFirst.active == "first", "at the website: \(site)")
+        #expect(atFirst.rings == 1, "at the website: \(site)")
+        #expect(atFirst.keys.isEmpty, "at the website: \(site)")
+
+        // WebKit asks about the frame's navigation before it loads it, so before the page has finished loading.
+        let again = URL(string: "https://WWW.NETFLIX.COM./browse")
+        try await load(surface) { surface.webView.loadHTMLString(framedPage, baseURL: again) }
+        let atNetflixAgain = try await navigationState(of: surface, source: source)
+        #expect(atNetflixAgain.held == 0, "at Netflix again: \(atNetflixAgain)")
+        #expect(atNetflixAgain.loaded == false, "at Netflix again: \(atNetflixAgain)")
+        #expect(atNetflixAgain.page.hasPrefix("https://www.netflix.com./"), "at Netflix again: \(atNetflixAgain)")
+
+        // Last, so that the website above still shows the script added as its own navigation is allowed. A loopback
+        // socket that never answers stands in for a website the script runs on: the load is allowed, so the controller
+        // takes the script back, and while the load waits the Netflix page stays, without the script.
+        let server = try SilentServer()
+        defer { server.stop() }
+        let away = try #require(URL(string: "https://127.0.0.1:\(server.port)/"))
+        surface.webView.load(URLRequest(url: away))
+        let heldLeaving = await navigationScripts(in: surface, source: source, reaching: 1)
+        let leaving = try await navigationState(of: surface, source: source)
+        #expect(heldLeaving == 1, "leaving Netflix: \(leaving)")
+        #expect(leaving.loaded == false, "leaving Netflix: \(leaving)")
+        #expect(leaving.page.hasPrefix("https://www.netflix.com./"), "leaving Netflix: \(leaving)")
+        // Stopped, the load never arrives. Whatever the web view shows then, Netflix's page has no script. A load to
+        // port 1 once left about:blank, with the script, on CI: by WebKit's source, an older WebKit shows an empty
+        // about:blank for a port it blocks, before any stop.
+        surface.webView.stopLoading()
+        let stopped = try await navigationState(of: surface, source: source)
+        let marked: Bool = stopped.loaded == true
+        let stoppedAtNetflix: Bool = stopped.page.hasPrefix("https://www.netflix.com./")
+        #expect(!(marked && stoppedAtNetflix), "stopped: \(stopped)")
+    }
+
+    /// While a link's catalogue page loads, the website still shown may make a navigation of its own: a fragment (an
+    /// in-page link, a router, a timer), which makes no page. WebKit asks about it too, for the main frame, at the
+    /// website's host. The content controller does not take the script back for it: the page on its way may still be
+    /// the catalogue service's. A loopback socket that never answers stands in for that service, and the script is
+    /// built to skip its host, 127.0.0.1, besides the app's hosts.
+    @Test func aFragmentOfTheWebsiteLeftKeepsTheScriptOutWhileASkippedPageLoads() async throws {
+        let server = try SilentServer()
+        defer { server.stop() }
+        let navigation = try appNavigation(skippingAlso: ["127.0.0.1"])
+        let firstLoad = Finished(what: "the surface's first page")
+        let home = try navigationHome(firstLoad: firstLoad, navigation: navigation)
+        defer { closeWindow(of: home) }
+        let surface = try await webSurface(in: home, after: firstLoad, on: navigationPage, at: navigationBase)
+        let atSite = try await navigationState(of: surface, source: navigation.source)
+        #expect(atSite.held == 1, "at the website: \(atSite)")
+        #expect(atSite.loaded == true, "at the website: \(atSite)")
+
+        // The load is allowed, so the controller lets the script go, and then waits for an answer that never comes.
+        let skipped = try #require(URL(string: "https://127.0.0.1:\(server.port)/"))
+        surface.webView.load(URLRequest(url: skipped))
+        let heldLoading = await navigationScripts(in: surface, source: navigation.source, reaching: 0)
+        let actions = surface.allowedMainFrameActions
+        let hash = try await within5s("the website's fragment") {
+            let hash = try await surface.webView.callAsyncJavaScript(
+                "location.hash = 'x'; return location.hash;", arguments: [:], contentWorld: .page)
+            return hash as? String
+        }
+        let asked = await mainFrameActionAllowed(in: surface, after: actions)
+        let after = try await navigationState(of: surface, source: navigation.source)
+        let seen = "\(after); the web view is loading: \(surface.webView.isLoading)"
+        #expect(heldLoading == 0, "as the skipped page loads: \(seen)")
+        #expect(hash == "#x", "the fragment: \(seen)")
+        #expect(asked, "WebKit asked about no fragment: \(seen)")
+        #expect(after.held == 0, "after the fragment: \(seen)")
+        // The website shown keeps what it was loaded with.
+        #expect(after.loaded == true, "after the fragment: \(seen)")
+        #expect(after.page == "https://site.test/#x", "after the fragment: \(seen)")
+    }
+}
+
 // MARK: Support
 
 extension HomeState {
@@ -623,6 +794,328 @@ private func expectAWheelDown(in record: PointerRecord, at pointer: HomePointer,
     #expect(deltaY > 0, "wheel: \(seen)")
     #expect(wheel?.deltaX == 0, "wheel: \(seen)")
     #expect(record.scrollY > 0, "scroll: \(seen)")
+}
+
+/// Where the navigation page loads from: a website outside the catalogue.
+private let navigationBase = URL(string: "https://site.test/")
+
+/// A website's page for the remote: two links one above the other and a pointer-style row below them, in one column
+/// at the top left. Its own script changes `focus()`, keeps each key and key-up its listeners get and each click on the
+/// row, and `navigationRecord(active, clickCount, key, deadline)` gives what it saw as JSON once the element with the
+/// id `active` is focused, the row has had `clickCount` clicks and the listener has had the key-up of `key` (`''` for
+/// any focus or none), or after `deadline` ms with what it saw then: a failure then shows it. A listener in its head,
+/// which captures on the window, keeps each key it hears in `early`.
+private let navigationPage = """
+    <!DOCTYPE html>
+    <html><head><style>
+    html, body { margin: 0; }
+    body { padding: 40px; font: 24px sans-serif; }
+    #first, #second, #row { display: block; box-sizing: border-box; width: 320px; height: 60px; margin: 0 0 40px; }
+    #row { cursor: pointer; }
+    </style>
+    <script>
+    const early = [];
+    addEventListener('keydown', (event) => early.push(event.key), true);
+    </script></head><body>
+    <a id="first" href="#first">First</a>
+    <a id="second" href="#second">Second</a>
+    <div id="row">Row</div>
+    <script>
+    const keys = [];
+    const keyups = [];
+    const clicks = [];
+    const focusCalls = [];
+    const hasUserActivation = 'userActivation' in navigator;
+    // The page's own focus(), as any page may change it: a navigation script in the page's world would call this one
+    // and move nothing.
+    HTMLElement.prototype.focus = function () {
+      focusCalls.push(this.id || this.localName);
+    };
+    addEventListener('keydown', (event) => {
+      keys.push({ key: event.key, isTrusted: event.isTrusted, defaultPrevented: event.defaultPrevented });
+    });
+    addEventListener('keyup', (event) => keyups.push(event.key));
+    // Whether the click came while the page had the user's activation: OK's click should, as a user's would.
+    document.getElementById('row').addEventListener('click', (event) => {
+      clicks.push({
+        isTrusted: event.isTrusted,
+        userActivation: hasUserActivation ? navigator.userActivation.isActive : null,
+      });
+    });
+    // Whether the ring's element has a shadow root: a second cannot be attached, so attaching one throws.
+    const hasRoot = (ring) => {
+      try {
+        ring.attachShadow({ mode: 'open' });
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    // Whether the ring lies on the focused element, each edge within 4 px.
+    const isOver = (ring, active) => {
+      if (!active) return false;
+      const box = ring.getBoundingClientRect();
+      const element = active.getBoundingClientRect();
+      return ['left', 'top', 'right', 'bottom'].every((side) => Math.abs(box[side] - element[side]) <= 4);
+    };
+    const record = () => {
+      const active = document.activeElement;
+      const ring = document.querySelector('[data-mmc-focus-ring]');
+      return JSON.stringify({
+        active: active?.id || null, activeTag: active?.localName ?? null, keys, keyups, early, clicks, focusCalls,
+        rings: document.querySelectorAll('[data-mmc-focus-ring]').length,
+        ring: ring && {
+          inRoot: ring.parentNode === document.documentElement, open: ring.shadowRoot !== null,
+          hasRoot: hasRoot(ring), shown: getComputedStyle(ring).display !== 'none', over: isOver(ring, active),
+        },
+        hash: location.hash, hasFocus: document.hasFocus(), hasUserActivation, width: innerWidth,
+        height: innerHeight, now: Math.round(performance.now()),
+      });
+    };
+    const has = (active, clickCount, key) =>
+      (active === '' || document.activeElement?.id === active) && clicks.length >= clickCount &&
+      (key === '' || keyups.includes(key));
+    // Looked at on a timer: focus events and animation frames are not certain in a window that is not key.
+    window.navigationRecord = (active, clickCount, key, deadline) => new Promise((resolve) => {
+      const end = performance.now() + deadline;
+      const look = () => {
+        if (has(active, clickCount, key) || performance.now() >= end) resolve(record());
+        else setTimeout(look, 25);
+      };
+      look();
+    });
+    </script></body></html>
+    """
+
+/// How long the navigation page waits for what a test reads, in ms, before it gives what it saw: less than the test
+/// waits for its answer, so that the test gets the record rather than none.
+private let navigationDeadline = 6000
+
+/// What the navigation page saw: the focused element, each key and key-up its own listeners got, each click on the
+/// row, each call to its own `focus()`, and the ring's element as the page sees it.
+private struct NavigationRecord: Decodable, Sendable {
+    struct Key: Decodable, Sendable {
+        let key: String
+        let isTrusted: Bool
+        let defaultPrevented: Bool
+    }
+
+    struct Click: Decodable, Sendable {
+        let isTrusted: Bool
+        /// Whether the page had the user's activation; nil without `navigator.userActivation`.
+        let userActivation: Bool?
+    }
+
+    struct Ring: Decodable, Sendable {
+        /// Whether it is a child of the document's root element.
+        let inRoot: Bool
+        /// Whether the page can reach inside it: false for a closed shadow root, and for none.
+        let open: Bool
+        /// Whether it has a shadow root, open or closed.
+        let hasRoot: Bool
+        /// Whether it is displayed.
+        let shown: Bool
+        /// Whether it lies on the focused element, each edge within 4 px.
+        let over: Bool
+    }
+
+    /// The focused element's id; nil if it has none, as the body.
+    let active: String?
+    let activeTag: String?
+    let keys: [Key]
+    /// Each key-up the page's listener got.
+    let keyups: [String]
+    /// Each key the listener in the page's head, which captures on the window, heard.
+    let early: [String]
+    let clicks: [Click]
+    let focusCalls: [String]
+    /// How many ring elements the page holds.
+    let rings: Int
+    let ring: Ring?
+    let hash: String
+}
+
+/// The navigation script as the app builds it: with the bundled registry's hosts and the fixed list, and `extra`.
+private func appNavigation(skippingAlso extra: [String] = []) throws -> SpatialNavigation.Script {
+    try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: ServiceRegistry.bundled()) + extra)
+}
+
+/// A home window as the app makes it, shown as the app shows it: its surfaces get `navigation`, or the navigation
+/// script as the app builds it (`appNavigation()`), and only where the app gives it. `firstLoad` hears each surface's
+/// first page. The caller closes it with `closeWindow(of:)`.
+@MainActor
+private func navigationHome(
+    firstLoad: Finished, navigation given: SpatialNavigation.Script? = nil
+) throws -> HomeWindow {
+    let navigation = try given ?? appNavigation()
+    let home = HomeWindow(
+        feed: HomeStateFeed(.surfaceSample), onMessage: { _ in },
+        makeSurface: { id in
+            let surface = ServiceSurface(
+                id: id, store: .nonPersistent(), applicationName: nil,
+                navigation: SpatialNavigation.runs(in: id) ? navigation : nil)
+            surface.onFinish = { firstLoad.done() }
+            return surface
+        })
+    // Ordered front regardless too, so that it is on screen even if the app is not active.
+    NSApplication.shared.activate()
+    home.window.makeKeyAndOrderFront(nil)
+    home.window.orderFrontRegardless()
+    return home
+}
+
+/// Brings the `web` surface to the front of `home`, as a pinned link does, and loads `page` from `base` in it once it
+/// has loaded its first.
+@MainActor
+private func webSurface(
+    in home: HomeWindow, after firstLoad: Finished, on page: String, at base: URL?
+) async throws -> ServiceSurface {
+    home.show(.surface(id: Surfaces.web, link: "about:blank", resume: true))
+    try await firstLoad.wait()
+    let surface = try #require(home.front)
+    #expect(surface.id == Surfaces.web)
+    try await load(surface) { surface.webView.loadHTMLString(page, baseURL: base) }
+    return surface
+}
+
+/// Orders the home window out and closes its surfaces.
+@MainActor
+private func closeWindow(of home: HomeWindow) {
+    home.window.orderOut(nil)
+    for surface in home.aliveSurfaces.values {
+        surface.close()
+    }
+}
+
+/// What the navigation page saw once the element with the id `active` is focused, the row has had `clicks` clicks and
+/// the page's listener has had the key-up of `key` (empty for any focus or none), or after `navigationDeadline`: as
+/// the page wrote it, for failure messages, and read.
+@MainActor
+private func navigationRecord(
+    in surface: ServiceSurface, focusOn active: String = "", clicks: Int = 0, key: String = ""
+) async throws -> (json: String, record: NavigationRecord) {
+    let json = try await within(.seconds(10), "the navigation page's record") {
+        let json = try await surface.webView.callAsyncJavaScript(
+            "return await window.navigationRecord(active, clicks, key, deadline);",
+            arguments: ["active": active, "clicks": clicks, "key": key, "deadline": navigationDeadline],
+            contentWorld: .page)
+        return json as? String
+    }
+    let text = try #require(json, "the navigation page gave no record")
+    let record = try JSONDecoder().decode(NavigationRecord.self, from: Data(text.utf8))
+    return (json: text, record: record)
+}
+
+/// Whether the surface's page got the navigation script, seen from both sides: how many of the scripts in the content
+/// controller the surface gave its web view are it (`source`), and whether the script's own world has the mark the
+/// script sets first of all. And where the page is, for failure messages.
+private struct NavigationState: Sendable, CustomStringConvertible {
+    /// How many of the content controller's scripts are the navigation script.
+    let held: Int
+    /// How many scripts the content controller holds.
+    let scripts: Int
+    /// The mark in the world `SpatialNavigation.world`: true where the script ran; nil for no answer.
+    let loaded: Bool?
+    /// The page's `location.href`.
+    let page: String
+
+    var description: String {
+        let mark = loaded.map { (loaded: Bool) -> String in "\(loaded)" } ?? "no answer"
+        let holds = "the content controller holds the navigation script \(held) time(s) among \(scripts) script(s)"
+        return "\(holds); the script's world says it was loaded: \(mark); the page is at \(page)"
+    }
+}
+
+/// How many of the scripts the surface's content controller holds are the navigation script (`source`).
+@MainActor
+private func navigationScripts(in surface: ServiceSurface, source: String) -> Int {
+    surface.heldScripts.filter { (script: WKUserScript) -> Bool in script.source == source }.count
+}
+
+/// `navigationScripts(in:source:)` once it is `count`, or as it is after 5 s.
+@MainActor
+private func navigationScripts(in surface: ServiceSurface, source: String, reaching count: Int) async -> Int {
+    let clock = ContinuousClock()
+    let end = clock.now + .seconds(5)
+    var held = navigationScripts(in: surface, source: source)
+    while held != count, clock.now < end {
+        try? await Task.sleep(for: .milliseconds(20))
+        held = navigationScripts(in: surface, source: source)
+    }
+    return held
+}
+
+/// Whether the surface has allowed more main-frame navigation actions than `count` within 5 s: whether WebKit asked.
+@MainActor
+private func mainFrameActionAllowed(in surface: ServiceSurface, after count: Int) async -> Bool {
+    let clock = ContinuousClock()
+    let end = clock.now + .seconds(5)
+    while surface.allowedMainFrameActions <= count, clock.now < end {
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return surface.allowedMainFrameActions > count
+}
+
+/// A page with a frame in it, which loads from `https://127.0.0.1:1/`: WebKit asks about that frame's navigation, at a
+/// host the app's navigation script runs on. WebKit then refuses port 1 itself, before any connection is made.
+private let framedPage = """
+    <!DOCTYPE html>
+    <html><body><iframe src="https://127.0.0.1:1/"></iframe></body></html>
+    """
+
+/// A socket on the loopback address that listens and never accepts: a load from it waits, making no page, until it
+/// is stopped, as from a host that never answers. `stop()` closes it.
+private struct SilentServer {
+    let port: UInt16
+    private let descriptor: Int32
+
+    init() throws {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr = in_addr(s_addr: UInt32(0x7F00_0001).bigEndian)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        // Any free port, then the one the system chose.
+        let listening = withUnsafeMutablePointer(to: &address) { (inet: UnsafeMutablePointer<sockaddr_in>) -> Bool in
+            inet.withMemoryRebound(to: sockaddr.self, capacity: 1) { (named: UnsafeMutablePointer<sockaddr>) -> Bool in
+                bind(descriptor, named, length) == 0 && listen(descriptor, 8) == 0
+                    && getsockname(descriptor, named, &length) == 0
+            }
+        }
+        guard listening else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            close(descriptor)
+            throw error
+        }
+        self.descriptor = descriptor
+        port = UInt16(bigEndian: address.sin_port)
+    }
+
+    func stop() {
+        close(descriptor)
+    }
+}
+
+/// The surface's `NavigationState` once its page has loaded, each question answered within 5 s.
+@MainActor
+private func navigationState(of surface: ServiceSurface, source: String) async throws -> NavigationState {
+    let scripts = surface.heldScripts
+    let held = navigationScripts(in: surface, source: source)
+    let loaded = try await within5s("the navigation script's mark in its world") {
+        let mark = try await surface.webView.callAsyncJavaScript(
+            "return globalThis.mmcNavigationLoaded === true;", arguments: [:],
+            contentWorld: WKContentWorld.world(name: SpatialNavigation.world))
+        return mark as? Bool
+    }
+    let page = try await within5s("the page's address") {
+        let href = try await surface.webView.callAsyncJavaScript(
+            "return location.href;", arguments: [:], contentWorld: .page)
+        return href as? String
+    }
+    return NavigationState(held: held, scripts: scripts.count, loaded: loaded, page: page ?? "unknown")
 }
 
 /// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.

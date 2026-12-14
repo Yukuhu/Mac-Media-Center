@@ -566,7 +566,15 @@ the one above (T2):
    only full screen elsewhere (T2-F7).
 2. **Generic spatial navigation**: tag pointer-style elements as focusable and move focus by geometry. The WICG
    polyfill is archived and js-spatial-navigation dormant; Norigin's framework-agnostic core needs explicit
-   registration (T2-F10). **[builder]**: write a small DOM scanner, or adapt one.
+   registration (T2-F10). **[builder]**: write a small DOM scanner, or adapt one. Built as a small scanner of our own
+   ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), owner, 2026-12-13). It runs only
+   in the `web` surface, for websites outside the catalogue. The surface loads it into no page on a host a catalogue
+   website claims, nor on a fixed list: Disney+, Prime Video and Amazon's storefronts, DAZN, Apple TV+'s web app, and
+   YouTube's players. In a few cases, listed in
+   [that design's limits](2026-12-13-generic-spatial-navigation-design.md#limits-for-the-owner-to-look-at), keeping
+   it out rests on WebKit behaviour Apple does not document; where that fails, the script is loaded into the page and
+   stops at once, before it listens to a key or changes the page; the owner accepts that risk (2026-12-14). No
+   catalogue service gets it before its terms are reviewed and allow it (D18), and Netflix never (§11.3).
 3. **Pointer mode** (§9.4) when nothing else works.
 
 Helpers also report now-playing (media element, Media Session) and detect a focused text field (to open the on-screen keyboard, §9.4).
