@@ -8,7 +8,7 @@ marks what the owner decided on 2026-12-14; everything marked **[designer's call
 ## Why
 
 Home Control plays to the Mac through the Jellyfin session of the Mac's jellyfin-web. Its next change, the launch
-recipe (built on a branch there, not merged yet), also opens Jellyfin with `mmc:jellyfin` when it finds no session, and
+recipe (its pull request 295, not merged yet), also opens Jellyfin with `mmc:jellyfin` when it finds no session, and
 waits at most 12 s for one. Its design names two states in which a play still fails, both the Mac's to fix:
 
 1. **The screen is off with Jellyfin in front.** The session is open, so Home Control sends `PlayNow` and nothing
@@ -108,8 +108,15 @@ The owner picked A.
   server's address is the page's own origin. It returns one word. The MMC still never sees the token.
 - **Seen in the log, and in `mmc-sim`:** the host reports that it loads the page afresh, before it shows it.
 
-Within Home Control's 12 s: the question takes about 10 ms on a healthy network and at most 2 s, and a fresh load had
-its session after 0.3 s in Chromium. A Mac's WebKit will be slower; how much is for the check by hand.
+**Within Home Control's 12 s.** Home Control sends `mmc:jellyfin` once, again every 2 s only while the Mac does not
+report `currentApp = jellyfin`, and once more after its connection to the Mac was lost.
+
+- Every such link asks, also one that finds Jellyfin in front already: the first link may be the only one.
+- The question takes about 10 ms on a healthy network, and a fresh load had its session after 0.3 s in Chromium. A
+  Mac's WebKit will be slower; how much is for the check by hand.
+- The host asks before it shows Jellyfin, so `currentApp = jellyfin` comes that much later than today: at most 2 s,
+  when the page gives no answer. A link Home Control sends again meanwhile finds the page loading, and changes
+  nothing (J22, step 1).
 
 ## mmc-sim
 
