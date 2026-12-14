@@ -492,12 +492,12 @@ Where one changes a line the owner approved above, it says so.
     state, and checks that the Netflix page has no mark while the load away from it waits. If that navigation never
     arrives (it fails, is stopped, becomes a download, or gets a response WebKit cannot show), the surface does not
     set the controller back, so the controller keeps the script until the next navigation. By WebKit's source, as
-    far as it was read, an ordinary failure or stop commits no page, so the skipped page stays (G21). On CI's macOS job, a load to a port
-    WebKit blocks, started and stopped, left `about:blank` instead, with the script: that is not the skipped page.
-    Whatever page WebKit keeps showing, the in-page check stands behind a skipped one. If the skipped page makes a
-    new document without a navigation (`document.open()` and a new root element) while the controller holds the
-    script, WebKit may run the scripts at document start again: its source does so when a document element becomes
-    available (`HTMLConstructionSite`). Apple does not say, and no test makes it.
+    far as it was read, an ordinary failure or stop commits no page, so the skipped page stays (G21). On CI's macOS
+    job, a load to a port WebKit blocks, started and stopped, left `about:blank` instead, with the script: that is
+    not the skipped page. Whatever page WebKit keeps showing, the in-page check stands behind a skipped one. If the
+    skipped page makes a new document without a navigation (`document.open()` and a new root element) while the
+    controller holds the script, WebKit may run the scripts at document start again: its source does so when a
+    document element becomes available (`HTMLConstructionSite`). Apple does not say, and no test makes it.
 
   Now decided by the surface:
   - a fragment, or any other action that makes no page, while a skipped page is on its way: the hold fails closed
