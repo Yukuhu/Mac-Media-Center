@@ -147,7 +147,9 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
 ## Out of scope
 
 - `play` from the MMC's home screen, and the feed (Phase 3, §12.2).
-- Home Control's launch recipe that opens Jellyfin when no session is open (Home Control, §14.5).
+- Home Control's launch recipe that opens Jellyfin when no session is open (Home Control, §14.5). It is still to
+  come there: Home Control's first Jellyfin change for the Mac, merged on 2026-12-14, plays to a session that is
+  open, and says that it can't play when there is none.
 - jellyfin-web's device profile through NativeShell, and a native player (§12.3).
 
 ## Decisions made here [designer's call]

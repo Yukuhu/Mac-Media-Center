@@ -26,8 +26,12 @@ without a Jellyfin server:
   Each of these talks to a Jellyfin server, and jellyfin-web's credential handling has to be built and checked against
   one.
 
-Home Control's side (§14.5, §14.9) is in its own repository: it sends `jellyfin` and approves codes. Until it does, the
-tile shows the "not set up" screen. That is the honest state of a Mac whose Home Control knows no Jellyfin.
+Home Control's side (§14.5, §14.9) is in its own repository: it sends `jellyfin`, approves codes and links the Mac's
+Jellyfin device as the Mac's session. It was merged there on 2026-12-14 (pull request 294; its design is
+`docs/superpowers/specs/2026-12-13-mac-jellyfin-design.md` in that repository) and comes with Home Control's first
+release after v0.23.1. With an older Home Control, or one that knows no Jellyfin, the tile shows the "not set up"
+screen: the honest state of such a Mac. Home Control does not yet open Jellyfin on a Mac that has no session
+(§14.5's launch recipe, its next change).
 
 ## Goals
 
@@ -68,7 +72,7 @@ can be approved from any signed-in Jellyfin app.
 | HC → MMC | `jellyfin` | `serverUrl` (the device-facing base URL, `http` or `https`, no query, fragment or user info), `serverId`, `userId` | After `welcome`, when both list `jellyfin.v1`; again whenever they change |
 | MMC → HC | `jellyfinQuickConnect` | `id` (integer), `code` (the code Jellyfin issued, 6 digits today) | The MMC started Quick Connect and asks HC to approve the code (part 2) |
 | HC → MMC | `jellyfinQuickConnectResult` | `id` (the request's), `ok`, `reasonCode` and `reason` when not ok | HC's answer, within its request timeout |
-| MMC → HC | `jellyfinClient` | `deviceId` (the MMC's Jellyfin device id), `userId` (the signed-in user) | After a Jellyfin sign-in, and after every `welcome` while signed in (part 2) |
+| MMC → HC | `jellyfinClient` | `deviceId` (the MMC's Jellyfin device id), `userId` (the signed-in user) | After a Jellyfin sign-in, and whenever a `jellyfin` names the server and user the MMC is signed in as, which Home Control sends after every `welcome` (part 2) |
 
 - `jellyfinQuickConnectResult.reasonCode`:
   - `notSignedIn`: HC has no Jellyfin credential;

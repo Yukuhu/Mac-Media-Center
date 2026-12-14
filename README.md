@@ -159,7 +159,9 @@ and its page's title is never read: Home Control hears whether it plays.
 
 **Jellyfin** opens the server's own web app, laid out for a TV, once Home Control has named its server
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-design.md), protocol feature `jellyfin.v1`). The Mac keeps the
-server, so the tile works while Home Control is away; until then, OK on the tile says where to turn Jellyfin on. Links
+server, so the tile works while Home Control is away; until then, OK on the tile says where to turn Jellyfin on. Home
+Control names its server, approves the sign-in and plays to the Mac from its first release after v0.23.1 (merged there
+on 2026-12-14); it does not yet open Jellyfin on a Mac whose Jellyfin is not loaded. Links
 from Home Control on the server open there too. A plain-`http` server must be named by its address or a `.local` name;
 macOS asks once whether the app may use the local network. The first time, the Mac signs in to Jellyfin through Home
 Control ([design](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md)): the TV shows a Quick Connect code,
