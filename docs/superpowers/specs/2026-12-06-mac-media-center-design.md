@@ -1,8 +1,13 @@
 # Mac Media Center: Concept and Design
 
 **Date:** 2026-12-06
-**Status:** Accepted design (approved by the owner on 2026-12-06). The protocol core and the Linux simulator are built
-(pre-alpha); the Mac app is not. Home Control's Mac adapter shipped in Home Control v0.22.0. Open: Q-A (§23).
+**Status:** Accepted design (approved by the owner on 2026-12-06). Built so far, all of it pre-alpha: the protocol
+core, the Linux simulator, and the Mac app's and the TV screens' side of Phases 1 to 3 and of part of Phase 4; the
+designs beside this one say what each built and what it left. CI builds and tests it on macOS, but none of it has
+been checked by hand on a Mac mini with a TV: Phase 0 and Q-A (§23) are still open. In Home Control: the Mac
+adapter (v0.22.0), the rows and requests (v0.23.0), and Jellyfin's server message, code approval and session link
+(merged on 2026-12-14, with its first release after v0.23.1). Still to come in Home Control: opening Jellyfin on a
+Mac that has no session (§14.5), volume and power through another device (§14.6) and `WEB_PAGES` (§14.8).
 **Covers two codebases:** the new Mac Media Center app (this repository) and the changes it needs in Home Control
 (GitHub `Yukuhu/home-control`).
 **Research behind it:** `docs/research/2026-12-06/` (finding ids such as T1-F20 refer to those files; see §25).

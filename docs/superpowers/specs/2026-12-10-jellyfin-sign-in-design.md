@@ -66,8 +66,9 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
 - **Home Control's answer:** an `ok` changes nothing (the polling sees the approval). A failure keeps the code on the
   TV, with what to do instead: approve it in another Jellyfin app under Quick Connect, until it expires. Without an
   answer in time, the same.
-- **`jellyfinClient`** goes after a sign-in, and after every `welcome` on a `jellyfin.v1` connection while signed in
-  as its user.
+- **`jellyfinClient`** goes after a sign-in, and whenever Home Control's `jellyfin` names the server and the user the
+  MMC is signed in as (`HomeHost.heard`). Home Control sends `jellyfin` after every `welcome` on a `jellyfin.v1`
+  connection, so it hears the device on each one; a Home Control that names no server hears none.
 - **The token** passes through the MMC once, from Jellyfin to the page. It is never logged, printed (mmc-sim prints
   the user and device only), kept in settings, or shown.
 

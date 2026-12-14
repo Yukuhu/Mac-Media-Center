@@ -108,7 +108,9 @@ such a connection. Anything else is ignored, as an unknown message is.
   HC is away. There is no message that forgets it.
 - **`jellyfinQuickConnect`** asks HC to approve a code with its own Jellyfin credential. HC answers with
   `jellyfinQuickConnectResult` carrying the same `id`, within its request timeout.
-- **`jellyfinClient`** comes after a Jellyfin sign-in on the Mac, and after every `welcome` while signed in.
+- **`jellyfinClient`** comes after a Jellyfin sign-in on the Mac, and whenever the MMC hears a `jellyfin` that names
+  the server and the user it is signed in as. HC sends `jellyfin` after every `welcome`, so it hears the Mac's
+  device on every connection while the Mac is signed in. A Mac that is told no server does not send it.
 - **Secrets.** A Quick Connect code is a short-lived secret: neither side logs it. The MMC logs a server URL without
   its path.
 
