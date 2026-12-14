@@ -35,8 +35,9 @@ public final class ServiceSurface: NSObject {
     private let navigation: SpatialNavigation.Script?
     /// `navigation` as a user script, in `navigationWorld`.
     private let navigationUserScript: WKUserScript?
-    /// Whether the content controller holds `navigationUserScript`: only while the main frame goes to, or shows, a
-    /// page the script runs on (`holdNavigation(for:)`).
+    /// Whether the content controller holds `navigationUserScript`: exactly when the last main-frame navigation the
+    /// surface allowed goes to a page the script runs on (`holdNavigation(for:)`). A page already shown keeps what it
+    /// was loaded with, even when that navigation never arrives.
     private var holdsNavigation = false
 
     /// - Parameters:

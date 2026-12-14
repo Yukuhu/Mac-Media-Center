@@ -358,7 +358,9 @@ Where one changes a line the owner approved above, it says so.
 - **G21, the surface keeps the script out of a skipped host's page, changing "at every load" in "Where".** This is
   how the owner's ruling below is built **[owner, 2026-12-13]**.
   - The `web` surface keeps its other scripts and the navigation script apart. Its content controller holds the
-    navigation script only while the main frame goes to, or shows, a page the script runs on.
+    navigation script exactly when the last main-frame navigation the surface allowed goes to a page the script runs
+    on. A page already shown keeps what it was loaded with, even when that navigation never arrives (the macOS test
+    checks it).
   - In `webView(_:decidePolicyFor:)` (the navigation action), for a main-frame navigation it allows, the surface
     makes the controller hold the script exactly when the destination's host is not skipped (G13), before it answers
     `.allow`. It removes every script and adds back the others, in their order, with the navigation script or
