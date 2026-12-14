@@ -417,9 +417,10 @@ import WebKit
     /// script, and the script's own world says it never ran there; the page gets ↓ as it would without it. A website
     /// outside the catalogue, next in the same surface, has the script back, and its ↓ moves the focus: so the
     /// controller's change applies to the page the navigation loads, both ways. Netflix again, its host written with
-    /// a trailing dot, which WebKit keeps, is without it again. Last, a load away from Netflix that is allowed but
-    /// never arrives puts the script back in the controller, and not into the Netflix page still shown: the change
-    /// does not apply to the page being left.
+    /// a trailing dot, which WebKit keeps, is without it again, though a frame in it loads from a host the script runs
+    /// on: only the main frame's navigations change what the controller holds. Last, a load away from Netflix that is
+    /// allowed but never arrives puts the script back in the controller, and not into the Netflix page still shown: the
+    /// change does not apply to the page being left.
     @Test func aCatalogueServicesPageInTheWebSurfaceGetsNoNavigation() async throws {
         let firstLoad = Finished(what: "the surface's first page")
         let home = try navigationHome(firstLoad: firstLoad)
@@ -454,8 +455,9 @@ import WebKit
         #expect(atFirst.rings == 1, "at the website: \(site)")
         #expect(atFirst.keys.isEmpty, "at the website: \(site)")
 
+        // WebKit asks about the frame's navigation before it loads it, so before the page has finished loading.
         let again = URL(string: "https://WWW.NETFLIX.COM./browse")
-        try await load(surface) { surface.webView.loadHTMLString(navigationPage, baseURL: again) }
+        try await load(surface) { surface.webView.loadHTMLString(framedPage, baseURL: again) }
         let atNetflixAgain = try await navigationState(of: surface, source: source)
         #expect(atNetflixAgain.held == 0, "at Netflix again: \(atNetflixAgain)")
         #expect(atNetflixAgain.loaded == false, "at Netflix again: \(atNetflixAgain)")
@@ -1043,6 +1045,13 @@ private func mainFrameActionAllowed(in surface: ServiceSurface, after count: Int
     }
     return surface.allowedMainFrameActions > count
 }
+
+/// A page with a frame in it, which loads from `https://127.0.0.1:1/`: WebKit asks about that frame's navigation, at a
+/// host the app's navigation script runs on, and the load then fails at once, as nothing may listen at port 1.
+private let framedPage = """
+    <!DOCTYPE html>
+    <html><body><iframe src="https://127.0.0.1:1/"></iframe></body></html>
+    """
 
 /// A socket on the loopback address that listens and never accepts: a load from it waits, making no page, until it
 /// is stopped, as from a host that never answers. `stop()` closes it.
