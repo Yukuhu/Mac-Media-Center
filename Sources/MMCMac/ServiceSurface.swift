@@ -26,7 +26,8 @@ public final class ServiceSurface: NSObject {
     /// The origin of the plain-`http` link `load(_:)` last loaded, nil if it was none: the main frame may stay on it
     /// (`SurfaceNavigation`). Only the Jellyfin server's links are plain `http`.
     private(set) var plainHTTPOrigin: String?
-    /// The content controller the web view was made with: it holds the scripts below.
+    /// The content controller the surface gives its web view, made and assigned before the web view as Apple's
+    /// `WKUserContentController` page says: it holds the scripts below.
     private let contentController: WKUserContentController
     /// Every script the surface runs, in the order given, the navigation script among them if there is one.
     private let scripts: [WKUserScript]
@@ -60,7 +61,8 @@ public final class ServiceSurface: NSObject {
         if keptAlive {
             configuration.preferences.inactiveSchedulingPolicy = WKPreferences.InactiveSchedulingPolicy.none
         }
-        let controller = configuration.userContentController
+        let controller = WKUserContentController()
+        configuration.userContentController = controller
         var scripts: [WKUserScript] = []
         let playback = PlaybackRelay()
         if let playbackScript {
@@ -321,11 +323,18 @@ public final class ServiceSurface: NSObject {
 }
 
 extension ServiceSurface {
+    /// The scripts the content controller holds now, in its order; for tests.
+    var heldScripts: [WKUserScript] {
+        contentController.userScripts
+    }
+
     /// Makes the content controller hold the navigation script exactly when it runs on a page at `url`, where the main
-    /// frame is about to go, and every other script as before, in their order. Called as a navigation is allowed:
-    /// WebKit asks before it loads anything, and runs a script at document start, once the new page's document
-    /// element exists. A page already shown keeps the scripts it was loaded with. A surface without the navigation
-    /// script, as the Jellyfin surface, is never touched
+    /// frame is about to go, and every other script as before, in their order. Called as a main-frame navigation is
+    /// allowed: Apple's documentation says WebKit asks "before it attempts to load any content", and that a script at
+    /// document start runs "after the creation of the webpage's document element". It does not say when a change to
+    /// the controller takes effect: the macOS tests check that it applies to the page the navigation loads, and not to
+    /// the page being left. Where it would not, the script's own check of the host is the second guard. A surface
+    /// without the navigation script, as the Jellyfin surface, is never touched
     /// (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md, G21).
     private func holdNavigation(for url: URL?) {
         guard let navigation, let navigationUserScript else { return }
