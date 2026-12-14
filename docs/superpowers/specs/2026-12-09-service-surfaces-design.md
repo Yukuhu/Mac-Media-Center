@@ -54,12 +54,11 @@ path: each service in its own web view on the TV, its sign-in kept, driven by th
   - Since [generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md) (owner, 2026-12-13), the `web`
     surface runs §11.2's generic layer for websites outside the catalogue: the remote's arrows move a focus ring
     between a page's clickable things, and OK clicks the focused one.
-  - WebKit injects the script into every page of the `web` surface, so a catalogue service's page that a link leads
-    to gets it too, Netflix's included. On every host a catalogue website claims, and on a fixed list, it reads the
-    host and stops before it listens to a key or changes the page.
-  - Whether that stop meets D18, and the README's promise that nothing will be injected into Netflix's pages, is the
-    owner's call ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), "Limits for the owner
-    to look at").
+  - **[owner, 2026-12-13]** Nothing is injected into Netflix's pages, as the README promises. The `web` surface
+    loads the script into no page on a host a catalogue website claims, nor on a fixed list, Netflix's included, even
+    where a website's link leads: it decides as it allows each main-frame navigation. Should the script run on such a
+    host all the same, it reads the host and stops before it listens to a key or changes the page, a second guard
+    ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), G13 and G21).
 - **Typing into a service with the on-screen keyboard.** A keyboard attached to the Mac types into the service, which
   is enough to sign in during setup (§17).
 - **Netflix, Disney+, Jellyfin, the Chromium helper and handoff** (Steam, §11.4): their tiles still only log.
@@ -241,7 +240,7 @@ A website tile's `open` line and the hub's `openLink` line print as before.
 | V6 | At most 3 surfaces stay alive, least recently used closed first; leaving one pauses its media |
 | V7 | Each service has its own persistent data store, by a UUID kept in the user defaults; `web`'s is not persistent |
 | V8 | A Safari-style user agent from the installed Safari's version |
-| V9 | No helper scripts on a catalogue website until the terms-of-use review (D18). Websites outside the catalogue get the generic layer in the `web` surface, which stops at once on every catalogue host ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md); this second half **[owner, 2026-12-13]**) |
+| V9 | No helper scripts on a catalogue website until the terms-of-use review (D18). Websites outside the catalogue get the generic layer in the `web` surface, which loads it into no catalogue host's page ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md); this second half **[owner, 2026-12-13]**) |
 | V10 | A pairing prompt takes a player out of full screen, which on macOS covers the overlay **[owner, 2026-12-12]** |
 | V11 | Leaving a surface takes its player out of full screen first, so that WebKit's window does not stay over the home screen **[owner, 2026-12-12]** |
 
