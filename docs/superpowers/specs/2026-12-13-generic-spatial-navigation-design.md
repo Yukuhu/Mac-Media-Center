@@ -101,6 +101,12 @@ field the arrows cannot type in); a script that reaches a catalogue service's pa
 4. A form with a `select`: ← and → choose its option, OK does not submit the form, and ↓ leaves it. With nothing below
    it, ↓ goes to WebKit, which opens the select's menu on the Mac: whether the remote's keys can work that menu is
    unknown, and if they cannot, the select's ↓ and ↑ should be kept from WebKit too **[designer's call]**.
+5. A website with a link to Netflix: OK on it opens Netflix's page in the `web` surface with no focus ring, and ↓ does
+   there what it does without the script. No test follows such a link: it may continue in a new web process (G21)
+   **[designer's call]**.
+6. Jellyfin signs in, browses and plays as before: every surface, Jellyfin's included, now answers WebKit's question
+   about a response, as WebKit would without the method, and no macOS test reaches that method (G21)
+   **[designer's call]**.
 
 ## Left to the builder
 
@@ -395,9 +401,9 @@ Where one changes a line the owner approved above, it says so.
     `NavigationState` does without the method; Apple's page on `response` says that allowing a type WebKit cannot
     show makes the navigation fail.
   - A page already shown keeps what it was loaded with while the navigation away from it waits. The macOS test
-    checks it, though CI has not yet run that check: while a load from a loopback socket that never answers waits,
-    the Netflix page has no mark. Once that load is stopped, the test checks only that the web view does not show
-    Netflix's page with the mark.
+    checks it, and CI's macOS job has passed it: while a load from a loopback socket that never answers waits, the
+    controller holds the script and the Netflix page has no mark. Once that load is stopped, the test checks only
+    that the web view does not show Netflix's page with the mark.
   - What the web view shows when that navigation never arrives depends on how it ends. On CI's macOS job, a load
     from the Netflix page to `https://127.0.0.1:1/` was started and then stopped. The web view then showed
     `about:blank`, not the Netflix page, and that empty page had the script and its mark. `about:blank` has no host,
@@ -443,8 +449,9 @@ Where one changes a line the owner approved above, it says so.
     [`addUserScript(_:)`](https://developer.apple.com/documentation/webkit/wkusercontentcontroller/adduserscript(_:))
     even calls its parameter the script to add "to the web view's current page". The macOS test checks it both ways,
     for a change made at an action: the change applies to the page the allowed navigation loads, and not to the page
-    being left. CI's macOS job has shown the first: no script and no mark at Netflix, both at a website. The second
-    is the test's last step, which CI has not yet run with a load that waits; until it does, that is not verified.
+    being left. CI's macOS job has shown both: no script and no mark at Netflix, both at a website, and no mark in
+    the Netflix page while a load away from it waits, with the script in the controller. Each comes from a page
+    given as data, and one run; a link a page follows is not exercised ("Not done").
     Nor does Apple say which navigations get an action or a response question. By WebKit's source, data it is given
     (`loadHTMLString`) is shown without a response question (`DocumentLoader::responseReceived`), and every page the
     macOS tests check comes from such data. So a change made at a response is never exercised on macOS.
