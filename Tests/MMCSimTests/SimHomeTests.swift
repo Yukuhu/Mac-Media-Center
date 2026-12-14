@@ -332,6 +332,25 @@ import Testing
         }
     }
 
+    @Test func powerOverASurfacePrintsItsPauseBeforeTheDisplaySleeps() async throws {
+        // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12
+        try await withSimulator(home: true) { sim in
+            sim.page(.open(appID: "youtube"))
+            try await sim.waitForLine("the front line") { $0 == #"{"event":"front","surface":"youtube"}"# }
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            let sleep = #"{"action":"sleep","event":"display"}"#
+            try await sim.waitForLine("the sleep line") { $0 == sleep }
+            let paused = try #require(sim.output.firstIndex(of: #"{"event":"pause","surface":"youtube"}"#))
+            #expect(paused < (sim.output.firstIndex(of: sleep) ?? -1))
+        }
+        // On the home screen nothing pauses.
+        try await withSimulator(home: true) { sim in
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            try await sim.waitForLine("the sleep line") { $0 == #"{"action":"sleep","event":"display"}"# }
+            #expect(!sim.output.contains { $0.contains(#""event":"pause""#) })
+        }
+    }
+
     @Test func aLongPressOfOKShowsThePointerOverTheServiceAndBackHidesIt() async throws {
         try await withSimulator(home: true) { sim in
             sim.page(.open(appID: "youtube"))

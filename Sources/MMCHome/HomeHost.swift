@@ -152,6 +152,9 @@ public final class HomeHost: Sendable {
         case refresh(RefreshRequest)
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
+        /// The screen turns off: the surface `surface`, which is in front, pauses, as it does when it leaves the front
+        /// (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12). The host does not wait for it.
+        case pause(surface: String)
         /// A volume key's result, as the overlay's indicator shows it.
         case volume(VolumeIndicator)
     }
@@ -858,10 +861,12 @@ public final class HomeHost: Sendable {
                 restartIdle()
             }
             await reported.report { $0.powerOn = !asleep }
+            if asleep { pauseFront() }
         }
     }
 
-    /// Off is display sleep: Home Control hears it first, while the Mac can still tell it.
+    /// Off is display sleep, and a pause for the surface in front: Home Control hears it first, while the Mac can
+    /// still tell it.
     private func turnOff() async {
         let wasOn = screenOn.withLock { on in
             defer { on = false }
@@ -871,7 +876,17 @@ public final class HomeHost: Sendable {
         idle.stop()
         router.stop()
         await reported.report { $0.powerOn = false }
+        pauseFront()
         await platform.display(.sleep)
+    }
+
+    /// The screen turns off: the surface in front pauses, so that nothing plays unseen, and a start in Jellyfin after
+    /// it is a new one (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12). Nothing pauses
+    /// with the home screen in front, whose surface paused as it left, or with an app handed over to, which the MMC
+    /// cannot pause.
+    private func pauseFront() {
+        guard let surface = feed.state.service else { return }
+        platform.report(.pause(surface: surface))
     }
 
     /// On wakes the display, then tells Home Control.
@@ -1564,6 +1579,7 @@ extension HomeHost.Event: CustomStringConvertible {
         case .preview(let request): "preview \(request.id) from \(request.source)"
         case .refresh(let request): "refresh \(request.id): row \(request.rail) of \(request.source)"
         case .command(let command): "native command \(command.rawValue)"
+        case .pause(let surface): "pause \(surface): the screen turns off"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"
         }
