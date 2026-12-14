@@ -73,6 +73,11 @@ import Testing
         #expect(origin(of: "http://[::1]:8096/web/") == "http://[::1]:8096")
     }
 
+    @Test func aPauseForAScreenThatTurnsOffNamesTheSurface() {
+        // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md
+        #expect(hostEventLine(.pause(surface: "jellyfin")) == #"{"event":"pause","surface":"jellyfin"}"#)
+    }
+
     @Test func theSimulatorsOwnLinesAreJsonToo() {
         #expect(
             listeningLine(port: 47800, fingerprint: "AB12")

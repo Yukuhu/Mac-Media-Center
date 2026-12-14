@@ -4,6 +4,19 @@ import Testing
 
 @testable import MMCHome
 
+/// Opens the YouTube tile of the sample's Apps row, and waits until its surface is in front.
+private func openYouTube(_ host: HostHarness) async throws {
+    host.page(.open(appID: "youtube"))
+    try await host.wait(for: "YouTube in front") { records in
+        records.contains { if case .event(.front(.surface(id: "youtube", _, _))) = $0 { true } else { false } }
+    }
+}
+
+/// The surfaces the host had paused because the screen turned off, in order.
+private func pauses(_ records: [Record]) -> [String] {
+    records.compactMap { if case .event(.pause(let surface)) = $0 { surface } else { nil } }
+}
+
 /// Power, display and volume (docs/superpowers/specs/2026-12-09-power-display-volume-design.md).
 @Suite struct OutputVolumeTests {
     @Test func theVolumeKeysStepBySixteenthsAndUnmute() {
@@ -110,6 +123,93 @@ import Testing
             #expect(try await host.idleSleeper.advance() == .seconds(3600))
             try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
             #expect(host.records == [.power(on: false), .display(.sleep)])
+        }
+    }
+
+    // The screen turning off pauses the surface in front (W12 of
+    // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md).
+
+    @Test func theScreenTurningOffPausesTheSurfaceInFront() async throws {
+        try await withHost { host in
+            try await openYouTube(host)
+            let before = host.records.count
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            // Home Control hears `off` first, then the surface pauses, then the display sleeps.
+            #expect(
+                Array(host.records.dropFirst(before)) == [
+                    .event(.command(.power)), .power(on: false), .event(.pause(surface: "youtube")), .display(.sleep),
+                ])
+        }
+    }
+
+    @Test func theIdleTimeAndTheDisplaysOwnSleepPauseItToo() async throws {
+        try await withHost { host in
+            try await openYouTube(host)
+            let before = host.records.count
+            _ = try await host.idleSleeper.advance()
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            #expect(
+                Array(host.records.dropFirst(before)) == [
+                    .power(on: false), .event(.pause(surface: "youtube")), .display(.sleep),
+                ])
+        }
+        try await withHost { host in
+            try await openYouTube(host)
+            let before = host.records.count
+            host.host.displayChanged(asleep: true)
+            try await host.wait(for: "the pause") { $0.contains(.event(.pause(surface: "youtube"))) }
+            // The display sleeps already: the host only tells Home Control and pauses.
+            #expect(Array(host.records.dropFirst(before)) == [.power(on: false), .event(.pause(surface: "youtube"))])
+        }
+    }
+
+    @Test func nothingPausesWithTheHomeScreenOrAHandoffInFront() async throws {
+        // The home screen in front.
+        try await withHost { host in
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            #expect(pauses(host.records).isEmpty)
+        }
+        // Another app in front, by handoff: the MMC cannot pause it.
+        try await withHost { host in
+            host.host.feed.update { $0.apps.append(AppTile(id: "steam", name: "Steam", icon: "gamepad", opens: .app)) }
+            host.page(.open(appID: "steam"))
+            try await host.wait(for: "the handoff") { records in
+                records.contains { if case .event(.front(.handoff(id: "steam", _, _))) = $0 { true } else { false } }
+            }
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            #expect(pauses(host.records).isEmpty)
+        }
+        // Home left the surface, which paused as it left the front.
+        try await withHost { host in
+            try await openYouTube(host)
+            host.press("HOME")
+            try await host.wait(for: "the home screen in front") { $0.contains(.event(.front(.home))) }
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            #expect(pauses(host.records).isEmpty)
+        }
+    }
+
+    @Test func eachTurningOffPausesOnce() async throws {
+        try await withHost { host in
+            try await openYouTube(host)
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.press("POWER")
+            try await host.wait(for: "the display awake") { $0.contains(.power(on: true)) }
+            #expect(pauses(host.records).count == 1)
+            host.press("POWER")
+            try await host.wait(for: "the display asleep again") { records in
+                records.filter { $0 == .display(.sleep) }.count == 2
+            }
+            #expect(pauses(host.records).count == 2)
+            // Off already: the display's own word that it sleeps pauses nothing more.
+            host.host.displayChanged(asleep: true)
+            try await host.waitForThePowerTask()
+            #expect(pauses(host.records).count == 2)
         }
     }
 

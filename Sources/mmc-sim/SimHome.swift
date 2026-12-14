@@ -58,6 +58,7 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .setupFinished(let startAtLogin): setupFinishedLine(startAtLogin: startAtLogin)
     case .engine(let id, let engine): settingLine(engine: engine, for: id)
     case .command(let command): commandLine(command)
+    case .pause(let surface): pauseLine(surface: surface)
     case .volume(let indicator): volumeLine(indicator)
     case .jellyfinSignIn(let card): jellyfinSignInLine(card)
     case .jellyfinSignedIn(let record, let deviceId): jellyfinSignedInLine(record, deviceId: deviceId)
