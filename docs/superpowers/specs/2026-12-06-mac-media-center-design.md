@@ -570,7 +570,10 @@ the one above (T2):
    ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), owner, 2026-12-13). It runs only
    in the `web` surface, for websites outside the catalogue. The surface loads it into no page on a host a catalogue
    website claims, nor on a fixed list: Disney+, Prime Video and Amazon's storefronts, DAZN, Apple TV+'s web app, and
-   YouTube's players; should it run on one, it stops at once. No catalogue service gets it before its terms are
+   YouTube's players. In a few cases, listed in
+   [that design's limits](2026-12-13-generic-spatial-navigation-design.md#limits-for-the-owner-to-look-at), keeping
+   it out rests on WebKit behaviour Apple does not document; where that fails, the script is loaded into the page and
+   stops at once, before it listens to a key or changes the page. No catalogue service gets it before its terms are
    reviewed and allow it (D18), and Netflix never (§11.3).
 3. **Pointer mode** (§9.4) when nothing else works.
 

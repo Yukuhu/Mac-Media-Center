@@ -55,10 +55,14 @@ path: each service in its own web view on the TV, its sign-in kept, driven by th
     surface runs §11.2's generic layer for websites outside the catalogue: the remote's arrows move a focus ring
     between a page's clickable things, and OK clicks the focused one.
   - **[owner, 2026-12-13]** Nothing is injected into Netflix's pages, as the README promises. The `web` surface
-    loads the script into no page on a host a catalogue website claims, nor on a fixed list, Netflix's included, even
-    where a website's link leads: it decides as it allows each main-frame navigation. Should the script run on such a
-    host all the same, it reads the host and stops before it listens to a key or changes the page, a second guard
-    ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), G13 and G21).
+    keeps the script out of every page on a host a catalogue website claims, and on a fixed list, Netflix's
+    included, even where a website's link leads: it decides as the main frame's navigations are allowed and made
+    ([generic spatial navigation](2026-12-13-generic-spatial-navigation-design.md), G21).
+  - In a few cases, keeping it out rests on WebKit behaviour that Apple does not document. They are listed in that
+    design's [limits](2026-12-13-generic-spatial-navigation-design.md#limits-for-the-owner-to-look-at). Where it
+    fails, the script is loaded into the page, reads the host and stops at once, before it listens to a key or
+    changes the page (G13). The promise is then broken, with the harm kept to that. Whether that risk is acceptable
+    is open for the owner, in the same list.
 - **Typing into a service with the on-screen keyboard.** A keyboard attached to the Mac types into the service, which
   is enough to sign in during setup (§17).
 - **Netflix, Disney+, Jellyfin, the Chromium helper and handoff** (Steam, §11.4): their tiles still only log.
