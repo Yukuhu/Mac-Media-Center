@@ -23,7 +23,8 @@ runner, Playwright 1.65 (WebKit, Chromium).
 - Skipped hosts: every host a catalogue website claims (`ServiceRegistry.entries` with `opens == .website`, their
   `hosts`), plus exactly `netflix.com`, `disneyplus.com`, `primevideo.com`, `amazon.com`, `amazon.de`, `amazon.co.uk`,
   `dazn.com`, `youtube.com`, `youtu.be`; a host matches when it equals one or ends with `.` and one, case-insensitive.
-- Content world name: `mmc-navigation`. Injection: `.atDocumentStart`, main frame only, at every load.
+- Content world name: `mmc-navigation`. Injection: `.atDocumentStart`, main frame only, at every load (superseded by
+  the design's G21: never into a skipped host's page).
 - Keys handled: `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Enter`, only from trusted events without Ctrl,
   Alt or Meta. A key that moved the focus is consumed (`preventDefault`, `stopImmediatePropagation`); any other key is
   left alone.
