@@ -472,6 +472,45 @@ import WebKit
         #expect(leaving.loaded == false, "leaving Netflix: \(leaving)")
         #expect(leaving.page.hasPrefix("https://www.netflix.com./"), "leaving Netflix: \(leaving)")
     }
+
+    /// While a link's catalogue page loads, the website still shown may make a navigation of its own: a fragment (an
+    /// in-page link, a router, a timer), which makes no page. WebKit asks about it too, for the main frame, at the
+    /// website's host. The content controller does not take the script back for it: the page on its way may still be
+    /// the catalogue service's. A loopback socket that never answers stands in for that service, and the script is
+    /// built to skip its host, 127.0.0.1, besides the app's hosts.
+    @Test func aFragmentOfTheWebsiteLeftKeepsTheScriptOutWhileASkippedPageLoads() async throws {
+        let server = try SilentServer()
+        defer { server.stop() }
+        let navigation = try appNavigation(skippingAlso: ["127.0.0.1"])
+        let firstLoad = Finished(what: "the surface's first page")
+        let home = try navigationHome(firstLoad: firstLoad, navigation: navigation)
+        defer { closeWindow(of: home) }
+        let surface = try await webSurface(in: home, after: firstLoad, on: navigationPage, at: navigationBase)
+        let atSite = try await navigationState(of: surface, source: navigation.source)
+        #expect(atSite.held == 1, "at the website: \(atSite)")
+        #expect(atSite.loaded == true, "at the website: \(atSite)")
+
+        // The load is allowed, so the controller lets the script go, and then waits for an answer that never comes.
+        let skipped = try #require(URL(string: "https://127.0.0.1:\(server.port)/"))
+        surface.webView.load(URLRequest(url: skipped))
+        let heldLoading = await navigationScripts(in: surface, source: navigation.source, reaching: 0)
+        let actions = surface.allowedMainFrameActions
+        let hash = try await within5s("the website's fragment") {
+            let hash = try await surface.webView.callAsyncJavaScript(
+                "location.hash = 'x'; return location.hash;", arguments: [:], contentWorld: .page)
+            return hash as? String
+        }
+        let asked = await mainFrameActionAllowed(in: surface, after: actions)
+        let after = try await navigationState(of: surface, source: navigation.source)
+        let seen = "\(after); the web view is loading: \(surface.webView.isLoading)"
+        #expect(heldLoading == 0, "as the skipped page loads: \(seen)")
+        #expect(hash == "#x", "the fragment: \(seen)")
+        #expect(asked, "WebKit asked about no fragment: \(seen)")
+        #expect(after.held == 0, "after the fragment: \(seen)")
+        // The website shown keeps what it was loaded with.
+        #expect(after.loaded == true, "after the fragment: \(seen)")
+        #expect(after.page == "https://site.test/#x", "after the fragment: \(seen)")
+    }
 }
 
 // MARK: Support
@@ -884,17 +923,19 @@ private struct NavigationRecord: Decodable, Sendable {
     let hash: String
 }
 
-/// The navigation script as the app builds it: with the bundled registry's hosts and the fixed list.
-private func appNavigation() throws -> SpatialNavigation.Script {
-    try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: ServiceRegistry.bundled()))
+/// The navigation script as the app builds it: with the bundled registry's hosts and the fixed list, and `extra`.
+private func appNavigation(skippingAlso extra: [String] = []) throws -> SpatialNavigation.Script {
+    try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: ServiceRegistry.bundled()) + extra)
 }
 
-/// A home window as the app makes it, shown as the app shows it: its surfaces get the navigation script as the app
-/// builds it (`appNavigation()`), and only where the app gives it. `firstLoad` hears each surface's first page. The
-/// caller closes it with `closeWindow(of:)`.
+/// A home window as the app makes it, shown as the app shows it: its surfaces get `navigation`, or the navigation
+/// script as the app builds it (`appNavigation()`), and only where the app gives it. `firstLoad` hears each surface's
+/// first page. The caller closes it with `closeWindow(of:)`.
 @MainActor
-private func navigationHome(firstLoad: Finished) throws -> HomeWindow {
-    let navigation = try appNavigation()
+private func navigationHome(
+    firstLoad: Finished, navigation given: SpatialNavigation.Script? = nil
+) throws -> HomeWindow {
+    let navigation = try given ?? appNavigation()
     let home = HomeWindow(
         feed: HomeStateFeed(.surfaceSample), onMessage: { _ in },
         makeSurface: { id in
@@ -990,6 +1031,53 @@ private func navigationScripts(in surface: ServiceSurface, source: String, reach
         held = navigationScripts(in: surface, source: source)
     }
     return held
+}
+
+/// Whether the surface has allowed more main-frame navigation actions than `count` within 5 s: whether WebKit asked.
+@MainActor
+private func mainFrameActionAllowed(in surface: ServiceSurface, after count: Int) async -> Bool {
+    let clock = ContinuousClock()
+    let end = clock.now + .seconds(5)
+    while surface.allowedMainFrameActions <= count, clock.now < end {
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return surface.allowedMainFrameActions > count
+}
+
+/// A socket on the loopback address that listens and never accepts: a load from it waits, making no page, until it
+/// is stopped, as from a host that never answers. `stop()` closes it.
+private struct SilentServer {
+    let port: UInt16
+    private let descriptor: Int32
+
+    init() throws {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr = in_addr(s_addr: UInt32(0x7F00_0001).bigEndian)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        // Any free port, then the one the system chose.
+        let listening = withUnsafeMutablePointer(to: &address) { (inet: UnsafeMutablePointer<sockaddr_in>) -> Bool in
+            inet.withMemoryRebound(to: sockaddr.self, capacity: 1) { (named: UnsafeMutablePointer<sockaddr>) -> Bool in
+                bind(descriptor, named, length) == 0 && listen(descriptor, 8) == 0
+                    && getsockname(descriptor, named, &length) == 0
+            }
+        }
+        guard listening else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            close(descriptor)
+            throw error
+        }
+        self.descriptor = descriptor
+        port = UInt16(bigEndian: address.sin_port)
+    }
+
+    func stop() {
+        close(descriptor)
+    }
 }
 
 /// The surface's `NavigationState` once its page has loaded, each question answered within 5 s.

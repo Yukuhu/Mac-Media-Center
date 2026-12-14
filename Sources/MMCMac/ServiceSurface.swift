@@ -35,10 +35,12 @@ public final class ServiceSurface: NSObject {
     private let navigation: SpatialNavigation.Script?
     /// `navigation` as a user script, in `navigationWorld`.
     private let navigationUserScript: WKUserScript?
-    /// Whether the content controller holds `navigationUserScript`: exactly when the last main-frame navigation the
-    /// surface allowed goes to a page the script runs on (`holdNavigation(for:)`). A page already shown keeps what it
-    /// was loaded with, even when that navigation never arrives.
-    private var holdsNavigation = false
+    /// When the content controller holds `navigationUserScript`, as the main frame's navigations are allowed and made
+    /// (`holdNavigation(after:)`). It fails closed: from an allowed action to a skipped host until a page is made, no
+    /// action adds the script back. A page already shown keeps what it was loaded with.
+    private var hold = SpatialNavigation.Hold()
+    /// How many main-frame navigation actions the surface has allowed; for tests, which wait for WebKit to have asked.
+    private(set) var allowedMainFrameActions = 0
 
     /// - Parameters:
     ///   - store: the service's data store: persistent for a service, not for the web surface (`store(for:)`).
@@ -329,23 +331,37 @@ extension ServiceSurface {
         contentController.userScripts
     }
 
-    /// Makes the content controller hold the navigation script exactly when it runs on a page at `url`, where the main
-    /// frame is about to go, and every other script as before, in their order. Called as a main-frame navigation is
-    /// allowed: Apple's documentation says WebKit asks "before it attempts to load any content", and that a script at
-    /// document start runs "after the creation of the webpage's document element". It does not say when a change to
-    /// the controller takes effect: the macOS tests check that it applies to the page the navigation loads, and not to
-    /// the page being left. Where it would not, the script's own check of the host is the second guard. A surface
-    /// without the navigation script, as the Jellyfin surface, is never touched
+    /// A step of the main frame's navigation, as WebKit tells the surface of it.
+    private enum MainFrameStep {
+        /// An action to `url` is allowed.
+        case action(to: URL?)
+        /// A response from `url` is allowed.
+        case response(from: URL?)
+        /// A navigation committed.
+        case commit
+    }
+
+    /// Tells `hold` of `step`, and makes the content controller hold the navigation script exactly when `hold` says,
+    /// and every other script as before, in their order. Apple's documentation says WebKit asks about an action
+    /// "before it attempts to load any content", about a response "after the response to the navigation request is
+    /// known", and that a script at document start runs "after the creation of the webpage's document element". It
+    /// does not say when a change to the controller takes effect: the macOS tests check that it applies to the page
+    /// the navigation loads, and not to the page being left. Where it would not, the script's own check of the host is
+    /// the second guard. A surface without the navigation script, as the Jellyfin surface, is never touched
     /// (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md, G21).
-    private func holdNavigation(for url: URL?) {
+    private func holdNavigation(after step: MainFrameStep) {
         guard let navigation, let navigationUserScript else { return }
-        let runs = navigation.runs(at: url)
-        if runs == holdsNavigation { return }
+        let held = hold.holdsScript
+        switch step {
+        case .action(let url): hold.allowAction(runs: navigation.runs(at: url))
+        case .response(let url): hold.allowResponse(runs: navigation.runs(at: url))
+        case .commit: hold.commit()
+        }
+        if hold.holdsScript == held { return }
         contentController.removeAllUserScripts()
-        for script in scripts where runs || script !== navigationUserScript {
+        for script in scripts where hold.holdsScript || script !== navigationUserScript {
             contentController.addUserScript(script)
         }
-        holdsNavigation = runs
     }
 }
 
@@ -360,12 +376,30 @@ extension ServiceSurface: WKNavigationDelegate {
             Log.pages.notice("cancelled a navigation to \(link, privacy: .public) in \(self.id, privacy: .public)")
             return .cancel
         }
-        // The main frame's next page. A navigation for a new window comes back as a load of its own
+        // The main frame's next page, a fragment of the page shown, or a redirect of a load under way: the action does
+        // not say which. A navigation for a new window comes back as a load of its own
         // (`webView(_:createWebViewWith:for:windowFeatures:)`), and is decided then.
         if navigationAction.targetFrame?.isMainFrame == true {
-            holdNavigation(for: url)
+            allowedMainFrameActions += 1
+            holdNavigation(after: .action(to: url))
         }
         return .allow
+    }
+
+    /// WebKit's own answer for a delegate that does not decide, for every surface: a response it cannot show is
+    /// cancelled. A main-frame response it shows belongs to the navigation that makes the next page.
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async
+        -> WKNavigationResponsePolicy
+    {
+        guard navigationResponse.canShowMIMEType else { return .cancel }
+        if navigationResponse.isForMainFrame {
+            holdNavigation(after: .response(from: navigationResponse.response.url))
+        }
+        return .allow
+    }
+
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        holdNavigation(after: .commit)
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
