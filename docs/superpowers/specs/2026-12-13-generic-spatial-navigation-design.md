@@ -115,7 +115,9 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
 ### Files
 
 - `Sources/MMCHome/Resources/navigation/spatial.js`: the script, a classic script with no dependencies.
-  - Its pure core comes first: `skips` (whether a host is skipped), `pick` (which candidate an arrow takes) and
+  - Its first statement sets `globalThis.mmcNavigationLoaded` to true, in the script's own world, which the page's
+    world does not share: a test asks that world whether the script was loaded at all (G21).
+  - Its pure core comes next: `skips` (whether a host is skipped), `pick` (which candidate an arrow takes) and
     `enter` (which one an arrow takes coming into the view from its edge). With the global `MMC_SPATIAL_CORE_ONLY`
     set to true, the script hands the core over as `mmcSpatialCore` and stops, so that Node can test it without a
     page.
@@ -129,14 +131,18 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
   - `skippedHosts(in:)`: the hosts of the registry's websites and the fixed list, lowercased, each once, sorted.
   - `script(skipping:)`: the resource with the hosts written in.
   - `runs(in:)`: true for the `web` surface only.
-- `Sources/MMCMac/ServiceSurface.swift`: an init parameter, `navigationScript`. When it is given, it runs as a
-  `WKUserScript` at document start, in the main frame only, in the world `ServiceSurface.navigationWorld`.
-- `Sources/MMCMac/MacApp.swift`: builds the script once at start, from the bundled registry, and gives it to the
+  - `skips(host:in:)`: the twin of the script's `skips`, by the same rule (G13).
+  - `Script`: the built source and every host given; `runs(at:)` says whether the script runs on a page at a link.
+- `Sources/MMCMac/ServiceSurface.swift`: an init parameter, `navigation`, a `SpatialNavigation.Script`. When it is
+  given, it runs as a `WKUserScript` at document start, in the main frame only, in the world
+  `ServiceSurface.navigationWorld`, on the pages the surface loads it into (G21).
+- `Sources/MMCMac/MacApp.swift`: builds the `Script` once at start, from the bundled registry, and gives it to the
   surface `SpatialNavigation.runs(in:)` names: the `web` surface only.
 
 ### Tests
 
-- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (21 tests): the core, loaded in a context with no page.
+- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (22 tests): the core, loaded in a context with no page.
+  - The mark is the script's first statement, and is set in core-only mode too.
   - Skipped hosts: subdomains, case, a trailing dot, empty names.
   - Picks: a grid, uneven layouts, cells that touch, reach, a pick that does not depend on the candidates' order, the
     weight across the arrow, a page written right to left, controls laid over others (every stop reached from every
@@ -144,6 +150,8 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
   - The placeholder is there once.
 - **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (45 tests, no mmc-sim): fixture pages served through
   `page.route`, every other request refused, the script added with the fixed list written in, and real key presses.
+  - On the skipped hosts Playwright loads the script all the same: the mark is set there, and the script's own check
+    of the host stops it (the second guard, G13).
   - Beyond the list above: a focus scrolled out of sight or replaced by the page, a part of the page that scrolls by
     itself, nested pointer-style rows, editable text, what never counts as a candidate, containers that take focus, a
     page whose whole body is pointer-style, a focus trap, and a modal dialog.
@@ -155,9 +163,14 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
     the style reads of an arrow on a page of 20,000 elements.
   - CI runs it in its WebKit and Chromium jobs, in Playwright's builds of both engines on Linux. The machine it was
     built on could run Chromium only.
-- **Swift on Linux**, `Tests/MMCHomeTests/SpatialNavigationTests.swift` (8 tests): the fixed list; the shipped
+- **Swift on Linux**, `Tests/MMCHomeTests/SpatialNavigationTests.swift` (15 tests): the fixed list; the shipped
   registry's hosts and a made-up registry's; the hosts written in, and those left out; a script without its
   placeholder, or with it twice, refused; only `web` runs it.
+  - `skips(host:in:)` with the Node tests' cases (`netflix.com.evil.test` not skipped, `WWW.NETFLIX.COM.` skipped,
+    an empty host or entry skipping nothing).
+  - `Script`: its source; that it runs on no catalogue website's own link and on no host of the fixed list; that a
+    link with no host, as `about:blank`, keeps it; that a host left out of the script's own list for its characters
+    is kept out all the same.
 - **Swift on CI's macOS job**, `Tests/MMCMacTests/ServiceSurfaceTests.swift` (2 tests, which compile and run only
   there), through the home window as the app sends the keys:
   - ↓ three times moves the focus over two links onto a pointer-style row. After the first ↓ there is one ring
@@ -166,8 +179,14 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
     their key-ups. A listener in the page's head that captures hears the arrows, which the script decides once the
     page has had them, but not Return, which it decides first: so the script was added before the page's own scripts
     ran. The page replaces its own `focus()`, and the script never calls it: in its own world it keeps WebKit's.
-  - The same page at `https://www.netflix.com/browse`: ↓ and its key-up reach the page's listeners unprevented, the
-    focus stays on the body, there is no ring element, and the page's `focus()` is never called.
+  - The same page at `https://www.netflix.com/`: the content controller does not hold the script, and the script's
+    world has no mark. ↓ and its key-up reach the page's listeners unprevented, the focus stays on the body, there is
+    no ring element, and the page's `focus()` is never called.
+    - A load away from Netflix to `https://127.0.0.1:1/`, where nothing listens, is allowed: the controller holds the
+      script again, and once the load is stopped the Netflix page still has no mark.
+    - Then the page at `https://site.test/`: the controller holds the script, the mark is there, and ↓ moves the
+      focus.
+    - Then at `https://WWW.NETFLIX.COM./browse`, which WebKit keeps with its trailing dot: neither again.
 
 ### What the design left to the builder
 
@@ -298,9 +317,13 @@ Where one changes a line the owner approved above, it says so.
     may move with no event to say so (a carousel that slides on by itself, a transform). While it is hidden, it waits
     for the focus or full screen to change.
   - It surrounds what the element shows (G20).
-- **G13, skipped hosts.** A host with a trailing dot (`www.netflix.com.`) names the same host, and is skipped too. On a
-  skipped host the script still starts, as in any page of the `web` surface: it reads the host, and stops before it
-  listens to a key or touches the page.
+- **G13, skipped hosts.** A host with a trailing dot (`www.netflix.com.`) names the same host, and is skipped too.
+  - The rule: in lower case, without trailing dots, the host is a listed one or ends with "." and a listed one. An
+    empty host, as `about:blank` has, is not skipped; an empty entry skips nothing.
+  - The script (`skips`) and the surface (`SpatialNavigation.skips(host:in:)`) each apply it, and their tests share
+    the cases.
+  - The `web` surface loads the script into no page on a skipped host (G21). Should it run on one all the same, it
+    reads the host and stops before it listens to a key or touches the page: the second guard.
 - **G14, the fixed list, changing the list in "Where".** The code gives a reason for it that the design does not: it
   holds the catalogue's services, and those the catalogue may hold one day. After the design's nine it holds
   `tv.apple.com` (Apple TV+, in the main design's catalogue), `youtube-nocookie.com` and `youtubekids.com` (YouTube's
@@ -318,8 +341,9 @@ Where one changes a line the owner approved above, it says so.
   - If the resource is missing, or does not hold its placeholder exactly once, the app logs "the navigation script for
     websites could not be built: websites get the native keys only", and no surface gets the script.
   - So it fails closed: a script with its empty list would run on every host, Netflix's included.
-- **G17, the surface.** `ServiceSurface` takes the script as an argument and does not look at its own id: `MacApp`
-  decides, with `runs(in:)`. So a test can make a `web` surface with the script or without it.
+- **G17, the surface.** `ServiceSurface` takes the script as an argument (`SpatialNavigation.Script`, with the hosts
+  it skips) and does not look at its own id: `MacApp` decides, with `runs(in:)`. So a test can make a `web` surface
+  with the script or without it.
 - **G18, scrolling.** The focused element is scrolled into view at once, even where the page asks for smooth scrolling,
   so that a second arrow during the scroll finds it on screen. An engine that does not know `instant` scrolls as the
   page asks. If the element then lies under a fixed or sticky part of the page, it is scrolled to the view's middle.
@@ -331,6 +355,39 @@ Where one changes a line the owner approved above, it says so.
   - for a link that wraps onto a second line, its first line, not a box round both;
   - for an inline element, or one with next to no size (a block link holding only a float), the box round what it
     shows inside it too, such as an image. Not for one further than any arrow reaches.
+- **G21, the surface keeps the script out of a skipped host's page, changing "at every load" in "Where".** This is
+  how the owner's ruling below is built **[owner, 2026-12-13]**.
+  - The `web` surface keeps its other scripts and the navigation script apart. Its content controller holds the
+    navigation script only while the main frame goes to, or shows, a page the script runs on.
+  - In `webView(_:decidePolicyFor:)` (the navigation action), for a main-frame navigation it allows, the surface
+    makes the controller hold the script exactly when the destination's host is not skipped (G13), before it answers
+    `.allow`. It removes every script and adds back the others, in their order, with the navigation script or
+    without it. It does so only when the answer changes.
+  - A surface without the navigation script, as the Jellyfin surface, is never touched.
+  - A link that asks for a new window (`window.open`, `target="_blank"`) comes back as a load in the same web view
+    (`webView(_:createWebViewWith:for:windowFeatures:)`), which is decided as any other main-frame navigation.
+  - The script is for the main frame only, so a skipped host's page in a frame never gets it.
+  - The surface makes its `WKUserContentController` and assigns it to the configuration before it makes the web
+    view, as Apple's page on the class says. Tests read what it holds from the surface, since `WKWebView`'s
+    `configuration` is documented as a copy.
+  - What Apple's documentation says, which this relies on:
+    - [`webView(_:decidePolicyFor:decisionHandler:)`](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webview(_:decidepolicyfor:decisionhandler:)-2ni62):
+      the web view calls it "after the interaction occurs but before it attempts to load any content".
+    - [`WKUserScriptInjectionTime.atDocumentStart`](https://developer.apple.com/documentation/webkit/wkuserscriptinjectiontime/atdocumentstart):
+      the script is injected "after the creation of the webpage's document element".
+    - [`WKNavigationAction.targetFrame`](https://developer.apple.com/documentation/webkit/wknavigationaction/targetframe):
+      nil when the target is a new window.
+    - [`WKUserScript.init(source:injectionTime:forMainFrameOnly:in:)`](https://developer.apple.com/documentation/webkit/wkuserscript/init(source:injectiontime:formainframeonly:in:)):
+      `forMainFrameOnly` true injects the script only into the main frame.
+    - [`WKUserContentController`](https://developer.apple.com/documentation/webkit/wkusercontentcontroller): assign
+      it to the configuration before creating the web view;
+      [`removeAllUserScripts()`](https://developer.apple.com/documentation/webkit/wkusercontentcontroller/removealluserscripts())
+      "removes all user scripts from the web view".
+  - What it does not say: when a change to the content controller takes effect.
+    [`addUserScript(_:)`](https://developer.apple.com/documentation/webkit/wkusercontentcontroller/adduserscript(_:))
+    even calls its parameter the script to add "to the web view's current page". The macOS test checks it both ways:
+    the change applies to the page the allowed navigation loads, and not to the page being left. Until CI's macOS
+    job runs it, that is not verified.
 
 ### Limits for the owner to look at
 
@@ -348,14 +405,19 @@ Where one changes a line the owner approved above, it says so.
 - A player embedded from another site lies in a frame, out of the arrows' reach.
 - A dialog or popover that the page opens after the last move shows above the ring until the next move.
 - A button inside a clickable card is reachable only with the pointer (G6).
-- On a catalogue service's page that a link led to in the `web` surface, Netflix's included, WebKit still runs the
-  script, which reads the host and stops at once (G13), as "Where" above says. The README now says so **[designer's
-  call]**: it promises that no script that acts on Netflix's pages will be injected, rather than none at all. Whether
-  that is close enough to D18 is the owner's call. The other ways, if it is not:
-  - the `web` surface could cancel a main-frame navigation to a catalogue host and open the link in that service's own
-    surface, which never gets the script (redirects would need checking);
-  - or it could remove the user script before such a navigation and add it back after, which needs a macOS test that
-    WebKit applies the change to that navigation's document.
+- **[owner, 2026-12-13]** A catalogue service's page that a link leads to in the `web` surface, Netflix's included:
+  the README's promise stands, "Nothing will be injected into Netflix's pages, in any engine". So the `web` surface
+  loads the navigation script into no page on a skipped host (G21). The script's own check of the host stays, as a
+  second guard (G13). These cases are left to that guard, because Apple's documentation does not settle them:
+  - a server redirect: Apple does not say that WebKit asks the navigation delegate again for one. If it does not, a
+    website that redirects to a skipped host leaves the script in the controller, and the page there loads it;
+  - two main-frame navigations allowed before the first one's page is made: the controller holds what the later
+    decision chose, and if the earlier one's page is the one that arrives, it gets that choice;
+  - a main-frame page WebKit makes without asking the delegate. Apple does not list the navigations it asks for, nor
+    what a page restored from the back/forward cache does with user scripts;
+  - a host that Foundation's `URL` reads differently from the page's `location.hostname`: the surface reads the one,
+    the script the other;
+  - the timing itself, should a change to the controller not reach the page the navigation loads (G21).
 
 ### What only CI's WebKit and macOS jobs check
 
@@ -368,7 +430,9 @@ Where one changes a line the owner approved above, it says so.
     relies on;
   - that the ring shows in WebKit, on the focused element, with a closed shadow root;
   - that the script is added before the page's own scripts run (Return, decided first, never reaches a listener in
-    the page's head).
+    the page's head);
+  - that a change to the content controller, made as a navigation is allowed, applies to the page that navigation
+    loads, and not to the page being left: no script and no mark at Netflix, both at a website (G21).
 - They record, but do not check, whether OK's click came with the user's activation. The browser tests check it,
   where the engine has `navigator.userActivation`.
 - `MacApp`'s own wiring runs in no test: the macOS tests make their surfaces as it does, with `runs(in:)`, whose own
@@ -381,5 +445,9 @@ Where one changes a line the owner approved above, it says so.
   `find "$APP/Contents/Resources" -path "*/navigation/spatial.js" | grep -q .`
 - No test shows that the script stays out of frames (`forMainFrameOnly`): Playwright adds its scripts to every frame,
   and a macOS test would need a key sent into a frame of a window that is never key.
+- No test follows a server redirect to a skipped host: a test cannot serve `https://www.netflix.com/`, and an app may
+  not handle `https` itself
+  ([`setURLSchemeHandler(_:forURLScheme:)`](https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/seturlschemehandler(_:forurlscheme:))).
+  The in-page check covers it (G13).
 - Arrows held down are not thinned out when a walk takes longer than the remote's repeats: at the time measured, it
   does not.
