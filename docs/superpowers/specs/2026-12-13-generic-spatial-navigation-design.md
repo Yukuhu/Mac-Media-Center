@@ -1,8 +1,8 @@
 # Generic spatial navigation for websites outside the catalogue
 
 **Status:** approved by the owner on 2026-12-13 as the short design below, and built in the same pull request; "As
-built", at the end, says what was built and what the build decided. Details marked **[designer's call]** are for the
-owner to confirm in the pull request.
+built", at the end, says what was built and what the build decided. The owner approved the details the design and the
+build marked as the designer's calls on 2026-12-14: they are marked **[owner, 2026-12-14]**.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers refer to it), §11.2's layer 2, and the
 [service surfaces design](2026-12-09-service-surfaces-design.md).
 
@@ -51,31 +51,31 @@ field the arrows cannot type in); a script that reaches a catalogue service's pa
 ## Design
 
 - **Where:** only in the `web` surface, in the main frame, in a content world of its own, at every load. It stops at
-  once on a skipped host: the hosts every catalogue website claims, and their subdomains **[designer's call]**, plus a
+  once on a skipped host: the hosts every catalogue website claims, and their subdomains **[owner, 2026-12-14]**, plus a
   fixed list that holds whatever the catalogue holds: `netflix.com`, `disneyplus.com`, `primevideo.com`, `amazon.com`,
-  `amazon.de`, `amazon.co.uk`, `dazn.com`, `youtube.com`, `youtu.be` **[designer's call]**.
+  `amazon.de`, `amazon.co.uk`, `dazn.com`, `youtube.com`, `youtu.be` **[owner, 2026-12-14]**.
 - **What can take focus:** visible links, buttons, form fields, `summary`, elements with a `tabindex` or an interactive
   ARIA role, and pointer-style elements (computed `cursor: pointer`, the outermost one of a nested run). One that
-  cannot take focus is given `tabindex="-1"` **[designer's call]**.
+  cannot take focus is given `tabindex="-1"` **[owner, 2026-12-14]**.
 - **The arrows:**
   - With nothing focused, the first arrow focuses the visible candidate nearest the view's top left.
   - Then each arrow moves the focus to the nearest candidate that way, by geometry, and scrolls it into view.
   - With nothing that way, the key passes through: the page scrolls as before.
   - A key that moved the focus goes no further (`preventDefault` and `stopImmediatePropagation`); one that did not
-    is left alone **[designer's call]**.
+    is left alone **[owner, 2026-12-14]**.
 - **OK (Return):** on a link, button, form control or `summary`, Return passes through and the browser activates it as
   it does from a keyboard. On another candidate, the script calls `click()` while handling the trusted key. That click
   is not itself a trusted event, but it comes while the page has the user's activation, so full screen, sound and
   pop-ups it starts are allowed as after a user's click.
 - **Text fields:** in a single-line field, ← and → move the caret and leave the field only at its start or end; ↑ and
-  ↓ leave it. In a `textarea` or editable content, every arrow stays inside **[designer's call]**.
+  ↓ leave it. In a `textarea` or editable content, every arrow stays inside **[owner, 2026-12-14]**.
 - **Full screen:** while the page is in full screen, every key passes through to the player.
 - **The focus ring:** drawn by the script in an element of its own over the focused one, in a closed shadow root so
   that the page's styles cannot hide or restyle it: white, about 0.25rem thick, with a dark shadow so that it shows
   on any page, as the pointer's ring does. It follows scrolling and resizing, and hides while nothing is focused or
   the page is in full screen.
 - **Known limit:** on a website the remote's rewind and fast-forward move the focus as ← and → do, unless the page is
-  in full screen **[designer's call]**; mapping them apart waits for per-service adapters.
+  in full screen **[owner, 2026-12-14]**; mapping them apart waits for per-service adapters.
 
 ## Tests
 
@@ -96,17 +96,17 @@ field the arrows cannot type in); a script that reaches a catalogue service's pa
    goes back.
 2. A page with a video: OK starts it; in full screen, ← and → seek. A player embedded from another site (YouTube's,
    Vimeo's) lies in a frame, which the arrows do not reach (frames are a non-goal): there only the pointer starts it
-   **[designer's call]**.
+   **[owner, 2026-12-14]**.
 3. A search field: the arrows reach it, the on-screen keyboard, opened as today, types into it, and ↓ leaves it.
 4. A form with a `select`: ← and → choose its option, OK does not submit the form, and ↓ leaves it. With nothing below
    it, ↓ goes to WebKit, which opens the select's menu on the Mac: whether the remote's keys can work that menu is
-   unknown, and if they cannot, the select's ↓ and ↑ should be kept from WebKit too **[designer's call]**.
+   unknown, and if they cannot, the select's ↓ and ↑ should be kept from WebKit too **[owner, 2026-12-14]**.
 5. A website with a link to Netflix: OK on it opens Netflix's page in the `web` surface with no focus ring, and ↓ does
    there what it does without the script. No test follows such a link: it may continue in a new web process (G21)
-   **[designer's call]**.
+   **[owner, 2026-12-14]**.
 6. Jellyfin signs in, browses and plays as before: every surface, Jellyfin's included, now answers WebKit's question
    about a response, as WebKit would without the method, and no macOS test reaches that method (G21)
-   **[designer's call]**.
+   **[owner, 2026-12-14]**.
 
 ## Left to the builder
 
@@ -215,7 +215,7 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
 - **The ring's exact look:** G12.
 - **Names:** the files above. The ring's element is `div[data-mmc-focus-ring]`.
 
-### Decisions made in the build [designer's call]
+### Decisions made in the build [owner, 2026-12-14]
 
 Where one changes a line the owner approved above, it says so.
 
