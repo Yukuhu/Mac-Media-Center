@@ -414,10 +414,11 @@ import WebKit
 
     /// A link from a website may lead to a catalogue service's page in the `web` surface, Netflix's included (D18):
     /// the surface keeps the navigation script out of it. As the page loads, the content controller does not hold the
-    /// script, and the script's own world says it never ran there; the page gets ↓ as it would without it. A website
-    /// outside the catalogue, next in the same surface, has the script back, and its ↓ moves the focus: so the
-    /// controller's change applies to the page the navigation loads, both ways. Netflix again, its host written with
-    /// a trailing dot, which WebKit keeps, is without it again.
+    /// script, and the script's own world says it never ran there; the page gets ↓ as it would without it. A load
+    /// away from Netflix that is allowed but never arrives puts the script back in the controller, and not into the
+    /// Netflix page still shown. A website outside the catalogue, next in the same surface, has the script, and its ↓
+    /// moves the focus: so the controller's change applies to the page the navigation loads, both ways, and not to the
+    /// page being left. Netflix again, its host written with a trailing dot, which WebKit keeps, is without it again.
     @Test func aCatalogueServicesPageInTheWebSurfaceGetsNoNavigation() async throws {
         let firstLoad = Finished(what: "the surface's first page")
         let home = try navigationHome(firstLoad: firstLoad)
@@ -441,6 +442,16 @@ import WebKit
         #expect(record.activeTag == "body", "\(json)")
         #expect(record.rings == 0, "\(json)")
         #expect(record.focusCalls.isEmpty, "\(json)")
+
+        // Nothing listens at port 1: the load is allowed, so the controller takes the script back, then fails or is
+        // stopped, and the Netflix page stays.
+        surface.webView.load(URLRequest(url: try #require(URL(string: "https://127.0.0.1:1/"))))
+        let heldLeaving = await navigationScripts(in: surface, source: source, reaching: 1)
+        surface.webView.stopLoading()
+        let leaving = try await navigationState(of: surface, source: source)
+        #expect(heldLeaving == 1, "leaving Netflix: \(leaving)")
+        #expect(leaving.loaded == false, "leaving Netflix: \(leaving)")
+        #expect(leaving.page.hasPrefix("https://www.netflix.com/"), "leaving Netflix: \(leaving)")
 
         try await load(surface) { surface.webView.loadHTMLString(navigationPage, baseURL: navigationBase) }
         let atSite = try await navigationState(of: surface, source: source)
@@ -940,9 +951,9 @@ private func navigationRecord(
     return (json: text, record: record)
 }
 
-/// Whether the surface's page got the navigation script, seen from both sides: how many of the scripts in the web
-/// view's content controller are it (`source`), and whether the script's own world has the mark the script sets first
-/// of all. And where the page is, for failure messages.
+/// Whether the surface's page got the navigation script, seen from both sides: how many of the scripts in the content
+/// controller the surface gave its web view are it (`source`), and whether the script's own world has the mark the
+/// script sets first of all. And where the page is, for failure messages.
 private struct NavigationState: Sendable, CustomStringConvertible {
     /// How many of the content controller's scripts are the navigation script.
     let held: Int
@@ -960,11 +971,30 @@ private struct NavigationState: Sendable, CustomStringConvertible {
     }
 }
 
+/// How many of the scripts the surface's content controller holds are the navigation script (`source`).
+@MainActor
+private func navigationScripts(in surface: ServiceSurface, source: String) -> Int {
+    surface.heldScripts.filter { (script: WKUserScript) -> Bool in script.source == source }.count
+}
+
+/// `navigationScripts(in:source:)` once it is `count`, or as it is after 5 s.
+@MainActor
+private func navigationScripts(in surface: ServiceSurface, source: String, reaching count: Int) async -> Int {
+    let clock = ContinuousClock()
+    let end = clock.now + .seconds(5)
+    var held = navigationScripts(in: surface, source: source)
+    while held != count, clock.now < end {
+        try? await Task.sleep(for: .milliseconds(20))
+        held = navigationScripts(in: surface, source: source)
+    }
+    return held
+}
+
 /// The surface's `NavigationState` once its page has loaded, each question answered within 5 s.
 @MainActor
 private func navigationState(of surface: ServiceSurface, source: String) async throws -> NavigationState {
-    let scripts = surface.webView.configuration.userContentController.userScripts
-    let held = scripts.filter { (script: WKUserScript) -> Bool in script.source == source }.count
+    let scripts = surface.heldScripts
+    let held = navigationScripts(in: surface, source: source)
     let loaded = try await within5s("the navigation script's mark in its world") {
         let mark = try await surface.webView.callAsyncJavaScript(
             "return globalThis.mmcNavigationLoaded === true;", arguments: [:],
