@@ -208,7 +208,7 @@ public final class HomeHost: Sendable {
         /// The idle time of the count with this generation is up.
         case idle(generation: Int)
         case displayChanged(asleep: Bool)
-        /// Media started playing in this surface: the Jellyfin surface comes to the front, waking the screen.
+        /// Media started playing in this surface: the screen turns on for Jellyfin's, and it comes to the front.
         case playbackStarted(surface: String)
     }
 
@@ -461,10 +461,12 @@ public final class HomeHost: Sendable {
     }
 
     /// The platform's word that media started playing in the surface `id`, as Home Control's `PlayNow` through the
-    /// Jellyfin server starts it (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md): the Jellyfin surface,
-    /// if it is not in front, comes to the front as it is, from the home screen, another surface or an app handed over
-    /// to, waking the screen first. Nothing happens for another surface, or over Jellyfin itself. A start in Jellyfin
-    /// also ends the wait for it after Home Control answered a `play` through its session (design §12.2).
+    /// Jellyfin server starts it (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md): the screen turns on
+    /// if it is off, and the Jellyfin surface, if it is not in front, comes to the front as it is, from the home
+    /// screen, another surface or an app handed over to. Over Jellyfin itself only the screen turns on
+    /// (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J19). Nothing happens for another
+    /// surface. A start in Jellyfin also ends the wait for it after Home Control answered a `play` through its session
+    /// (design §12.2).
     public func surfaceStartedPlaying(_ id: String) {
         powerSink.yield(.playbackStarted(surface: id))
     }
@@ -676,8 +678,10 @@ public final class HomeHost: Sendable {
         platform.report(.keepAlive(id: entry.id, link: start, load: load))
     }
 
-    /// Media started playing in the surface `id`: the Jellyfin surface comes to the front, as it is, waking the screen
-    /// first. Other surfaces, which pause when they leave the front, and Jellyfin in front change nothing.
+    /// Media started playing in the surface `id`: for Jellyfin's, the screen turns on, and the surface comes to the
+    /// front, as it is, unless it is there. The screen turning off paused what played in front (`pauseFront()`), so a
+    /// start with the screen off is one from outside the Mac: Home Control's, or another Jellyfin app's. Other
+    /// surfaces, which pause when they leave the front, change nothing.
     private func playbackStarted(in id: String) async {
         guard registry.entry(id: id)?.opens == .jellyfin else { return }
         // Jellyfin started: a play Home Control answered through its session waits no more, nor one it has yet to
@@ -687,12 +691,17 @@ public final class HomeHost: Sendable {
             return Self.endWait(&plays, feed: feed)
         }
         wait?.cancel()
-        // Played in this visit: its rows are refreshed on returning home.
-        guard feed.state.service != id else { return played(in: id) }
+        guard feed.state.service != id else {
+            // In front already, where the screen may be off.
+            await turnOn()
+            // Played in this visit: its rows are refreshed on returning home.
+            return played(in: id)
+        }
         let start = jellyfinPage.withLock { $0.loaded } ?? jellyfin.withLock { $0 }.map { JellyfinWeb.start(on: $0) }
         guard let start else { return }
         await turnOn()
         await show(service: id, link: start, resume: true)
+        // Played in this visit: its rows are refreshed on returning home.
         played(in: id)
     }
 
