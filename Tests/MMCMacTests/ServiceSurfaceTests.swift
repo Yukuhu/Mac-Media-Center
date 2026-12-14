@@ -419,8 +419,8 @@ import WebKit
     /// controller's change applies to the page the navigation loads, both ways. Netflix again, its host written with
     /// a trailing dot, which WebKit keeps, is without it again, though a frame in it loads from a host the script runs
     /// on: only the main frame's navigations change what the controller holds. Last, a load away from Netflix that is
-    /// allowed but never arrives puts the script back in the controller, and not into the Netflix page still shown: the
-    /// change does not apply to the page being left.
+    /// allowed and still waits for an answer puts the script back in the controller, and not into the Netflix page
+    /// still shown: the change does not apply to the page being left. Stopped, it leaves no script in Netflix's page.
     @Test func aCatalogueServicesPageInTheWebSurfaceGetsNoNavigation() async throws {
         let firstLoad = Finished(what: "the surface's first page")
         let home = try navigationHome(firstLoad: firstLoad)
@@ -463,16 +463,23 @@ import WebKit
         #expect(atNetflixAgain.loaded == false, "at Netflix again: \(atNetflixAgain)")
         #expect(atNetflixAgain.page.hasPrefix("https://www.netflix.com./"), "at Netflix again: \(atNetflixAgain)")
 
-        // Last, so that the website above still shows the script added as its own navigation is allowed. Nothing
-        // listens at port 1: the load is allowed, so the controller takes the script back, then fails or is stopped,
-        // and the Netflix page stays.
-        surface.webView.load(URLRequest(url: try #require(URL(string: "https://127.0.0.1:1/"))))
+        // Last, so that the website above still shows the script added as its own navigation is allowed. A loopback
+        // socket that never answers stands in for a website the script runs on: the load is allowed, so the controller
+        // takes the script back, and while the load waits the Netflix page stays, without the script.
+        let server = try SilentServer()
+        defer { server.stop() }
+        let away = try #require(URL(string: "https://127.0.0.1:\(server.port)/"))
+        surface.webView.load(URLRequest(url: away))
         let heldLeaving = await navigationScripts(in: surface, source: source, reaching: 1)
-        surface.webView.stopLoading()
         let leaving = try await navigationState(of: surface, source: source)
         #expect(heldLeaving == 1, "leaving Netflix: \(leaving)")
         #expect(leaving.loaded == false, "leaving Netflix: \(leaving)")
         #expect(leaving.page.hasPrefix("https://www.netflix.com./"), "leaving Netflix: \(leaving)")
+        // Stopped, the load never arrives. CI's WebKit once showed about:blank, with the script, after a load to a
+        // port it blocks was stopped: whatever the web view shows then, Netflix's page has no script.
+        surface.webView.stopLoading()
+        let stopped = try await navigationState(of: surface, source: source)
+        #expect(!(stopped.loaded && stopped.page.hasPrefix("https://www.netflix.com./")), "stopped: \(stopped)")
     }
 
     /// While a link's catalogue page loads, the website still shown may make a navigation of its own: a fragment (an
