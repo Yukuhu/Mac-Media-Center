@@ -481,8 +481,8 @@ import WebKit
         surface.webView.stopLoading()
         let stopped = try await navigationState(of: surface, source: source)
         let marked: Bool = stopped.loaded == true
-        let atNetflix: Bool = stopped.page.hasPrefix("https://www.netflix.com./")
-        #expect(!(marked && atNetflix), "stopped: \(stopped)")
+        let stoppedAtNetflix: Bool = stopped.page.hasPrefix("https://www.netflix.com./")
+        #expect(!(marked && stoppedAtNetflix), "stopped: \(stopped)")
     }
 
     /// While a link's catalogue page loads, the website still shown may make a navigation of its own: a fragment (an
