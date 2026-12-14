@@ -425,7 +425,8 @@ Where one changes a line the owner approved above, it says so.
     for a change made at an action: the change applies to the page the allowed navigation loads, and not to the page
     being left. Until CI's macOS job runs it, that is not verified. Nor does Apple say which navigations get an action
     or a response question. By WebKit's source, data it is given (`loadHTMLString`) is shown without a response
-    question (`DocumentLoader::responseReceived`), and every page the macOS tests check comes from such data.
+    question (`DocumentLoader::responseReceived`), and every page the macOS tests check comes from such data. So a
+    change made at a response is never exercised on macOS.
 
 ### Limits for the owner to look at
 
@@ -473,15 +474,19 @@ Where one changes a line the owner approved above, it says so.
     at document start again: its source does so when a document element becomes available
     (`HTMLConstructionSite`). Apple does not say.
 
-  No longer left to the guard:
+  Now decided by the surface:
   - a fragment, or any other action that makes no page, while a skipped page is on its way: the hold fails closed
-    (G21), and a macOS test checks it;
+    (G21), and a macOS test checks it on CI.
+
+  Now decided by the surface too, but untested on macOS, so the in-page check still stands behind them. Both rest on
+  the response question and on a change made at a response reaching the page, which no macOS test reaches ("Not
+  done"):
   - two main-frame navigations allowed before the first one's page is made, when the pages come from the network: the
     response question comes from the navigation that makes the page, and decides for it;
   - a server redirect. Only Apple's documentation is silent. WebKit's own source asks the navigation delegate about a
     server redirect, and picks the redirected page's process after that decision; the response question, which comes
-    after every redirect, decides for the final page too. So the surface's choice should reach the redirected page,
-    and the in-page check is a second guard there too. No test follows one ("Not done").
+    after every redirect, decides for the final page too. So the surface's choice should reach the redirected page.
+    No test follows one.
 - **Open for the owner:** is the risk left in the cases above acceptable under the D18 ruling? The ruling says that
   nothing is injected into Netflix's pages. In those cases the script may be loaded into one, and stops at once.
 
