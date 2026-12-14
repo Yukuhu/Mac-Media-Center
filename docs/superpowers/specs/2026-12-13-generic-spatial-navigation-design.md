@@ -405,10 +405,11 @@ Where one changes a line the owner approved above, it says so.
     - The cause, by WebKit's source: port 1 is on WebKit's list of blocked ports, and WebKit refuses a main-frame
       load to such a port at once. A WebKit older than a fix of June 2026 (315513@main) then commits an empty
       `about:blank` page in place of the page shown, and a script the controller holds runs in it at document
-      start. By the source, the blocked port alone does it, not the stop. Newer WebKit fails such a load and
-      commits nothing.
-    - By the same source, an ordinary failure (no answer, a refused connection, a bad certificate) or a stop of a
-      waiting load commits no page, so the page shown stays.
+      start. By the source, the refusal commits that page by itself, so no stop is needed for it; in what order
+      the refusal and the stop came on CI, the source does not tell. Newer WebKit fails such a load and commits
+      nothing.
+    - By the same source, as far as it was read, an ordinary failure (no answer, a refused connection, a bad
+      certificate) or a stop of a waiting load commits no page, so the page shown stays.
     - All of this is read from WebKit's source, not from Apple's documentation, and was not run on macOS. CI's log
       does not name its WebKit build: its result matches the code before the fix, which is not a proof.
   - A surface without the navigation script, as the Jellyfin surface, is never touched.
@@ -490,8 +491,8 @@ Where one changes a line the owner approved above, it says so.
     the next page is made, the controller holds what that next page gets. The macOS test's last step makes this
     state, and checks that the Netflix page has no mark while the load away from it waits. If that navigation never
     arrives (it fails, is stopped, becomes a download, or gets a response WebKit cannot show), the surface does not
-    set the controller back, so the controller keeps the script until the next navigation. By WebKit's source, an
-    ordinary failure or stop commits no page, so the skipped page stays (G21). On CI's macOS job, a load to a port
+    set the controller back, so the controller keeps the script until the next navigation. By WebKit's source, as
+    far as it was read, an ordinary failure or stop commits no page, so the skipped page stays (G21). On CI's macOS job, a load to a port
     WebKit blocks, started and stopped, left `about:blank` instead, with the script: that is not the skipped page.
     Whatever page WebKit keeps showing, the in-page check stands behind a skipped one. If the skipped page makes a
     new document without a navigation (`document.open()` and a new root element) while the controller holds the
@@ -559,6 +560,7 @@ Where one changes a line the owner approved above, it says so.
   navigation that a later one replaced can report its failure after the later one's action, and telling the two
   apart needs more than the hold keeps. The state this leaves is in the limits above.
 - No macOS test makes a load away from a skipped page fail at the network, nor checks which page the web view shows
-  after the last step's stop. By WebKit's source, the skipped page stays in both cases (G21).
+  after the last step's stop. By WebKit's source, as far as it was read, the skipped page stays in both cases, but
+  nothing has run it (G21).
 - Arrows held down are not thinned out when a walk takes longer than the remote's repeats: at the time measured, it
   does not.
