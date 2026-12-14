@@ -61,8 +61,8 @@ path: each service in its own web view on the TV, its sign-in kept, driven by th
   - In a few cases, keeping it out rests on WebKit behaviour that Apple does not document. They are listed in that
     design's [limits](2026-12-13-generic-spatial-navigation-design.md#limits-for-the-owner-to-look-at). Where it
     fails, the script is loaded into the page, reads the host and stops at once, before it listens to a key or
-    changes the page (G13). The promise is then broken, with the harm kept to that. Whether that risk is acceptable
-    is open for the owner, in the same list.
+    changes the page (G13). The promise is then broken, with the harm kept to that. **[owner, 2026-12-14]** The
+    owner accepts that risk.
 - **Typing into a service with the on-screen keyboard.** A keyboard attached to the Mac types into the service, which
   is enough to sign in during setup (§17).
 - **Netflix, Disney+, Jellyfin, the Chromium helper and handoff** (Steam, §11.4): their tiles still only log.

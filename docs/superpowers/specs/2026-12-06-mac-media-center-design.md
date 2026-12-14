@@ -573,8 +573,8 @@ the one above (T2):
    YouTube's players. In a few cases, listed in
    [that design's limits](2026-12-13-generic-spatial-navigation-design.md#limits-for-the-owner-to-look-at), keeping
    it out rests on WebKit behaviour Apple does not document; where that fails, the script is loaded into the page and
-   stops at once, before it listens to a key or changes the page. No catalogue service gets it before its terms are
-   reviewed and allow it (D18), and Netflix never (§11.3).
+   stops at once, before it listens to a key or changes the page; the owner accepts that risk (2026-12-14). No
+   catalogue service gets it before its terms are reviewed and allow it (D18), and Netflix never (§11.3).
 3. **Pointer mode** (§9.4) when nothing else works.
 
 Helpers also report now-playing (media element, Media Session) and detect a focused text field (to open the on-screen keyboard, §9.4).

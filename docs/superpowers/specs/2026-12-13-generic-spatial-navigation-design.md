@@ -519,8 +519,8 @@ Where one changes a line the owner approved above, it says so.
     server redirect, and picks the redirected page's process after that decision; the response question, which comes
     after every redirect, decides for the final page too. So the surface's choice should reach the redirected page.
     No test follows one.
-- **Open for the owner:** is the risk left in the cases above acceptable under the D18 ruling? The ruling says that
-  nothing is injected into Netflix's pages. In those cases the script may be loaded into one, and stops at once.
+- **[owner, 2026-12-14]** The risk left in the cases above is accepted under the D18 ruling. The ruling says that
+  nothing is injected into Netflix's pages; in those cases the script may be loaded into one, and stops at once.
 
 ### What only CI's WebKit and macOS jobs check
 
