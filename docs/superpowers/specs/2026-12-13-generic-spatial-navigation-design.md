@@ -548,9 +548,6 @@ Where one changes a line the owner approved above, it says so.
 
 ### Not done
 
-- CI's "Check the app's Jellyfin pieces" step checks that the built app holds Jellyfin's scripts, but not
-  `navigation/spatial.js`. One line in that step would:
-  `find "$APP/Contents/Resources" -path "*/navigation/spatial.js" | grep -q .`
 - No test shows that the script stays out of frames (`forMainFrameOnly`): Playwright adds its scripts to every frame,
   and a macOS test would need a key sent into a frame of a window that is never key.
 - No test follows a server redirect to a skipped host: a test cannot serve `https://www.netflix.com/`, and an app may

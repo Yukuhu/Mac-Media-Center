@@ -8,8 +8,8 @@
 # device module that reaches the LAN are switched off, so the run never touches other devices on the network.
 #
 # Usage: scripts/e2e-home-control.sh <home-control-checkout>
-#   The checkout must include Home Control pull request #288, which adds fixtures that step 1 checks (no Home Control
-#     release has it yet, and v0.22.0 fails step 1), and needs Java 25; this one needs Swift.
+#   The checkout must be Home Control v0.23.0 or later, which includes its pull request #288 with fixtures that step 1
+#     checks (v0.22.0 fails step 1), and needs Java 25; this one needs Swift.
 #   MMC_SIM_ARGS: extra mmc-sim options, split on spaces, for trying a failure path (for example "--pairing decline").
 #     They come after the script's own, so they override them. mmc-sim refuses an --idle-timeout that is not longer
 #     than --ping-interval, so overriding one may need the other too ("--ping-interval 30 --idle-timeout 90").
@@ -35,6 +35,7 @@ SIM_IN=""
 SIM_OUT=""
 HC_PID=""
 CURL_PID=""
+BUILD_PID=""
 SIM_LOG=""
 HC_LOG=""
 
@@ -92,6 +93,7 @@ cleanup() {
     set +e
     trap - EXIT
     trap '' INT TERM
+    [[ -n $BUILD_PID ]] && kill -TERM "$BUILD_PID" 2>/dev/null
     [[ -n $CURL_PID ]] && kill -TERM "$CURL_PID" 2>/dev/null
     [[ -n $SIM_PID && -n $SIM_IN ]] && printf '%s\n' '{"command":"quit"}' 2>/dev/null 1>&"$SIM_IN"
     [[ -n $HC_PID ]] && kill -TERM "$HC_PID" 2>/dev/null
@@ -108,6 +110,10 @@ cleanup() {
         wait "$HC_PID" 2>/dev/null
     fi
     [[ -n $CURL_PID ]] && wait "$CURL_PID" 2>/dev/null
+    if [[ -n $BUILD_PID ]]; then
+        await_exit "$BUILD_PID" 30 || kill -KILL "$BUILD_PID" 2>/dev/null
+        wait "$BUILD_PID" 2>/dev/null
+    fi
     [[ -n $TMP ]] && rm -rf "$TMP"
     exit "$rc"
 }
@@ -160,6 +166,17 @@ sys.exit(0 if all(got.get(key) == value for key, value in want.items()) else 1)'
     done
 }
 
+# Runs "$@" in the background and waits for it, so that a signal stops this script at once instead of when a build
+# ends; cleanup stops the build. Returns the command's exit status.
+waited() {
+    local status=0
+    "$@" &
+    BUILD_PID=$!
+    wait "$BUILD_PID" || status=$?
+    BUILD_PID=""
+    return "$status"
+}
+
 # Runs curl with "$@" and leaves what it prints (its -w output) in HTTP_OUT; the body goes where -o says. curl runs
 # in the background and is waited for, so that a signal stops this script at once instead of when the request ends.
 HTTP_OUT=""
@@ -171,7 +188,8 @@ http() {
     HTTP_OUT="$(<"$TMP/curl.out")"
 }
 
-# The start of the last response body saved to response.txt, on one line.
+# The start of the last response body saved to response.txt, on one line. Each request that saves one removes the
+# one before, so a failed request never shows an older body.
 response() {
     [[ -f $TMP/response.txt ]] && head -c 300 "$TMP/response.txt" | tr '\n' ' '
 }
@@ -240,11 +258,17 @@ await_span() {
 
 # 1. The fixtures both sides test against are the same.
 log "== fixtures"
-"$ROOT/scripts/check-fixtures.sh" "$HC" || fail "the protocol fixtures differ between the two repositories"
+status=0
+"$ROOT/scripts/check-fixtures.sh" "$HC" || status=$?
+case $status in
+    0) ;;
+    1) fail "the protocol fixtures differ between the two repositories" ;;
+    *) fail "could not compare the protocol fixtures (check-fixtures.sh exited $status)" ;;
+esac
 
 # 2. Build both sides first, so compiling never counts against a wait.
 log "== building Home Control"
-(cd "$HC" && ./gradlew --no-daemon -q bootJar) || fail "Home Control's boot jar did not build"
+waited "$HC/gradlew" -p "$HC" --no-daemon -q bootJar || fail "Home Control's boot jar did not build"
 JAR=""
 for candidate in "$HC"/build/libs/home-control-*.jar; do
     [[ -f $candidate && $candidate != *-plain.jar ]] || continue
@@ -262,7 +286,8 @@ if [[ -f $swiftly_env ]]; then
     set -u
 fi
 mkdir "$TMP/swift-tmp"
-TMPDIR="$TMP/swift-tmp" swift build --package-path "$ROOT" --quiet --product mmc-sim || fail "mmc-sim did not build"
+waited env TMPDIR="$TMP/swift-tmp" swift build --package-path "$ROOT" --quiet --product mmc-sim ||
+    fail "mmc-sim did not build"
 SIM="$(TMPDIR="$TMP/swift-tmp" swift build --package-path "$ROOT" --show-bin-path)/mmc-sim"
 [[ -x $SIM ]] || fail "no mmc-sim at $SIM"
 log "  $SIM"
@@ -279,8 +304,9 @@ coproc MMCSIM {
         --ping-interval "$SERVER_PING_INTERVAL" --idle-timeout "$SERVER_IDLE_TIMEOUT" \
         ${sim_args[@]+"${sim_args[@]}"} 2>>"$SIM_LOG"
 }
-SIM_PID=$MMCSIM_PID
-# Bash removes MMCSIM when the coprocess ends; these copies stay valid.
+# Bash removes MMCSIM and MMCSIM_PID when the coprocess ends; these copies stay valid.
+SIM_PID=${MMCSIM_PID:-}
+[[ -n $SIM_PID ]] || fail "mmc-sim exited at once"
 [[ -n ${MMCSIM[0]:-} && -n ${MMCSIM[1]:-} ]] || fail "mmc-sim exited at once"
 exec {SIM_OUT}<&"${MMCSIM[0]}" {SIM_IN}>&"${MMCSIM[1]}"
 await_event 30 '{"event":"listening"}'
@@ -300,7 +326,9 @@ s.bind(("127.0.0.1", 0))
 print(s.getsockname()[1])
 s.close()')"
 BASE="http://127.0.0.1:$HC_PORT"
-mkdir "$TMP/java-tmp"
+mkdir "$TMP/java-tmp" "$TMP/hc-cwd"
+# From an empty directory: Spring Boot also reads application.yaml and config/ from the working directory.
+cd "$TMP/hc-cwd"
 java -Djava.io.tmpdir="$TMP/java-tmp" -jar "$JAR" \
     --server.address=127.0.0.1 --server.port="$HC_PORT" \
     --home-control.data-dir="$TMP/hc" \
@@ -313,6 +341,7 @@ java -Djava.io.tmpdir="$TMP/java-tmp" -jar "$JAR" \
     --home-control.androidtv.enabled=false --home-control.cast.enabled=false \
     >"$HC_LOG" 2>&1 {SIM_IN}>&- {SIM_OUT}<&- &
 HC_PID=$!
+cd - >/dev/null
 deadline=$((SECONDS + 90))
 while :; do
     http --max-time 2 -o /dev/null -w '%{http_code}' "$BASE/setup"
@@ -331,7 +360,7 @@ http -S --max-time 75 -o "$TMP/prompt-pair.html" -w '%{http_code} %{redirect_url
     "$BASE/setup/prompt-pair"
 code=${HTTP_OUT%% *}
 location=${HTTP_OUT#* }
-if [[ $code != 302 ]]; then
+if [[ $code != 30[12378] ]]; then
     reason="$(python3 -c 'import html, re, sys
 match = re.search(r"<p class=\"error\"[^>]*>([^<]*)</p>", open(sys.argv[1], encoding="utf-8", errors="replace").read())
 print(html.unescape(match.group(1)) if match else "", end="")' "$TMP/prompt-pair.html" 2>/dev/null || true)"
@@ -360,12 +389,14 @@ await_steady 10 "status-$DEVICE" CONNECTED
 
 # 7. A key from the remote reaches the Mac.
 log "== key"
+rm -f "$TMP/response.txt"
 http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data '' "$BASE/devices/$DEVICE_URL/key/DPAD_UP"
 [[ $HTTP_OUT == 204 ]] || fail "POST /devices/$DEVICE_URL/key/DPAD_UP answered $HTTP_OUT, not 204: $(response)"
 await_event 10 '{"event":"key","key":"DPAD_UP","press":"short"}'
 
 # 8. A link reaches the Mac; mmc-sim prints it without its query.
 log "== link"
+rm -f "$TMP/response.txt"
 http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data-urlencode "uri=$LINK" \
     "$BASE/devices/$DEVICE_URL/play"
 [[ $HTTP_OUT == 200 ]] || fail "POST /devices/$DEVICE_URL/play answered $HTTP_OUT, not 200: $(response)"

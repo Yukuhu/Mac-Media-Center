@@ -11,12 +11,15 @@ rows of its home screen. A local remote on the Mac, a Bluetooth media remote or 
 it is used for pairing and keeps the Mac's Apps row usable when Home Control is unreachable. Mac Media Center is meant
 for Home Control households that do not have an NVIDIA Shield.
 
-> **Status: pre-alpha.** Only the protocol core, the wss server, a Linux simulator, the TV's first screens (the home
-> screen with Home Control's rows, Settings, the on-screen keyboard and the pairing prompt) and a first shell of the Mac
-> app exist. The Mac app shows the home screen, pairs with Home Control and opens YouTube, Prime Video and DAZN in
-> their own web views; whether they play there is still to be tested on a real Mac. CI builds and tests the package on
-> macOS as well as on Linux, tests the home screen in WebKit and Chromium, and releases what reaches `main`. Protocol
-> v1 may still change. Do not rely on it for anything that matters.
+> **Status: pre-alpha.** The protocol core, the wss server, a Linux simulator, the TV's screens (the home screen with
+> Home Control's rows, Settings, the on-screen keyboard, the pairing prompt and the first-run setup) and the Mac app
+> exist. The Mac app pairs with Home Control, opens YouTube, Prime Video, DAZN and Netflix in their own web views,
+> hands the screen to Steam, and signs in to Jellyfin and plays it through Home Control. None of it has been checked
+> by hand on a Mac mini with a TV yet, so whether the services play there is still to be tested. CI builds and tests
+> the package on macOS as well as on Linux and tests the home screen in WebKit and Chromium. It is set up to release
+> what reaches `main`, but nothing has been released yet: the release's signing secrets are still to be added
+> ([CI and releases](docs/dev/ci-and-releases.md#release-secrets)). Protocol v1 may still change. Do not rely on it for
+> anything that matters.
 
 ## What is in this repository
 
@@ -160,10 +163,10 @@ and its page's title is never read: Home Control hears whether it plays.
 **Jellyfin** opens the server's own web app, laid out for a TV, once Home Control has named its server
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-design.md), protocol feature `jellyfin.v1`). The Mac keeps the
 server, so the tile works while Home Control is away; until then, OK on the tile says where to turn Jellyfin on. Home
-Control names its server, approves the sign-in and plays to the Mac from its first release after v0.23.1 (merged there
-on 2026-12-14 and 2026-12-17). When Jellyfin is not loaded or not signed in yet, Home Control opens it before it plays,
-for OK on a Jellyfin item in its rows as for a play from its own page: it wakes the screen if it is off, opens
-Jellyfin, waits up to 12 s for it (signing in on the way), then plays. If Jellyfin is not ready by then, Jellyfin stays
+Control names its server, approves the sign-in and plays to the Mac from v0.24.0 (released on 2026-12-17). When
+Jellyfin is not loaded or not signed in yet, Home Control opens it before it plays, for OK on a Jellyfin item in its
+rows as for a play from its own page: it wakes the screen if it is off, opens Jellyfin, waits up to 12 s for it
+(signing in on the way), then plays. If Jellyfin is not ready by then, Jellyfin stays
 open, and the reason shows where the play started: on the TV for OK on an item, on Home Control's page otherwise. Once
 Jellyfin has signed in or loaded, Home, then OK on the item again, plays it (Home ends a sign-in still running). Links
 from Home Control on the server open there too. A plain-`http` server must be named by its address or a `.local` name;
@@ -189,6 +192,9 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [updates'](docs/superpowers/specs/2026-12-09-updates-and-signing-design.md#checked-by-hand-on-a-mac),
 [Steam's](docs/superpowers/specs/2026-12-09-steam-handoff-design.md#checked-by-hand-on-a-mac),
 [the hardening's](docs/superpowers/specs/2026-12-09-mac-app-hardening-design.md#checked-by-hand-on-a-mac),
+[the first-run setup's](docs/superpowers/specs/2026-12-10-first-run-setup-design.md#checked-by-hand-on-a-mac),
+[Netflix's](docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md#checked-by-hand-on-a-mac),
+[the generic navigation's](docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md#checked-by-hand-on-a-mac),
 [Jellyfin's](docs/superpowers/specs/2026-12-10-jellyfin-design.md#checked-by-hand-on-a-mac-needs-home-controls-side),
 [Jellyfin's sign-in's](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md#checked-by-hand-on-a-mac-needs-home-controls-side) and
 [Jellyfin's playback's](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md#checked-by-hand-on-a-mac-needs-home-controls-side).
@@ -419,9 +425,9 @@ network.
 
 Home Control's Mac adapter was added in
 [Home Control pull request #286](https://github.com/Yukuhu/home-control/pull/286) and ships in Home Control v0.22.0 and
-later. Both scripts need a Home Control checkout that also includes
-[Home Control pull request #288](https://github.com/Yukuhu/home-control/pull/288), which adds the fixtures for the
-`inUse` and `failed` refusals. No Home Control release includes it yet, and v0.22.0 fails the fixture check.
+later. Both scripts need a Home Control checkout of v0.23.0 or later, which includes
+[Home Control pull request #288](https://github.com/Yukuhu/home-control/pull/288) with the fixtures for the `inUse`
+and `failed` refusals; v0.22.0 fails the fixture check.
 
 - `scripts/check-fixtures.sh <home-control-checkout>` checks that the protocol fixtures in
   [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) and Home Control's copy are identical.
@@ -441,7 +447,7 @@ Amazon, DAZN, Google, YouTube, Disney, NVIDIA, Valve, castlabs, the Jellyfin pro
 named in this repository. Apple, Mac, Mac mini, macOS and Safari are trademarks of Apple Inc. Other product names and
 trademarks belong to their owners and are used only to refer to their products and services.
 
-None of the service playback exists yet. The points below describe the
+Service playback is built, but has not yet been checked on a real Mac. The points below describe the
 [design](docs/superpowers/specs/2026-12-06-mac-media-center-design.md): § numbers refer to its sections, D numbers to
 its decisions, and ids such as T2-F5 to the [research notes](docs/research/README.md).
 

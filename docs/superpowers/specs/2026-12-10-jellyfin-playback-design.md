@@ -155,7 +155,7 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
 - `play` from the MMC's home screen, and the feed (Phase 3, §12.2).
 - Home Control's launch recipe that opens Jellyfin when no session is open (Home Control, §14.5). It was merged there
   on 2026-12-17 as its pull request 295 (its design is `docs/superpowers/specs/2026-12-14-mac-jellyfin-launch-design.md`
-  in that repository), for its first release after v0.23.1, and needs nothing new from the Mac. With no session open,
+  in that repository), released in v0.24.0 the same day, and needs nothing new from the Mac. With no session open,
   Home Control sends `WAKEUP` while the display is off and `mmc:jellyfin`, waits at most 12 s for Jellyfin's session
   (the link starts the sign-in on a Mac that is not signed in), then sends `PlayNow`, all within the `play`'s 15 s;
   if the session does not open in time it answers `failed` with a reason the TV shows. Before the Mac's first sign-in

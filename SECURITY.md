@@ -1,7 +1,8 @@
 # Security policy
 
-Mac Media Center is pre-alpha. Only the protocol core, the wss server and a Linux simulator exist, and they have
-known hardening gaps. Do not run it in production or on a network you do not trust.
+Mac Media Center is pre-alpha. The protocol core, the wss server, a Linux simulator, the TV's home screen and the Mac
+app exist, have not been checked on a real Mac yet, and have known hardening gaps. Do not run it in production or on a
+network you do not trust.
 
 ## Reporting a vulnerability
 
@@ -30,10 +31,7 @@ Hardening items that are already known and still open are listed in
 Among them:
 
 - `ControlHub`'s event stream is unbounded.
-- Only a link's query is hidden: its userinfo and fragment still show in the protocol core's descriptions and mirrors
-  of `openLink`, and in the simulator's output.
 - One device with several source addresses can fill the connection caps (16 in total, 4 per address) and keep a
   reconnecting Home Control out for as long as it does so.
-- On macOS the pairing store and the identity are flushed with `fsync`, which does not survive every power cut.
 
 You do not need to report those again, but a report that shows one is worse than described is welcome.

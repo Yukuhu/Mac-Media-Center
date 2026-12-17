@@ -46,22 +46,26 @@ A constraint to keep, and an option no one has asked for yet.
   `Task` per frame in only 2 of 40 runs, because the cooperative pool mostly keeps FIFO order
   (`Tests/MMCServerTests/ControlServerTests.swift:92`). The carry-over fixes did not take it up: a check that fails
   every time needs a way to make the pool reorder work, which the tests do not have.
-- No test runs the `mmc-sim` binary: its exit status after a read error, and `run()`'s wiring of the options and the
-  server, were checked by hand only. The unit tests cover `serve` and the parsing.
+- No test asserts the `mmc-sim` process's exit status after a read error; `run()` turns the error into a failure
+  (`Sources/mmc-sim/SimCommand.swift`), and `SimHomeTests` covers the error where it is served. `run()`'s wiring of
+  the options and the server is covered since the browser tests start the built binary with its options
+  (`Tests/HomeUI/browser/fixtures.mjs`).
 
 ## Repository and scripts
 
-These need a Home Control checkout and Java to run and check, which the carry-over fixes branch did not have.
+These need a Home Control checkout and Java to run and check, which the carry-over fixes branch did not have. On
+2026-12-17, `scripts/check-fixtures.sh` came to tell a `diff` error (exit status 2) from differing fixtures, and
+`scripts/e2e-home-control.sh` came to tell the two apart too, to remove `response.txt` before each request, to read
+the simulator's PID with a default (so that a simulator that has already exited fails with "mmc-sim exited at once"
+instead of an unbound variable), to start Home Control in an empty directory, to take a 301, 302, 303, 307 or 308 from
+Setup and not only a 302, and to stop a build when it gets a signal. Those changes were checked with `bash -n`,
+ShellCheck 0.9 and 0.12, the fixture check against Home Control's `main`, and each of the fixture check's three exit
+statuses by hand: that machine had no Swift, so the end-to-end run itself was not.
 
-- `scripts/check-fixtures.sh` reports a `diff` error (an unreadable file, for example) as "fixtures differ", and
-  `scripts/e2e-home-control.sh` reports any check-fixtures failure, a missing directory included, as differing
-  fixtures.
 - `scripts/e2e-home-control.sh`, outside its liveness step: `await_event` silently skips `disconnected`.
-- `response.txt` is reused, so a failure can show an older body.
-- `SIM_PID` is read before the early-exit guard, and Home Control's config depends on the working directory.
-- Only 302 counts as a redirect, and `MMC_SIM_ARGS` was never requested.
+- `MMC_SIM_ARGS` was never requested.
 - The openLink check cannot prove that the query reached the Mac.
-- There is a race for the free port, and a SIGTERM during the builds waits for the build to finish.
+- There is a race for the free port.
 
 ## From the CI and hardening branch
 

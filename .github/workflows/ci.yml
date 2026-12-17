@@ -445,12 +445,14 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$MMC_VERSION"
 
       # Jellyfin (docs/superpowers/specs/2026-12-10-jellyfin-design.md): its page scripts are in the app, and a
-      # plain-http server on the home network may load.
+      # plain-http server on the home network may load. The generic spatial navigation's script
+      # (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md) is in the app too.
       - name: Check the app's Jellyfin pieces
         run: |
           for script in setup sign-in signed-in playback; do
             find "$APP/Contents/Resources" -path "*/jellyfin/$script.js" | grep -q .
           done
+          find "$APP/Contents/Resources" -path "*/navigation/spatial.js" | grep -q .
           test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$APP/Contents/Info.plist")" = true
           plutil -extract NSLocalNetworkUsageDescription raw "$APP/Contents/Info.plist"
 
