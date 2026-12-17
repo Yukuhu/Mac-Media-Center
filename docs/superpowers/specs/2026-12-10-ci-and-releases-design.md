@@ -35,7 +35,9 @@ come out of the builds here. Today:
 - Every commit of a pull request follows Conventional Commits, from which the version and the release notes are made.
 - A push to `main` with `feat` or `fix` commits publishes `v<version>`, signed with the identity and the update key,
   from a commit every test passed on.
-- The secrets are seen only by the one job that signs, only on `main`.
+- The secrets are seen only by the one job that signs, only on `main`. *A check on Linux now runs before it, whose
+  runner receives them too; its one step learns only whether each is set, and it runs no other code. Only the signing
+  step gets their values* **[owner, 2026-12-17]**.
 
 ## Jobs [designer's call]
 
@@ -57,6 +59,7 @@ The display names are what the summary and the job list show.
 | Scan the code (actions), (javascript-typescript) | Linux | CodeQL on the workflow and the JavaScript; a finding shows on the pull request, a scan that cannot run fails. |
 | Summarise the run on the pull request | Linux | One comment per pull request, replaced on every run. |
 | CI passed | Linux | The one required check. |
+| Check the release secrets | Linux | *Added later:* on a release only, in the `release` environment, as soon as the version is known: fails, saying which are missing, unless the secrets and the public key are there. "Sign the release" waits for it. The check ran in that job, on macOS, so a release without its secrets waited for a macOS runner, which can be scarce, only to fail; one run's never came. It uses the environment without recording a deployment **[owner, 2026-12-17]**. |
 | Sign the release | macOS | On a release only, in the `release` environment: signs the tested app with the identity, archives it, signs the archive with the update key, and checks both. |
 | Release | Linux | Tags the commit, publishes the archive, its signature and the notes as the GitHub release, and attests where the archive was built. It builds nothing. |
 
@@ -101,8 +104,9 @@ time after it ships, so a newer Xcode would fail it. It can be added once CodeQL
 - **When:** a push to `main` whose commits release something, once every test job, the app build and the scripts'
   tests passed.
 - **Signing**, in "Sign the release" (macOS, `release` environment), checks that the secrets and the public key are
-  there, and stops with what to add if not. Then `scripts/ci/sign-release.sh`, with the secrets in its environment
-  only:
+  there, and stops with what to add if not. *That check is now a Linux job of its own, "Check the release secrets",
+  which signing waits for* **[owner, 2026-12-17]**. Then `scripts/ci/sign-release.sh`, with the secrets in its
+  environment only:
   1. checks that the update key's public half is the repository's `MMC_UPDATE_PUBLIC_KEY`, that the app is at the
      release's version, and that it was built with that key: one built before the variable was set carries no key,
      and re-running only this job would sign it;

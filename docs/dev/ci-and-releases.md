@@ -23,7 +23,8 @@ What runs on every pull request and every push to `main`, and how a release is m
 | Scan the code (actions), (javascript-typescript) | CodeQL on the workflow and the JavaScript; what it finds shows under the Security tab, and on the pull request for its lines. |
 | Summarise the run on the pull request | One comment per pull request, replaced on every run (`scripts/pr-summary`). |
 | CI passed | The one check `main` should require. It passes only if every job it needs passed, or was left out on purpose. |
-| Sign the release | On a release only: signs the tested app with the identity and its archive with the update key (`scripts/ci/sign-release.sh`). The only job that sees the secrets. |
+| Check the release secrets | On a release only, on Linux, as soon as the version is known: fails, saying which are missing, unless the three secrets and the public key are there. Its one step gets only whether each secret is set, but the runner receives their values, so the job runs no checkout and no action. It records no deployment. |
+| Sign the release | On a release only, once the secrets are there: signs the tested app with the identity and its archive with the update key (`scripts/ci/sign-release.sh`). Its signing step is the only one that gets the secrets' values. |
 | Release | On a release only: tags the commit, publishes the archive, its signature and the notes, and attests the archive. It builds nothing. |
 
 **Speed.** SwiftPM's build folder is cached per runner, toolchain, configuration and `Package.resolved`; only runs on
@@ -60,17 +61,23 @@ without one), and when `v<version>` is a tag already, on a commit outside the ru
 
 ## Releases
 
-A push to `main` with releasable commits, once every test, the app build and the scripts' tests have passed:
+A push to `main` with releasable commits:
 
-1. **Sign the release** (macOS, environment `release`) checks the secrets, then runs `scripts/ci/sign-release.sh`
-   with them in its environment. The script checks the update key against `MMC_UPDATE_PUBLIC_KEY`, and that the app
-   is at the release's version and was built with that key, imports the identity into a temporary keychain
-   (`scripts/ci/import-signing-identity.sh`), signs the app that "Build and test on macOS" built
-   (`scripts/sign-app.sh`), checks that the signature requires the identity's certificate, by its SHA-1, and archives
-   and signs it (`scripts/package-release.sh`). The keychain and the key file are deleted whatever happens. Every run
-   that builds the app, on every push to `main` and every pull request that changes code, runs the same script with a
-   throwaway identity and update key, so the first release is not its first run.
-2. **Release** tags the commit `v<version>`, publishes `Mac-Media-Center-<version>.zip` and `.zip.sig` with the notes,
+1. **Check the release secrets** (Linux, environment `release`) runs beside the tests, as soon as the version is
+   known, and fails, saying which are missing, unless the three secrets and `MMC_UPDATE_PUBLIC_KEY` are there. So the
+   job fails within a minute or two of the push, and signing never waits for a macOS runner, which can be scarce, to
+   find out; the run itself ends once the tests have. It uses the environment for its secrets only
+   (`deployment: false`), so the environment's history records a deployment only for a release that reaches signing.
+2. Once that and every test, the app build and the scripts' tests have passed, **Sign the release** (macOS,
+   environment `release`) runs `scripts/ci/sign-release.sh` with the secrets in its environment. The script checks
+   the update key against `MMC_UPDATE_PUBLIC_KEY`, and that the app is at the release's version and was built with
+   that key, imports the identity into a temporary keychain (`scripts/ci/import-signing-identity.sh`), signs the app
+   that "Build and test on macOS" built (`scripts/sign-app.sh`), checks that the signature requires the identity's
+   certificate, by its SHA-1, and archives and signs it (`scripts/package-release.sh`). The keychain and the key file
+   are deleted whatever happens. Every run that builds the app, on every push to `main` and every pull request that
+   changes code, runs the same script with a throwaway identity and update key, so the first release is not its first
+   run.
+3. **Release** tags the commit `v<version>`, publishes `Mac-Media-Center-<version>.zip` and `.zip.sig` with the notes,
    and attests the archive. Anyone can check where it was built:
 
    ```sh
@@ -114,9 +121,14 @@ permissions again, and a lost update key means installed apps take no more updat
    `MMC_UPDATE_PUBLIC_KEY` is a repository variable, not a secret: every build carries it. Delete `~/mmc-identity.p12`
    once the secret is set, and keep the identity's backup offline.
 
-Until all four are there, a releasable push to `main` fails at "Sign the release" and says which are missing; nothing
-is tagged or published. Once they are, re-run all of that run's jobs, or push again: re-running only "Sign the release"
-signs the app the run built, and one built before `MMC_UPDATE_PUBLIC_KEY` was set carries no key, so it is refused.
+   Two jobs use the environment, "Check the release secrets" and "Sign the release", so a required reviewer or a wait
+   timer on it applies to each. A custom deployment protection rule (one a GitHub App enforces) does not work with
+   it: the check uses the environment without a deployment, which such a rule fails.
+
+Until all four are there, a releasable push to `main` fails at "Check the release secrets" and says which are
+missing; nothing is signed, tagged or published. Once they are, re-run all of that run's jobs, or push again:
+re-running only the failed jobs signs the app the run built, and one built before `MMC_UPDATE_PUBLIC_KEY` was set
+carries no key, so it is refused.
 
 ## The pull request summary
 

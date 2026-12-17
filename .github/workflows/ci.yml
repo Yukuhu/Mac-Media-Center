@@ -789,21 +789,21 @@ jobs:
               sys.exit(1)
           PYTHON
 
-  sign:
-    name: Sign the release
-    # On a release only, once every test passed: signs the app "Build and test on macOS" built, with the project's
-    # identity, and its archive with the update key. The only job that sees the secrets, in the release environment,
-    # which can be kept to main (docs/dev/ci-and-releases.md).
-    needs: [version, linux, macos, home-unit, e2e-webkit, e2e-chromium, jellyfin, scripts]
+  release-secrets:
+    name: Check the release secrets
+    # On a release only, on Linux, as soon as the version is known: a release without its secrets fails here, while
+    # the tests still run, and "Sign the release" never waits for a macOS runner to find out. In the release
+    # environment, where the secrets are kept, without recording a deployment: signing is the release's. Its one step
+    # gets only whether each secret is set, but the runner receives their values, so the job runs no checkout and no
+    # action.
+    needs: version
     if: needs.version.outputs.release == 'true'
-    runs-on: macos-26
-    environment: release
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    environment:
+      name: release
+      deployment: false
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Check the secrets are there
         env:
           HAS_P12: ${{ secrets.MMC_SIGNING_IDENTITY_P12 != '' }}
@@ -820,6 +820,21 @@ jobs:
             echo "::error::Nothing is released without ${missing[*]}. See docs/dev/ci-and-releases.md#release-secrets."
             exit 1
           fi
+
+  sign:
+    name: Sign the release
+    # On a release only, once every test passed and the secrets are there: signs the app "Build and test on macOS"
+    # built, with the project's identity, and its archive with the update key. Its signing step is the only one that
+    # gets the secrets' values, in the release environment, which can be kept to main (docs/dev/ci-and-releases.md).
+    needs: [version, release-secrets, linux, macos, home-unit, e2e-webkit, e2e-chromium, jellyfin, scripts]
+    if: needs.version.outputs.release == 'true'
+    runs-on: macos-26
+    environment: release
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
