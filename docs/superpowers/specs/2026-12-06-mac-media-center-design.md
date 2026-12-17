@@ -253,7 +253,9 @@ Consequences:
 - **Jellyfin:** HC routes Jellyfin to a device only through an already-open, controllable Jellyfin session, matched by
   explicit link, then IP, then device name. It **cannot start Jellyfin on a non-Android device**; the executor is
   hard-wired to Android (T5-F12, `JellyfinRouteExecutor`). That was so at the time of the research: since 2026-12-17
-  HC also starts Jellyfin on a Mac that has no session (§12.2, §14.5).
+  HC also starts Jellyfin on a Mac that has no session (§12.2, §14.5), and from v0.24.1, wherever it can start
+  Jellyfin on the Mac, it counts only the session the Mac linked, not another Jellyfin client at the Mac's address or
+  under its name.
 - **Workflows route only to Cast**; TMDB and sports tiles open a service's start page unless a title link is pinned.
 - **There is no text input, pointer or launch-app concept** in HC's actions; text input is specified for Android TV
   (vNext v0.5) but not built (T5-F16).

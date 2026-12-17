@@ -143,11 +143,11 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
 2. The same after the Mac has shown other services for an hour, and while the display sleeps.
 3. The same while Steam is handed over: the MMC takes the screen back.
 4. Home pauses Jellyfin; Home Control's resume brings it back to the front, playing.
-5. With Home Control's launch recipe (see Out of scope), and no other Jellyfin client signed in as Home Control's user
-   open on the Mac (a browser tab, Jellyfin Media Player): before the first sign-in, OK on a Jellyfin item in Home
-   Control's rows opens Jellyfin, the Quick Connect code shows, Home Control approves it and the item plays, or, if
-   that takes longer than 12 s, the TV says Jellyfin was not ready in time and Jellyfin stays open; once it has signed
-   in, Home and OK on that item again play it. A play from Home Control's dashboard while the display sleeps and
+5. With Home Control's launch recipe (see Out of scope), v0.24.1 or later, and a browser tab signed in to Jellyfin as
+   Home Control's user open on the Mac: before the first sign-in, OK on a Jellyfin item in Home Control's rows opens
+   Jellyfin and plays nothing in the tab, the Quick Connect code shows, Home Control approves it and the item plays,
+   or, if that takes longer than 12 s, the TV says Jellyfin was not ready in time and Jellyfin stays open; once it has
+   signed in, Home and OK on that item again play it. A play from Home Control's dashboard while the display sleeps and
    Jellyfin has no session wakes the screen first; if it fails, the dashboard says why, and the TV nothing.
 
 ## Out of scope
@@ -159,9 +159,11 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
   Home Control sends `WAKEUP` while the display is off and `mmc:jellyfin`, waits at most 12 s for Jellyfin's session
   (the link starts the sign-in on a Mac that is not signed in), then sends `PlayNow`, all within the `play`'s 15 s;
   if the session does not open in time it answers `failed` with a reason the TV shows. Before the Mac's first sign-in
-  Home Control has no session link for it, so another Jellyfin client on the Mac signed in as its user (a browser tab,
-  Jellyfin Media Player) counts as the Mac's session: the item plays there and `mmc:jellyfin` is not sent; that is
-  Home Control's to change. Home Control's design leaves two things to the Mac, not designed here yet:
+  Home Control has no session link for it, so in v0.24.0 another Jellyfin client on the Mac signed in as its user (a
+  browser tab, Jellyfin Media Player) counted as the Mac's session: the item played there and `mmc:jellyfin` was not
+  sent. Home Control's pull request 296, released in v0.24.1 the same day, counts only the session the Mac linked on
+  that route, so without a link the Mac has no session and the link goes. Home Control's design leaves two things to
+  the Mac, not designed here yet:
   - **A Jellyfin page that is loaded but dead** (it failed to load, say while the server was down, or jellyfin-web
     lost its connection and does not find it again) comes to the front as it is, since the link resumes a loaded
     page on the same server. No session opens, and OK fails again until the page is loaded afresh. Loading it afresh
