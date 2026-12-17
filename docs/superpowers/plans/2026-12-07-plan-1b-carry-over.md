@@ -55,10 +55,12 @@ A constraint to keep, and an option no one has asked for yet.
 
 These need a Home Control checkout and Java to run and check, which the carry-over fixes branch did not have. On
 2026-12-17, `scripts/check-fixtures.sh` came to tell a `diff` error (exit status 2) from differing fixtures, and
-`scripts/e2e-home-control.sh` came to tell the two apart too, to remove `response.txt` before each request, to check
-for the simulator before it reads `SIM_PID`, to start Home Control in an empty directory, to take any redirect
-status, and to stop a build when it gets a signal. Those changes were checked with `bash -n` and the fixture check
-alone: that machine had no Swift, so the end-to-end run itself was not.
+`scripts/e2e-home-control.sh` came to tell the two apart too, to remove `response.txt` before each request, to read
+the simulator's PID with a default (so that a simulator that has already exited fails with "mmc-sim exited at once"
+instead of an unbound variable), to start Home Control in an empty directory, to take a 301, 302, 303, 307 or 308 from
+Setup and not only a 302, and to stop a build when it gets a signal. Those changes were checked with `bash -n`,
+ShellCheck 0.9 and 0.12, the fixture check against Home Control's `main`, and each of the fixture check's three exit
+statuses by hand: that machine had no Swift, so the end-to-end run itself was not.
 
 - `scripts/e2e-home-control.sh`, outside its liveness step: `await_event` silently skips `disconnected`.
 - `MMC_SIM_ARGS` was never requested.
