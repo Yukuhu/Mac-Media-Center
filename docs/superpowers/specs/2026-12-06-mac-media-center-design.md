@@ -5,9 +5,10 @@
 core, the Linux simulator, and the Mac app's and the TV screens' side of Phases 1 to 3 and of part of Phase 4; the
 designs beside this one say what each built and what it left. CI builds and tests it on macOS, but none of it has
 been checked by hand on a Mac mini with a TV: Phase 0 and Q-A (§23) are still open. In Home Control: the Mac
-adapter (v0.22.0), the rows and requests (v0.23.0), and Jellyfin's server message, code approval and session link
-(merged on 2026-12-14, with its first release after v0.23.1). Still to come in Home Control: opening Jellyfin on a
-Mac that has no session (§14.5), volume and power through another device (§14.6) and `WEB_PAGES` (§14.8).
+adapter (v0.22.0), the rows and requests (v0.23.0), Jellyfin's server message, code approval and session link
+(merged on 2026-12-14), and opening Jellyfin on a Mac that has no session (§14.5, merged on 2026-12-17), both with
+its first release after v0.23.1. Still to come in Home Control: volume and power through another device (§14.6) and
+`WEB_PAGES` (§14.8).
 **Covers two codebases:** the new Mac Media Center app (this repository) and the changes it needs in Home Control
 (GitHub `Yukuhu/home-control`).
 **Research behind it:** `docs/research/2026-12-06/` (finding ids such as T1-F20 refer to those files; see §25).
@@ -252,7 +253,8 @@ Consequences:
 - **APP_LINK** routes reach an adapter as a bare URI; the service name is dropped (T5-F11).
 - **Jellyfin:** HC routes Jellyfin to a device only through an already-open, controllable Jellyfin session, matched by
   explicit link, then IP, then device name. It **cannot start Jellyfin on a non-Android device**; the executor is
-  hard-wired to Android (T5-F12, `JellyfinRouteExecutor`).
+  hard-wired to Android (T5-F12, `JellyfinRouteExecutor`). That was so at the time of the research: since 2026-12-17
+  HC also starts Jellyfin on a Mac that has no session (§12.2, §14.5).
 - **Workflows route only to Cast**; TMDB and sports tiles open a service's start page unless a title link is pinned.
 - **There is no text input, pointer or launch-app concept** in HC's actions; text input is specified for Android TV
   (vNext v0.5) but not built (T5-F16).
@@ -702,7 +704,12 @@ nobody has measured ECS per service (T1-F26); Phase 0 item 8 records it.
 **If no session is open** (after a reboot, before sign-in), HC must be able to start Jellyfin on the Mac. HC change
 (§14): a per-device launch recipe for non-Android devices: send `openLink` to a Mac-specific Jellyfin link, wait for
 `currentApp = jellyfin` and the session to appear, then PlayNow. First use without a Jellyfin sign-in shows the
-Quick Connect screen.
+Quick Connect screen. Built in HC (merged on 2026-12-17, for its first release after v0.23.1; its design is
+`docs/superpowers/specs/2026-12-14-mac-jellyfin-launch-design.md` there): with no session open, HC sends `WAKEUP`
+while the display is off and `mmc:jellyfin` (once, then every 2 s while Jellyfin is not in front), waits at most
+12 s for the session, then sends PlayNow, so that it answers within the play timeout (15 s, §10). If the session
+does not open in time, HC answers `failed` with a reason the TV shows, and Jellyfin stays open. While HC tells the Mac
+its server, a preview for the Mac answers `yes` with the route `jellyfin-session` at once, without asking Jellyfin.
 
 ### 12.3 Later: a native player
 
@@ -812,6 +819,8 @@ hard-to-reverse decisions). Sizes are the skeptics' estimates of main code.
 - A per-capability Jellyfin launch recipe (today hard-wired to `org.jellyfin.androidtv` / `market://launch`):
   OpenAppLink to a Mac Jellyfin link, wait for `currentApp = jellyfin`, poll for the session, PlayNow with the resume
   position. Possibly a `JELLYFIN_WEB` capability so the resolver takes the no-I/O path and the hero hint is cheap.
+  Built that way in HC (merged on 2026-12-17): the capability `JELLYFIN_WEB`, which only the Mac adapter declares,
+  and the recipe of §12.2, with the link `mmc:jellyfin`.
 - A core event (e.g. `ClientAppAnnounced(deviceId, app, clientDeviceId)`) that `sources.jellyfin` turns into a session
   link, from the MMC's `jellyfinClient` message. ~100–160 lines.
 - **A core port for the Jellyfin endpoint and Quick Connect** (e.g. `core.content.ClientAppAccess` with

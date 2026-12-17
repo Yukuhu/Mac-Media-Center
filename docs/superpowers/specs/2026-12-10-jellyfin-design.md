@@ -30,8 +30,9 @@ Home Control's side (§14.5, §14.9) is in its own repository: it sends `jellyfi
 Jellyfin device as the Mac's session. It was merged there on 2026-12-14 (pull request 294; its design is
 `docs/superpowers/specs/2026-12-13-mac-jellyfin-design.md` in that repository) and comes with Home Control's first
 release after v0.23.1. With an older Home Control, or one that knows no Jellyfin, the tile shows the "not set up"
-screen: the honest state of such a Mac. Home Control does not yet open Jellyfin on a Mac that has no session
-(§14.5's launch recipe, its next change).
+screen: the honest state of such a Mac. Opening Jellyfin on a Mac that has no session, with the link `mmc:jellyfin`
+(§14.5's launch recipe), followed there on 2026-12-17 (pull request 295; its design is
+`docs/superpowers/specs/2026-12-14-mac-jellyfin-launch-design.md` in that repository), for the same release.
 
 ## Goals
 

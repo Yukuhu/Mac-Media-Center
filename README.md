@@ -161,7 +161,11 @@ and its page's title is never read: Home Control hears whether it plays.
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-design.md), protocol feature `jellyfin.v1`). The Mac keeps the
 server, so the tile works while Home Control is away; until then, OK on the tile says where to turn Jellyfin on. Home
 Control names its server, approves the sign-in and plays to the Mac from its first release after v0.23.1 (merged there
-on 2026-12-14); it does not yet open Jellyfin on a Mac whose Jellyfin is not loaded. Links
+on 2026-12-14 and 2026-12-17). When Jellyfin is not loaded or not signed in yet, Home Control opens it before it plays,
+for OK on a Jellyfin item in its rows as for a play from its own page: it wakes the screen if it is off, opens
+Jellyfin, waits up to 12 s for it (signing in on the way), then plays. If Jellyfin is not ready by then, Jellyfin stays
+open, and the reason shows where the play started: on the TV for OK on an item, on Home Control's page otherwise. Once
+Jellyfin has signed in or loaded, Home, then OK on the item again, plays it (Home ends a sign-in still running). Links
 from Home Control on the server open there too. A plain-`http` server must be named by its address or a `.local` name;
 macOS asks once whether the app may use the local network. The first time, the Mac signs in to Jellyfin through Home
 Control ([design](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md)): the TV shows a Quick Connect code,
