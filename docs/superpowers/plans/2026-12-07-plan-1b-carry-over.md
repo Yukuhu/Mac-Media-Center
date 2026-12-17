@@ -46,8 +46,10 @@ A constraint to keep, and an option no one has asked for yet.
   `Task` per frame in only 2 of 40 runs, because the cooperative pool mostly keeps FIFO order
   (`Tests/MMCServerTests/ControlServerTests.swift:92`). The carry-over fixes did not take it up: a check that fails
   every time needs a way to make the pool reorder work, which the tests do not have.
-- No test runs the `mmc-sim` binary: its exit status after a read error, and `run()`'s wiring of the options and the
-  server, were checked by hand only. The unit tests cover `serve` and the parsing.
+- No test asserts the `mmc-sim` process's exit status after a read error; `run()` turns the error into a failure
+  (`Sources/mmc-sim/SimCommand.swift`), and `SimHomeTests` covers the error where it is served. `run()`'s wiring of
+  the options and the server is covered since the browser tests start the built binary with its options
+  (`Tests/HomeUI/browser/fixtures.mjs`).
 
 ## Repository and scripts
 

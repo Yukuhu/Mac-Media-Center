@@ -8,7 +8,8 @@ the two differ. The client keys and other values in the fixtures are made-up exa
 **Design:** `docs/superpowers/specs/2026-12-06-mac-media-center-design.md` §9.3, §13, §15. This version refines design
 §13 in three places: `welcome` carries `mmc.name` and no `macAddress` (there is no Wake-on-LAN in v1); presses are
 written `short`, `startLong`, `endLong`; `ping` and `pong` carry an `id`. Rate-limiting repeated pairing prompts
-(design §9.3) is left to the Mac app (plan 1b); v1 only allows one open prompt at a time.
+(design §9.3) is the Mac's own, not the protocol's (`TVPairingPrompter`, a 30 s cooldown per address); v1 only allows
+one open prompt at a time.
 
 This version covers Phase 1 (pairing, remote keys, opening links, state) and the optional features `jellyfin.v1` (see
 Jellyfin; design: `docs/superpowers/specs/2026-12-10-jellyfin-design.md`), `feed.v1` and `requests.v1` (see Feed and

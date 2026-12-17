@@ -35,10 +35,11 @@ A change to the protocol or the fixtures should also pass the end-to-end run aga
 scripts/e2e-home-control.sh <home-control-checkout>
 ```
 
-Both need a Home Control checkout that includes [pull request #288](https://github.com/Yukuhu/home-control/pull/288),
-which adds the fixtures for the `inUse` and `failed` refusals. No Home Control release includes it yet; v0.22.0, the
-first version with the Mac adapter ([pull request #286](https://github.com/Yukuhu/home-control/pull/286)), fails the
-fixture check. See the [README](README.md) for what the end-to-end run needs.
+Both need a Home Control checkout of v0.23.0 or later, which includes
+[pull request #288](https://github.com/Yukuhu/home-control/pull/288) with the fixtures for the `inUse` and `failed`
+refusals; v0.22.0, the first version with the Mac adapter
+([pull request #286](https://github.com/Yukuhu/home-control/pull/286)), fails the fixture check. See the
+[README](README.md) for what the end-to-end run needs.
 
 ## Keep secrets out
 
