@@ -16,6 +16,17 @@ code: Settings offers a restart when the pairings cannot be read, a failed direc
 memory and its file apart, a crash while the TLS identity is first written no longer leaves a key alone, and the app
 raises its open-file limit. Those items are gone too.
 
+Home Control's pull request 296, released in its v0.24.1 on 2026-12-17, closed all but one of this list's Home
+Control items. The Mac adapter takes in a Mac's answers only while a request waits for one, and queues at most eight.
+Pairing closes its connection before it stores the key and enrolls the Mac; a failed save is logged and leaves no key
+that no entry names; any other unexpected failure is logged and reads `Could not pair with the Mac at <host>; try
+again`. A prompt that the Mac's own timer closed no longer quotes Home Control's timeout, and the Mac's refusal text
+reaches logs and messages on one line and at most 200 characters. Tests now show that a re-paired Mac is not locked
+out by its old connection (the fake Mac refuses a second key with `inUse`, as the Mac does), that a forgotten Mac's
+connection is closed, that the client key stays out of logs and error texts, that the end of the connection is queued
+behind the answers, that near-miss pins are refused and validity dates ignored, and that `MacProperties`' defaults
+bind. Its architecture guide counts 27 Spring context starts. What is left is in its own section below.
+
 ## Protocol core
 
 These are contracts and limits the Mac app's own code has to keep or decide; they change nothing Home Control sees
@@ -94,28 +105,11 @@ The server's limits change what Home Control sees and want the owner's call. The
 - CI does not pin its toolchains: it uses the Swift and Xcode that the runner images carry (`ci.yml:19`, `:31` and
   `:46`).
 
-## Home Control side (feat/mac-adapter), before the module is switched on by default
+## Home Control side
 
-That is another repository.
+That is another repository. One item is left after Home Control's v0.24.1.
 
-- `MacConnection`'s answer queue is unbounded between pings: whoever holds the paired Mac's identity can make Home
-  Control retain about 13 MB per 1 MiB frame. Bound the queue or drop unrequested answers. Close the pairing
-  connection before storing the key and enrolling the device (`protocols/.../adapters/mac/protocol/MacConnection.java`,
-  `MacPairing.java`).
-- No test shows that the running app closes a Mac's control connection when it is re-paired or forgotten. Since the
-  CI and hardening branch the Mac refuses a second key with `inUse` while a connection is welcomed, so a re-paired
-  session that leaves its old control connection open is refused for as long as that connection lives, and the old
-  session keeps it alive by answering pings: a lockout, where before it was an eviction loop. Today
-  `DeviceConnections.completeInTurn` closes retired handles before it calls `adapter.connect`, so this is latent.
-  Add a test that the old `MacConnection` is closed before the new session's `hello`.
-- No test shows that the client key stays out of logs and error texts when pairing or a session fails.
-- `MacPairing` reports any unexpected RuntimeException as "Could not save the pairing" and logs nothing. A failed first
-  enrollment leaves the new client key stored under an unused reference, as webOS does.
-- The TIMED_OUT message quotes Home Control's pairing timeout even when the Mac's own prompt timer ran out.
-- `MacSession` logs the Mac's refusal text at WARN without sanitising it (`MacConnection.refusal` returns the peer's
-  `reason` or `reasonCode`). Strip control characters and cap the length at about 200 characters.
-- The measured count of Spring context starts (22) in `docs/dev/architecture.md:132` is one too low after
-  `MacEndToEndTest`; measure it again before the merge.
-- `MacConnection`'s "closed marker behind queued answers" rule has no deterministic test.
-- The `PinnedTls` tests lack near-miss pins and a check of the validity dates.
-- `MacPropertiesTest` does not exercise the `@DefaultValue` bindings.
+- No test pins that a re-paired Mac's old `MacConnection` is closed before the new session's `hello`. Home Control's
+  end-to-end test (`MacEndToEndTest`, the re-pair step) shows only that the new session is not locked out: it accepts
+  a close that comes after the `hello`, which costs a retry. The order rests on `DeviceConnections.completeInTurn`
+  closing retired handles before it calls `adapter.connect`, as it did when this item was written.
