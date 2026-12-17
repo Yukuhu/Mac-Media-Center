@@ -268,7 +268,7 @@ esac
 
 # 2. Build both sides first, so compiling never counts against a wait.
 log "== building Home Control"
-waited bash -c 'cd "$1" && exec ./gradlew --no-daemon -q bootJar' gradle "$HC" || fail "Home Control's boot jar did not build"
+waited "$HC/gradlew" -p "$HC" --no-daemon -q bootJar || fail "Home Control's boot jar did not build"
 JAR=""
 for candidate in "$HC"/build/libs/home-control-*.jar; do
     [[ -f $candidate && $candidate != *-plain.jar ]] || continue
