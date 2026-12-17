@@ -449,10 +449,11 @@ jobs:
       # (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md) is in the app too.
       - name: Check the app's Jellyfin pieces
         run: |
-          for script in setup sign-in signed-in playback; do
-            find "$APP/Contents/Resources" -path "*/jellyfin/$script.js" | grep -q .
+          # find stops at the first match: piped into grep -q, it could be cut off and fail the step under pipefail.
+          for script in jellyfin/setup jellyfin/sign-in jellyfin/signed-in jellyfin/playback navigation/spatial; do
+            [[ -n "$(find "$APP/Contents/Resources" -path "*/$script.js" -print -quit)" ]] ||
+              { echo "::error::The app has no $script.js"; exit 1; }
           done
-          find "$APP/Contents/Resources" -path "*/navigation/spatial.js" | grep -q .
           test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$APP/Contents/Info.plist")" = true
           plutil -extract NSLocalNetworkUsageDescription raw "$APP/Contents/Info.plist"
 
