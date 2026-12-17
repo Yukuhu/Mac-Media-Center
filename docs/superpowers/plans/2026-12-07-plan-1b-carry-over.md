@@ -53,17 +53,17 @@ A constraint to keep, and an option no one has asked for yet.
 
 ## Repository and scripts
 
-These need a Home Control checkout and Java to run and check, which the carry-over fixes branch did not have.
+These need a Home Control checkout and Java to run and check, which the carry-over fixes branch did not have. On
+2026-12-17, `scripts/check-fixtures.sh` came to tell a `diff` error (exit status 2) from differing fixtures, and
+`scripts/e2e-home-control.sh` came to tell the two apart too, to remove `response.txt` before each request, to check
+for the simulator before it reads `SIM_PID`, to start Home Control in an empty directory, to take any redirect
+status, and to stop a build when it gets a signal. Those changes were checked with `bash -n` and the fixture check
+alone: that machine had no Swift, so the end-to-end run itself was not.
 
-- `scripts/check-fixtures.sh` reports a `diff` error (an unreadable file, for example) as "fixtures differ", and
-  `scripts/e2e-home-control.sh` reports any check-fixtures failure, a missing directory included, as differing
-  fixtures.
 - `scripts/e2e-home-control.sh`, outside its liveness step: `await_event` silently skips `disconnected`.
-- `response.txt` is reused, so a failure can show an older body.
-- `SIM_PID` is read before the early-exit guard, and Home Control's config depends on the working directory.
-- Only 302 counts as a redirect, and `MMC_SIM_ARGS` was never requested.
+- `MMC_SIM_ARGS` was never requested.
 - The openLink check cannot prove that the query reached the Mac.
-- There is a race for the free port, and a SIGTERM during the builds waits for the build to finish.
+- There is a race for the free port.
 
 ## From the CI and hardening branch
 
