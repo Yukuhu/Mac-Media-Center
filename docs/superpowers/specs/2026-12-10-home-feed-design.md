@@ -1,6 +1,6 @@
 # Content-first home, part 1: Home Control's rows on the TV, and OK plays them
 
-**Status:** built in the same draft pull request, for the owner to review; this document says what was built. Phase 3
+**Status:** built, and merged on 2026-12-10 as pull request 24; this document says what was built. Phase 3
 of design §21, after Jellyfin
 (Phase 2). Refines design §10 (the home screen), §13 (protocol v1's feed and requests) and §12.2 (OK plays an episode).
 Everything marked **[designer's call]** may still be changed.

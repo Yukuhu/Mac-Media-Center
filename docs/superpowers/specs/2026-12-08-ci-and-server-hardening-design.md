@@ -1,7 +1,8 @@
 # CI on Linux and macOS, and hardening the control server
 
-**Status:** approved by the owner on 2026-12-08; two details refined while planning (marked *refined*). Builds on the [design](2026-12-06-mac-media-center-design.md) and on the open items
-in [the plan 1b carry-over](../plans/2026-12-07-plan-1b-carry-over.md).
+**Status:** approved by the owner on 2026-12-08; two details refined while planning (marked *refined*); built, and
+merged on 2026-12-08 as pull request 1. Builds on the [design](2026-12-06-mac-media-center-design.md) and on the open
+items in [the plan 1b carry-over](../plans/2026-12-07-plan-1b-carry-over.md).
 
 ## Why now
 

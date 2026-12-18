@@ -1,6 +1,6 @@
 # Service surfaces: OK on a tile opens the service on the TV (Phase 1)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 8. Its open questions for the owner are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the home screen](2026-12-09-home-screen-design.md) (its registry and Apps row), on
 [the input router](2026-12-09-input-router-design.md) and on [the Mac app shell](2026-12-09-mac-app-shell-design.md).

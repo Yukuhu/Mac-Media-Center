@@ -1,7 +1,8 @@
 # Jellyfin, part 1: the protocol, the server from Home Control, and jellyfin-web on the TV
 
-**Status:** built in the same draft pull request, for the owner to review. "As built" below records where the build
-departs from the first draft, and why.
+**Status:** built, and merged on 2026-12-10 as pull request 19. "As built" below records where the build
+departs from the first draft, and why. Its open question for the owner is settled: part 2 is tested against a real
+Jellyfin server, as [part 2](2026-12-10-jellyfin-sign-in-design.md) records under "Settled by the owner".
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), §12.1, §13, §14.5 and
 §14.9, and on [the service surfaces](2026-12-09-service-surfaces-design.md). Points only the owner can settle are listed
 at the end, under "Open questions for the owner"; everything else marked **[designer's call]** may still be changed.

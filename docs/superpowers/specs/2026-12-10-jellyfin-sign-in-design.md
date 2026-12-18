@@ -1,6 +1,6 @@
 # Jellyfin, part 2: signing in through Home Control
 
-**Status:** built in the same draft pull request, for the owner to review; this document says what was built. Follows
+**Status:** built, and merged on 2026-12-10 as pull request 22; this document says what was built. Follows
 [part 1](2026-12-10-jellyfin-design.md), whose protocol messages it now uses, and design §12.1 and §14.9. Everything
 marked **[designer's call]** may still be changed.
 

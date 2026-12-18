@@ -1,6 +1,6 @@
 # Mac app hardening: the carry-over items the Mac app inherits
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-10 as pull request 16.
 Builds on the [design](2026-12-06-mac-media-center-design.md), on [the Mac app shell](2026-12-09-mac-app-shell-design.md)
 and on [the carry-over list](../plans/2026-12-07-plan-1b-carry-over.md), whose items this closes.
 Everything marked **[designer's call]** may still be changed.

@@ -1,6 +1,6 @@
 # The TV home screen, first version (Phase 1, without content rows)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 2. Its open questions for the owner are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it) and the owner's choice of
 layout A in [`docs/design/home-layout.html`](../../design/home-layout.html). Points only the owner can settle are
 listed at the end, under "Open questions for the owner"; everything else marked **[designer's call]** may still be

@@ -1,6 +1,7 @@
 # The pairing prompt on the TV (Phase 1)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 4. Its first open question for the owner is answered
+[owner, 2026-12-12]; the other two are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the home screen](2026-12-09-home-screen-design.md) and on [Settings and the keyboard](2026-12-09-settings-and-keyboard-design.md),
 whose bridge, overlay page and tests this extends. Points only the owner can settle are listed at the end, under "Open

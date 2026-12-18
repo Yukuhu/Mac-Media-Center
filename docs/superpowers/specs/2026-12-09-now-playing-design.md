@@ -1,6 +1,6 @@
 # Now playing: what a service plays, for Home Control and the home screen (Phase 1)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 13. Its open questions for the owner are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the service surfaces](2026-12-09-service-surfaces-design.md) and on
 [the home screen](2026-12-09-home-screen-design.md), whose top bar already shows what plays.

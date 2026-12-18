@@ -1,6 +1,6 @@
 # Content-first home, part 2: previews, refresh on return, the tile menu, and a warm start
 
-**Status:** built in the same draft pull request, for the owner to review; this document says what was built. Follows
+**Status:** built, and merged on 2026-12-10 as pull request 25; this document says what was built. Follows
 [part 1](2026-12-10-home-feed-design.md) (Home Control's rows, the hero, OK plays a tile) and design §10, §13 and
 §14.3. Everything marked **[designer's call]** may still be changed.
 

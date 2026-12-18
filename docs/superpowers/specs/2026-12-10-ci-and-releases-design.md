@@ -1,6 +1,6 @@
 # CI and releases: one gate for pull requests, a signed release after every releasable push to main
 
-**Status:** built in the same draft pull request, for the owner to review. Builds on
+**Status:** built, and merged on 2026-12-10 as pull request 20. Builds on
 [updates and signing](2026-12-09-updates-and-signing-design.md), whose manual `scripts/release.sh` this replaces.
 Modelled on Home Control's CI (`.github/workflows/ci.yml` and `docs/dev/ci-and-releases.md` there). Everything marked
 **[designer's call]** may still be changed.
