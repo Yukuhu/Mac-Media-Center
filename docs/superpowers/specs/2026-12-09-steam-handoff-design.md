@@ -1,6 +1,6 @@
 # Steam: handing the screen to another app, and taking it back (Phase 1)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 15. Its open questions for the owner are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the service surfaces](2026-12-09-service-surfaces-design.md), on [the local remote](2026-12-09-local-remote-design.md)
 and on [power, display and volume](2026-12-09-power-display-volume-design.md).

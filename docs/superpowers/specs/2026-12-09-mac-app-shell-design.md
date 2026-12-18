@@ -1,6 +1,6 @@
 # The Mac app shell (Phase 1, plan 1b's first step)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 7. Its open questions for the owner are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the home screen](2026-12-09-home-screen-design.md) (its scheme handler and state bridge), on
 [Settings and the keyboard](2026-12-09-settings-and-keyboard-design.md) (the overlay page and its handler),

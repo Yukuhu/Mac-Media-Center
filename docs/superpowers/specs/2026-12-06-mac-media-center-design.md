@@ -939,6 +939,13 @@ in every setup (§9.7), POWER is display sleep only and Wake-on-LAN is not offer
   "Update Home Control to see your rows". Built as "Update Home Control to see your rows here.", a line above the
   Apps row (F13 of [the home feed design](2026-12-10-home-feed-design.md)) [owner, 2026-12-13].
 - Golden JSON fixtures shared by both repositories; MMC CI runs against the last few HC Docker images **[builder]**.
+  As built, the MMC's fixtures are the source of truth and HC keeps a byte-identical copy
+  ([protocol v1](../../protocol/v1/README.md)). A workflow of its own, never a check of a pull request, compares the
+  two every week with HC's `main` (`scripts/check-fixtures.sh`,
+  [CI and releases](../../dev/ci-and-releases.md#check-against-home-control)), not with HC's releases or images: HC
+  copies a fixture after the MMC changes it, so an older release lacks newer fixtures by design, and the comparison
+  needs no build. The end-to-end run against an HC build (`scripts/e2e-home-control.sh`) stays local, as
+  [CI and server hardening](2026-12-08-ci-and-server-hardening-design.md) decided [owner, 2026-12-08].
 - The in-app updater (§9.10) keeps MMC versions current.
 
 ## 20. Testing

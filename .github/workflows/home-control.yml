@@ -1,0 +1,64 @@
+# Compares the protocol fixtures with Home Control's main once a week: see docs/dev/ci-and-releases.md. This repository
+# owns them and Home Control keeps a copy (docs/protocol/v1/README.md), so a failed run means that Home Control has not
+# taken a change made here yet, or changed its copy on its own. A workflow of its own, so that it is never a check of
+# a pull request, nor in "CI passed"'s needs: Home Control's main moves without this repository. The end-to-end run
+# against a Home Control build stays local (scripts/e2e-home-control.sh).
+name: Check against Home Control
+
+on:
+  schedule:
+    # Mondays at 05:23 UTC. Off the hour: runs scheduled on it crowd, and GitHub delays or drops some of them.
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Explicitly bash, as in ci.yml: GitHub then runs it with -eo pipefail.
+    shell: bash
+
+jobs:
+  fixtures:
+    name: Compare the protocol fixtures with Home Control's main
+    runs-on: ubuntu-24.04
+    # It builds nothing: two checkouts and a diff of a few dozen small files.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Home Control is public, so the job's read-only token reads it. Only the directory scripts/check-fixtures.sh
+      # compares, and the few files that cone mode takes beside its parents.
+      - name: Check out Home Control's main
+        id: home-control
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Yukuhu/home-control
+          ref: main
+          path: home-control
+          sparse-checkout: |
+            protocols/src/testFixtures/resources/fixtures/mac/v1
+          persist-credentials: false
+
+      - name: Compare the fixtures
+        env:
+          COMMIT: ${{ steps.home-control.outputs.commit }}
+        run: |
+          status=0
+          scripts/check-fixtures.sh home-control || status=$?
+          guide="docs/dev/ci-and-releases.md#check-against-home-control"
+          case $status in
+            0) echo "The fixtures match Home Control's main at $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            1)
+              echo "::error::The fixtures differ from Home Control's main at $COMMIT (exit status 1; the diff is above):" \
+                "Home Control has not taken a change made here yet, or changed its copy. See $guide."
+              ;;
+            *)
+              echo "::error::The fixtures could not be compared with Home Control's main at $COMMIT (exit status" \
+                "$status; the reason is above): a directory is missing or diff could not read a file. See $guide."
+              ;;
+          esac
+          exit "$status"

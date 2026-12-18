@@ -1,6 +1,7 @@
 # CI and releases
 
-What runs on every pull request and every push to `main`, and how a release is made. The reasons are in the
+What runs on every pull request and every push to `main`, how a release is made, and what compares the protocol
+fixtures with Home Control's every week. The reasons are in the
 [design](../superpowers/specs/2026-12-10-ci-and-releases-design.md).
 
 ## Jobs
@@ -18,7 +19,7 @@ What runs on every pull request and every push to `main`, and how a release is m
 | Browser tests (WebKit), Browser tests (Chromium) | The Playwright tests in one engine each, against this run's `mmc-sim`. |
 | Jellyfin sign-in | The sign-in through Home Control against the official Jellyfin server on loopback (`scripts/ci/jellyfin-test-server.sh`), with this run's `mmc-sim`; jellyfin-web signed in by the surface's scripts, as one session Home Control can control, in WebKit and Chromium; and Home Control playing a clip to it, in Chromium. |
 | Build and test on macOS | The package with the Mac app, and its tests, then those port checks on their own; on a crash, the crash report, the window tests on their own (their pages' records, which a crash elsewhere can cut off) and a run one test at a time, never after a failed build, when the test binary would be the build cache's, an older commit's. Then, on the same runner, the app bundle at this run's version, the Jellyfin checks, and a rehearsal of the release's signing: its own script, `scripts/ci/sign-release.sh`, with a throwaway identity and update key. One job, because GitHub's macOS runners can be scarce: a second macOS job for the app sometimes waited for one in vain. |
-| Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks, of the version plan, of the summary script, and of the workflow's steps for a failed test run, for the version and for signing. |
+| Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks, of the version plan, of the summary script, of the workflow's steps for a failed test run, for the version and for signing, and of the [weekly check against Home Control](#check-against-home-control). |
 | Dependency review | On a pull request, fails on a vulnerable Swift package or npm package that it adds or changes. |
 | Scan the code (actions), (javascript-typescript) | CodeQL on the workflow and the JavaScript; what it finds shows under the Security tab, and on the pull request for its lines. |
 | Summarise the run on the pull request | One comment per pull request, replaced on every run (`scripts/pr-summary`). |
@@ -34,6 +35,49 @@ pull request cancels its run; a run on `main` is never cancelled once it has sta
 
 **Required check.** Make **CI passed** the one required status check for `main` (Settings → Rules, or branch
 protection). A new job is enforced by adding it to that job's `needs`, not in the settings.
+
+## Check against Home Control
+
+`.github/workflows/home-control.yml`, a workflow of its own, so it is never a check of a pull request and never in
+**CI passed**'s `needs`: Home Control's `main` moves without this repository.
+
+| Job | What it does |
+|---|---|
+| Compare the protocol fixtures with Home Control's main | Every Monday at 05:23 UTC, and when run by hand: checks out Home Control's `main`, only its copy of the fixtures (a sparse checkout of the directory `scripts/check-fixtures.sh` compares), and runs the script on it. It builds nothing, and its token only reads. |
+
+This repository owns the fixtures ([protocol v1](../protocol/v1/README.md)): a fixture changes here first, and Home
+Control copies it afterwards, with the code that speaks it or, for a copy alone, in a `test:` commit that releases
+nothing. So the check runs against `main`, not Home Control's releases, which lack newer fixtures by design. Run it by
+hand from the Actions tab (Check against Home Control → Run workflow) or with `gh workflow run home-control.yml`; it
+can first run once it is on `main`.
+
+**A failed run is the signal**; nothing opens an issue. It shows in the Actions tab, under Check against Home Control,
+and GitHub notifies whoever last changed the workflow's schedule, or turned the workflow on again, as their
+notification settings say. A run fails in one of three ways. In the first two the comparison ran, and its error names
+the Home Control commit it compared and which of the two it was:
+
+- **The fixtures differ** (the script exited 1; the diff is in the log): Home Control has not taken a change made here
+  yet, or changed its copy on its own. Copy this repository's fixtures into Home Control's
+  `protocols/src/testFixtures/resources/fixtures/mac/v1/`, with the tests that read them, in a Home Control pull
+  request. A change made only there comes here first, as a change to the protocol, or is undone there. Until Home
+  Control takes a change made here, every run fails: that is the reminder.
+- **They could not be compared** (it exited 2; the reason is in the log): a directory is missing, because Home
+  Control's copy moved for example, or `diff` could not read a file. If the copy moved, change the path in
+  `scripts/check-fixtures.sh` and in the workflow's sparse checkout; a test keeps the two the same.
+- **Home Control could not be checked out** (the step "Check out Home Control's main" failed, so "Compare the
+  fixtures" was skipped and no error of the workflow's own shows; the reason is in that step's log): Home Control's
+  repository moved, was deleted or turned private, its `main` was renamed, or GitHub had a fault. After a fault, run
+  it again. If the repository or its `main` moved, change `repository` or `ref` in the workflow's checkout of Home
+  Control, and in `scripts/tests/home-control-workflow.test.mjs`, which pins both. If it turned private, the job's
+  token cannot read it: give that checkout a token that can, from a secret, or turn the workflow off with
+  `gh workflow disable home-control.yml`.
+
+GitHub turns a scheduled workflow off after 60 days without activity in a public repository. If it is off, turn it on
+again in the Actions tab, or with `gh workflow enable home-control.yml`.
+
+The end-to-end run against a Home Control build (`scripts/e2e-home-control.sh`) stays local, as the
+[CI and server hardening design](../superpowers/specs/2026-12-08-ci-and-server-hardening-design.md) decided: it needs
+Home Control built. Contributors run it by hand ([CONTRIBUTING](../../CONTRIBUTING.md#protocol-fixtures)).
 
 ## Commits and versions
 

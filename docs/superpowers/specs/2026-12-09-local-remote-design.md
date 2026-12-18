@@ -1,6 +1,6 @@
 # The local remote: a Bluetooth remote, a game controller and media keys (Phase 1)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 12. Its open questions for the owner are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the input router](2026-12-09-input-router-design.md) and on [the Mac app shell](2026-12-09-mac-app-shell-design.md),
 whose "Local keys" this replaces.

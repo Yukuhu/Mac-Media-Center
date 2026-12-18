@@ -1,6 +1,6 @@
 # CI and releases: one gate for pull requests, a signed release after every releasable push to main
 
-**Status:** built in the same draft pull request, for the owner to review. Builds on
+**Status:** built, and merged on 2026-12-10 as pull request 20. Builds on
 [updates and signing](2026-12-09-updates-and-signing-design.md), whose manual `scripts/release.sh` this replaces.
 Modelled on Home Control's CI (`.github/workflows/ci.yml` and `docs/dev/ci-and-releases.md` there). Everything marked
 **[designer's call]** may still be changed.
@@ -62,6 +62,7 @@ The display names are what the summary and the job list show.
 | Check the release secrets | Linux | *Added later:* on a release only, in the `release` environment, as soon as the version is known: fails, saying which are missing, unless the secrets and the public key are there. "Sign the release" waits for it. The check ran in that job, on macOS, so a release without its secrets waited for a macOS runner, which can be scarce, only to fail; one run's never came. It uses the environment without recording a deployment **[owner, 2026-12-17]**. |
 | Sign the release | macOS | On a release only, in the `release` environment: signs the tested app with the identity, archives it, signs the archive with the update key, and checks both. |
 | Release | Linux | Tags the commit, publishes the archive, its signature and the notes as the GitHub release, and attests where the archive was built. It builds nothing. |
+| Compare the protocol fixtures with Home Control's main | Linux | *Added later, in a workflow of its own, `home-control.yml` ("Check against Home Control"), so never a check of a pull request nor in CI passed's needs:* every Monday and by hand, a sparse checkout of Home Control's `main`, only its copy of the fixtures, compared with `scripts/check-fixtures.sh`. Against `main`, not Home Control's releases: this repository owns the fixtures, Home Control copies a change after it is made here, and an older release lacks newer fixtures by design. A failed run is the signal; nothing opens an issue. GitHub turns a scheduled workflow off after 60 days without activity in a public repository. The end-to-end run against a Home Control build stays local, as [CI and server hardening](2026-12-08-ci-and-server-hardening-design.md) decided. |
 
 Swift's CodeQL scan is left out for now: it needs a macOS build of its own, and CodeQL supports a Swift release some
 time after it ships, so a newer Xcode would fail it. It can be added once CodeQL supports the toolchain CI uses.
@@ -158,7 +159,10 @@ It shows a row per job, failed tests with their messages, and the version mergin
   not on the build **[owner, 2026-12-12]**; the version step runs `plan-version.sh` with the action's outputs and
   every tag; the release and its rehearsal run `scripts/ci/sign-release.sh`, the release with its secrets in the
   environment and the rehearsal on every run of the macOS job, and no other step signs the app with an identity, or
-  packages it **[owner, 2026-12-13]**.
+  packages it **[owner, 2026-12-13]**. *Added later:* the weekly fixture check's workflow runs only on its schedule
+  and by hand, grants no write permission, keeps no credentials from its checkouts, checks out the directory
+  `scripts/check-fixtures.sh` compares, pins its actions as `ci.yml` does, and fails with the script's exit status,
+  saying which failure it was.
 - `scripts/pr-summary`: the summary from JUnit fixtures of every kind CI writes, passed, failed, skipped, unreadable;
   untrusted text kept as code; the comment kept under GitHub's limit.
 - The workflow itself runs on this pull request; the release's signing script runs on it with the throwaway identity.

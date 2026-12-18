@@ -433,7 +433,9 @@ later. Both scripts need a Home Control checkout of v0.23.0 or later, which incl
 and `failed` refusals; v0.22.0 fails the fixture check.
 
 - `scripts/check-fixtures.sh <home-control-checkout>` checks that the protocol fixtures in
-  [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) and Home Control's copy are identical.
+  [`docs/protocol/v1/fixtures`](docs/protocol/v1/fixtures) and Home Control's copy are identical. A workflow also
+  runs it every week against Home Control's `main`
+  ([CI and releases](docs/dev/ci-and-releases.md#check-against-home-control)).
 - `scripts/e2e-home-control.sh <home-control-checkout>` runs the real Home Control against `mmc-sim` on this machine.
   Both listen on loopback only, and Home Control's LAN discovery and other LAN device modules are switched off. The
   script pairs from Home Control's Setup and keeps the control connection up for 10 seconds while `mmc-sim` pings every

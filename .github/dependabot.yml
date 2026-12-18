@@ -9,7 +9,7 @@ updates:
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
-    # The workflow, and this repository's own actions that it uses.
+    # The workflows, and this repository's own actions that ci.yml uses.
     directories:
       - /
       - /.github/actions/*

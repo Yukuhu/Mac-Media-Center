@@ -1,8 +1,9 @@
 # Generic spatial navigation for websites outside the catalogue
 
-**Status:** approved by the owner on 2026-12-13 as the short design below, and built in the same pull request; "As
-built", at the end, says what was built and what the build decided. The owner approved the details the design and the
-build marked as the designer's calls on 2026-12-14: they are marked **[owner, 2026-12-14]**.
+**Status:** approved by the owner on 2026-12-13 as the short design below, and built in the same pull request, merged
+on 2026-12-14 as pull request 45; "As built", at the end, says what was built and what the build decided. The owner
+approved the details the design and the build marked as the designer's calls on 2026-12-14: they are marked
+**[owner, 2026-12-14]**.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers refer to it), §11.2's layer 2, and the
 [service surfaces design](2026-12-09-service-surfaces-design.md).
 

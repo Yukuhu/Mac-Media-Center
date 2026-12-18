@@ -1,6 +1,7 @@
 # First-run setup on the TV
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-10 as pull request 17. Its open questions for the owner are settled: the end
+lists the answers under "Settled by the owner".
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), §17 above all, on
 [the local remote](2026-12-09-local-remote-design.md), [Settings](2026-12-09-settings-and-keyboard-design.md),
 [the pairing prompt](2026-12-09-pairing-prompt-design.md) and [the Steam handoff](2026-12-09-steam-handoff-design.md).

@@ -1,6 +1,7 @@
 # Netflix, and the choice of where a service plays
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-10 as pull request 18. Its open question for the owner is settled: the end
+gives the answer under "Settled by the owner".
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it): §11.1, §11.3, §11.4, D6,
 D18 and D20. Also on [the service surfaces](2026-12-09-service-surfaces-design.md),
 [Settings](2026-12-09-settings-and-keyboard-design.md) and [the Steam handoff](2026-12-09-steam-handoff-design.md).

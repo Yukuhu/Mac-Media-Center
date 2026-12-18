@@ -1,6 +1,6 @@
 # Typing into a service with the on-screen keyboard (Phase 1)
 
-**Status:** proposed, and built in the same draft pull request, for the owner to review.
+**Status:** built, and merged on 2026-12-09 as pull request 10. Its open questions for the owner are still open.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [Settings and the keyboard](2026-12-09-settings-and-keyboard-design.md) (the keyboard itself), on
 [the input router](2026-12-09-input-router-design.md), [the service surfaces](2026-12-09-service-surfaces-design.md) and
