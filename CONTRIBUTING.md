@@ -29,6 +29,9 @@ together, and check that the copies match:
 scripts/check-fixtures.sh <home-control-checkout>
 ```
 
+A workflow also runs it every week against Home Control's `main`, and fails while Home Control has not taken a change
+made here ([CI and releases](docs/dev/ci-and-releases.md#check-against-home-control)).
+
 A change to the protocol or the fixtures should also pass the end-to-end run against the real Home Control:
 
 ```sh

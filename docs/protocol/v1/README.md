@@ -4,7 +4,8 @@
 that, each side supports the other's current and previous protocol version (N and N-1).
 **Owner:** this repository. The fixture files in `fixtures/` are the source of truth. Home Control keeps a byte-identical
 copy in `protocols/src/testFixtures/resources/fixtures/mac/v1/`; `scripts/check-fixtures.sh <home-control>` fails when
-the two differ. The client keys and other values in the fixtures are made-up examples, not real credentials.
+the two differ, and a workflow runs it against Home Control's `main` every week
+([CI and releases](../../dev/ci-and-releases.md#check-against-home-control)). The client keys and other values in the fixtures are made-up examples, not real credentials.
 **Design:** `docs/superpowers/specs/2026-12-06-mac-media-center-design.md` §9.3, §13, §15. This version refines design
 §13 in three places: `welcome` carries `mmc.name` and no `macAddress` (there is no Wake-on-LAN in v1); presses are
 written `short`, `startLong`, `endLong`; `ping` and `pong` carry an `id`. Rate-limiting repeated pairing prompts
