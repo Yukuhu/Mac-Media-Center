@@ -25,7 +25,8 @@ reaches logs and messages on one line and at most 200 characters. Tests now show
 out by its old connection (the fake Mac refuses a second key with `inUse`, as the Mac does), that a forgotten Mac's
 connection is closed, that the client key stays out of logs and error texts, that the end of the connection is queued
 behind the answers, that near-miss pins are refused and validity dates ignored, and that `MacProperties`' defaults
-bind. Its architecture guide counts 27 Spring context starts. What is left is in its own section below.
+bind. Its architecture guide counts 27 Spring context starts. Its pull request 297, released in its v0.24.2 on
+2026-12-18, closed the last item; its own section below says how.
 
 ## Protocol core
 
@@ -107,9 +108,13 @@ The server's limits change what Home Control sees and want the owner's call. The
 
 ## Home Control side
 
-That is another repository. One item is left after Home Control's v0.24.1.
+That is another repository. Nothing of it is left on this list since Home Control's v0.24.2.
 
-- No test pins that a re-paired Mac's old `MacConnection` is closed before the new session's `hello`. Home Control's
-  end-to-end test (`MacEndToEndTest`, the re-pair step) shows only that the new session is not locked out: it accepts
-  a close that comes after the `hello`, which costs a retry. The order rests on `DeviceConnections.completeInTurn`
-  closing retired handles before it calls `adapter.connect`, as it did when this item was written.
+- **Closed:** a test pins that a re-paired Mac's old `MacConnection` is closed before the new session's `hello`.
+  Home Control's end-to-end test (`MacEndToEndTest`, the re-pair step) used to show only that the new session is not
+  locked out, accepting a close that came after the `hello` at the cost of a retry. Since its pull request 297 it
+  requires exactly two `hello`s, the pairing prompt's and the new session's, and no `inUse` refusal; with the old
+  connection's close held back by 1.5 s it fails. The code guarantees that the close is under way before the new
+  session dials, because `DeviceConnections.completeInTurn` closes retired handles before it calls `adapter.connect`;
+  the Mac reading the close first is the usual outcome, since a new TCP, TLS and WebSocket handshake takes far
+  longer.

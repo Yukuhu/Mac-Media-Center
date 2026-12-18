@@ -410,6 +410,8 @@ sign-in (Phase 2); any macOS code; changes to Home Control or to protocol v1.
 6. **Theme token names.** The tokens are the mockup's colours under descriptive names. Rename them to match Home
    Control's theme file, or push the theme in the feed later (§10)?
 7. **Pairing card wording.** It says "Open Setup in Home Control and add this Mac by its address". If Home Control's
-   Setup names the form differently, the card should use its words.
+   Setup names the form differently, the card should use its words. Since Home Control's v0.24.2 (its pull request
+   297), Setup heads the form "Add another device by address", offers "Mac Media Center" under "Device type", and
+   lists the Mac's own instructions below it, so the card's words fit the form.
 8. **CI screenshots.** The browser tests save screenshots, but keeping them from CI needs `actions/upload-artifact`
    pinned by SHA, which this session could not look up and verify. Add it?
