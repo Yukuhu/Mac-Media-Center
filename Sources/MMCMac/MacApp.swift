@@ -123,7 +123,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 language: settings.language ?? .preferred(from: Locale.preferredLanguages),
                 clock: HomeClock(hourCycle: Locale.current.hourCycle), paired: paired ?? true,
                 homeControl: .disconnected, nowPlaying: nil,
-                apps: registry.tiles(installedApps: Self.installedApps(of: registry)),
+                // The region of the Mac's settings, as the app starts: some services show in theirs only
+                // (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+                apps: registry.tiles(
+                    installedApps: Self.installedApps(of: registry), region: Locale.current.region?.identifier),
                 address: HomeState.address(choosingFrom: NetworkInterface.current()), version: Self.version,
                 fingerprint: identity.fingerprint, idleOff: settings.idleOff ?? HomeState.defaultIdleOff,
                 storeFailed: paired == nil,
@@ -171,9 +174,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             Log.app.error("Jellyfin's playback script is missing from the app: its playback stays where it is")
             playbackScript = nil
         }
-        // A website outside the catalogue gets the remote's arrows and OK in the `web` surface. The surface loads the
-        // script into no page on a host a catalogue website claims, nor on one of a fixed list, and the script stops on
-        // them too (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md).
+        // A website outside the catalogue gets the remote's arrows and OK in the `web` surface, and a service whose terms
+        // allow it in its own. The surface loads the script into no page on another catalogue website's host, nor on one
+        // of a fixed list, and the script stops on them too
+        // (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md).
         let navigation: SpatialNavigation.Script?
         do {
             navigation = try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: registry))
@@ -192,8 +196,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     id: id, store: ServiceSurface.store(for: id), applicationName: safari,
                     userScripts: isJellyfin ? jellyfinScripts : [], keptAlive: isJellyfin,
                     playbackScript: isJellyfin ? playbackScript : nil,
-                    // Never a catalogue service's surface (D18): the web surface only.
-                    navigation: SpatialNavigation.runs(in: id) ? navigation : nil)
+                    // No catalogue service's surface before its terms were read and allow it (D18).
+                    navigation: SpatialNavigation.runs(in: id, registry: registry) ? navigation : nil)
                 if isJellyfin {
                     surface.onLoad = { [weak self, weak surface] in
                         guard let surface else { return }

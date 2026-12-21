@@ -136,7 +136,17 @@ struct SimCommand: AsyncParsableCommand {
         help: "Pretend the app with this bundle identifier is installed, so that its tile shows. May be repeated.")
     var installedApps: [String] = []
 
+    @Option(
+        help: """
+            The Mac's region, as an ISO 3166-1 code such as DE: the tiles of services for that region show. None by \
+            default, whatever this machine is set to.
+            """)
+    var region: String?
+
     func validate() throws {
+        if let region, region.utf8.count != 2 || !region.utf8.allSatisfy({ (0x41...0x5A).contains($0) }) {
+            throw ValidationError("--region must be two capital letters, such as DE.")
+        }
         guard (0...65_535).contains(port) else { throw ValidationError("--port must be between 0 and 65535.") }
         if let uiPort, !(0...65_535).contains(uiPort) {
             throw ValidationError("--ui-port must be between 0 and 65535.")

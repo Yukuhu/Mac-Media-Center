@@ -1,5 +1,6 @@
 // Netflix, and the choice of where a service plays (docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md):
-// Settings' Services, the tile handing over to Safari or opening in the MMC, and a link from Home Control.
+// Settings' Services, the tile handing over to Safari or opening in the MMC, and a link from Home Control. Also the
+// services of a region (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
 import { expect, test } from './fixtures.mjs';
 import { pairAndConnect } from './home-control.mjs';
 
@@ -10,18 +11,20 @@ async function focusNetflixChoice(home, engine) {
   await home.expectSettingsFocus(`engine:netflix:${engine}`);
 }
 
-/** Moves to the Netflix tile: to the start of the Apps row (which remembers its tile), then right. */
-async function focusNetflixTile(home) {
+/** Moves to an app's tile: to the start of the Apps row (which remembers its tile), then right. */
+async function focusTile(home, id) {
   await home.press('Home');
   if ((await home.focused.getAttribute('data-item')) === 'pair') await home.press('ArrowDown');
   for (let i = 0; i < 10 && (await home.focused.getAttribute('data-item')) !== 'app:jellyfin'; i += 1) {
     await home.press('ArrowLeft');
   }
-  for (let i = 0; i < 10 && (await home.focused.getAttribute('data-item')) !== 'app:netflix'; i += 1) {
+  for (let i = 0; i < 10 && (await home.focused.getAttribute('data-item')) !== `app:${id}`; i += 1) {
     await home.press('ArrowRight');
   }
-  await home.expectFocus('app:netflix');
+  await home.expectFocus(`app:${id}`);
 }
+
+const focusNetflixTile = (home) => focusTile(home, 'netflix');
 
 test('Netflix opens in the MMC at first, and Settings shows where', async ({ home, sim }) => {
   await focusNetflixTile(home);
@@ -80,6 +83,34 @@ test('a Netflix link from Home Control opens where Netflix plays', async ({ home
   const handoff = await sim.event((event) => event.event === 'front' && event.handoff === 'netflix', 'handoff');
   expect(handoff.app).toBe('com.apple.Safari');
   control.drop();
+});
+
+test('ARD and ZDF have no tile without a region', async ({ home, page }) => {
+  await focusNetflixTile(home);
+  await expect(page.locator('[data-item="app:ard"], [data-item="app:zdf"]')).toHaveCount(0);
+});
+
+test.describe('in Germany', () => {
+  test.use({ simArgs: ['--region', 'DE'] });
+
+  test('ARD Mediathek and ZDF are tiles the remote reaches and opens', async ({ home, page, sim }) => {
+    const services = [
+      ['ard', 'ARD Mediathek'],
+      ['zdf', 'ZDF'],
+    ];
+    for (const [id, name] of services) {
+      await focusTile(home, id);
+      const tile = page.locator(`[data-item="app:${id}"]`);
+      await expect(tile).toContainText(name);
+      await expect(tile).toBeInViewport({ ratio: 0.99 });
+      // The glyph is drawn: a missing file would leave an image with no size of its own.
+      const width = await tile.locator('img').evaluate((image) => image.decode().then(() => image.naturalWidth));
+      expect(width).toBeGreaterThan(0);
+      await expect(home.heroLine).toHaveText(`Opens the ${name} website`);
+      await home.press('Enter');
+      await sim.event((event) => event.event === 'front' && event.surface === id, `${name} in front`);
+    }
+  });
 });
 
 test.describe('in German', () => {

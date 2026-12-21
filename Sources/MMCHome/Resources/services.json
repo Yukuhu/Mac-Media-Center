@@ -27,6 +27,23 @@
       "readsTitle": false
     },
     {
+      "id": "ard",
+      "name": "ARD Mediathek",
+      "icon": "antenna",
+      "link": "https://www.ardmediathek.de/",
+      "hosts": ["ardmediathek.de"],
+      "regions": ["DE", "AT", "CH"]
+    },
+    {
+      "id": "zdf",
+      "name": "ZDF",
+      "icon": "antenna",
+      "link": "https://www.zdf.de/",
+      "hosts": ["zdf.de"],
+      "regions": ["DE", "AT", "CH"],
+      "terms": { "read": "2026-12-21", "source": "https://www.zdf.de/nutzungsbedingungen", "navigation": true }
+    },
+    {
       "id": "steam",
       "name": "Steam",
       "icon": "gamepad",

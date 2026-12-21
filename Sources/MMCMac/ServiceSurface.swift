@@ -31,7 +31,7 @@ public final class ServiceSurface: NSObject {
     private let contentController: WKUserContentController
     /// Every script the surface runs, in the order given, the navigation script among them if there is one.
     private let scripts: [WKUserScript]
-    /// The navigation script for websites, and the hosts it stays off; nil but in the `web` surface.
+    /// The navigation script for websites, and the hosts it stays off; nil in a surface that does not get it.
     private let navigation: SpatialNavigation.Script?
     /// `navigation` as a user script, in `navigationWorld`.
     private let navigationUserScript: WKUserScript?
@@ -54,7 +54,8 @@ public final class ServiceSurface: NSObject {
     ///   - navigation: run in `navigationWorld`, in the main frame, before the page's own scripts
     ///     (`SpatialNavigation.Script`): the remote's arrows and OK on a website. It is loaded only into a page whose
     ///     host it does not skip: the surface keeps it out of a catalogue service's page that a link leads to,
-    ///     Netflix's included (D18). The app gives it to the `web` surface only (`SpatialNavigation.runs(in:)`).
+    ///     Netflix's included (D18). The app gives it to the `web` surface, and to a service whose terms allow it
+    ///     (`SpatialNavigation.runs(in:registry:)`).
     public init(
         id: String, store: WKWebsiteDataStore, applicationName: String?, userScripts: [String] = [],
         keptAlive: Bool = false, playbackScript: String? = nil, navigation: SpatialNavigation.Script? = nil

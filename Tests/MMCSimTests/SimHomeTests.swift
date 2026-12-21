@@ -29,6 +29,28 @@ import Testing
         #expect(throws: Never.self) { try SimCommand.parse(["--data-dir", "data", "--ui-port", "65535"]) }
     }
 
+    /// None by default, whatever the machine is set to, so that its tiles are the same everywhere.
+    @Test func theRegionsTilesShowOnlyWithARegion() throws {
+        let registry = try ServiceRegistry.bundled()
+        func tiles(_ options: [String]) throws -> [String] {
+            let command = try SimCommand.parse(["--data-dir", "data"] + options)
+            return command.initialHomeState(paired: false, registry: registry, fingerprint: nil).apps.map(\.id)
+        }
+        #expect(try tiles([]) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "settings"])
+        #expect(try tiles(["--region", "US"]) == tiles([]))
+        #expect(
+            try tiles(["--region", "DE"])
+                == ["jellyfin", "youtube", "prime", "dazn", "netflix", "ard", "zdf", "settings"])
+        for region in ["de", "DEU", "D1", ""] {
+            let error = #expect(throws: (any Error).self) {
+                try SimCommand.parse(["--data-dir", "data", "--region", region])
+            }
+            #expect(
+                error.map { SimCommand.message(for: $0) } == "--region must be two capital letters, such as DE.",
+                "\(region)")
+        }
+    }
+
     // `=` keeps "-1" from being read as an option.
     @Test(arguments: [["--ui-port=-1"], ["--ui-port", "65536"]])
     func anOutOfRangePortIsRefused(options: [String]) {

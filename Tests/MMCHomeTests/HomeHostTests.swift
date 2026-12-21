@@ -649,6 +649,21 @@ import Testing
         }
     }
 
+    /// A region hides a tile, not its service: this host's Mac has no region, so no ARD tile
+    /// (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+    @Test func aLinkToAServiceWithoutATileHereOpensInItsSurface() async throws {
+        try await withHost(pairedKey: true) { host in
+            let control = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
+            #expect(!host.host.feed.state.apps.contains { $0.id == "ard" })
+            let video = "https://www.ardmediathek.de/video/abc"
+            await host.host.hub.received(#"{"type":"openLink","uri":"\#(video)"}"#, from: control.id)
+            let front = Record.event(.front(.surface(id: "ard", link: video, resume: false)))
+            try await host.wait(for: "ARD's surface") { $0.contains(front) }
+            #expect(host.records.contains(.reported(currentApp: "ard")))
+        }
+    }
+
     @Test func currentAppNamesTheServiceThenTheHomePagesScreenAgain() async throws {
         try await withHost { host in
             host.page(.screen(.settings))
