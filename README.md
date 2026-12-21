@@ -160,6 +160,11 @@ Netflix link from Home Control hands the screen over as for Steam: a remote for 
 the player full screen), Home Control's remote does not, and browsing needs a mouse. Nothing is injected into Netflix,
 and its page's title is never read: Home Control hears whether it plays.
 
+**ARD Mediathek and ZDF** have a tile on a Mac set to Germany, Austria or Switzerland, read when the app starts
+([design](docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md)). Links to them open in their own web views on
+any Mac. On ZDF, the remote's arrows move a focus ring between links and OK clicks, as on a website outside the
+catalogue; ARD gets pointer mode only until its terms of use have been read.
+
 **Jellyfin** opens the server's own web app, laid out for a TV, once Home Control has named its server
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-design.md), protocol feature `jellyfin.v1`). The Mac keeps the
 server, so the tile works while Home Control is away; until then, OK on the tile says where to turn Jellyfin on. Home
@@ -182,7 +187,7 @@ connected, from the moment it starts, so that Home Control can play to it
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md)): what Home Control plays on the Mac comes to
 the front by itself, from the home screen, another service or Steam, and wakes the screen.
 
-It does not yet inject helper scripts into services (so no in-page volume either), open the keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a
+It does not yet inject helper scripts into services, ZDF's navigation aside (so no in-page volume either), open the keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a
 remote's own Home, Back or power keys, or set up the services' sign-ins during the setup. The designs list what to
 check by hand on a Mac:
 the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
@@ -198,6 +203,7 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [the first-run setup's](docs/superpowers/specs/2026-12-10-first-run-setup-design.md#checked-by-hand-on-a-mac),
 [Netflix's](docs/superpowers/specs/2026-12-10-netflix-and-service-choice-design.md#checked-by-hand-on-a-mac),
 [the generic navigation's](docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md#checked-by-hand-on-a-mac),
+[ARD's and ZDF's](docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md#checked-by-hand-on-a-mac),
 [Jellyfin's](docs/superpowers/specs/2026-12-10-jellyfin-design.md#checked-by-hand-on-a-mac-needs-home-controls-side),
 [Jellyfin's sign-in's](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md#checked-by-hand-on-a-mac-needs-home-controls-side) and
 [Jellyfin's playback's](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md#checked-by-hand-on-a-mac-needs-home-controls-side).
@@ -254,6 +260,7 @@ swift run mmc-sim --data-dir data
 | `--language en\|de` | `en` | The home screen's language |
 | `--clock 24h\|12h` | `24h` | The home screen's clock |
 | `--installed-app <bundle id>` | none | Pretend the app with this bundle identifier is installed, so that its tile shows (for example `com.valvesoftware.steam`); may be repeated |
+| `--region <code>` | none | The Mac's region, as an ISO 3166-1 code: `DE`, `AT` or `CH` shows the tiles of ARD Mediathek and ZDF. This machine's own region is never read |
 | `--fixed-volume` | off | Play an output whose volume the Mac cannot change, as on HDMI: the volume keys say that the TV sets it. Without it, the simulated output starts at half volume |
 | `--setup` | off | Start in the first-run setup, as the Mac app does until it has been finished once; needs `--ui-port` |
 
@@ -474,7 +481,8 @@ its decisions, and ids such as T2-F5 to the [research notes](docs/research/READM
   playing and when a text field has focus, will be used with a service only after its terms of use have been
   reviewed, and only where they do not forbid them (§11.2, §15, D18). Nothing will be injected into Netflix's pages,
   in any engine; Netflix will get key presses and pointer input only (§11.3, §11.4). A website outside the service
-  catalogue, opened from a Home Control pinned link, gets the generic navigation script (§11.1, §11.2).
+  catalogue, opened from a Home Control pinned link, gets the generic navigation script (§11.1, §11.2). So does ZDF,
+  whose terms were read on 2026-12-21; the registry records the review.
 
 Users are responsible for using each service within its terms.
 
