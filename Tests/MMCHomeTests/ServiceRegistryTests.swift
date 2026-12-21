@@ -6,7 +6,10 @@ import Testing
 @Suite struct ServiceRegistryTests {
     @Test func theShippedRegistryHasTheDesignsTilesInOrderWithSettingsLast() throws {
         let registry = try ServiceRegistry.bundled()
-        #expect(registry.entries.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "steam", "settings"])
+        #expect(
+            registry.entries.map(\.id) == [
+                "jellyfin", "youtube", "prime", "dazn", "netflix", "ard", "zdf", "steam", "settings",
+            ])
         #expect(registry.entries.last?.opens == .settings)
         // Brand names are shown as they are; the MMC's own Settings screen is named by the page, per language.
         #expect(registry.entry(id: "prime")?.name == "Prime Video")
@@ -20,6 +23,113 @@ import Testing
         let with = registry.tiles(installedApps: ["com.valvesoftware.steam"])
         #expect(with.map(\.id) == ["jellyfin", "youtube", "prime", "dazn", "netflix", "steam", "settings"])
         #expect(with.first { $0.id == "steam" } == AppTile(id: "steam", name: "Steam", icon: "gamepad", opens: .app))
+    }
+
+    /// ARD Mediathek and ZDF, on a Mac set to Germany, Austria or Switzerland
+    /// (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+    @Test func aTileThatListsRegionsShowsInThoseOnly() throws {
+        let registry = try ServiceRegistry.bundled()
+        let everywhere = ["jellyfin", "youtube", "prime", "dazn", "netflix", "settings"]
+        for region in ["DE", "AT", "CH"] {
+            #expect(
+                registry.tiles(installedApps: [], region: region).map(\.id)
+                    == ["jellyfin", "youtube", "prime", "dazn", "netflix", "ard", "zdf", "settings"], "\(region)")
+        }
+        // Another country, Europe as a whole, a code in small letters, and no region at all.
+        for region in ["US", "150", "de", "", nil] {
+            #expect(
+                registry.tiles(installedApps: [], region: region).map(\.id) == everywhere, "\(region ?? "none")")
+        }
+        #expect(
+            registry.tiles(installedApps: [], region: "DE").first { $0.id == "ard" }
+                == AppTile(id: "ard", name: "ARD Mediathek", icon: "antenna", opens: .website))
+        // The region hides the tile, not the service: its links are still its own.
+        #expect(registry.service(for: "https://www.ardmediathek.de/video/abc")?.id == "ard")
+        #expect(registry.service(for: "https://www.zdf.de/serien/abc")?.id == "zdf")
+    }
+
+    /// D18: a helper script runs on a catalogue service only once its terms were read and allow it. ZDF's were; ARD's
+    /// could not be read yet.
+    @Test func onlyZDFsTermsWereReadAndAllowTheNavigationScript() throws {
+        let registry = try ServiceRegistry.bundled()
+        #expect(
+            registry.entry(id: "zdf")?.terms
+                == ServiceRegistry.Terms(
+                    read: "2026-12-21", source: "https://www.zdf.de/nutzungsbedingungen", navigation: true))
+        #expect(registry.entries.filter(\.allowsNavigation).map(\.id) == ["zdf"])
+        #expect(registry.entries.filter { $0.terms != nil }.map(\.id) == ["zdf"])
+    }
+
+    @Test func termsThatForbidTheNavigationScriptAreARecordToo() throws {
+        let entry = #"""
+            {"id":"a","name":"A","icon":"play","link":"https://a.example/","regions":["FR"],
+             "terms":{"read":"2028-02-29","source":"https://a.example/terms","navigation":false}}
+            """#
+        let read = try #require(try ServiceRegistry(json: registry(entry)).entry(id: "a"))
+        #expect(
+            read.terms
+                == ServiceRegistry.Terms(read: "2028-02-29", source: "https://a.example/terms", navigation: false))
+        #expect(!read.allowsNavigation)
+        #expect(read.regions == ["FR"])
+    }
+
+    @Test(arguments: [
+        (#""regions":[]"#, "regions must list codes of two capital letters, each once."),
+        (#""regions":["de"]"#, "regions must list codes of two capital letters, each once."),
+        (#""regions":["DEU"]"#, "regions must list codes of two capital letters, each once."),
+        (#""regions":["DE","DE"]"#, "regions must list codes of two capital letters, each once."),
+        (
+            #""terms":{"read":"21.12.2026","source":"https://a.example/t","navigation":true}"#,
+            "terms.read must be a day, as YYYY-MM-DD."
+        ),
+        (
+            #""terms":{"read":"2026-02-30","source":"https://a.example/t","navigation":true}"#,
+            "terms.read must be a day, as YYYY-MM-DD."
+        ),
+        (
+            #""terms":{"read":"2026-12-21","source":"http://a.example/t","navigation":true}"#,
+            "terms.source must be an https link."
+        ),
+        (
+            #""terms":{"read":"2026-12-21","source":"https://a.example/t","navigation":true,"keys":1}"#,
+            "unknown field terms.keys."
+        ),
+    ])
+    func brokenRegionsAndTermsAreRefused(field: String, problem: String) {
+        let entry = #"{"id":"a","name":"A","icon":"play","link":"https://a.example/",\#(field)}"#
+        let error = #expect(throws: ServiceRegistry.Invalid.self) { try ServiceRegistry(json: registry(entry)) }
+        #expect(error?.problems == ["apps[0] (a): \(problem)"])
+    }
+
+    /// Permission without the review it rests on is no entry at all.
+    @Test(arguments: [
+        #"{"navigation":true}"#, #"{"read":"2026-12-21","navigation":true}"#,
+        #"{"read":"2026-12-21","source":"https://a.example/t"}"#, "true",
+    ])
+    func termsNeedTheirDayTheirSourceAndTheirAnswer(terms: String) {
+        let entry = #"{"id":"a","name":"A","icon":"play","link":"https://a.example/","terms":\#(terms)}"#
+        #expect(throws: ServiceRegistry.Invalid.self) { try ServiceRegistry(json: registry(entry)) }
+    }
+
+    /// Netflix's terms allow nothing (§11.3), and no entry can say otherwise: nor for a host over or under a listed one.
+    @Test(arguments: [
+        ("https://www.netflix.com/", "netflix.com"), ("https://www.netflix.com/", "www.netflix.com"),
+        ("https://tv.apple.com/", "apple.com"),
+    ])
+    func noEntryPutsTheNavigationScriptOnAHostOfTheFixedList(link: String, host: String) {
+        let terms = #""terms":{"read":"2026-12-21","source":"https://a.example/t","navigation":true}"#
+        let entry = #"{"id":"a","name":"A","icon":"play","link":"\#(link)","hosts":["\#(host)"],\#(terms)}"#
+        let error = #expect(throws: ServiceRegistry.Invalid.self) { try ServiceRegistry(json: registry(entry)) }
+        #expect(error?.problems == ["apps[0] (a): the navigation script never runs on \(host)."])
+    }
+
+    @Test func onlyAWebsiteHasTerms() {
+        let entry = #"""
+            {"id":"a","icon":"gear","link":"mmc:settings",
+             "terms":{"read":"2026-12-21","source":"https://a.example/t","navigation":false}}
+            """#
+        let error = #expect(throws: ServiceRegistry.Invalid.self) { try ServiceRegistry(json: registry(entry)) }
+        #expect(error?.problems == ["apps[0] (a): only a website has terms."])
     }
 
     @Test func eachTileSaysHowItOpensWithoutItsLink() throws {

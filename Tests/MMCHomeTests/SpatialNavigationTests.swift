@@ -51,7 +51,11 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         for host in named {
             #expect(hosts.contains(host), "\(host) is not skipped: \(hosts)")
         }
-        let claimed = registry.entries.filter { $0.opens == .website }.flatMap(\.hosts)
+        // ARD's terms have not been read; ZDF's were, and allow the script
+        // (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+        #expect(hosts.contains("ardmediathek.de"))
+        #expect(!SpatialNavigation.skips(host: "www.zdf.de", in: hosts), "\(hosts)")
+        let claimed = registry.entries.filter { $0.opens == .website && $0.id != "zdf" }.flatMap(\.hosts)
         #expect(!claimed.isEmpty)
         #expect(Set(claimed + SpatialNavigation.alwaysSkipped).isSubset(of: hosts), "\(hosts)")
         #expect(Set(hosts).count == hosts.count, "a host is listed twice: \(hosts)")
@@ -116,14 +120,18 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
                 == "a\nconst SKIPPED = [\"netflix.com\"];\nb")
     }
 
-    @Test func onlyTheWebSurfaceGetsIt() throws {
-        #expect(SpatialNavigation.runs(in: Surfaces.web))
-        // No catalogue service's surface, Netflix's never (D18), nor Jellyfin's.
-        let ids = try ServiceRegistry.bundled().entries.map(\.id)
-        for surface in ids + ["Web", "web ", ""] {
-            #expect(!SpatialNavigation.runs(in: surface), "\(surface)")
+    @Test func onlyTheWebSurfaceAndAServiceWhoseTermsAllowItGetIt() throws {
+        let registry = try ServiceRegistry.bundled()
+        #expect(SpatialNavigation.runs(in: Surfaces.web, registry: registry))
+        #expect(SpatialNavigation.runs(in: "zdf", registry: registry))
+        // No other catalogue service's surface, Netflix's never (D18), nor Jellyfin's.
+        let ids = registry.entries.map(\.id).filter { $0 != "zdf" }
+        for surface in ids + ["Web", "web ", "ZDF", ""] {
+            #expect(!SpatialNavigation.runs(in: surface, registry: registry), "\(surface)")
         }
-        #expect(ids.contains("netflix") && ids.contains("youtube") && ids.contains("jellyfin"))
+        for id in ["netflix", "youtube", "jellyfin", "ard"] {
+            #expect(ids.contains(id), "\(id)")
+        }
     }
 
     @Test func aHostIsSkippedWhenItIsAListedOneOrUnderOneWhateverTheCase() {
@@ -182,11 +190,13 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         #expect(script.runs(onHost: "netflix.com.evil.test"))
     }
 
-    @Test func noCatalogueWebsitesOwnLinkGetsTheScript() throws {
+    @Test func noCatalogueWebsitesOwnLinkGetsTheScriptBeforeItsTermsAllowIt() throws {
         // As the app builds it: the bundled registry's hosts and the fixed list.
         let registry = try ServiceRegistry.bundled()
         let script = try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: registry))
-        let links = registry.entries.filter { $0.opens == .website }.map(\.link)
+        #expect(script.runs(at: URL(string: try #require(registry.entry(id: "zdf")).link)))
+        let links = registry.entries.filter { $0.opens == .website && $0.id != "zdf" }.map(\.link)
+        #expect(links.contains("https://www.ardmediathek.de/"))
         #expect(links.contains { $0.contains("netflix.com") }, "\(links)")
         for link in links {
             #expect(!script.runs(at: URL(string: link)), "\(link)")

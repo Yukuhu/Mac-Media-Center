@@ -485,6 +485,40 @@ import WebKit
         #expect(!(marked && stoppedAtNetflix), "stopped: \(stopped)")
     }
 
+    /// ZDF's terms were read and allow the script, so its own surface has it on ZDF's page, where ↓ moves the focus, and
+    /// loses it on Netflix's. ARD's have not been read: its surface never holds it
+    /// (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+    @Test func aServiceWhoseTermsAllowItGetsTheNavigationInItsOwnSurface() async throws {
+        let source = try appNavigation().source
+        let firstLoad = Finished(what: "ZDF's first page")
+        let home = try navigationHome(firstLoad: firstLoad)
+        defer { closeWindow(of: home) }
+        let zdf = try await webSurface(
+            "zdf", in: home, after: firstLoad, on: navigationPage, at: URL(string: "https://www.zdf.de/"))
+        let atZDF = try await navigationState(of: zdf, source: source)
+        #expect(atZDF.held == 1, "at ZDF: \(atZDF)")
+        #expect(atZDF.loaded == true, "at ZDF: \(atZDF)")
+        home.press(.down, isRepeat: false)
+        let (json, record) = try await navigationRecord(in: zdf, focusOn: "first")
+        #expect(record.active == "first", "at ZDF: \(json)")
+        #expect(record.rings == 1, "at ZDF: \(json)")
+
+        let netflix = URL(string: "https://www.netflix.com/")
+        try await load(zdf) { zdf.webView.loadHTMLString(navigationPage, baseURL: netflix) }
+        let atNetflix = try await navigationState(of: zdf, source: source)
+        #expect(atNetflix.held == 0, "at Netflix: \(atNetflix)")
+        #expect(atNetflix.loaded == false, "at Netflix: \(atNetflix)")
+
+        let ardLoad = Finished(what: "ARD's first page")
+        let ardHome = try navigationHome(firstLoad: ardLoad)
+        defer { closeWindow(of: ardHome) }
+        let ard = try await webSurface(
+            "ard", in: ardHome, after: ardLoad, on: navigationPage, at: URL(string: "https://www.ardmediathek.de/"))
+        let atARD = try await navigationState(of: ard, source: source)
+        #expect(atARD.held == 0, "at ARD: \(atARD)")
+        #expect(atARD.loaded == false, "at ARD: \(atARD)")
+    }
+
     /// While a link's catalogue page loads, the website still shown may make a navigation of its own: a fragment (an
     /// in-page link, a router, a timer), which makes no page. WebKit asks about it too, for the main frame, at the
     /// website's host. The content controller does not take the script back for it: the page on its way may still be
@@ -948,12 +982,13 @@ private func navigationHome(
     firstLoad: Finished, navigation given: SpatialNavigation.Script? = nil
 ) throws -> HomeWindow {
     let navigation = try given ?? appNavigation()
+    let registry = try ServiceRegistry.bundled()
     let home = HomeWindow(
         feed: HomeStateFeed(.surfaceSample), onMessage: { _ in },
         makeSurface: { id in
             let surface = ServiceSurface(
                 id: id, store: .nonPersistent(), applicationName: nil,
-                navigation: SpatialNavigation.runs(in: id) ? navigation : nil)
+                navigation: SpatialNavigation.runs(in: id, registry: registry) ? navigation : nil)
             surface.onFinish = { firstLoad.done() }
             return surface
         })
@@ -964,16 +999,16 @@ private func navigationHome(
     return home
 }
 
-/// Brings the `web` surface to the front of `home`, as a pinned link does, and loads `page` from `base` in it once it
-/// has loaded its first.
+/// Brings the `web` surface, or the service `id`'s, to the front of `home`, as a pinned link does, and loads `page` from
+/// `base` in it once it has loaded its first.
 @MainActor
 private func webSurface(
-    in home: HomeWindow, after firstLoad: Finished, on page: String, at base: URL?
+    _ id: String = Surfaces.web, in home: HomeWindow, after firstLoad: Finished, on page: String, at base: URL?
 ) async throws -> ServiceSurface {
-    home.show(.surface(id: Surfaces.web, link: "about:blank", resume: true))
+    home.show(.surface(id: id, link: "about:blank", resume: true))
     try await firstLoad.wait()
     let surface = try #require(home.front)
-    #expect(surface.id == Surfaces.web)
+    #expect(surface.id == id)
     try await load(surface) { surface.webView.loadHTMLString(page, baseURL: base) }
     return surface
 }

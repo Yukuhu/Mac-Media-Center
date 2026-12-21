@@ -1,7 +1,8 @@
 import Foundation
 
 /// Generic remote navigation for websites outside the catalogue
-/// (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md): the script the `web` surface runs
+/// (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md), and for a catalogue service whose terms were
+/// read and allow it (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md): the script their surfaces run
 /// (`Resources/navigation/spatial.js`), with the hosts it stays off written in.
 public enum SpatialNavigation {
     /// The content world the script runs in, a world of its own: the page's own scripts can neither reach it nor
@@ -10,8 +11,9 @@ public enum SpatialNavigation {
     public static let world = "mmc-navigation"
 
     /// The hosts the script stays off whatever the registry holds: the catalogue's services, and those the catalogue
-    /// may hold one day (D18: no helper script on a catalogue service, Netflix's never). A link from a website may
-    /// lead to any of them in the `web` surface. After the design's nine: Apple TV+'s web app, YouTube's other
+    /// may hold one day (D18: no helper script on a catalogue service before its terms are read and allow it, Netflix's
+    /// never). The registry refuses to allow the script on one of them. A link from a website may lead to any of them in
+    /// the `web` surface. After the design's nine: Apple TV+'s web app, YouTube's other
     /// players, and Amazon's other storefronts, as Prime Video plays on Amazon's own sites too.
     public static let alwaysSkipped = [
         "netflix.com", "disneyplus.com", "primevideo.com", "amazon.com", "amazon.de", "amazon.co.uk", "dazn.com",
@@ -21,10 +23,10 @@ public enum SpatialNavigation {
         "amazon.pl", "amazon.sa", "amazon.se", "amazon.sg",
     ]
 
-    /// Every host a website in `registry` claims, and `alwaysSkipped`: lowercased, each once, sorted. The script stays
-    /// off each and its subdomains.
+    /// Every host a website in `registry` claims, but for those whose terms allow the script, and `alwaysSkipped`:
+    /// lowercased, each once, sorted. The script stays off each and its subdomains.
     public static func skippedHosts(in registry: ServiceRegistry) -> [String] {
-        let claimed = registry.entries.filter { $0.opens == .website }.flatMap(\.hosts)
+        let claimed = registry.entries.filter { $0.opens == .website && !$0.allowsNavigation }.flatMap(\.hosts)
         return Set((claimed + alwaysSkipped).map { $0.lowercased() }).sorted()
     }
 
@@ -39,9 +41,9 @@ public enum SpatialNavigation {
         return try write(hosts, into: String(contentsOf: url, encoding: .utf8))
     }
 
-    /// Whether `surface` gets the script: the `web` surface only, never a catalogue service's.
-    public static func runs(in surface: String) -> Bool {
-        surface == Surfaces.web
+    /// Whether `surface` gets the script: the `web` surface, and a service in `registry` whose terms allow it.
+    public static func runs(in surface: String, registry: ServiceRegistry) -> Bool {
+        surface == Surfaces.web || registry.entry(id: surface)?.allowsNavigation == true
     }
 
     /// Whether the script stays off `host`: it is one of `hosts` or under one (`www.netflix.com` under `netflix.com`),
@@ -65,7 +67,7 @@ public enum SpatialNavigation {
         return name
     }
 
-    /// The script as the `web` surface loads it, with the hosts it stays off: the surface loads it into no page on one
+    /// The script as a surface loads it, with the hosts it stays off: the surface loads it into no page on one
     /// of them, and the script, should it run there all the same, reads the host and stops.
     public struct Script: Sendable, Equatable {
         /// The script's source, with the hosts written in (`script(skipping:)`).
@@ -92,7 +94,7 @@ public enum SpatialNavigation {
         }
     }
 
-    /// Whether the `web` surface's content controller holds the script, as the main frame's navigations are allowed
+    /// Whether a surface's content controller holds the script, as the main frame's navigations are allowed
     /// and made (docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md, G21). The script runs on a
     /// page with what the controller holds as that page is made.
     ///

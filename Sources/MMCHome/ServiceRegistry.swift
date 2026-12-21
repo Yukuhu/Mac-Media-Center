@@ -80,10 +80,21 @@ public struct ServiceRegistry: Sendable, Equatable {
         public var engines: [ServiceEngine]
         /// Whether now playing may read the page's title: not for a service whose terms forbid reading it (§11.3).
         public var readsTitle: Bool
+        /// The regions whose Macs show the tile, as ISO 3166-1 codes of two capital letters; empty for every Mac. A
+        /// link to the service opens in it everywhere.
+        public var regions: [String]
+        /// The review of a website's terms of use (D18); nil while nobody has read them, and then no helper script
+        /// runs on the service.
+        public var terms: Terms?
+
+        /// Whether the navigation script may run on the service's pages (`SpatialNavigation`): only where its terms
+        /// were read and allow it.
+        public var allowsNavigation: Bool { terms?.navigation ?? false }
 
         public init(
             id: String, name: String?, icon: String, link: String, requiresApp: String?, opens: AppTile.Opening,
-            hosts: [String] = [], engines: [ServiceEngine]? = nil, readsTitle: Bool = true
+            hosts: [String] = [], engines: [ServiceEngine]? = nil, readsTitle: Bool = true, regions: [String] = [],
+            terms: Terms? = nil
         ) {
             self.id = id
             self.name = name
@@ -94,11 +105,30 @@ public struct ServiceRegistry: Sendable, Equatable {
             self.hosts = hosts
             self.engines = engines ?? (opens == .website ? [.embedded] : [])
             self.readsTitle = readsTitle
+            self.regions = regions
+            self.terms = terms
         }
 
         /// The engine to play in, given the choice kept for it: that one if it is still offered, else the first.
         public func engine(chosen: ServiceEngine?) -> ServiceEngine {
             chosen.flatMap { engines.contains($0) ? $0 : nil } ?? engines.first ?? .embedded
+        }
+    }
+
+    /// When a service's terms of use were read, where, and what they allow (D18,
+    /// docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+    public struct Terms: Sendable, Equatable {
+        /// The day they were read, as YYYY-MM-DD.
+        public var read: String
+        /// The page they were read on.
+        public var source: String
+        /// Whether they allow the navigation script.
+        public var navigation: Bool
+
+        public init(read: String, source: String, navigation: Bool) {
+            self.read = read
+            self.source = source
+            self.navigation = navigation
         }
     }
 
@@ -170,6 +200,8 @@ public struct ServiceRegistry: Sendable, Equatable {
             if raw.readsTitle != nil, opens != nil, opens != .website {
                 own.append("\(place) only a website has readsTitle.")
             }
+            let regions = Self.regions(of: raw, place: place, problems: &own)
+            let terms = Self.terms(of: raw, opens: opens, hosts: hosts, place: place, problems: &own)
             if own.isEmpty {
                 for host in hosts where claimed.contains(where: { Self.overlap(host, $0) }) {
                     own.append("\(place) the host \(host) is already claimed.")
@@ -181,7 +213,8 @@ public struct ServiceRegistry: Sendable, Equatable {
                 entries.append(
                     Entry(
                         id: raw.id, name: raw.name, icon: raw.icon, link: raw.link, requiresApp: raw.requiresApp,
-                        opens: opens, hosts: hosts, engines: engines, readsTitle: raw.readsTitle ?? true))
+                        opens: opens, hosts: hosts, engines: engines, readsTitle: raw.readsTitle ?? true, regions: regions,
+                        terms: terms))
             }
         }
         guard problems.isEmpty else { throw Invalid(problems: problems) }
@@ -212,10 +245,13 @@ public struct ServiceRegistry: Sendable, Equatable {
         }
     }
 
-    /// The Apps row on a Mac where the apps with these bundle identifiers are installed.
-    public func tiles(installedApps: Set<String>) -> [AppTile] {
+    /// The Apps row on a Mac where the apps with these bundle identifiers are installed, set to `region` (an ISO 3166-1
+    /// code, as `Locale.Region` gives it). A tile that lists regions shows in those only, so not where the Mac's is
+    /// unknown.
+    public func tiles(installedApps: Set<String>, region: String? = nil) -> [AppTile] {
         entries
             .filter { entry in entry.requiresApp.map(installedApps.contains) ?? true }
+            .filter { entry in entry.regions.isEmpty || region.map(entry.regions.contains) ?? false }
             .map { AppTile(id: $0.id, name: $0.name, icon: $0.icon, opens: $0.opens) }
     }
 
@@ -294,6 +330,41 @@ public struct ServiceRegistry: Sendable, Equatable {
         return engines
     }
 
+    /// The regions an entry lists, checked; none for an entry that shows everywhere.
+    private static func regions(of raw: RawEntry, place: String, problems: inout [String]) -> [String] {
+        guard let regions = raw.regions else { return [] }
+        guard !regions.isEmpty, Set(regions).count == regions.count, regions.allSatisfy(isRegion) else {
+            problems.append("\(place) regions must list codes of two capital letters, each once.")
+            return []
+        }
+        return regions
+    }
+
+    /// An entry's review of its terms, checked. One that allows the navigation script may claim no host of the fixed
+    /// list the script stays off (`SpatialNavigation.alwaysSkipped`), nor one over or under such a host.
+    private static func terms(
+        of raw: RawEntry, opens: AppTile.Opening?, hosts: [String], place: String, problems: inout [String]
+    ) -> Terms? {
+        guard let terms = raw.terms else { return nil }
+        guard opens == .website else {
+            if opens != nil { problems.append("\(place) only a website has terms.") }
+            return nil
+        }
+        var own = terms.unknownKeys.sorted().map { "\(place) unknown field terms.\($0)." }
+        if !isDay(terms.read) { own.append("\(place) terms.read must be a day, as YYYY-MM-DD.") }
+        let source = URLComponents(string: terms.source)
+        if source?.scheme != "https" || source?.host?.isEmpty != false {
+            own.append("\(place) terms.source must be an https link.")
+        }
+        if terms.navigation {
+            for host in hosts where SpatialNavigation.alwaysSkipped.contains(where: { overlap(host, $0) }) {
+                own.append("\(place) the navigation script never runs on \(host).")
+            }
+        }
+        problems += own
+        return own.isEmpty ? Terms(read: terms.read, source: terms.source, navigation: terms.navigation) : nil
+    }
+
     /// `host` is `claim` or one of its subdomains.
     static func host(_ host: String, isClaimedBy claim: String) -> Bool {
         host == claim || host.hasSuffix("." + claim)
@@ -312,6 +383,21 @@ public struct ServiceRegistry: Sendable, Equatable {
                 (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
                     && label.utf8.allSatisfy { (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D }
             }
+    }
+
+    /// An ISO 3166-1 code's form: two capital letters.
+    private static func isRegion(_ text: String) -> Bool {
+        text.utf8.count == 2 && text.utf8.allSatisfy { (0x41...0x5A).contains($0) }
+    }
+
+    /// A day of the calendar, as YYYY-MM-DD.
+    private static func isDay(_ text: String) -> Bool {
+        let parts = text.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.map(\.utf8.count) == [4, 2, 2],
+            parts.allSatisfy({ $0.utf8.allSatisfy { (0x30...0x39).contains($0) } }),
+            let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+        else { return false }
+        return DateComponents(calendar: Calendar(identifier: .gregorian), year: year, month: month, day: day).isValidDate
     }
 
     static func isID(_ text: String) -> Bool {
@@ -348,16 +434,17 @@ private struct RawFile: Decodable {
     var apps: [RawEntry]
 }
 
-private struct RawEntry: Decodable {
-    private struct AnyKey: CodingKey {
-        var stringValue: String
-        var intValue: Int? { nil }
-        init(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { nil }
-    }
+/// Any field's name, so that one this build does not know can be refused by name.
+private struct AnyKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
 
+private struct RawEntry: Decodable {
     private static let known: Set<String> = [
-        "id", "name", "icon", "link", "requiresApp", "hosts", "engines", "readsTitle",
+        "id", "name", "icon", "link", "requiresApp", "hosts", "engines", "readsTitle", "regions", "terms",
     ]
 
     var id: String
@@ -368,6 +455,8 @@ private struct RawEntry: Decodable {
     var hosts: [String]?
     var engines: [String]?
     var readsTitle: Bool?
+    var regions: [String]?
+    var terms: RawTerms?
     var unknownKeys: [String]
 
     init(from decoder: any Decoder) throws {
@@ -380,6 +469,25 @@ private struct RawEntry: Decodable {
         hosts = try container.decodeIfPresent([String].self, forKey: AnyKey(stringValue: "hosts"))
         engines = try container.decodeIfPresent([String].self, forKey: AnyKey(stringValue: "engines"))
         readsTitle = try container.decodeIfPresent(Bool.self, forKey: AnyKey(stringValue: "readsTitle"))
+        regions = try container.decodeIfPresent([String].self, forKey: AnyKey(stringValue: "regions"))
+        terms = try container.decodeIfPresent(RawTerms.self, forKey: AnyKey(stringValue: "terms"))
+        unknownKeys = container.allKeys.map(\.stringValue).filter { !Self.known.contains($0) }
+    }
+}
+
+private struct RawTerms: Decodable {
+    private static let known: Set<String> = ["read", "source", "navigation"]
+
+    var read: String
+    var source: String
+    var navigation: Bool
+    var unknownKeys: [String]
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: AnyKey.self)
+        read = try container.decode(String.self, forKey: AnyKey(stringValue: "read"))
+        source = try container.decode(String.self, forKey: AnyKey(stringValue: "source"))
+        navigation = try container.decode(Bool.self, forKey: AnyKey(stringValue: "navigation"))
         unknownKeys = container.allKeys.map(\.stringValue).filter { !Self.known.contains($0) }
     }
 }
