@@ -48,16 +48,20 @@ import Testing
         #expect(registry.service(for: "https://www.zdf.de/serien/abc")?.id == "zdf")
     }
 
-    /// D18: a helper script runs on a catalogue service only once its terms were read and allow it. ZDF's were; ARD's
-    /// could not be read yet.
-    @Test func onlyZDFsTermsWereReadAndAllowTheNavigationScript() throws {
+    /// D18: a helper script runs on a catalogue service only once its terms were read and allow it.
+    @Test func onlyARDsAndZDFsTermsWereReadAndAllowTheNavigationScript() throws {
         let registry = try ServiceRegistry.bundled()
+        #expect(
+            registry.entry(id: "ard")?.terms
+                == ServiceRegistry.Terms(
+                    read: "2026-12-21", source: "https://www.ardmediathek.de/ard/nutzungsbedingungen/",
+                    navigation: true))
         #expect(
             registry.entry(id: "zdf")?.terms
                 == ServiceRegistry.Terms(
                     read: "2026-12-21", source: "https://www.zdf.de/nutzungsbedingungen", navigation: true))
-        #expect(registry.entries.filter(\.allowsNavigation).map(\.id) == ["zdf"])
-        #expect(registry.entries.filter { $0.terms != nil }.map(\.id) == ["zdf"])
+        #expect(registry.entries.filter(\.allowsNavigation).map(\.id) == ["ard", "zdf"])
+        #expect(registry.entries.filter { $0.terms != nil }.map(\.id) == ["ard", "zdf"])
     }
 
     @Test func termsThatForbidTheNavigationScriptAreARecordToo() throws {

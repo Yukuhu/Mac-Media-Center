@@ -175,7 +175,10 @@ private func fronts(_ records: [Record]) -> [Front] {
             #expect(host.host.feed.state.service == "jellyfin")
             #expect(host.reports.value.last?.currentApp == "jellyfin")
 
+            // The host takes keys and page messages at the same time, in no order between them: OK comes once the home
+            // screen is back, as on the TV.
             host.press("HOME")
+            try await host.wait(for: "the home screen") { fronts($0) == [first, .home] }
             host.page(.open(appID: "jellyfin"))
             let resumed = Front.surface(id: "jellyfin", link: "http://jf.local:8096/web/", resume: true)
             try await host.wait(for: "jellyfin-web, resumed") { fronts($0) == [first, .home, resumed] }

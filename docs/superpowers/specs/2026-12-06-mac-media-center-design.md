@@ -554,7 +554,7 @@ Behaviour **[proposed unless marked]**:
 | DAZN | embedded | none (1080p everywhere) | DAZN helper (if terms allow, D18) + generic layer + pointer | typed (on-screen keyboard) | yes |
 | Netflix | embedded (if Phase 0 shows it plays) | Safari handoff for 4K | native key events only, pointer (§11.3) | typed (on-screen keyboard) | next |
 | Disney+ | embedded | none (720p everywhere) | Disney+ helper (if terms allow) or documented keyboard browsing via native keys | typed (on-screen keyboard) | next |
-| ARD Mediathek, ZDF | embedded, tiles on a Mac set to DE, AT or CH ([design](2026-12-21-ard-zdf-and-regions-design.md), owner, 2026-12-21) | none known | ZDF: generic layer, its terms reviewed; ARD: native keys and pointer until its terms are read | none needed | built |
+| ARD Mediathek, ZDF | embedded, tiles on a Mac set to DE, AT or CH ([design](2026-12-21-ard-zdf-and-regions-design.md), owner, 2026-12-21) | none known | generic layer, both services' terms reviewed | none needed | built |
 | Apple TV+ | handoff to the TV app | (is the 4K route) | TV app's own keyboard handling | Apple Account | later |
 | Any website | embedded, non-persistent profile for unknown hosts | — | generic layer + pointer | — | yes |
 
@@ -583,8 +583,8 @@ the one above (T2):
    [that design's limits](2026-12-13-generic-spatial-navigation-design.md#limits-for-the-owner-to-look-at), keeping
    it out rests on WebKit behaviour Apple does not document; where that fails, the script is loaded into the page and
    stops at once, before it listens to a key or changes the page; the owner accepts that risk (2026-12-14). No
-   catalogue service gets it before its terms are reviewed and allow it (D18), and Netflix never (§11.3). ZDF is the
-   first that does: its review is recorded in the registry, and its own surface runs the script
+   catalogue service gets it before its terms are reviewed and allow it (D18), and Netflix never (§11.3). ZDF and
+   ARD are the first that do: their reviews are recorded in the registry, and their own surfaces run the script
    ([ARD and ZDF](2026-12-21-ard-zdf-and-regions-design.md), owner, 2026-12-21).
 3. **Pointer mode** (§9.4) when nothing else works.
 

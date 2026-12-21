@@ -51,11 +51,13 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         for host in named {
             #expect(hosts.contains(host), "\(host) is not skipped: \(hosts)")
         }
-        // ARD's terms have not been read; ZDF's were, and allow the script
+        // ARD's and ZDF's terms were read, and allow the script
         // (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
-        #expect(hosts.contains("ardmediathek.de"))
-        #expect(!SpatialNavigation.skips(host: "www.zdf.de", in: hosts), "\(hosts)")
-        let claimed = registry.entries.filter { $0.opens == .website && $0.id != "zdf" }.flatMap(\.hosts)
+        for host in ["www.ardmediathek.de", "www.zdf.de"] {
+            #expect(!SpatialNavigation.skips(host: host, in: hosts), "\(host): \(hosts)")
+        }
+        let claimed = registry.entries.filter { $0.opens == .website && !["ard", "zdf"].contains($0.id) }
+            .flatMap(\.hosts)
         #expect(!claimed.isEmpty)
         #expect(Set(claimed + SpatialNavigation.alwaysSkipped).isSubset(of: hosts), "\(hosts)")
         #expect(Set(hosts).count == hosts.count, "a host is listed twice: \(hosts)")
@@ -123,15 +125,40 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
     @Test func onlyTheWebSurfaceAndAServiceWhoseTermsAllowItGetIt() throws {
         let registry = try ServiceRegistry.bundled()
         #expect(SpatialNavigation.runs(in: Surfaces.web, registry: registry))
+        #expect(SpatialNavigation.runs(in: "ard", registry: registry))
         #expect(SpatialNavigation.runs(in: "zdf", registry: registry))
         // No other catalogue service's surface, Netflix's never (D18), nor Jellyfin's.
-        let ids = registry.entries.map(\.id).filter { $0 != "zdf" }
+        let ids = registry.entries.map(\.id).filter { !["ard", "zdf"].contains($0) }
         for surface in ids + ["Web", "web ", "ZDF", ""] {
             #expect(!SpatialNavigation.runs(in: surface, registry: registry), "\(surface)")
         }
-        for id in ["netflix", "youtube", "jellyfin", "ard"] {
+        for id in ["netflix", "youtube", "jellyfin", "dazn"] {
             #expect(ids.contains(id), "\(id)")
         }
+    }
+
+    /// No terms, and terms that were read and do not allow it, keep the script off a service's surface and its hosts
+    /// (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+    @Test func onlyTermsThatAllowItLetTheScriptOntoAService() throws {
+        func entry(_ id: String, terms: String = "") -> String {
+            #"{"id":"\#(id)","name":"A","icon":"tv","link":"https://www.\#(id).example/"\#(terms)}"#
+        }
+        func terms(navigation: Bool) -> String {
+            #","terms":{"read":"2026-12-21","source":"https://a.example/t","navigation":\#(navigation)}"#
+        }
+        let entries = [
+            entry("unread"), entry("forbids", terms: terms(navigation: false)),
+            entry("allows", terms: terms(navigation: true)),
+        ]
+        let registry = try ServiceRegistry(
+            json: Data(#"{"version":1,"apps":[\#(entries.joined(separator: ","))]}"#.utf8))
+        let hosts = SpatialNavigation.skippedHosts(in: registry)
+        for id in ["unread", "forbids"] {
+            #expect(!SpatialNavigation.runs(in: id, registry: registry), "\(id)")
+            #expect(SpatialNavigation.skips(host: "www.\(id).example", in: hosts), "\(id)")
+        }
+        #expect(SpatialNavigation.runs(in: "allows", registry: registry))
+        #expect(!SpatialNavigation.skips(host: "www.allows.example", in: hosts))
     }
 
     @Test func aHostIsSkippedWhenItIsAListedOneOrUnderOneWhateverTheCase() {
@@ -194,9 +221,10 @@ private func registryWithOtherWebsites() throws -> ServiceRegistry {
         // As the app builds it: the bundled registry's hosts and the fixed list.
         let registry = try ServiceRegistry.bundled()
         let script = try SpatialNavigation.Script(skipping: SpatialNavigation.skippedHosts(in: registry))
-        #expect(script.runs(at: URL(string: try #require(registry.entry(id: "zdf")).link)))
-        let links = registry.entries.filter { $0.opens == .website && $0.id != "zdf" }.map(\.link)
-        #expect(links.contains("https://www.ardmediathek.de/"))
+        for id in ["ard", "zdf"] {
+            #expect(script.runs(at: URL(string: try #require(registry.entry(id: id)).link)), "\(id)")
+        }
+        let links = registry.entries.filter { $0.opens == .website && !$0.allowsNavigation }.map(\.link)
         #expect(links.contains { $0.contains("netflix.com") }, "\(links)")
         for link in links {
             #expect(!script.runs(at: URL(string: link)), "\(link)")
