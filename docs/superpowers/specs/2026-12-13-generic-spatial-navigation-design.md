@@ -7,7 +7,7 @@ approved the details the design and the build marked as the designer's calls on 
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers refer to it), §11.2's layer 2, and the
 [service surfaces design](2026-12-09-service-surfaces-design.md).
 **Since 2026-12-21** a catalogue service gets the script too once its terms were read and allow it, by a record in the
-registry; ZDF is the first ([ARD and ZDF](2026-12-21-ard-zdf-and-regions-design.md), owner). Where this document says
+registry; ARD and ZDF are the first ([ARD and ZDF](2026-12-21-ard-zdf-and-regions-design.md), owner). Where this document says
 "only the `web` surface", "never a catalogue service's" or "the hosts every catalogue website claims", read that
 exception with it: `skippedHosts(in:)` leaves such a service's hosts out, and `runs(in:)` is now `runs(in:registry:)`.
 

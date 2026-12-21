@@ -162,8 +162,8 @@ and its page's title is never read: Home Control hears whether it plays.
 
 **ARD Mediathek and ZDF** have a tile on a Mac set to Germany, Austria or Switzerland, read when the app starts
 ([design](docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md)). Links to them open in their own web views on
-any Mac. On ZDF, the remote's arrows move a focus ring between links and OK clicks, as on a website outside the
-catalogue; ARD gets pointer mode only until its terms of use have been read.
+any Mac. There the remote's arrows move a focus ring between links and OK clicks, as on a website outside the catalogue:
+both services' terms of use were read and allow it.
 
 **Jellyfin** opens the server's own web app, laid out for a TV, once Home Control has named its server
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-design.md), protocol feature `jellyfin.v1`). The Mac keeps the
@@ -187,7 +187,7 @@ connected, from the moment it starts, so that Home Control can play to it
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md)): what Home Control plays on the Mac comes to
 the front by itself, from the home screen, another service or Steam, and wakes the screen.
 
-It does not yet inject helper scripts into services, ZDF's navigation aside (so no in-page volume either), open the keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a
+It does not yet inject helper scripts into services, ARD's and ZDF's navigation aside (so no in-page volume either), open the keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a
 remote's own Home, Back or power keys, or set up the services' sign-ins during the setup. The designs list what to
 check by hand on a Mac:
 the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-by-hand-on-a-mac), the
@@ -481,8 +481,8 @@ its decisions, and ids such as T2-F5 to the [research notes](docs/research/READM
   playing and when a text field has focus, will be used with a service only after its terms of use have been
   reviewed, and only where they do not forbid them (§11.2, §15, D18). Nothing will be injected into Netflix's pages,
   in any engine; Netflix will get key presses and pointer input only (§11.3, §11.4). A website outside the service
-  catalogue, opened from a Home Control pinned link, gets the generic navigation script (§11.1, §11.2). So does ZDF,
-  whose terms were read on 2026-12-21; the registry records the review.
+  catalogue, opened from a Home Control pinned link, gets the generic navigation script (§11.1, §11.2). So do ARD
+  Mediathek and ZDF, whose terms were read on 2026-12-21; the registry records the review.
 
 Users are responsible for using each service within its terms.
 

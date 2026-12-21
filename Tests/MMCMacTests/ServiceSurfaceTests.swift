@@ -485,38 +485,42 @@ import WebKit
         #expect(!(marked && stoppedAtNetflix), "stopped: \(stopped)")
     }
 
-    /// ZDF's terms were read and allow the script, so its own surface has it on ZDF's page, where ↓ moves the focus, and
-    /// loses it on Netflix's. ARD's have not been read: its surface never holds it
-    /// (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
-    @Test func aServiceWhoseTermsAllowItGetsTheNavigationInItsOwnSurface() async throws {
+    /// ARD's and ZDF's terms were read and allow the script, so their own surfaces have it on their pages, where ↓ moves
+    /// the focus, and lose it on Netflix's (docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md).
+    @Test(arguments: [("ard", "https://www.ardmediathek.de/"), ("zdf", "https://www.zdf.de/")])
+    func aServiceWhoseTermsAllowItGetsTheNavigationInItsOwnSurface(id: String, link: String) async throws {
         let source = try appNavigation().source
-        let firstLoad = Finished(what: "ZDF's first page")
+        let firstLoad = Finished(what: "the first page of \(id)")
         let home = try navigationHome(firstLoad: firstLoad)
         defer { closeWindow(of: home) }
-        let zdf = try await webSurface(
-            "zdf", in: home, after: firstLoad, on: navigationPage, at: URL(string: "https://www.zdf.de/"))
-        let atZDF = try await navigationState(of: zdf, source: source)
-        #expect(atZDF.held == 1, "at ZDF: \(atZDF)")
-        #expect(atZDF.loaded == true, "at ZDF: \(atZDF)")
+        let surface = try await webSurface(
+            id, in: home, after: firstLoad, on: navigationPage, at: URL(string: link))
+        let atService = try await navigationState(of: surface, source: source)
+        #expect(atService.held == 1, "at \(id): \(atService)")
+        #expect(atService.loaded == true, "at \(id): \(atService)")
         home.press(.down, isRepeat: false)
-        let (json, record) = try await navigationRecord(in: zdf, focusOn: "first")
-        #expect(record.active == "first", "at ZDF: \(json)")
-        #expect(record.rings == 1, "at ZDF: \(json)")
+        let (json, record) = try await navigationRecord(in: surface, focusOn: "first")
+        #expect(record.active == "first", "at \(id): \(json)")
+        #expect(record.rings == 1, "at \(id): \(json)")
 
         let netflix = URL(string: "https://www.netflix.com/")
-        try await load(zdf) { zdf.webView.loadHTMLString(navigationPage, baseURL: netflix) }
-        let atNetflix = try await navigationState(of: zdf, source: source)
+        try await load(surface) { surface.webView.loadHTMLString(navigationPage, baseURL: netflix) }
+        let atNetflix = try await navigationState(of: surface, source: source)
         #expect(atNetflix.held == 0, "at Netflix: \(atNetflix)")
         #expect(atNetflix.loaded == false, "at Netflix: \(atNetflix)")
+    }
 
-        let ardLoad = Finished(what: "ARD's first page")
-        let ardHome = try navigationHome(firstLoad: ardLoad)
-        defer { closeWindow(of: ardHome) }
-        let ard = try await webSurface(
-            "ard", in: ardHome, after: ardLoad, on: navigationPage, at: URL(string: "https://www.ardmediathek.de/"))
-        let atARD = try await navigationState(of: ard, source: source)
-        #expect(atARD.held == 0, "at ARD: \(atARD)")
-        #expect(atARD.loaded == false, "at ARD: \(atARD)")
+    /// A catalogue service whose terms were not read never has the script in its own surface, on its own page or any.
+    @Test func aServiceWithoutReadTermsGetsNoNavigationInItsOwnSurface() async throws {
+        let source = try appNavigation().source
+        let firstLoad = Finished(what: "DAZN's first page")
+        let home = try navigationHome(firstLoad: firstLoad)
+        defer { closeWindow(of: home) }
+        let surface = try await webSurface(
+            "dazn", in: home, after: firstLoad, on: navigationPage, at: URL(string: "https://www.dazn.com/"))
+        let atDAZN = try await navigationState(of: surface, source: source)
+        #expect(atDAZN.held == 0, "at DAZN: \(atDAZN)")
+        #expect(atDAZN.loaded == false, "at DAZN: \(atDAZN)")
     }
 
     /// While a link's catalogue page loads, the website still shown may make a navigation of its own: a fragment (an

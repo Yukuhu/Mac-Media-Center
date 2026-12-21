@@ -32,7 +32,12 @@
       "icon": "antenna",
       "link": "https://www.ardmediathek.de/",
       "hosts": ["ardmediathek.de"],
-      "regions": ["DE", "AT", "CH"]
+      "regions": ["DE", "AT", "CH"],
+      "terms": {
+        "read": "2026-12-21",
+        "source": "https://www.ardmediathek.de/ard/nutzungsbedingungen/",
+        "navigation": true
+      }
     },
     {
       "id": "zdf",
