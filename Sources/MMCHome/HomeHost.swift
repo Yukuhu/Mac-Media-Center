@@ -6,11 +6,11 @@ import Synchronization
 /// change.
 public actor ReportedState {
     private let hub: ControlHub
-    private let onReport: (@Sendable (MMCState) -> Void)?
+    private let onReport: (@Sendable (MMCState) async -> Void)?
     private var state = MMCState(currentApp: nil, powerOn: true)
 
-    /// `onReport` is told each state once the hub has it; for tests.
-    public init(hub: ControlHub, onReport: (@Sendable (MMCState) -> Void)? = nil) {
+    /// `onReport` is told each state once the hub has it, and `report` returns once it has; for tests.
+    public init(hub: ControlHub, onReport: (@Sendable (MMCState) async -> Void)? = nil) {
         self.hub = hub
         self.onReport = onReport
     }
@@ -19,7 +19,7 @@ public actor ReportedState {
     public func report(_ change: @Sendable (inout MMCState) -> Void) async {
         change(&state)
         await hub.publish(state)
-        onReport?(state)
+        await onReport?(state)
     }
 }
 
@@ -198,13 +198,16 @@ public final class HomeHost: Sendable {
     /// Whether the platform shows a surface. `HomeState.service` turns nil at once on Home, for the router; this one
     /// when the platform has been told.
     private let showsSurface = Mutex(false)
+    /// Every change of what is in front takes its turn here: a surface or an app handed over to coming to the front, and
+    /// the home screen coming back.
+    let frontChanges = FrontChanges()
     /// Home Control's Jellyfin server, the last it named; nil until it names one
     /// (docs/superpowers/specs/2026-12-10-jellyfin-design.md).
     private let jellyfin: Mutex<JellyfinServer?>
     /// The jellyfin-web start page the Jellyfin surface last loaded, and the one it is kept alive at.
     private let jellyfinPage = Mutex(JellyfinPage())
     /// The opening of Jellyfin that waits for its page's answer, and the server whose page is to be asked.
-    private let jellyfinOpening: JellyfinOpening
+    let jellyfinOpening: JellyfinOpening
     private let pageQuestions: AsyncStream<JellyfinServer>
     private let pageQuestionSink: AsyncStream<JellyfinServer>.Continuation
     /// The server and user the MMC is signed in to Jellyfin as, if it is.
@@ -420,6 +423,8 @@ public final class HomeHost: Sendable {
                 case .service(let command, let isRepeat):
                     surface.yield(.key(command, isRepeat: isRepeat))
                 case .leaveService:
+                    // First: the page's answer must not bring Jellyfin to the front after the home screen.
+                    opening.drop()
                     // At once, so that the next key goes to the home screen; Home Control is told in order.
                     Self.takeScreenBack(feed: feed, prompter: prompter) {
                         $0.service = nil
@@ -646,8 +651,11 @@ public final class HomeHost: Sendable {
         if let server = jellyfin.withLock({ $0 }), JellyfinWeb.isOn(link, server: server),
             let entry = registry.entries.first(where: { $0.opens == .jellyfin })
         {
-            await show(service: entry.id, link: link, resume: false)
-            return await signInIfNeeded(to: server)
+            jellyfinOpening.drop()
+            return await frontChanges.make {
+                await bringToFront(entry.id, link: link, resume: false)
+                await signInIfNeeded(to: server)
+            }
         }
         guard URLComponents(string: link)?.scheme?.lowercased() == "https" else { return }
         await show(service: Surfaces.web, link: link, resume: false)
@@ -742,10 +750,19 @@ public final class HomeHost: Sendable {
         guard let entry = registry.entries.first(where: { $0.opens == .jellyfin }),
             let server = jellyfin.withLock({ $0 })
         else { return }
-        guard jellyfinPage.withLock({ $0.loaded == JellyfinWeb.start(on: server) }) else {
-            return await showJellyfin(entry.id, on: server, resume: false)
+        guard lastLoadedJellyfin(on: server) else {
+            jellyfinOpening.drop()
+            return await frontChanges.make {
+                // Another opening may have loaded it while this one waited for its turn.
+                await bringJellyfinToFront(entry.id, on: server, resume: lastLoadedJellyfin(on: server))
+            }
         }
         if jellyfinOpening.begin() { pageQuestionSink.yield(server) }
+    }
+
+    /// Whether the start page the Jellyfin surface last loaded is `server`'s.
+    private func lastLoadedJellyfin(on server: JellyfinServer) -> Bool {
+        jellyfinPage.withLock { $0.loaded == JellyfinWeb.start(on: server) }
     }
 
     /// Asks whether the page on `server` is usable, and opens Jellyfin accordingly, unless something came to the front
@@ -753,26 +770,41 @@ public final class HomeHost: Sendable {
     private func openJellyfin(askingThePageOn server: JellyfinServer) async {
         let signedIn = jellyfinSignedIn.value.flatMap { $0.matches(server) ? $0 : nil }
         let usable = await platform.jellyfinPageUsable(server, signedIn)
-        guard let resume = jellyfinOpening.end(usable: usable),
-            let entry = registry.entries.first(where: { $0.opens == .jellyfin })
-        else { return }
+        let isAnotherServers = await frontChanges.make { () -> Bool in
+            // Only now that nothing can come to the front ahead of it: until its turn, the opening can still be dropped.
+            guard let resume = jellyfinOpening.end(usable: usable),
+                let entry = registry.entries.first(where: { $0.opens == .jellyfin })
+            else { return false }
+            guard jellyfin.withLock({ $0 }) == server else { return true }
+            if !resume { platform.report(.reload(surface: entry.id)) }
+            await bringJellyfinToFront(entry.id, on: server, resume: resume)
+            return false
+        }
         // Home Control named another server while the page was asked: that one opens.
-        guard jellyfin.withLock({ $0 }) == server else { return await openJellyfin() }
-        if !resume { platform.report(.reload(surface: entry.id)) }
-        await showJellyfin(entry.id, on: server, resume: resume)
+        if isAnotherServers { await openJellyfin() }
+    }
+
+    // MARK: What is in front, one change at a time (`frontChanges`)
+
+    /// The surface `id` comes to the front in its turn, at `link` or as it was left, over whatever was asked for before.
+    private func show(service id: String, link: String, resume: Bool) async {
+        // Before its turn: what was asked for last wins.
+        jellyfinOpening.drop()
+        await frontChanges.make { await bringToFront(id, link: link, resume: resume) }
     }
 
     /// The Jellyfin surface `id` comes to the front at the start page on `server`, as it was left or loaded, and signs
-    /// in if it has to.
-    private func showJellyfin(_ id: String, on server: JellyfinServer, resume: Bool) async {
+    /// in if it has to: in the same turn, so that a sign-in never starts for a Jellyfin that has left the front.
+    /// `frontChanges` alone calls it.
+    private func bringJellyfinToFront(_ id: String, on server: JellyfinServer, resume: Bool) async {
         let start = JellyfinWeb.start(on: server)
         jellyfinPage.withLock { $0.loaded = start }
-        await show(service: id, link: start, resume: resume)
+        await bringToFront(id, link: start, resume: resume)
         await signInIfNeeded(to: server)
     }
 
-    private func show(service id: String, link: String, resume: Bool) async {
-        jellyfinOpening.drop()
+    /// The surface `id` comes to the front now. `frontChanges` alone calls it.
+    private func bringToFront(_ id: String, link: String, resume: Bool) async {
         if registry.entry(id: id)?.opens != .jellyfin { await signIn?.stop() }
         showsSurface.withLock { $0 = true }
         // The home screen leaves the front: whether Jellyfin starts for a play is no longer its to say. After the
@@ -799,8 +831,14 @@ public final class HomeHost: Sendable {
         platform.report(.front(.surface(id: id, link: link, resume: resume)))
     }
 
-    /// The home screen comes to the front again; the surface stays alive. Nothing happens if it is in front already.
+    /// The home screen comes to the front again in its turn; the surface stays alive. Nothing happens if it is in front
+    /// already.
     private func showHome() async {
+        await frontChanges.make { await bringHomeToFront() }
+    }
+
+    /// The home screen comes to the front now. `frontChanges` alone calls it.
+    private func bringHomeToFront() async {
         // A sign-in is for the Jellyfin surface: it ends when the surface leaves the front.
         await signIn?.stop()
         let showedSurface = showsSurface.withLock { shows in
@@ -844,11 +882,16 @@ public final class HomeHost: Sendable {
         await show(service: entry.id, link: link, resume: resume)
     }
 
-    /// Hands the screen to another app (docs/superpowers/specs/2026-12-09-steam-handoff-design.md): Home Control hears
-    /// the tile's id as `currentApp`, and the platform opens `link`, with `app` if given. The idle time stops: playing
-    /// sends the MMC no keys.
+    /// Hands the screen to another app in its turn (docs/superpowers/specs/2026-12-09-steam-handoff-design.md): Home
+    /// Control hears the tile's id as `currentApp`, and the platform opens `link`, with `app` if given. The idle time
+    /// stops: playing sends the MMC no keys.
     private func handOff(to entry: ServiceRegistry.Entry, link: String, app: String?) async {
         jellyfinOpening.drop()
+        await frontChanges.make { await bringAppToFront(entry, link: link, app: app) }
+    }
+
+    /// The app of `entry` gets the screen now. `frontChanges` alone calls it.
+    private func bringAppToFront(_ entry: ServiceRegistry.Entry, link: String, app: String?) async {
         await signIn?.stop()
         showsSurface.withLock { $0 = true }
         endJellyfinWait()

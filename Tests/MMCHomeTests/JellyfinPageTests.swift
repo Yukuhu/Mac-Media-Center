@@ -401,6 +401,25 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
         }
     }
 
+    @Test func homeEndsTheOpeningBeforeItTakesTheScreenBack() async throws {
+        // The other way round, the answer could come in between, and Jellyfin to the front after the home screen.
+        try await withSlowPage { host, control in
+            await openLink(Self.video, from: control, to: host)
+            try await host.wait(for: "the video") { shown($0) == [Self.videoInFront] }
+            await openLink("mmc:jellyfin", from: control, to: host)
+            try await host.pageAnswer.waitForPending(1)
+            // Whether Jellyfin was still to open, now and at each change of what the home screen shows.
+            let wanted = Watched<[Bool]>([])
+            let opening = host.host.jellyfinOpening
+            let subscription = host.host.feed.subscribe { _ in wanted.update { $0.append(opening.isWanted) } }
+            defer { subscription.cancel() }
+            host.press("HOME")
+            #expect(wanted.value.first == true)
+            #expect(wanted.value.dropFirst().first == false)
+            #expect(!opening.isWanted)
+        }
+    }
+
     @Test func homePressedOnTheHomeScreenMeanwhileWins() async throws {
         try await withSlowPage { host, control in
             try openTile(host)
@@ -515,6 +534,31 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
             _ = try await host.pageAnswer.advance()
             try await host.wait(for: "Jellyfin") { !shown($0).isEmpty }
             #expect(pageRecords(host.records) == [.pageAsked(signedIn: true)] + Self.afresh)
+        }
+    }
+
+    @Test(arguments: [true, false]) func whatIsAskedForOnceThePageHasAnsweredStillWins(byHome: Bool) async throws {
+        try await withSlowPage { host, control in
+            // The page answers at once, while the host is still bringing YouTube to the front: Jellyfin is to follow.
+            host.holdsPageAnswer.value = false
+            host.heldReport.update { $0 = "youtube" }
+            host.page(.open(appID: "youtube"))
+            try await host.reportDone.waitForPending(1)
+            await openLink("mmc:jellyfin", from: control, to: host)
+            try await waitUntil("Jellyfin to wait") { host.host.frontChanges.waiting == 1 }
+            if byHome {
+                host.press("HOME")
+            } else {
+                await openLink(Self.video, from: control, to: host)
+            }
+            try await waitUntil("what came after it to wait") { host.host.frontChanges.waiting == 2 }
+            host.heldReport.update { $0 = nil }
+            _ = try await host.reportDone.advance()
+            // Jellyfin's turn came first, and nothing was left of it: its page was not even loaded away.
+            let last = byHome ? Self.home : Self.videoInFront
+            try await host.wait(for: "what came last") { shown($0).last == last }
+            let youTube = Record.event(.front(.surface(id: "youtube", link: "https://www.youtube.com/", resume: true)))
+            #expect(shown(host.records) == [youTube, last])
         }
     }
 }

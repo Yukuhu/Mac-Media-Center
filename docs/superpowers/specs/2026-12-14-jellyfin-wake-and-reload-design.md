@@ -141,6 +141,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
   - the platform is asked only where the page would be shown as it was, and never for playback coming to the front;
   - while the page is asked: Home, Back, another service, an app handed over to and playback starting keep what they
     brought to the front; keys, links and the pages' messages go on; a second opening waits for the same answer (J25);
+  - what comes to the front while something else does, a link, Home or an app handed over to: the window, the keys and
+    Home Control agree on the last one asked for, and Home is not dead (J27);
   - the order of J22, as a function of its own: loading, moments ago, not on the server, not signed in, each answer
     of the page, no answer;
   - the whole check as the Mac app runs it, from what the web view says and what the page answers to whether the page is
@@ -178,6 +180,15 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
     until Jellyfin is.
 - **Another server named while the page is asked:** the host starts over with that one, rather than show or load the
   page it asked about.
+- **What is in front changes one at a time, in the order asked for [designer's call, J27].** Links, tiles, Home and
+  Back, a start in Jellyfin, and since J25 the page's answer each come in a task of their own. Two changes that
+  overlapped could leave one service in the window and the keys going to another, or Home doing nothing, with Home
+  Control told of either. A change now waits until the one before it has ended, a hand-over to an app included
+  (`FrontChanges`).
+  - Nothing slow happens in such a turn: the display wakes, and the page is asked, before it. So nobody notices the
+    wait, and a key goes to the home page as soon as Home is pressed, as before.
+  - The opening that waits for the page's answer is dropped before a change waits for its turn, and looked at once its
+    own has come. So what is asked for after the answer still wins.
 - **A page loaded afresh gets a web view of its own [designer's call, J26].** WebKit normally keeps the web content
   process of a web view that stays on the same site. If that process hangs, which is one way for a page to give no
   answer, a new load would wait in it for good, and the page would count as loading, so as usable, at every opening
@@ -262,3 +273,4 @@ answers; how the tests grow.
 | J24 | The host reports a fresh load of a dead page; `mmc-sim` prints it, and has a command that stands in for a dead page | designer's call |
 | J25 | While the page is asked nothing else waits; what comes to the front meanwhile stays there, a start in Jellyfin counts as usable, and a second opening waits for the same answer | designer's call |
 | J26 | A page loaded afresh gets a web view, and with it a web content process, of its own | designer's call |
+| J27 | What is in front changes one at a time, in the order asked for, an app handed over to included | designer's call |

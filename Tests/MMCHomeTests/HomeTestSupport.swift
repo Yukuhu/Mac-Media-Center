@@ -81,6 +81,17 @@ final class Watched<Value: Sendable>: Sendable {
     }
 }
 
+/// Returns once `holds()`, looked at every millisecond; throws `WaitTimedOut` after 5 s. For what tells nobody when it
+/// changes: a value a test is told of goes through `Watched`.
+func waitUntil(_ what: String, _ holds: @Sendable () -> Bool) async throws {
+    let clock = ContinuousClock()
+    let end = clock.now + .seconds(5)
+    while !holds() {
+        guard clock.now < end else { throw WaitTimedOut(what: what) }
+        try await cancellableSleep(for: .milliseconds(1))
+    }
+}
+
 /// Holds whoever passes it until the test opens it, and lets the test wait until someone is held.
 final class Gate: Sendable {
     private let state = Watched<(held: Int, open: Bool)>((0, false))

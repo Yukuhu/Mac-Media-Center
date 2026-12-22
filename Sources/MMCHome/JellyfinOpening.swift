@@ -16,6 +16,9 @@ final class JellyfinOpening: Sendable {
 
     private let state = Mutex(State())
 
+    /// Whether Jellyfin is still to open once the page has answered; for tests.
+    var isWanted: Bool { state.withLock { $0.isWanted } }
+
     /// Jellyfin is to open: returns whether its page is to be asked. False while it is asked already.
     func begin() -> Bool {
         state.withLock { state in

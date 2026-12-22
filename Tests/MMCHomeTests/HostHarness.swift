@@ -96,6 +96,11 @@ enum Record: Equatable, Sendable {
     case pageAsked(signedIn: Bool)
     /// The platform was asked to take the players out of full screen.
     case leaveFullScreen
+
+    /// What came to the front, if that is what happened.
+    var front: Front? {
+        if case .event(.front(let front)) = self { front } else { nil }
+    }
 }
 
 /// What the harness's platform answers to the setup's checks.
@@ -201,6 +206,10 @@ final class HostHarness: Sendable {
     private let log: Watched<[Record]>
     /// Every state reported to Home Control, whole.
     let reports = Watched<[MMCState]>([])
+    /// While set, whoever tells Home Control that this is in front waits, once it has been told, until the test ends it
+    /// with `reportDone.advance()`: the host is in the middle of bringing it there until then.
+    let heldReport = Watched<String?>(nil)
+    let reportDone = ManualSleeper()
     /// Every message the feed sent a page: states, toasts.
     private let feedLog: Watched<[String]>
     private let nextConnection = Mutex<ConnectionID>(1)
@@ -258,11 +267,12 @@ final class HostHarness: Sendable {
         self.feedLog = feedLog
         let wasOff = Flag()
         let reports = reports
-        let reported = ReportedState(hub: hub) { state in
+        let reported = ReportedState(hub: hub) { [heldReport, reportDone] state in
             reports.update { $0.append(state) }
             let changed = wasOff.value == state.powerOn
             wasOff.value = !state.powerOn
             log.update { $0.append(changed ? .power(on: state.powerOn) : .reported(currentApp: state.currentApp)) }
+            if let held = heldReport.value, state.currentApp == held { try? await reportDone.sleep(for: .zero) }
         }
         host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: reported,
