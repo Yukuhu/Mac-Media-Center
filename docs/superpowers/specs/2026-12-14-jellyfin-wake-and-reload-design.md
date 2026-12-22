@@ -142,7 +142,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
   - while the page is asked: Home, Back, another service, an app handed over to and playback starting keep what they
     brought to the front; keys, links and the pages' messages go on; a second opening waits for the same answer (J25);
   - what comes to the front while something else does, a link, Home or an app handed over to: the window, the keys and
-    Home Control agree on the last one asked for, and Home is not dead (J27);
+    Home Control agree on the last one asked for, and Home is not dead; nor does Home Control hear of the home page's
+    screen behind it (J27);
   - a film that starts in a Jellyfin in front while its page is asked, with the screen on or off, is not paused by the
     answer (J28);
   - the order of J22, as a function of its own: loading, moments ago, not on the server, not signed in, each answer
@@ -196,6 +197,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
     wait, and a key goes to the home page as soon as Home is pressed, as before.
   - The opening that waits for the page's answer is dropped before a change waits for its turn, and looked at once its
     own has come. So what is asked for after the answer still wins.
+  - The home page's word of the screen it shows, home or Settings, takes its turn too. Home Control hears it only while
+    neither a surface nor an app handed over to is in front; over an app it was told so before, as if the app had gone.
 - **A surface shown as it was left while it is in front stays as it is [designer's call, J28].** The tile's or the
   link's opening may find Jellyfin in front, where a film can have started while the page was asked. The window paused
   whatever was in front before anything came there, so also that film, and nothing started it again. It now pauses, and

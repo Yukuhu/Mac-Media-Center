@@ -1198,8 +1198,10 @@ public final class HomeHost: Sendable {
             }
         case .screen(let screen):
             self.screen.withLock { $0 = screen }
-            // While a surface is in front, Home Control is told about the screen when the home screen is back.
-            if feed.state.service == nil {
+            // While a surface or an app handed over to is in front, Home Control is told about the screen when the home
+            // screen is back. In its turn: one on its way to the front is in front by then.
+            await frontChanges.make {
+                guard !showsSurface.withLock({ $0 }) else { return }
                 await reported.report { $0.currentApp = screen.rawValue }
             }
             platform.report(.screen(screen))

@@ -175,6 +175,35 @@ import Testing
         }
     }
 
+    @Test func theHomePagesScreenIsNotToldWhileSomethingElseIsInFront() async throws {
+        let settings = Record.event(.screen(.settings))
+        try await withTiles { host, control in
+            // The page's word comes while Safari, where Netflix is to play, is on its way to the front.
+            let choices = try ServiceRegistry.bundled().choices(chosen: ["netflix": .safari])
+            host.host.feed.update { $0.services = choices }
+            host.heldReport.update { $0 = "netflix" }
+            await openLink("https://www.netflix.com/title/80057281", from: control, to: host)
+            try await host.reportDone.waitForPending(1)
+            host.page(.screen(.settings))
+            try await waitUntil("the page's word to wait") { host.host.frontChanges.waiting == 1 }
+            host.heldReport.update { $0 = nil }
+            _ = try await host.reportDone.advance()
+            try await host.wait(for: "the page's word") { $0.contains(settings) }
+            #expect(InFront(host) == InFront(all: "netflix"))
+            // The home screen is back: now it is.
+            host.host.handoffEnded()
+            try await host.wait(for: "the home screen") { Self.fronts($0).last == "home" }
+            #expect(host.reports.value.last?.currentApp == "settings")
+        }
+        // And while Steam is there already.
+        try await withTiles { host, _ in
+            host.page(.open(appID: "steam"))
+            host.page(.screen(.settings))
+            try await host.wait(for: "the page's word") { $0.contains(settings) }
+            #expect(InFront(host) == InFront(all: "steam"))
+        }
+    }
+
     @Test func theHostEndsWithChangesStillWaiting() async throws {
         // Quitting: the tasks that wait end with the one in front of them.
         let harness = try HostHarness(store: MemoryStore(), pairedKey: false)
