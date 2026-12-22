@@ -76,7 +76,7 @@ tests `Tests/MMCHomeTests/PowerTests.swift`, `Tests/MMCSimTests/SimOutputTests.s
   `"pause <id>: the screen turns off"`.
 - `func pauseLine(surface: String) -> String` in `SimIO.swift`: `{"event":"pause","surface":"<id>"}`.
 
-- [ ] **Step 1: failing host tests**, in `HomePowerTests`:
+- [x] **Step 1: failing host tests**, in `HomePowerTests`:
   - `theScreenTurningOffPausesTheSurfaceInFront`: open `youtube`, press `POWER`; the records after the open end
     `.event(.command(.power)), .power(on: false), .event(.pause(surface: "youtube")), .display(.sleep)`.
   - `theIdleTimeAndTheDisplaysOwnSleepPauseItToo`: with `youtube` in front, the idle time up gives
@@ -85,32 +85,32 @@ tests `Tests/MMCHomeTests/PowerTests.swift`, `Tests/MMCSimTests/SimOutputTests.s
   - `nothingPausesWithTheHomeScreenOrAHandoffInFront`: `POWER` on the home screen, with `steam` handed over, and
     after `HOME` left `youtube`: no `.pause` among the records. `POWER` twice (off, on), then once more: one
     `.pause` per turning off.
-- [ ] **Step 2:** run `swift test --filter HomePowerTests`; they fail to compile (`pause` unknown).
-- [ ] **Step 3:** add the event and its description; in `turnOff()` report it after Home Control heard `off` and
+- [x] **Step 2:** run `swift test --filter HomePowerTests`; they fail to compile (`pause` unknown).
+- [x] **Step 3:** add the event and its description; in `turnOff()` report it after Home Control heard `off` and
   before `platform.display(.sleep)`; in `handle(.displayChanged)` after the report, when asleep. The surface is
   `feed.state.service`; none, no event. `hostEventLine` prints `pauseLine`.
-- [ ] **Step 4: simulator tests:** `SimOutputTests`: `hostEventLine(.pause(surface: "jellyfin"))` is
+- [x] **Step 4: simulator tests:** `SimOutputTests`: `hostEventLine(.pause(surface: "jellyfin"))` is
   `{"event":"pause","surface":"jellyfin"}`. `SimHomeServeTests.powerOverASurfacePrintsItsPauseBeforeTheDisplaySleeps`:
   open `youtube`, `POWER`; the `pause` line's index is below the sleep line's.
-- [ ] **Step 5:** `swift test --filter "HomePowerTests|SimOutputTests|SimHomeServeTests"` passes, then the whole
+- [x] **Step 5:** `swift test --filter "HomePowerTests|SimOutputTests|SimHomeServeTests"` passes, then the whole
   `swift test`.
-- [ ] **Step 6: commit** `feat(host): pause the surface in front when the screen turns off`.
+- [x] **Step 6: commit** `feat(host): pause the surface in front when the screen turns off`.
 
 ### Task 2: A start in Jellyfin turns the screen on, in front too (J19)
 
 **Files:** `Sources/MMCHome/HomeHost.swift`; test `Tests/MMCHomeTests/JellyfinPlaybackTests.swift`.
 
-- [ ] **Step 1: failing tests**, in `JellyfinPlaybackTests`:
+- [x] **Step 1: failing tests**, in `JellyfinPlaybackTests`:
   - `withTheScreenOffAStartInJellyfinInFrontTurnsItOn`: open the tile, `POWER`, wait for the sleep,
     `surfaceStartedPlaying("jellyfin")`; `.display(.wake)` follows, Home Control hears `powerOn == true`, and the
     fronts are still the one `.surface(id: "jellyfin", …)`.
   - keep `overJellyfinItsOwnPlaybackChangesNothing` (screen on), and add to it that no `.display(.wake)` is recorded
     before its `POWER`.
-- [ ] **Step 2:** `swift test --filter JellyfinPlaybackTests`: the new one times out waiting for the wake.
-- [ ] **Step 3:** in `playbackStarted(in:)`, with Jellyfin in front, `await turnOn()` before `played(in:)`. Bring
+- [x] **Step 2:** `swift test --filter JellyfinPlaybackTests`: the new one times out waiting for the wake.
+- [x] **Step 3:** in `playbackStarted(in:)`, with Jellyfin in front, `await turnOn()` before `played(in:)`. Bring
   the doc comments of `surfaceStartedPlaying`, `playbackStarted(in:)` and `PowerInput.playbackStarted` in line.
-- [ ] **Step 4:** the suite passes.
-- [ ] **Step 5: commit** `fix(host): turn the screen on when playback starts in a Jellyfin that is in front`.
+- [x] **Step 4:** the suite passes.
+- [x] **Step 5: commit** `fix(host): turn the screen on when playback starts in a Jellyfin that is in front`.
 
 ### Task 3: The question to the server (J23)
 
@@ -125,7 +125,7 @@ tests `Tests/MMCHomeTests/PowerTests.swift`, `Tests/MMCSimTests/SimOutputTests.s
   `JellyfinWeb.sessionArguments(server: JellyfinServer, userId: String, deviceId: String) -> [String: String]` with
   the keys `serverUrl`, `serverId`, `userId`, `deviceId`, and `JellyfinWeb.sessionCall = "serverUrl, serverId, userId, deviceId"`.
 
-- [ ] **Step 1: failing Node tests** (a page with `localStorage`, `location` and a `fetch` the test answers):
+- [x] **Step 1: failing Node tests** (a page with `localStorage`, `location` and a `fetch` the test answers):
   - a session of the device listed: `live`; the request is
     `GET <base>/Sessions?controllableByUserId=<user>&deviceId=<device>` with
     `Authorization: MediaBrowser Token="<token>"` and `cache: 'no-store'`;
@@ -137,15 +137,15 @@ tests `Tests/MMCHomeTests/PowerTests.swift`, `Tests/MMCSimTests/SimOutputTests.s
     `https://media.example.org/jellyfin/Sessions?…`;
   - review focus 2: ids with dashes and capitals, in the storage and in the answer, still match;
   - no answer contains the token.
-- [ ] **Step 2:** `npm run test:unit` in `Tests/HomeUI` fails: no `session.js`.
-- [ ] **Step 3:** write `session.js`: the entry is found as `signed-in.js` finds it; the token goes percent-encoded
+- [x] **Step 2:** `npm run test:unit` in `Tests/HomeUI` fails: no `session.js`.
+- [x] **Step 3:** write `session.js`: the entry is found as `signed-in.js` finds it; the token goes percent-encoded
   into the header; `AbortSignal.timeout(1500)`.
-- [ ] **Step 4:** the Node tests pass.
-- [ ] **Step 5: failing Swift test** `JellyfinWebTests.theSessionQuestionIsCalledWithTheServerTheUserAndTheDevice`:
+- [x] **Step 4:** the Node tests pass.
+- [x] **Step 5: failing Swift test** `JellyfinWebTests.theSessionQuestionIsCalledWithTheServerTheUserAndTheDevice`:
   `sessionScript()` starts with its comment and contains `controllableByUserId`; `sessionArguments` for
   `http://jf.local:8096/` has `serverUrl == "http://jf.local:8096"`; `base(of:)` for the four addresses of
   `jellyfinWebIsUnderTheServersBaseURL`. Then the code; `swift test --filter JellyfinWebTests` passes.
-- [ ] **Step 6: commit** `feat(jellyfin): a page script that asks the server whether the device has a session`.
+- [x] **Step 6: commit** `feat(jellyfin): a page script that asks the server whether the device has a session`.
 
 ### Task 4: J22 as a function
 
