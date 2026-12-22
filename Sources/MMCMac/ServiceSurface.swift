@@ -41,6 +41,8 @@ public final class ServiceSurface: NSObject {
     private var hold = SpatialNavigation.Hold()
     /// How many main-frame navigation actions the surface has allowed; for tests, which wait for WebKit to have asked.
     private(set) var allowedMainFrameActions = 0
+    /// How many times the surface was paused; for tests, as a page without media cannot tell.
+    private(set) var pauses = 0
     /// When the main frame last finished loading a page; nil if it never did.
     private var finishedLoading: ContinuousClock.Instant?
 
@@ -349,6 +351,7 @@ public final class ServiceSurface: NSObject {
 
     /// Pauses what plays, so that nothing plays behind the home screen.
     public func pause() {
+        pauses += 1
         webView.pauseAllMediaPlayback(completionHandler: nil)
     }
 

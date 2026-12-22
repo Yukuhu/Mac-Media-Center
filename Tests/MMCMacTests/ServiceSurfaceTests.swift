@@ -289,6 +289,28 @@ import WebKit
         #expect(!window.pause("youtube"))
     }
 
+    @Test func aSurfaceShownAsItIsWhileInFrontIsNotPaused() throws {
+        // A film that has just started in it plays on (J28).
+        let window = HomeWindow(feed: HomeStateFeed(.surfaceSample), onMessage: { _ in })
+        let asItWas = Front.surface(id: "jellyfin", link: "about:blank", resume: true)
+        window.show(asItWas)
+        let jellyfin = try #require(window.front)
+        #expect(jellyfin.pauses == 0)
+        window.show(asItWas)
+        #expect(window.front === jellyfin && !jellyfin.webView.isHidden)
+        #expect(jellyfin.pauses == 0)
+        // Another page in it, another surface in front of it, and the home screen, each pause what is left.
+        window.show(.surface(id: "jellyfin", link: "about:blank", resume: false))
+        #expect(window.front === jellyfin)
+        #expect(jellyfin.pauses == 1)
+        window.show(.surface(id: "youtube", link: "about:blank", resume: true))
+        #expect(jellyfin.pauses == 2)
+        let youtube = try #require(window.front)
+        window.show(.home)
+        #expect(youtube.pauses == 1)
+        #expect(jellyfin.pauses == 2)
+    }
+
     @Test func aPageLoadedAfreshGetsASurfaceOfItsOwn() throws {
         // A web content process that hangs would hold up a load in the same web view.
         let window = HomeWindow(feed: HomeStateFeed(.surfaceSample), onMessage: { _ in })

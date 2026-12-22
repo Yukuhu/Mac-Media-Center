@@ -13,6 +13,13 @@ public enum Front: Sendable, Equatable {
     /// with whatever app the link names when `app` is nil, which brings it to the front. `id` is the tile's. The MMC's
     /// home screen waits behind it.
     case handoff(id: String, link: String, app: String?)
+
+    /// Whether this replaces the surface `id`, which is in front, or the page in it: the surface then leaves full screen
+    /// and pauses. One that is only to be shown as it was left stays as it is, and a film in it plays on.
+    public func replaces(_ id: String) -> Bool {
+        if case .surface(id: id, link: _, resume: true) = self { return false }
+        return true
+    }
 }
 
 public enum Surfaces {

@@ -143,6 +143,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
     brought to the front; keys, links and the pages' messages go on; a second opening waits for the same answer (J25);
   - what comes to the front while something else does, a link, Home or an app handed over to: the window, the keys and
     Home Control agree on the last one asked for, and Home is not dead (J27);
+  - a film that starts in a Jellyfin in front while its page is asked, with the screen on or off, is not paused by the
+    answer (J28);
   - the order of J22, as a function of its own: loading, moments ago, not on the server, not signed in, each answer
     of the page, no answer;
   - the whole check as the Mac app runs it, from what the web view says and what the page answers to whether the page is
@@ -154,8 +156,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
   CI, where the tests share one server.
 - **mmc-sim:** the new command, the three lines, and, in the browser tests, a dead page loaded afresh from the tile.
 - **macOS (CI):** a surface knows whether it is loading and when it last finished; the window pauses the surface in
-  front and no other; a page loaded afresh gets a surface of its own; the check with a page in a real web view, one that
-  answers and one that does not.
+  front and no other, and does not pause one that is shown as it is while in front; a page loaded afresh gets a surface
+  of its own; the check with a page in a real web view, one that answers and one that does not.
 - **Not tested anywhere:** the lines of `MacApp` that join these, namely that it hands the check the window's Jellyfin
   surface, and hands the host's `pause` and `reload` on to the window; and a web content process that truly hangs.
 
@@ -189,6 +191,13 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
     wait, and a key goes to the home page as soon as Home is pressed, as before.
   - The opening that waits for the page's answer is dropped before a change waits for its turn, and looked at once its
     own has come. So what is asked for after the answer still wins.
+- **A surface shown as it was left while it is in front stays as it is [designer's call, J28].** The tile's or the
+  link's opening may find Jellyfin in front, where a film can have started while the page was asked. The window paused
+  whatever was in front before anything came there, so also that film, and nothing started it again. It now pauses, and
+  takes out of full screen, only a surface that leaves the front or gets another page (`Front.replaces`). That holds for
+  every service.
+  - The host still says that the surface comes to the front, and closes the keyboard and ends pointer mode, as for any
+    opening ([K4](2026-12-09-typing-into-a-service-design.md)).
 - **A page loaded afresh gets a web view of its own [designer's call, J26].** WebKit normally keeps the web content
   process of a web view that stays on the same site. If that process hangs, which is one way for a page to give no
   answer, a new load would wait in it for good, and the page would count as loading, so as usable, at every opening
@@ -218,6 +227,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
    works. Then Home, and the tile again: it shows as it was left. The stopped process is gone.
 7. OK on Play in Jellyfin, then POWER one second later, before the picture: whether the screen turns on again as the
    film starts, and how long a film takes to start ("Left as it is").
+8. A film plays in full screen in Jellyfin, and Home Control's recipe sends `mmc:jellyfin` again: it plays on, in full
+   screen (J28).
 
 ## Left as it is
 
@@ -274,3 +285,4 @@ answers; how the tests grow.
 | J25 | While the page is asked nothing else waits; what comes to the front meanwhile stays there, a start in Jellyfin counts as usable, and a second opening waits for the same answer | designer's call |
 | J26 | A page loaded afresh gets a web view, and with it a web content process, of its own | designer's call |
 | J27 | What is in front changes one at a time, in the order asked for, an app handed over to included | designer's call |
+| J28 | A surface in front that is to be shown as it was left stays as it is: it does not pause, nor leave full screen | designer's call |

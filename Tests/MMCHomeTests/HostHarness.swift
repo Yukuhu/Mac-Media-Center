@@ -233,6 +233,10 @@ final class HostHarness: Sendable {
     /// `pageAnswer.advance()`, as a page that is slow to answer would hold it.
     let holdsPageAnswer = Flag()
     let pageAnswer = ManualSleeper()
+    /// While set, the platform's waking of the display waits until the test ends it with `wakeDone.advance()`, as a
+    /// display that takes its time would hold it.
+    let holdsWake = Flag()
+    let wakeDone = ManualSleeper()
     /// Whether a surface's player is in full screen, covering the overlay.
     let fullScreen = Flag()
     /// Holds the platform's leaving full screen until the test ends it with `advance()`.
@@ -278,7 +282,10 @@ final class HostHarness: Sendable {
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: reported,
             platform: HomeHost.Platform(
                 deliverKey: { target, message in log.update { $0.append(.key(target, message)) } },
-                display: { action in log.update { $0.append(.display(action)) } },
+                display: { [holdsWake, wakeDone] action in
+                    log.update { $0.append(.display(action)) }
+                    if action == .wake, holdsWake.value { try? await wakeDone.sleep(for: .zero) }
+                },
                 isPlaying: { [playing] in playing.value },
                 outputVolume: { [volume, holdsVolume, volumeRead] in
                     if holdsVolume.value { try? await volumeRead.sleep(for: .zero) }

@@ -111,7 +111,9 @@ public final class HomeHost: Sendable {
     public enum Event: Sendable, Equatable {
         /// A hub event, once the home state has changed for it.
         case hub(ControlEvent)
-        /// What is in front changed: the host shows it. Home Control has been told (`currentApp`).
+        /// What is in front changed, or is to be shown again: the host shows it. Home Control has been told
+        /// (`currentApp`). A surface that is in front already, to be shown as it was left, stays as it is
+        /// (`Front.replaces(_:)`).
         case front(Front)
         /// OK on a tile the home page shows: the host opens `entry`'s link.
         case open(ServiceRegistry.Entry)

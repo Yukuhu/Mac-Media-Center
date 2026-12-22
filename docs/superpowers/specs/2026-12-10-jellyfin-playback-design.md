@@ -1,6 +1,6 @@
 # Jellyfin, part 3: Home Control plays to the Mac
 
-**Status:** built, and merged on 2026-12-10 as pull request 23; this document says what was built. J19 to J27 came
+**Status:** built, and merged on 2026-12-10 as pull request 23; this document says what was built. J19 to J28 came
 later: see [a screen that is off, and a page that is dead](2026-12-14-jellyfin-wake-and-reload-design.md). Follows
 [part 2](2026-12-10-jellyfin-sign-in-design.md) and design §12.1 ("kept alive") and §12.2. Everything marked
 **[designer's call]** may still be changed.

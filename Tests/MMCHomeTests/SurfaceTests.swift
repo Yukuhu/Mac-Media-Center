@@ -42,6 +42,16 @@ import Testing
         #expect(NativeKey.forTyping(.insert("?")).first?.charactersIgnoringModifiers == "/")
     }
 
+    @Test func theSurfaceInFrontIsReplacedByAllButItselfAsItWas() {
+        let link = "https://www.youtube.com/"
+        #expect(!Front.surface(id: "youtube", link: link, resume: true).replaces("youtube"))
+        // Its next page takes the place of the one that plays.
+        #expect(Front.surface(id: "youtube", link: link, resume: false).replaces("youtube"))
+        #expect(Front.surface(id: "youtube", link: link, resume: true).replaces("jellyfin"))
+        #expect(Front.home.replaces("youtube"))
+        #expect(Front.handoff(id: "youtube", link: link, app: "com.apple.Safari").replaces("youtube"))
+    }
+
     @Test func backLeavesFullScreenThenGoesBackThenLeaves() {
         #expect(SurfaceBack.action(isFullScreen: true, canGoBack: true) == .exitFullScreen)
         #expect(SurfaceBack.action(isFullScreen: true, canGoBack: false) == .exitFullScreen)

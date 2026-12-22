@@ -557,6 +557,8 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
             _ = try await host.pageAnswer.advance()
             try await host.wait(for: "Jellyfin as it is") { shown($0).count > 1 }
             #expect(shown(host.records) == [inFront(resume: true), inFront(resume: true)])
+            // As it is: the film that has started plays on (J28).
+            #expect(host.records.compactMap(\.front).last?.replaces("jellyfin") == false)
         }
         // A start before the question is none meanwhile.
         try await withSlowPage { host, control in
@@ -568,6 +570,26 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
             _ = try await host.pageAnswer.advance()
             try await host.wait(for: "Jellyfin afresh") { shown($0).count > 2 }
             #expect(shown(host.records) == [inFront(resume: true)] + Self.afresh)
+        }
+    }
+
+    @Test func aPageThatAnswersWhileTheScreenWakesForItsFilmLeavesTheFilmPlaying() async throws {
+        try await withSlowPage { host, control in
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            await openLink("mmc:jellyfin", from: control, to: host)
+            try await host.pageAnswer.waitForPending(1)
+            host.holdsWake.value = true
+            host.host.surfaceStartedPlaying("jellyfin")
+            try await host.wakeDone.waitForPending(1)
+            // The answer brings Jellyfin to the front while the display wakes for the film, and the film's start does so
+            // again once it has.
+            _ = try await host.pageAnswer.advance()
+            try await host.wait(for: "Jellyfin as it is") { shown($0) == [inFront(resume: true)] }
+            _ = try await host.wakeDone.advance()
+            try await host.wait(for: "Jellyfin for its film") { shown($0).count == 2 }
+            #expect(shown(host.records) == [inFront(resume: true), inFront(resume: true)])
+            #expect(host.records.compactMap(\.front).allSatisfy { !$0.replaces("jellyfin") })
         }
     }
 

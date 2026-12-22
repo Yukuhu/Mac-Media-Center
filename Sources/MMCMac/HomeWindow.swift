@@ -81,10 +81,11 @@ public final class HomeWindow {
         surfaces[id]
     }
 
-    /// Brings the home screen or a surface to the front. A surface that is no longer in front leaves full screen and
-    /// pauses; the least recently used one closes once more than `Surfaces.maxAlive` are alive.
+    /// Brings the home screen or a surface to the front. A surface that is no longer in front, or gets another page,
+    /// leaves full screen and pauses (`Front.replaces(_:)`); the least recently used one closes once more than
+    /// `Surfaces.maxAlive` are alive.
     public func show(_ front: Front) {
-        self.front?.leaveFront()
+        if let current = self.front, front.replaces(current.id) { current.leaveFront() }
         switch front {
         // By handoff, another app is in front; the home screen waits behind it.
         case .home, .handoff:
