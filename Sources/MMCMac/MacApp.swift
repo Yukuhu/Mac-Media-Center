@@ -138,8 +138,8 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         let hub = ControlHub(name: Self.computerName(), version: Self.version, store: store, prompter: prompter)
         let host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: ReportedState(hub: hub),
-            platform: platform(), jellyfin: settings.jellyfin, jellyfinSignedIn: settings.jellyfinSignedIn,
-            jellyfinDevice: jellyfinDevice,
+            platform: platform(jellyfinDeviceID: jellyfinDeviceID), jellyfin: settings.jellyfin,
+            jellyfinSignedIn: settings.jellyfinSignedIn, jellyfinDevice: jellyfinDevice,
             // Home Control's last rows, beside the pairings, for a warm start
             // (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
             feedCache: HomeFeedCache(directory: directory))
@@ -255,8 +255,9 @@ public final class MacApp: NSObject, NSApplicationDelegate {
 
     /// What this app does its own way: keys go to the page they are for, or to the surface in front as native keys;
     /// the surfaces come to the front; the display sleeps and wakes, and the volume keys set the output's volume;
-    /// settings are kept; everything is logged without links.
-    private func platform() -> HomeHost.Platform {
+    /// settings are kept; everything is logged without links. `jellyfinDeviceID`: the device the MMC signs in to
+    /// Jellyfin as.
+    private func platform(jellyfinDeviceID: String) -> HomeHost.Platform {
         HomeHost.Platform(
             deliverKey: { [weak self] target, message in
                 // The main queue keeps a page's keys in order with its states.
@@ -304,6 +305,18 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { app?.show(front) }
                     }
+                case .reload(let surface):
+                    // Before it comes to the front, which also goes through the main queue.
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { app?.window?.discard(surface) }
+                    }
+                case .pause(let surface):
+                    // In order with what is in front, which also goes through the main queue.
+                    let app = self
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { _ = app?.window?.pause(surface) }
+                    }
                 case .keyboard(let action, _):
                     // In the order typed: the main queue is serial.
                     let app = self
@@ -349,6 +362,10 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             setupChecks: { await MacChecks.read() },
             jellyfinSignIn: { [weak self] server, credentials in
                 await self?.signInJellyfinPage(server, credentials)
+            },
+            jellyfinPageUsable: { [weak self] server, signedIn in
+                let app = self
+                return await app?.isJellyfinPageUsable(server, signedIn, deviceID: jellyfinDeviceID) ?? true
             },
             isFullScreen: { [weak self] in
                 let app = self
@@ -408,6 +425,21 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         guard holds as? Bool == false else { return }
         Log.pages.info("jellyfin-web holds no sign-in")
         await host?.jellyfinPageSignedOut()
+    }
+
+    /// Whether the Jellyfin page can be shown as it was left (`JellyfinPageCheck.check`); the host has one that cannot
+    /// loaded afresh. Without a surface there is nothing to ask, and it is loaded as it comes to the front.
+    private func isJellyfinPageUsable(
+        _ server: JellyfinServer, _ signedIn: JellyfinSignedIn?, deviceID: String
+    ) async -> Bool {
+        guard let id = jellyfinSurfaceID, let surface = window?.surface(id: id) else { return true }
+        let finding = await JellyfinPageCheck.check(
+            surface.page, server: server, signedIn: signedIn, deviceID: deviceID
+        ) { question in
+            await surface.answer(to: question)
+        }
+        Log.pages.info("the Jellyfin page: \(finding.reason, privacy: .public)")
+        return finding.isUsable
     }
 
     /// Shows what is in front: a surface or the home screen in the window, or another app by handoff, which opens it

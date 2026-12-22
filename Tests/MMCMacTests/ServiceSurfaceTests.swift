@@ -275,6 +275,138 @@ import WebKit
         window.keepAlive("jellyfin", link: "about:blank", load: false)
         #expect(window.surface(id: "jellyfin") === jellyfin)
     }
+
+    // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md: the screen turning off pauses the surface in
+    // front (W12), and a Jellyfin page is shown as it was left only if it can be (J22, J23).
+
+    @Test func onlyTheSurfaceInFrontIsPaused() {
+        let window = HomeWindow(feed: HomeStateFeed(.surfaceSample), onMessage: { _ in })
+        #expect(!window.pause("youtube"))
+        window.show(.surface(id: "youtube", link: "about:blank", resume: true))
+        #expect(window.pause("youtube"))
+        #expect(!window.pause("jellyfin"))
+        window.show(.home)
+        #expect(!window.pause("youtube"))
+    }
+
+    @Test func aPageLoadedAfreshGetsASurfaceOfItsOwn() throws {
+        // A web content process that hangs would hold up a load in the same web view.
+        let window = HomeWindow(feed: HomeStateFeed(.surfaceSample), onMessage: { _ in })
+        let afresh = Front.surface(id: "jellyfin", link: "about:blank", resume: false)
+        window.keepAlive("jellyfin", link: "about:blank", load: true)
+        let hidden = try #require(window.surface(id: "jellyfin"))
+        window.discard("jellyfin")
+        #expect(window.surface(id: "jellyfin") == nil)
+        #expect(hidden.webView.superview == nil)
+        window.show(afresh)
+        let shown = try #require(window.surface(id: "jellyfin"))
+        #expect(shown !== hidden)
+        #expect(window.front === shown)
+
+        // The same with Jellyfin in front, where Home Control's link finds it.
+        window.discard("jellyfin")
+        #expect(window.front == nil)
+        #expect(shown.webView.superview == nil)
+        window.show(afresh)
+        let again = try #require(window.surface(id: "jellyfin"))
+        #expect(again !== shown)
+        #expect(window.front === again)
+
+        // It is kept alive as before, and one that is not alive is none to let go.
+        for id in ["youtube", "prime", "dazn", Surfaces.web] {
+            window.show(.surface(id: id, link: "about:blank", resume: true))
+        }
+        window.discard("youtube")
+        #expect(Set(window.aliveSurfaces.keys) == ["jellyfin", "prime", "dazn", Surfaces.web])
+        #expect(window.surface(id: "jellyfin") === again)
+    }
+
+    @Test func aSurfaceKnowsWhetherItIsLoadingAndWhenItFinished() async throws {
+        let surface = ServiceSurface(id: "jellyfin", store: .nonPersistent(), applicationName: nil)
+        #expect(surface.page == JellyfinPageCheck.Page(isLoading: false, sinceLoad: nil, url: nil))
+        let base = URL(string: "https://jf.test/web/")
+        try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
+        let page = surface.page
+        #expect(!page.isLoading)
+        #expect(page.url == "https://jf.test/web/")
+        let sinceLoad = try #require(page.sinceLoad)
+        #expect(sinceLoad < .seconds(5))
+
+        // A server that never answers: the page loads from the moment it is told to.
+        let silent = try SilentServer()
+        defer { silent.stop() }
+        let waiting = ServiceSurface(id: "jellyfin", store: .nonPersistent(), applicationName: nil)
+        waiting.load("https://127.0.0.1:\(silent.port)/web/")
+        #expect(waiting.page.isLoading)
+        #expect(waiting.page.sinceLoad == nil)
+        waiting.close()
+    }
+
+    @Test func aPagesAnswerComesAsItsWordOrNotAtAll() async throws {
+        let surface = ServiceSurface(id: "jellyfin", store: .nonPersistent(), applicationName: nil)
+        let base = URL(string: "https://jf.test/web/")
+        try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
+        func answer(_ function: String, within limit: Duration = .seconds(5)) async -> JellyfinPageCheck.Answer {
+            await surface.answer(to: .init(function: function, arguments: [:], call: ""), within: limit)
+        }
+        #expect(await answer("() => 'live'") == .word("live"))
+        #expect(await answer("async () => 'none'") == .word("none"))
+        #expect(await answer("() => 7") == .failed)
+        #expect(await answer("() => { throw new Error('no') }") == .failed)
+        // A page that answers only when the test says, after the time is up: nobody hears it then, and the next question
+        // gets its own answer.
+        let slow = "() => new Promise((done) => { window.answerNow = () => done('none'); })"
+        #expect(await answer(slow, within: .milliseconds(300)) == .late)
+        let told = try await surface.callFunction(
+            "() => { window.answerNow(); return 'told'; }", arguments: [:], call: "")
+        #expect(told as? String == "told")
+        #expect(await answer("() => 'live'") == .word("live"))
+    }
+
+    /// The check as the app runs it, with a page that settled: the session question's arguments reach the script by
+    /// name, it finds the token the sign-in left in the page, and asks the page's own origin. The page's `fetch` answers
+    /// here; the server's own answers are tested in Tests/HomeUI/jellyfin-server.
+    @Test func theSessionQuestionIsAskedInThePageWithTheTokenItKeeps() async throws {
+        let surface = ServiceSurface(id: "jellyfin", store: .nonPersistent(), applicationName: nil)
+        let base = URL(string: "https://jf.test/web/")
+        try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
+        let device = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        let user = "11fccfbd94a54582acf36184526b50b1"
+        let server = try #require(
+            JellyfinServer(
+                serverUrl: "https://jf.test/", serverId: "d196dc76793f435e9f176fc77e7b66e6", userId: user))
+        let settled = JellyfinPageCheck.Page(isLoading: false, sinceLoad: .seconds(60), url: surface.page.url)
+        let signedIn = JellyfinSignedIn(serverId: server.serverId, userId: user)
+        func check() async -> JellyfinPageCheck.Finding {
+            await JellyfinPageCheck.check(settled, server: server, signedIn: signedIn, deviceID: device) { question in
+                await surface.answer(to: question, within: .seconds(5))
+            }
+        }
+        // The script ends with a value: WebKit's async evaluation stops the process on `undefined`.
+        _ = try await surface.webView.evaluateJavaScript(
+            """
+            window.asked = [];
+            window.fetch = async (url, options) => {
+              window.asked.push(`${url} ${options.headers.Authorization}`);
+              return { ok: true, status: 200, json: async () => window.sessions };
+            };
+            window.sessions = [{ DeviceId: '\(device)' }];
+            'ready'
+            """, contentWorld: .page)
+        // No sign-in in the page: nothing is asked.
+        #expect(await check() == .init(isUsable: true, reason: "session: unknown"))
+        let credentials = JellyfinCredentials(serverId: server.serverId, userId: user, accessToken: "token")
+        _ = try await surface.callFunction(
+            try JellyfinWeb.signInScript(),
+            arguments: ["entry": JellyfinWeb.credentialsEntry(server: server, credentials: credentials)], call: "entry")
+        #expect(await check() == .init(isUsable: true, reason: "session: live"))
+        let asked = try await surface.callFunction("() => window.asked.join()", arguments: [:], call: "")
+        let question = "https://jf.test/Sessions?controllableByUserId=\(user)&deviceId=\(device)"
+        #expect(asked as? String == question + #" MediaBrowser Token="token""#)
+        // The server lists no session of this device any more.
+        _ = try await surface.callFunction("() => { window.sessions = []; return 'none'; }", arguments: [:], call: "")
+        #expect(await check() == .init(isUsable: false, reason: "session: none"))
+    }
 }
 
 // MARK: Pointer events in a page (docs/superpowers/specs/2026-12-09-pointer-mode-design.md)

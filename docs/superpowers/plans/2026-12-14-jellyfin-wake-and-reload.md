@@ -229,7 +229,7 @@ tests `Tests/MMCHomeTests/HostHarness.swift`, `JellyfinPageTests.swift`, `Tests/
   `isUsable(after:)`. Without a surface, a script or a device id the page counts as usable. The log names the
   verdict and one of the three words, never what a page wrote.
 
-- [ ] **Step 1: macOS tests** (they run in CI):
+- [x] **Step 1: macOS tests** (they run in CI):
   - `aSurfaceKnowsWhetherItIsLoadingAndWhenItFinished`: fresh, `page` is not loading, `sinceLoad == nil`,
     `url == nil`; after a load, `sinceLoad` is under 5 s and `url` is the page's.
   - `aPagesAnswerComesAsItsWordOrNotAtAll`: `() => 'live'` gives `.word("live")`; `() => 7` and a function that
@@ -238,9 +238,9 @@ tests `Tests/MMCHomeTests/HostHarness.swift`, `JellyfinPageTests.swift`, `Tests/
     call a second later still answers.
   - `onlyTheSurfaceInFrontIsPaused`: with `youtube` in front, `pause("youtube")` is true, `pause("jellyfin")` and,
     after the home screen came to the front, `pause("youtube")` are false.
-- [ ] **Step 2:** the code. **Step 3:** type-check the new Mac lines with a stand-in on Linux (the exact lines,
+- [x] **Step 2:** the code. **Step 3:** type-check the new Mac lines with a stand-in on Linux (the exact lines,
   stubbed types), and read them once more against `callFunction` and `leaveFullScreen(limit:)`.
-- [ ] **Step 4: commit** `fix(mac): pause the surface in front for the host, and tell it whether Jellyfin's page has a session`.
+- [x] **Step 4: commit** `fix(mac): pause the surface in front for the host, and tell it whether Jellyfin's page has a session`.
 
 ### Task 7: Browsers
 

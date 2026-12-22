@@ -1,8 +1,8 @@
 import MMCProtocol
 
 /// Whether the Jellyfin page can be shown as it was left, or has to be loaded afresh: decision J22 of
-/// docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md. The platform reads its page, takes the
-/// `verdict`, and asks the server through the page only for `ask`.
+/// docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md. The platform hands `check` what its web view
+/// says of the page, and a way to ask the page; what follows from either is decided here, where Linux tests it.
 public enum JellyfinPageCheck {
     /// How long after a load finished the page counts as usable: jellyfin-web needs a moment to open its session.
     public static let settleTime: Duration = .seconds(5)
@@ -43,6 +43,56 @@ public enum JellyfinPageCheck {
         return signedIn ? .ask : .usable
     }
 
+    /// What the page is asked: a function expression's source, its arguments by name, and their names in the order it
+    /// takes them.
+    public struct Question: Sendable, Equatable {
+        public var function: String
+        public var arguments: [String: String]
+        public var call: String
+
+        public init(function: String, arguments: [String: String], call: String) {
+            self.function = function
+            self.arguments = arguments
+            self.call = call
+        }
+    }
+
+    /// What `check` found.
+    public struct Finding: Sendable, Equatable {
+        /// Show the page as it was left; otherwise load it afresh.
+        public var isUsable: Bool
+        /// Why, for the log, in the app's own words: never anything a page wrote.
+        public var reason: String
+
+        public init(isUsable: Bool, reason: String) {
+            self.isUsable = isUsable
+            self.reason = reason
+        }
+    }
+
+    /// Whether `page` can be shown as it was left. What the web view says of it decides, or else the server, asked
+    /// once through the page with `ask`, by the script that finds the token the page keeps and hands out one word.
+    /// Without that script (`script` throws) there is nothing to ask, and the page stays as it is.
+    /// - Parameters:
+    ///   - signedIn: the MMC's sign-in to `server`, if it has one.
+    ///   - deviceID: the device the MMC signs in to Jellyfin as.
+    public static func check(
+        _ page: Page, server: JellyfinServer, signedIn: JellyfinSignedIn?, deviceID: String,
+        script: () throws -> String = JellyfinWeb.sessionScript, ask: @MainActor (Question) async -> Answer
+    ) async -> Finding {
+        let verdict = verdict(for: page, server: server, signedIn: signedIn != nil)
+        guard verdict == .ask, let signedIn else {
+            let isUsable = verdict != .notUsable
+            return Finding(isUsable: isUsable, reason: isUsable ? "usable" : "not on the server")
+        }
+        guard let function = try? script() else {
+            return Finding(isUsable: true, reason: "the session script is missing from the app")
+        }
+        let arguments = JellyfinWeb.sessionArguments(server: server, userId: signedIn.userId, deviceId: deviceID)
+        let answer = await ask(Question(function: function, arguments: arguments, call: JellyfinWeb.sessionCall))
+        return Finding(isUsable: isUsable(after: answer), reason: "session: \(answer)")
+    }
+
     /// What the page answered.
     public enum Answer: Sendable, Equatable {
         /// What the script returned: `live`, `none` or `unknown`, unless the page changed it.
@@ -51,6 +101,27 @@ public enum JellyfinPageCheck {
         case failed
         /// No answer within `answerTime`.
         case late
+    }
+
+    /// The page's answer: the word `ask` returns, `failed` if it throws or returns none, or `late` once `limit` has
+    /// passed. `ask` then goes on unheard: a page that never answers holds nobody up, and an answer that comes later is
+    /// dropped.
+    public static func answer(
+        within limit: Duration = answerTime, from ask: @escaping @MainActor () async throws -> String?
+    ) async -> Answer {
+        let (answers, first) = AsyncStream<Answer>.makeStream()
+        Task { @MainActor in
+            let word = try? await ask()
+            first.yield(word.map(Answer.word) ?? .failed)
+        }
+        let time = Task {
+            try? await cancellableSleep(for: limit)
+            first.yield(.late)
+        }
+        defer { time.cancel() }
+        for await answer in answers { return answer }
+        // The task that asks was cancelled, as the app quits.
+        return .late
     }
 
     /// Only a server that lists no session, and a page that does not answer, call for a fresh load: with a server that

@@ -41,6 +41,8 @@ public final class ServiceSurface: NSObject {
     private var hold = SpatialNavigation.Hold()
     /// How many main-frame navigation actions the surface has allowed; for tests, which wait for WebKit to have asked.
     private(set) var allowedMainFrameActions = 0
+    /// When the main frame last finished loading a page; nil if it never did.
+    private var finishedLoading: ContinuousClock.Instant?
 
     /// - Parameters:
     ///   - store: the service's data store: persistent for a service, not for the web surface (`store(for:)`).
@@ -160,7 +162,39 @@ public final class ServiceSurface: NSObject {
     /// arguments, never as source text, and the page's own scripts see the call as theirs.
     public func callFunction(_ function: String, arguments: [String: Any], call: String) async throws -> Any? {
         try await webView.callAsyncJavaScript(
-            "return (\(function))(\(call));", arguments: arguments, contentWorld: .page)
+            Self.body(calling: function, with: call), arguments: arguments, contentWorld: .page)
+    }
+
+    /// The body that returns what `function` returns, called with the arguments named in `call`.
+    private static func body(calling function: String, with call: String) -> String {
+        "return (\(function))(\(call));"
+    }
+
+    /// What the web view says of its page, for whether the Jellyfin page can be shown as it was left
+    /// (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J22).
+    public var page: JellyfinPageCheck.Page {
+        JellyfinPageCheck.Page(
+            isLoading: webView.isLoading, sinceLoad: finishedLoading.map { ContinuousClock.now - $0 },
+            url: webView.url?.absoluteString)
+    }
+
+    /// What the page answers to `question`, called as `callFunction(_:arguments:call:)` does, within `limit`
+    /// (`JellyfinPageCheck.answer(within:from:)`): its word if it returns a string, `failed` if it throws or returns
+    /// anything else, and `late` without an answer by then, which goes on unheard. The question then does not keep the
+    /// web view: a page that never answers can be let go, and its web content process with it
+    /// (`HomeWindow.discard(_:)`).
+    public func answer(
+        to question: JellyfinPageCheck.Question, within limit: Duration = JellyfinPageCheck.answerTime
+    ) async -> JellyfinPageCheck.Answer {
+        let body = Self.body(calling: question.function, with: question.call)
+        return await JellyfinPageCheck.answer(within: limit) { [weak webView = self.webView] in
+            await withCheckedContinuation { (answered: CheckedContinuation<String?, Never>) in
+                guard let webView else { return answered.resume(returning: nil) }
+                webView.callAsyncJavaScript(body, arguments: question.arguments, in: nil, in: .page) { result in
+                    answered.resume(returning: (try? result.get()) as? String)
+                }
+            }
+        }
     }
 
     /// Whether media plays in the page, as WebKit knows it: playing video never counts as idle.
@@ -404,6 +438,7 @@ extension ServiceSurface: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finishedLoading = .now
         onFinish?()
         onLoad?()
     }

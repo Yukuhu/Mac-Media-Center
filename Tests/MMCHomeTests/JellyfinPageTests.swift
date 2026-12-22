@@ -125,6 +125,32 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
         }
     }
 
+    @Test func aPagesAnswerIsItsWordOrThatItGaveNone() async {
+        let word = await JellyfinPageCheck.answer(within: .seconds(5)) { "live" }
+        #expect(word == .word("live"))
+        let nothing = await JellyfinPageCheck.answer(within: .seconds(5)) { nil }
+        #expect(nothing == .failed)
+        let threw = await JellyfinPageCheck.answer(within: .seconds(5)) { throw CancellationError() }
+        #expect(threw == .failed)
+    }
+
+    @Test func aPageThatDoesNotAnswerInTimeIsLateAndHoldsNothing() async throws {
+        // The page answers only when the test says, long after the time is up: the late answer is dropped, and the next
+        // question gets its own.
+        let page = ManualSleeper(cancellable: false)
+        let heard = Watched(false)
+        let answer = await JellyfinPageCheck.answer(within: .milliseconds(20)) {
+            try await page.sleep(for: .zero)
+            heard.update { $0 = true }
+            return "none"
+        }
+        #expect(answer == .late)
+        _ = try await page.advance()
+        try await heard.wait(for: "the late answer") { $0 }
+        let next = await JellyfinPageCheck.answer(within: .seconds(5)) { "live" }
+        #expect(next == .word("live"))
+    }
+
     @Test func theLogNamesOneOfTheScriptsWordsAndNeverWhatThePageWrote() {
         #expect("\(JellyfinPageCheck.Answer.word("live"))" == "live")
         #expect("\(JellyfinPageCheck.Answer.word("none"))" == "none")
@@ -132,6 +158,69 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
         #expect("\(JellyfinPageCheck.Answer.word("a page's own text"))" == "no word of the script's")
         #expect("\(JellyfinPageCheck.Answer.failed)" == "failed")
         #expect("\(JellyfinPageCheck.Answer.late)" == "no answer in time")
+    }
+}
+
+/// The whole check, as the Mac app runs it: it hands over what its web view says, and a way to ask the page.
+@Suite struct JellyfinPageWholeCheckTests {
+    private typealias Page = JellyfinPageCheck.Page
+    private static let device = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+    private static let settled = Page(isLoading: false, sinceLoad: .seconds(60), url: "http://jf.local:8096/web/#/home")
+    private static let signedIn = JellyfinSignedIn(serverId: serverId, userId: userId)
+
+    /// What the check finds for `page`, whose script would answer `answer`, and the questions it was asked.
+    private func check(
+        _ page: Page, signedIn: JellyfinSignedIn? = signedIn, answer: JellyfinPageCheck.Answer = .word("live")
+    ) async throws -> (JellyfinPageCheck.Finding, [JellyfinPageCheck.Question]) {
+        let asked = Watched<[JellyfinPageCheck.Question]>([])
+        let finding = await JellyfinPageCheck.check(
+            page, server: try namedServer(), signedIn: signedIn, deviceID: Self.device
+        ) { question in
+            asked.update { $0.append(question) }
+            return answer
+        }
+        return (finding, asked.value)
+    }
+
+    @Test func aPageWhoseWebViewSettlesItIsNotAsked() async throws {
+        let loading = try await check(Page(isLoading: true, sinceLoad: nil, url: nil), answer: .word("none"))
+        #expect(loading.0 == .init(isUsable: true, reason: "usable"))
+        #expect(loading.1.isEmpty)
+        // As a load that failed leaves it.
+        let empty = try await check(Page(isLoading: false, sinceLoad: nil, url: nil))
+        #expect(empty.0 == .init(isUsable: false, reason: "not on the server"))
+        #expect(empty.1.isEmpty)
+        let signedOut = try await check(Self.settled, signedIn: nil, answer: .word("none"))
+        #expect(signedOut.0 == .init(isUsable: true, reason: "usable"))
+        #expect(signedOut.1.isEmpty)
+    }
+
+    @Test(arguments: [
+        (JellyfinPageCheck.Answer.word("live"), true, "session: live"), (.word("none"), false, "session: none"),
+        (.word("unknown"), true, "session: unknown"), (.word("text"), true, "session: no word of the script's"),
+        (.failed, true, "session: failed"), (.late, false, "session: no answer in time"),
+    ])
+    func aPageThatIsAskedCountsAsItAnswers(
+        answer: JellyfinPageCheck.Answer, isUsable: Bool, reason: String
+    ) async throws {
+        let (finding, asked) = try await check(Self.settled, answer: answer)
+        #expect(finding == .init(isUsable: isUsable, reason: reason))
+        // Once, with the session script, for this Mac's device and the user it is signed in as.
+        let arguments = JellyfinWeb.sessionArguments(server: try namedServer(), userId: userId, deviceId: Self.device)
+        let question = JellyfinPageCheck.Question(
+            function: try JellyfinWeb.sessionScript(), arguments: arguments, call: JellyfinWeb.sessionCall)
+        #expect(asked == [question])
+    }
+
+    @Test func withoutTheScriptThePageStaysAsItIs() async throws {
+        let finding = await JellyfinPageCheck.check(
+            Self.settled, server: try namedServer(), signedIn: Self.signedIn, deviceID: Self.device,
+            script: { throw CocoaError(.fileNoSuchFile) }
+        ) { _ in
+            Issue.record("asked without a script")
+            return .late
+        }
+        #expect(finding == .init(isUsable: true, reason: "the session script is missing from the app"))
     }
 }
 
