@@ -78,6 +78,11 @@ import Testing
         #expect(hostEventLine(.pause(surface: "jellyfin")) == #"{"event":"pause","surface":"jellyfin"}"#)
     }
 
+    @Test func aFreshLoadOfADeadPageNamesTheSurface() {
+        // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J24
+        #expect(hostEventLine(.reload(surface: "jellyfin")) == #"{"event":"reload","surface":"jellyfin"}"#)
+    }
+
     @Test func theSimulatorsOwnLinesAreJsonToo() {
         #expect(
             listeningLine(port: 47800, fingerprint: "AB12")

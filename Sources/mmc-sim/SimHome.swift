@@ -64,6 +64,7 @@ func hostEventLine(_ event: HomeHost.Event) -> String {
     case .jellyfinSignedIn(let record, let deviceId): jellyfinSignedInLine(record, deviceId: deviceId)
     case .jellyfinSignedOut: jellyfinSignedOutLine()
     case .keepAlive(let id, let link, _): keepAliveLine(surface: id, link: link)
+    case .reload(let surface): reloadLine(surface: surface)
     case .play(let request): playLine(request)
     case .preview(let request): previewLine(request)
     case .refresh(let request): refreshLine(request)
@@ -78,11 +79,13 @@ extension SimCommand {
     ///
     /// It signs in to Jellyfin as `jellyfinDevice`, against the real server Home Control names
     /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md); with no page to sign in, it prints the sign-in.
+    /// `jellyfinPage` stands in for that page: whether it can be shown as it was left.
     static func makeHost(
         hub: ControlHub, feed: HomeStateFeed, registry: ServiceRegistry, prompter: TVPairingPrompter?,
-        reported: ReportedState, fixedVolume: Bool = false, jellyfinDevice: JellyfinDevice? = nil,
-        jellyfinAPI: (any JellyfinAPI)? = nil, playTimeout: Duration = HomeHost.standardPlayTimeout,
-        feedCache: HomeFeedCache? = nil, output: @escaping @Sendable (String) -> Void
+        reported: ReportedState, jellyfinPage: SimJellyfinPage, fixedVolume: Bool = false,
+        jellyfinDevice: JellyfinDevice? = nil, jellyfinAPI: (any JellyfinAPI)? = nil,
+        playTimeout: Duration = HomeHost.standardPlayTimeout, feedCache: HomeFeedCache? = nil,
+        output: @escaping @Sendable (String) -> Void
     ) -> HomeHost {
         let volume = SimOutputVolume()
         return HomeHost(
@@ -96,8 +99,25 @@ extension SimCommand {
                 serviceKey: { command, isRepeat in output(serviceKeyLine(command, isRepeat: isRepeat)) },
                 back: { false },
                 pointer: { action in output(pointerLine(action)) },
-                report: { event in output(hostEventLine(event)) }),
+                report: { event in
+                    // Before its line: whoever reads it may open Jellyfin again at once.
+                    if case .reload = event { jellyfinPage.isUsable = true }
+                    output(hostEventLine(event))
+                },
+                jellyfinPageUsable: { _, _ in jellyfinPage.isUsable }),
             jellyfinDevice: jellyfinDevice, jellyfinAPI: jellyfinAPI, playTimeout: playTimeout, feedCache: feedCache)
+    }
+}
+
+/// The simulator's stand-in for the Jellyfin page: usable, until `{"command":"jellyfinPage","usable":false}` says that
+/// it is dead, and again once the host has it loaded afresh
+/// (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J24).
+final class SimJellyfinPage: Sendable {
+    private let usable = Mutex(true)
+
+    var isUsable: Bool {
+        get { usable.withLock { $0 } }
+        set { usable.withLock { $0 = newValue } }
     }
 }
 

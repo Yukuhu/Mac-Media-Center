@@ -230,6 +230,15 @@ import Testing
         }
     }
 
+    @Test func aJellyfinPageCommandSaysWhetherThePageIsUsable() {
+        // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md
+        #expect(parseCommand(#"{"command":"jellyfinPage","usable":false}"#) == .jellyfinPage(usable: false))
+        #expect(parseCommand(#"{"command":"jellyfinPage","usable":true}"#) == .jellyfinPage(usable: true))
+        for mistyped in [#"{"command":"jellyfinPage"}"#, #"{"command":"jellyfinPage","usable":"no"}"#] {
+            #expect(parseCommand(mistyped) == nil, "\(mistyped)")
+        }
+    }
+
     @Test func theHomeScreensLinesAreJson() {
         #expect(
             homeScreenLine(url: "http://127.0.0.1:8080/", overlay: "http://127.0.0.1:8080/overlay.html")
@@ -348,6 +357,47 @@ import Testing
             sim.send(#"{"command":"key","key":"POWER"}"#)
             try await sim.waitForLine("the sleep line") { $0 == #"{"action":"sleep","event":"display"}"# }
             #expect(!sim.output.contains { $0.contains(#""event":"pause""#) })
+        }
+    }
+
+    @Test func aDeadJellyfinPageIsLoadedAfreshOnce() async throws {
+        // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J24
+        let front = #"{"event":"front","surface":"jellyfin"}"#
+        let home = #"{"event":"front","surface":"home"}"#
+        let reload = #"{"event":"reload","surface":"jellyfin"}"#
+        try await withSimulator(home: true, paired: true) { sim in
+            let control = await sim.connect(host: "192.168.1.5")
+            let key = try #require(sim.clientKey)
+            await sim.hub.received(
+                #"{"type":"hello","protocol":1,"features":["control.v1","jellyfin.v1"],"clientKey":"\#(key)"}"#,
+                from: control.id)
+            await sim.hub.received(
+                #"{"type":"jellyfin","serverUrl":"http://127.0.0.1:9","serverId":"4c2a9e1f7b3d4a6e8c0f2b4d6a8e0c2f","#
+                    + #""userId":"b7e3f1a9c5d24e6f8a0b2c4d6e8f0a1b"}"#,
+                from: control.id)
+            try await sim.waitForHome("the server") { $0.jellyfinConfigured }
+
+            /// The lines of what comes to the front and of fresh loads, in order.
+            @Sendable func opened(_ output: [String]) -> [String] { output.filter { [front, home, reload].contains($0) } }
+            // The first opening loads the page: it says nothing more, whatever the page is.
+            sim.page(.open(appID: "jellyfin"))
+            try await sim.waitForOutput("Jellyfin") { opened($0) == [front] }
+            sim.send(#"{"command":"key","key":"HOME"}"#)
+            try await sim.waitForOutput("the home screen") { opened($0) == [front, home] }
+
+            sim.send(#"{"command":"jellyfinPage","usable":false}"#)
+            // The command and the page's OK come by different ways: OK follows once the next command has been done.
+            sim.send(#"{"command":"key","key":"VOLUME_UP"}"#)
+            try await sim.waitForLine("the volume key") { $0.contains(#""command":"volumeUp""#) }
+            sim.page(.open(appID: "jellyfin"))
+            try await sim.waitForOutput("Jellyfin, loaded afresh") { opened($0) == [front, home, reload, front] }
+
+            // The page is alive again.
+            sim.send(#"{"command":"key","key":"HOME"}"#)
+            try await sim.waitForOutput("the home screen again") { opened($0).count == 5 }
+            sim.page(.open(appID: "jellyfin"))
+            try await sim.waitForOutput("Jellyfin as it was") { opened($0).count == 6 }
+            #expect(opened(sim.output) == [front, home, reload, front, home, front])
         }
     }
 
@@ -990,15 +1040,17 @@ private func withSimulator(
         prompter: tvPrompter ?? SimPrompter(mode: .accept, timeout: .seconds(1)) as any PairingPrompter)
     let (input, sink) = AsyncStream<InputItem>.makeStream()
     let sim = Simulator(hasHomeScreen: home, store: store, clientKey: clientKey, input: sink)
+    let jellyfinPage = SimJellyfinPage()
     sim.attach(
         SimCommand.makeHost(
             hub: hub, feed: feed, registry: try ServiceRegistry.bundled(), prompter: tvPrompter,
-            reported: ReportedState(hub: hub, onReport: sim.noteReported), fixedVolume: fixedVolume,
-            output: sim.record))
+            reported: ReportedState(hub: hub, onReport: sim.noteReported), jellyfinPage: jellyfinPage,
+            fixedVolume: fixedVolume, output: sim.record))
     let subscription = home ? feed.subscribe { message in sim.notePageMessage(message) } : nil
     defer { subscription?.cancel() }
     let serving = Task {
-        await SimCommand.serve(sim.host, hasHomeScreen: home, input: input, output: sim.record)
+        await SimCommand.serve(
+            sim.host, hasHomeScreen: home, jellyfinPage: jellyfinPage, input: input, output: sim.record)
     }
     do {
         try await body(sim)

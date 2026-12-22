@@ -61,6 +61,11 @@ public final class HomeHost: Sendable {
         /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the Mac writes them into the page and loads
         /// it again. The token in them is never logged or printed.
         public var jellyfinSignIn: @Sendable (JellyfinServer, JellyfinCredentials) async -> Void
+        /// Whether the Jellyfin page, which last loaded the server's jellyfin-web, can be shown as it was left; if not,
+        /// it is loaded afresh (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J21). With the
+        /// sign-in if it is to that server, nil without one. Asked before the page comes to the front, so it answers
+        /// within a few seconds (`JellyfinPageCheck.answerTime`). True without a platform that knows better.
+        public var jellyfinPageUsable: @Sendable (JellyfinServer, JellyfinSignedIn?) async -> Bool
         /// Whether a surface's player is in full screen, or going into or out of it: on macOS WebKit shows it in a
         /// window of its own, above the overlay. False wherever a player stays in the host's window.
         public var isFullScreen: @Sendable () async -> Bool
@@ -80,6 +85,7 @@ public final class HomeHost: Sendable {
             report: @escaping @Sendable (Event) -> Void,
             setupChecks: (@Sendable () async -> SetupChecks)? = nil,
             jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil,
+            jellyfinPageUsable: (@Sendable (JellyfinServer, JellyfinSignedIn?) async -> Bool)? = nil,
             isFullScreen: (@Sendable () async -> Bool)? = nil,
             leaveFullScreen: (@Sendable () async -> Void)? = nil
         ) {
@@ -95,6 +101,7 @@ public final class HomeHost: Sendable {
             // Not an async closure as the default argument: see `cancellableSleep(for:)`.
             self.setupChecks = setupChecks ?? { .unknown }
             self.jellyfinSignIn = jellyfinSignIn ?? { _, _ in }
+            self.jellyfinPageUsable = jellyfinPageUsable ?? { _, _ in true }
             self.isFullScreen = isFullScreen ?? { false }
             self.leaveFullScreen = leaveFullScreen ?? {}
         }
@@ -141,6 +148,9 @@ public final class HomeHost: Sendable {
         /// (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md). `load`: load `link` in it, made if it is
         /// not alive; otherwise it shows that page already.
         case keepAlive(id: String, link: String, load: Bool)
+        /// The page of the surface `surface`, the Jellyfin surface, cannot be shown as it was left: what comes to the
+        /// front next loads it afresh (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J24).
+        case reload(surface: String)
         /// OK on a tile of Home Control's rows asked Home Control to play it
         /// (docs/superpowers/specs/2026-12-10-home-feed-design.md).
         case play(PlayRequest)
@@ -192,6 +202,10 @@ public final class HomeHost: Sendable {
     private let jellyfin: Mutex<JellyfinServer?>
     /// The jellyfin-web start page the Jellyfin surface last loaded, and the one it is kept alive at.
     private let jellyfinPage = Mutex(JellyfinPage())
+    /// The opening of Jellyfin that waits for its page's answer, and the server whose page is to be asked.
+    private let jellyfinOpening: JellyfinOpening
+    private let pageQuestions: AsyncStream<JellyfinServer>
+    private let pageQuestionSink: AsyncStream<JellyfinServer>.Continuation
     /// The server and user the MMC is signed in to Jellyfin as, if it is.
     private let jellyfinSignedIn: JellyfinSignInRecord
     /// Signs in through Home Control; nil without a device to sign in as.
@@ -377,6 +391,9 @@ public final class HomeHost: Sendable {
             feed.update { $0.jellyfinConfigured = jellyfin != nil }
         }
         (pageMessages, pageSink) = AsyncStream.makeStream()
+        (pageQuestions, pageQuestionSink) = AsyncStream.makeStream()
+        let opening = JellyfinOpening()
+        jellyfinOpening = opening
         let (powerInputs, power) = AsyncStream<PowerInput>.makeStream()
         (self.powerInputs, powerSink) = (powerInputs, power)
         // Only a prompt that opens: the hub announces every request without a key, the ones the prompter turns away at
@@ -394,6 +411,8 @@ public final class HomeHost: Sendable {
             deliver: { delivery in
                 switch delivery {
                 case .page(let target, let key, let isRepeat):
+                    // From wherever it was pressed, Home reaches the home page.
+                    if target == .home, key == RemoteCommand.home.domKey { opening.drop() }
                     platform.deliverKey(target, HomeBridge.keyMessage(to: target, key: key, isRepeat: isRepeat))
                 case .native(let command):
                     power.yield(.command(command))
@@ -468,6 +487,8 @@ public final class HomeHost: Sendable {
     /// surface. A start in Jellyfin also ends the wait for it after Home Control answered a `play` through its session
     /// (design §12.2).
     public func surfaceStartedPlaying(_ id: String) {
+        // At once: the page may be about to answer, or be loaded afresh.
+        if registry.entry(id: id)?.opens == .jellyfin { jellyfinOpening.playbackStarted() }
         powerSink.yield(.playbackStarted(surface: id))
     }
 
@@ -526,6 +547,9 @@ public final class HomeHost: Sendable {
             }
             group.addTask { [self] in
                 for await message in pageMessages { await handle(message) }
+            }
+            group.addTask { [self] in
+                for await server in pageQuestions { await openJellyfin(askingThePageOn: server) }
             }
             await group.waitForAll()
         }
@@ -705,22 +729,47 @@ public final class HomeHost: Sendable {
         played(in: id)
     }
 
-    /// Opens the Jellyfin surface at the server's jellyfin-web, or as it was left if it last loaded the same server's.
-    /// Nothing opens without a server, or without a Jellyfin tile in the registry.
+    /// Opens the Jellyfin surface at the server's jellyfin-web, or as it was left if it last loaded the same server's
+    /// and its page is usable; one that is not, such as one that lost its session when the server restarted, is loaded
+    /// afresh (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J20 and J21). Asked at every
+    /// opening, Jellyfin in front or not: Home Control's link may be the only one it sends. It returns before the page
+    /// has answered, so that the keys, links and messages after it go on (J25). Nothing opens without a server, or
+    /// without a Jellyfin tile in the registry.
     private func openJellyfin() async {
         guard let entry = registry.entries.first(where: { $0.opens == .jellyfin }),
             let server = jellyfin.withLock({ $0 })
         else { return }
-        let start = JellyfinWeb.start(on: server)
-        let sameServer = jellyfinPage.withLock { page in
-            defer { page.loaded = start }
-            return page.loaded == start
+        guard jellyfinPage.withLock({ $0.loaded == JellyfinWeb.start(on: server) }) else {
+            return await showJellyfin(entry.id, on: server, resume: false)
         }
-        await show(service: entry.id, link: start, resume: sameServer)
+        if jellyfinOpening.begin() { pageQuestionSink.yield(server) }
+    }
+
+    /// Asks whether the page on `server` is usable, and opens Jellyfin accordingly, unless something came to the front
+    /// since, or someone went home. A page that started playing meanwhile is shown as it is, whatever it answered.
+    private func openJellyfin(askingThePageOn server: JellyfinServer) async {
+        let signedIn = jellyfinSignedIn.value.flatMap { $0.matches(server) ? $0 : nil }
+        let usable = await platform.jellyfinPageUsable(server, signedIn)
+        guard let resume = jellyfinOpening.end(usable: usable),
+            let entry = registry.entries.first(where: { $0.opens == .jellyfin })
+        else { return }
+        // Home Control named another server while the page was asked: that one opens.
+        guard jellyfin.withLock({ $0 }) == server else { return await openJellyfin() }
+        if !resume { platform.report(.reload(surface: entry.id)) }
+        await showJellyfin(entry.id, on: server, resume: resume)
+    }
+
+    /// The Jellyfin surface `id` comes to the front at the start page on `server`, as it was left or loaded, and signs
+    /// in if it has to.
+    private func showJellyfin(_ id: String, on server: JellyfinServer, resume: Bool) async {
+        let start = JellyfinWeb.start(on: server)
+        jellyfinPage.withLock { $0.loaded = start }
+        await show(service: id, link: start, resume: resume)
         await signInIfNeeded(to: server)
     }
 
     private func show(service id: String, link: String, resume: Bool) async {
+        jellyfinOpening.drop()
         if registry.entry(id: id)?.opens != .jellyfin { await signIn?.stop() }
         showsSurface.withLock { $0 = true }
         // The home screen leaves the front: whether Jellyfin starts for a play is no longer its to say. After the
@@ -796,6 +845,7 @@ public final class HomeHost: Sendable {
     /// the tile's id as `currentApp`, and the platform opens `link`, with `app` if given. The idle time stops: playing
     /// sends the MMC no keys.
     private func handOff(to entry: ServiceRegistry.Entry, link: String, app: String?) async {
+        jellyfinOpening.drop()
         await signIn?.stop()
         showsSurface.withLock { $0 = true }
         endJellyfinWait()
@@ -985,7 +1035,10 @@ public final class HomeHost: Sendable {
             case .back:
                 // An earlier Back may have left the surface since.
                 guard showsSurface.withLock({ $0 }) else { return }
-                if await !platform.back() { await showHome() }
+                if await !platform.back() {
+                    jellyfinOpening.drop()
+                    await showHome()
+                }
             default:
                 platform.serviceKey(command, isRepeat)
             }
@@ -1584,6 +1637,7 @@ extension HomeHost.Event: CustomStringConvertible {
             "jellyfin signed in as user \(record.userId) on server \(record.serverId), device \(deviceId)"
         case .jellyfinSignedOut: "jellyfin page holds no sign-in"
         case .keepAlive(let id, _, let load): "keep \(id) alive\(load ? ", loading its start page" : "")"
+        case .reload(let surface): "reload \(surface): its page is not usable"
         case .play(let request): "play \(request.id) from \(request.source)\(request.from == .start ? ", from the start" : "")"
         case .preview(let request): "preview \(request.id) from \(request.source)"
         case .refresh(let request): "refresh \(request.id): row \(request.rail) of \(request.source)"

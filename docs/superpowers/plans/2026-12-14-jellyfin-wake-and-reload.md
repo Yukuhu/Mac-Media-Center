@@ -193,7 +193,7 @@ tests `Tests/MMCHomeTests/HostHarness.swift`, `JellyfinPageTests.swift`, `Tests/
   `final class SimJellyfinPage: Sendable { var isUsable: Bool }`, a required parameter `jellyfinPage:` of both
   `makeHost` and `serve`. A `.reload` the host reports makes it usable again.
 
-- [ ] **Step 1: failing host tests** `JellyfinPageHostTests`:
+- [x] **Step 1: failing host tests** `JellyfinPageHostTests`:
   - `aUsablePageIsShownAsItWasFromTheTileAndTheLink`: signed in and kept alive; the tile gives
     `.front(.surface(id: "jellyfin", link: start, resume: true))` and no `.reload`; `HOME`, then `openLink`
     `mmc:jellyfin` from a paired Home Control, the same. `.pageAsked(signedIn: true)` twice.
@@ -205,13 +205,13 @@ tests `Tests/MMCHomeTests/HostHarness.swift`, `JellyfinPageTests.swift`, `Tests/
     coming to the front and a link on the server ask nothing.
   - review focus 5: `aPageNotSignedInIsShownAsItIsWhileItsCardIsUp` (usable by default, `resume: true`, the sign-in
     still starts).
-- [ ] **Step 2:** fails to compile. **Step 3:** the closure, the event, `openJellyfin()`.
-- [ ] **Step 4: simulator tests:** `reloadLine`; `parseCommand(#"{"command":"jellyfinPage","usable":false}"#)` is
+- [x] **Step 2:** fails to compile. **Step 3:** the closure, the event, `openJellyfin()`.
+- [x] **Step 4: simulator tests:** `reloadLine`; `parseCommand(#"{"command":"jellyfinPage","usable":false}"#)` is
   `.jellyfinPage(usable: false)`, and nil without `usable` or with a string; `SimHomeServeTests.aDeadJellyfinPageIsLoadedAfreshOnce`:
   Home Control names a server, the tile opens Jellyfin, `HOME`, the command, the tile again prints the `reload`
   line before its `front` line; `HOME` and the tile once more print no second `reload`.
-- [ ] **Step 5:** the code, the help text in `SimCommand`; the whole `swift test` passes.
-- [ ] **Step 6: commit** `fix(host): load a Jellyfin page afresh when it is opened and has no session`.
+- [x] **Step 5:** the code, the help text in `SimCommand`; the whole `swift test` passes.
+- [x] **Step 6: commit** `fix(host): load a Jellyfin page afresh when it is opened and has no session`.
 
 ### Task 6: The Mac app
 
