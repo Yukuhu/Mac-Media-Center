@@ -170,12 +170,12 @@ public enum JellyfinPageCheck {
 }
 ```
 
-- [ ] **Step 1: failing tests** `JellyfinPageCheckTests`, one row each: loading → `usable` whatever else; finished
+- [x] **Step 1: failing tests** `JellyfinPageCheckTests`, one row each: loading → `usable` whatever else; finished
   4.9 s ago → `usable`, 5 s ago and on the server → `ask` signed in, `usable` not signed in; no URL, `about:blank`,
   another origin → `notUsable`, signed in or not; `.word("none")` and `.late` are not usable; `.word("live")`,
   `.word("unknown")`, any other word and `.failed` are.
-- [ ] **Step 2:** fails to compile. **Step 3:** the function. **Step 4:** `swift test --filter JellyfinPageCheckTests`.
-- [ ] **Step 5: commit** `feat(jellyfin): say when a Jellyfin page can be shown as it was left`.
+- [x] **Step 2:** fails to compile. **Step 3:** the function. **Step 4:** `swift test --filter JellyfinPageCheckTests`.
+- [x] **Step 5: commit** `feat(jellyfin): say when a Jellyfin page can be shown as it was left`.
 
 ### Task 5: The host asks before it shows the page as it was (J20, J21, J24)
 
