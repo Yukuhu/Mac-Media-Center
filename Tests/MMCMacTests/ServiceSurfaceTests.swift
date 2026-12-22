@@ -83,21 +83,23 @@ import WebKit
     }
 
     /// docs/superpowers/specs/2026-12-09-power-display-volume-design.md, W14: while a script keeps the page's web content
-    /// process busy, WebKit answers nothing about the page.
+    /// process busy, WebKit answers nothing about the page. Once the script ends, the page answers again.
     @Test func aPageThatHangsDoesNotPlayAndHoldsNobodyUp() async throws {
         let surface = ServiceSurface(id: "youtube", store: .nonPersistent(), applicationName: nil)
         let base = URL(string: "https://surface.test/")
         try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
         let limit = Duration.milliseconds(300)
         let start = ContinuousClock.now
-        // It ends by itself after 20 s, so that the process does not outlive the tests.
-        let hang = "() => { const end = Date.now() + 20000; while (Date.now() < end) {} return 'over'; }"
+        let hang = "() => { const end = Date.now() + 5000; while (Date.now() < end) {} return 'over'; }"
         #expect(await surface.answer(to: .init(function: hang, arguments: [:], call: ""), within: limit) == .late)
         #expect(await surface.isPlaying(within: limit) == false)
         let media = await surface.media(within: limit)
         #expect(media == SurfaceMedia(surface: "youtube", title: "Big Buck Bunny - YouTube", playback: .none))
         // None of the answers waited for the page.
-        #expect(ContinuousClock.now - start < .seconds(15))
+        #expect(ContinuousClock.now - start < .seconds(5))
+        // The test does wait for it: a page left busy would take a processor from the tests after this one.
+        let again = JellyfinPageCheck.Question(function: "() => 'again'", arguments: [:], call: "")
+        #expect(await surface.answer(to: again, within: .seconds(20)) == .word("again"))
         surface.close()
     }
 
@@ -1330,13 +1332,21 @@ private func navigationState(of surface: ServiceSurface, source: String) async t
     return NavigationState(held: held, scripts: scripts.count, loaded: loaded, page: page ?? "unknown")
 }
 
-/// Starts a load with `start` and waits, at most 5 s, until the surface has finished it.
+/// Starts a load with `start` and waits, at most 5 s, until the surface has finished it. If it does not, the error says
+/// what the web view knows of the page: a load that never began, one that stands still, or one that ended unheard.
 @MainActor
 private func load(_ surface: ServiceSurface, _ start: () -> Void) async throws {
     let finished = Finished(what: "the page to load")
     surface.onFinish = { finished.done() }
     start()
-    try await finished.wait()
+    do {
+        try await finished.wait()
+    } catch let timeout as SurfaceTimedOut {
+        let address = surface.webView.url?.absoluteString ?? "no address"
+        let state = surface.webView.isLoading ? "loading" : "not loading"
+        let progress = surface.webView.estimatedProgress
+        throw SurfaceTimedOut(what: "\(timeout.what) (\(address), \(state), progress \(progress))")
+    }
 }
 
 /// Something the test waits for, at most 5 s.
