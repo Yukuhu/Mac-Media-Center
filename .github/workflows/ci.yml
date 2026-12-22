@@ -450,7 +450,7 @@ jobs:
       - name: Check the app's Jellyfin pieces
         run: |
           # find stops at the first match: piped into grep -q, it could be cut off and fail the step under pipefail.
-          for script in jellyfin/setup jellyfin/sign-in jellyfin/signed-in jellyfin/playback navigation/spatial; do
+          for script in jellyfin/{setup,sign-in,signed-in,playback,session} navigation/spatial; do
             [[ -n "$(find "$APP/Contents/Resources" -path "*/$script.js" -print -quit)" ]] ||
               { echo "::error::The app has no $script.js"; exit 1; }
           done

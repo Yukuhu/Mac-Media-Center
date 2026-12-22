@@ -81,10 +81,11 @@ public final class HomeWindow {
         surfaces[id]
     }
 
-    /// Brings the home screen or a surface to the front. A surface that is no longer in front leaves full screen and
-    /// pauses; the least recently used one closes once more than `Surfaces.maxAlive` are alive.
+    /// Brings the home screen or a surface to the front. A surface that is no longer in front, or gets another page,
+    /// leaves full screen and pauses (`Front.replaces(_:)`); the least recently used one closes once more than
+    /// `Surfaces.maxAlive` are alive.
     public func show(_ front: Front) {
-        self.front?.leaveFront()
+        if let current = self.front, front.replaces(current.id) { current.leaveFront() }
         switch front {
         // By handoff, another app is in front; the home screen waits behind it.
         case .home, .handoff:
@@ -119,6 +120,18 @@ public final class HomeWindow {
         let surface = add(id)
         surface.webView.isHidden = true
         surface.load(link)
+    }
+
+    /// Lets the surface `id` go, whose page is to be loaded afresh: what shows it next, or keeps it alive, makes a new
+    /// one (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J26). A new web view gets a web
+    /// content process of its own; a load in the old one would wait for the process that hangs, if that is why the page
+    /// does not answer. The service's data stays, and the surface counts as alive as before. One in full screen stays,
+    /// and is loaded where it is: WebKit puts its web view back into this window as it leaves full screen.
+    public func discard(_ id: String) {
+        guard let surface = surfaces[id], !surface.isFullScreen else { return }
+        surfaces.removeValue(forKey: id)
+        if front === surface { front = nil }
+        surface.close()
     }
 
     /// Makes the surface for `id` and puts it between the home page and the overlay.
@@ -162,6 +175,17 @@ public final class HomeWindow {
         for surface in surfaces.values {
             await surface.leaveFullScreen()
         }
+    }
+
+    /// Pauses the surface `id` if it is the one in front, as the screen turns off over it, or is off as it starts to
+    /// play (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12 and W13); returns whether it
+    /// was. One that left the front has paused already. A player in full screen stays in it: the screen shows it again,
+    /// paused.
+    @discardableResult
+    public func pause(_ id: String) -> Bool {
+        guard let front, front.id == id else { return false }
+        front.pause()
+        return true
     }
 
     /// Whether media plays in the surface in front; the home screen plays nothing.

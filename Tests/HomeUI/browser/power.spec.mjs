@@ -1,6 +1,7 @@
 // The remote's power and volume keys (docs/superpowers/specs/2026-12-09-power-display-volume-design.md): mmc-sim
 // prints what the Mac's display does, and the overlay shows the volume.
 import { expect, test } from './fixtures.mjs';
+import { pairAndConnect } from './home-control.mjs';
 
 test('a volume key shows the level on the overlay, and it goes 2 seconds after the last', async ({ overlay, sim }) => {
   const indicator = overlay.page.locator('#volume');
@@ -50,4 +51,17 @@ test('while the display sleeps, a key wakes it and the home page does not move',
   // Awake, the next key moves the focus as before.
   sim.key('DPAD_DOWN');
   await home.expectFocus('app:jellyfin');
+});
+
+// docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12.
+test('turning the screen off pauses what is in front', async ({ sim }) => {
+  const control = await pairAndConnect(sim);
+  control.send({ type: 'openLink', uri: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' });
+  await sim.event((event) => event.event === 'front' && event.surface === 'youtube', 'YouTube in front');
+  sim.key('POWER');
+  await sim.event((event) => event.event === 'display' && event.action === 'sleep', 'sleep line');
+  const pause = sim.events.findIndex((event) => event.event === 'pause');
+  expect(sim.events[pause]).toEqual({ event: 'pause', surface: 'youtube' });
+  expect(pause).toBeLessThan(sim.events.findIndex((event) => event.event === 'display'));
+  control.drop();
 });

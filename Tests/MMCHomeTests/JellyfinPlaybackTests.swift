@@ -164,7 +164,7 @@ private func connectHomeControl(_ host: HostHarness) async throws -> Connection 
         }
     }
 
-    @Test func overJellyfinItsOwnPlaybackChangesNothing() async throws {
+    @Test func overJellyfinWithTheScreenOnItsOwnPlaybackChangesNothing() async throws {
         try await withHost(jellyfin: try namedServer(), jellyfinSignIn: try signInSetup(signedIn: signedInHere)) {
             host in
             try open("jellyfin", in: host)
@@ -174,6 +174,40 @@ private func connectHomeControl(_ host: HostHarness) async throws -> Connection 
             host.press("POWER")
             try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
             #expect(fronts(host.records) == [.surface(id: "jellyfin", link: start, resume: true)])
+            // The screen was on: nothing woke it.
+            #expect(!host.records.contains(.display(.wake)))
+        }
+    }
+
+    @Test func withTheScreenOffAJellyfinReadAsPlayingIsNotPausedAgain() async throws {
+        // Its start turns the screen on, and a reading can come first: what Home Control started must not be paused.
+        try await withHost(jellyfin: try namedServer(), jellyfinSignIn: try signInSetup(signedIn: signedInHere)) {
+            host in
+            try open("jellyfin", in: host)
+            try await host.wait(for: "Jellyfin in front") { $0.contains(jellyfinInFront) }
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.host.surfaceMedia(SurfaceMedia(surface: "jellyfin", title: "Film - Jellyfin", playback: .playing))
+            try await host.waitForState("playing") { $0["nowPlaying"]?["state"] == "playing" }
+            #expect(host.records.filter { $0 == .event(.pause(surface: "jellyfin")) }.count == 1)
+        }
+    }
+
+    @Test func withTheScreenOffAStartInJellyfinInFrontTurnsItOn() async throws {
+        // J19 of docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md: Home Control's PlayNow to an
+        // open session sends the Mac nothing else.
+        try await withHost(jellyfin: try namedServer(), jellyfinSignIn: try signInSetup(signedIn: signedInHere)) {
+            host in
+            try open("jellyfin", in: host)
+            try await host.wait(for: "Jellyfin in front") { $0.contains(jellyfinInFront) }
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.host.surfaceStartedPlaying("jellyfin")
+            try await host.wait(for: "the display awake") { $0.contains(.display(.wake)) }
+            try await host.reports.wait(for: "power on") { $0.last?.powerOn == true }
+            // In front already: nothing comes to the front again, and Home Control still hears Jellyfin there.
+            #expect(fronts(host.records) == [.surface(id: "jellyfin", link: start, resume: true)])
+            #expect(host.reports.value.last?.currentApp == "jellyfin")
         }
     }
 

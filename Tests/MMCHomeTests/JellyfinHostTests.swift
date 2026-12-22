@@ -54,6 +54,7 @@ private func fronts(_ records: [Record]) -> [Front] {
     ])
     func jellyfinWebIsUnderTheServersBaseURL(url: String, start: String) throws {
         #expect(JellyfinWeb.start(on: try server(url)) == start)
+        #expect(JellyfinWeb.base(of: try server(url)) + "/web/" == start)
     }
 
     @Test(arguments: [
@@ -104,6 +105,25 @@ private func fronts(_ records: [Record]) -> [Front] {
         #expect(entry["UserId"] as? String == userId)
         #expect(try JellyfinWeb.signInScript().hasPrefix("// Signs jellyfin-web in"))
         #expect(try JellyfinWeb.signedInScript().contains("(serverId, userId) =>"))
+    }
+
+    @Test func theSessionQuestionIsCalledWithTheServerTheUserAndTheDevice() throws {
+        // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J23; Node runs the script
+        // (jellyfin-page.test.mjs).
+        let script = try JellyfinWeb.sessionScript()
+        #expect(script.hasPrefix("// Whether the Jellyfin server has a session for this device"))
+        #expect(script.contains("controllableByUserId"))
+        let device = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        let arguments = JellyfinWeb.sessionArguments(
+            server: try server("http://jf.local:8096/"), userId: userId, deviceId: device)
+        let expected: [String: String] = [
+            "serverUrl": "http://jf.local:8096", "serverId": serverId, "userId": userId, "deviceId": device,
+        ]
+        #expect(arguments == expected)
+        // The arguments go by name, in the order the script takes them.
+        #expect(script.contains("async (\(JellyfinWeb.sessionCall)) =>"))
+        let named = JellyfinWeb.sessionCall.components(separatedBy: ", ")
+        #expect(Set(named) == Set(arguments.keys))
     }
 
     @Test func thePagesHearOnlyWhetherThereIsAServer() throws {

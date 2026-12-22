@@ -38,9 +38,10 @@ struct SimCommand: AsyncParsableCommand {
             ({"command":"keyboard","open":false} closes it), each field optional. In every mode, Home Control's keys \
             and {"command":"key","key":"DPAD_DOWN","press":"short"} go through the input router: to the home \
             screen's pages, or, for volume and power, printed as {"event":"command","command":…}. POWER and WAKEUP \
-            then print {"event":"display","action":"sleep"|"wake"}, and the volume keys \
-            {"event":"volume","level":…,"muted":…}. While the display sleeps, any other key wakes it and does \
-            nothing else. {"command":"controller","button":"a","pressed":true}, \
+            then print {"event":"display","action":"sleep"|"wake"}, after {"event":"pause","surface":…} when the \
+            screen turns off over a surface, which comes again if the surface, any but Jellyfin's, plays while it is \
+            off, and the volume keys {"event":"volume","level":…,"muted":…}. While the display sleeps, any other key \
+            wakes it and does nothing else. {"command":"controller","button":"a","pressed":true}, \
             {"command":"controller","stick":{"x":0,"y":1}} and {"command":"media","action":"togglePlayPause"} press \
             a game controller's buttons, move its left stick and send media keys, as the local remote does. \
             {"command":"surface","title":…,"playback":"playing"|"paused"|"none"} says what the surface in front shows, \
@@ -49,6 +50,9 @@ struct SimCommand: AsyncParsableCommand {
             {"command":"handoffEnded"} stands in for that app quitting. Signed in to Jellyfin, it prints \
             {"event":"keepAlive","surface":"jellyfin","server":…} where the Mac app keeps jellyfin-web loaded, and \
             {"command":"surfacePlaying","surface":"jellyfin"} stands in for Home Control's playback starting in it. \
+            {"command":"jellyfinPage","usable":false} stands in for a Jellyfin page that lost its session: the next \
+            time the tile or mmc:jellyfin opens it, {"event":"reload","surface":"jellyfin"} says that the Mac app \
+            loads it afresh. \
             Home Control's rows (feed.v1) print {"event":"feed","version":…,"rails":…,"tiles":…} and show on the home \
             screen, their artwork served as art/<token>; OK on a tile prints {"event":"play","id":…,"source":…,\
             "item":…,"from":"resume"}, and Home Control's answer {"event":"playResult","id":…,"ok":…}.
@@ -228,9 +232,10 @@ struct SimCommand: AsyncParsableCommand {
             : nil
         let prompter: any PairingPrompter = tvPrompter ?? SimPrompter(mode: pairing, timeout: .seconds(promptTimeout))
         let hub = ControlHub(name: name, version: Self.version, store: store, prompter: prompter)
+        let jellyfinPage = SimJellyfinPage()
         let homeHost = Self.makeHost(
             hub: hub, feed: feed, registry: registry, prompter: tvPrompter, reported: ReportedState(hub: hub),
-            fixedVolume: fixedVolume,
+            jellyfinPage: jellyfinPage, fixedVolume: fixedVolume,
             // A device of its own until it exits: each run signs in afresh.
             jellyfinDevice: JellyfinDevice(id: JellyfinDevice.newID(), name: name, appVersion: Self.version),
             playTimeout: playTime,
@@ -252,7 +257,8 @@ struct SimCommand: AsyncParsableCommand {
             emit(homeScreenLine(url: url, overlay: url + "overlay.html"))
         }
         let inputRead = await Self.serve(
-            homeHost, hasHomeScreen: homeServer != nil, input: standardInputLines(), output: emit)
+            homeHost, hasHomeScreen: homeServer != nil, jellyfinPage: jellyfinPage, input: standardInputLines(),
+            output: emit)
         try await homeServer?.stop()
         try await server.stop()
         // A read error is no end of input: whoever runs mmc-sim learns that its commands may have gone unread.
@@ -261,9 +267,9 @@ struct SimCommand: AsyncParsableCommand {
 
     /// Runs `host` and applies the commands from `input` until `quit`, the end of `input` or a read error. The host
     /// prints the hub's events and does the pages' messages; remote keys, from Home Control or `input`, go through its
-    /// router. False after a read error, true otherwise.
+    /// router. `jellyfinPage` is the one `host` was made with. False after a read error, true otherwise.
     static func serve(
-        _ host: HomeHost, hasHomeScreen: Bool, input: AsyncStream<InputItem>,
+        _ host: HomeHost, hasHomeScreen: Bool, jellyfinPage: SimJellyfinPage, input: AsyncStream<InputItem>,
         output: @escaping @Sendable (String) -> Void
     ) async -> Bool {
         let noHome = errorLine("there is no home screen: start mmc-sim with --ui-port")
@@ -316,6 +322,8 @@ struct SimCommand: AsyncParsableCommand {
                     host.handoffEnded()
                 case .surfacePlaying(let surface):
                     host.surfaceStartedPlaying(surface)
+                case .jellyfinPage(let usable):
+                    jellyfinPage.isUsable = usable
                 case .surface(let title, let playback):
                     guard let surface = host.feed.state.service else {
                         output(errorLine("there is no surface in front"))

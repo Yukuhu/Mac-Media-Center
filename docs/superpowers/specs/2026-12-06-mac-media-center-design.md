@@ -449,8 +449,9 @@ volume, and the TV's power on Macs without CEC, are controlled from HC's phone r
 ### 9.7 Power and display
 
 - **Off** = display sleep. CEC turns the TV off; the Mac stays awake ("Prevent automatic sleeping when the display is
-  off") so HC can still reach it. **On** = wake the display (user-activity assertion); CEC turns the TV on and
-  switches its input.
+  off") so HC can still reach it. The service in front pauses first
+  ([W12](2026-12-14-jellyfin-wake-and-reload-design.md)) **[owner, 2026-12-14]**. **On** = wake the display
+  (user-activity assertion); CEC turns the TV on and switches its input.
 - **Unverified:** whether display sleep alone, with the Mac awake, sends CEC standby (§6.5), and how the MMC triggers
   display sleep on command (for example `pmset displaysleepnow`, general knowledge). Both are Phase 0 item 6. If
   display sleep does not turn the TV off, Off also turns the TV off through its own HC adapter via the §14.6 link.
@@ -679,6 +680,8 @@ nobody has measured ECS per service (T1-F26); Phase 0 item 8 records it.
     surface; a mismatch shows a clear error with a reason code.
 - **Kept alive**: the Jellyfin surface loads at start and stays loaded while hidden, so its session is always
   controllable. Whether WebKit throttles a hidden view below Jellyfin's 60 s keep-alive is a Phase 0 test (T4-F21).
+  jellyfin-web does not find its session again after a restart of the server, so the tile and `mmc:jellyfin` load a
+  page without one afresh ([J20](2026-12-14-jellyfin-wake-and-reload-design.md)) **[owner, 2026-12-14]**.
 - **The MMC reports its Jellyfin DeviceId to HC** (`jellyfinClient` message), and HC stores it as an explicit session
   link, so matching does not depend on IP or name (IP fails when Jellyfin is on the same Mac or behind Docker).
 - **Codec limits**: WebKit cannot direct-play MKV or DTS/TrueHD; the server remuxes or transcodes. HDR10 only.

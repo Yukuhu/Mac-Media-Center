@@ -1,6 +1,7 @@
 # Power, display and volume: the remote's native keys on the Mac (Phase 1)
 
-**Status:** built, and merged on 2026-12-09 as pull request 11. Its open questions for the owner are still open.
+**Status:** built, and merged on 2026-12-09 as pull request 11. Its open questions for the owner are still open. W12
+and W13 came later, with [their own design](2026-12-14-jellyfin-wake-and-reload-design.md), and W14 with them.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the input router](2026-12-09-input-router-design.md), [Settings](2026-12-09-settings-and-keyboard-design.md) and
 [the Mac app shell](2026-12-09-mac-app-shell-design.md).
@@ -55,14 +56,22 @@ The host keeps whether the screen is on. It starts on.
 | VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE | change the volume | change the volume; the screen stays off |
 | any other key | as before | turns the screen on and does nothing else **[designer's call]** |
 
-- **Off:** Home Control is told `power: off` at once, then the platform puts the display to sleep. With HDMI-CEC the
-  TV should follow (Phase 0 item 6).
+- **Off:** Home Control is told `power: off` at once, then the surface in front pauses, as when Home leaves it, then
+  the platform puts the display to sleep. With HDMI-CEC the TV should follow (Phase 0 item 6).
+  - The surface pauses however the screen turns off: POWER, the idle time, or the display sleeping for another reason
+    **[owner, 2026-12-14]**. Nothing plays unseen, a resume point stays where the viewer left, and Home Control hears
+    "paused" ([design](2026-12-14-jellyfin-wake-and-reload-design.md)).
+  - What starts by itself while the screen is off, such as a service's next video, pauses again within a second or so;
+    a start in Jellyfin turns the screen on instead (below).
+  - Turning the screen on again starts nothing.
 - **On:** the platform wakes the display, then Home Control is told `power: on`.
 - **Any other key while off** turns the screen on and does nothing else, as a TV box in standby does. Nothing happens
   on a page the viewer cannot see. The keys of the Mac's own keyboard count too: macOS wakes the display for them
   itself, and the key is not acted on either.
 - **The platform tells the host** when the display sleeps or wakes for any other reason, and the host tells Home
   Control. Only a change is reported.
+- **Playback starting in Jellyfin turns the screen on**, in front or hidden
+  ([Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md), J15 and J19).
 - **A pairing prompt turns the screen on [designer's call]:** whoever adds the Mac in Home Control has to see it.
   **Only a prompt that opens on the TV does [owner, 2026-12-12]:** the prompter tells the
   host as it opens one, not the hub's announcement of the request, so a request it declines at once, as during its
@@ -89,6 +98,13 @@ The host keeps whether the screen is on. It starts on.
 - When the time is up, the host asks the platform whether a video plays in the surface in front. If one does, the host
   waits another full idle time; if not, the screen turns off as with POWER. Settings already says that playing video
   never counts as idle.
+- **A page that has not said within 2 s whether it plays counts as not playing [designer's call, W14].** A page that
+  hangs would otherwise never answer: the screen would not turn off, and POWER, the volume keys and a pairing prompt
+  would wait behind the question for good. The same limit holds for now playing's reading once a second, and for an
+  update that waits until nothing plays. A key pressed while the page is asked still keeps the screen on.
+  - The price: a page whose script is busy for more than those 2 s, just as the idle time ends, counts as not playing
+    too, though its film can play on meanwhile. The screen then turns off and the film pauses. A key turns the screen on
+    again, with the film still paused. (Read in the code, not seen on a Mac.)
 - A key, the screen turning on, or a new idle time chosen in Settings starts the count again. With "never", nothing
   counts.
 - **The Mac app keeps macOS from turning the display off by itself** while the screen is on: it holds an assertion
@@ -118,7 +134,9 @@ The host keeps whether the screen is on. It starts on.
 ## mmc-sim
 
 - It prints each native command as before (`{"event":"command","command":"power"}`).
-- POWER and WAKEUP also print what the display does: `{"event":"display","action":"sleep"}` or `"wake"`.
+- POWER and WAKEUP also print what the display does: `{"event":"display","action":"sleep"}` or `"wake"`. With a
+  surface in front, `{"event":"pause","surface":"youtube"}` comes before `sleep`, and again when that surface plays
+  while the screen is off, unless it is Jellyfin's.
 - The volume keys print the indicator's message: `{"event":"volume","level":0.5625,"muted":false}`. The simulator
   plays an output at 0.5. With `--fixed-volume` it plays one it cannot change, as on HDMI, and prints
   `{"event":"volume","fixed":true}`.
@@ -128,23 +146,29 @@ The host keeps whether the screen is on. It starts on.
 
 - **Swift, on Linux:**
   - POWER turns the screen off and on, and WAKEUP on, each time telling Home Control;
+  - the screen turning off, by POWER, the idle time or the display itself, pauses the surface in front once, before the
+    display sleeps, and nothing with the home screen or an app handed over to in front;
+  - a surface that starts to play while the screen is off is paused again, unless it is Jellyfin's;
   - while the screen is off, another key turns it on and reaches no page, and the volume keys leave it off;
   - a display change from the platform is reported to Home Control once;
-  - the idle time turns the screen off, a key starts the count again, a playing video defers it, "never" never does,
-    and a new idle time restarts it;
+  - the idle time turns the screen off, a key starts the count again, also while the page is asked whether a video
+    plays, a playing video defers it, "never" never does, and a new idle time restarts it;
+  - a question to a page is given up after its limit, and an answer that comes later is dropped;
   - a pairing prompt turns the screen on, and a request declined without one, within its address's wait, leaves it
     off;
   - a prompt that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), one open as
     the display woke by itself, and one open as the screens changed take no Allow for 4.5 s;
   - the volume steps: up, down, clamping at 0 and 1, unmuting, mute, and an output the Mac cannot change;
-  - `mmc-sim`'s display and volume lines.
+  - `mmc-sim`'s display, pause and volume lines.
 - **Node:** the overlay reads the volume message and ignores a malformed one.
 - **Playwright, WebKit:** VOLUME_UP from Home Control shows the level on the overlay; with `--fixed-volume` the
-  indicator says the TV sets the volume; the indicator goes after 2 seconds.
+  indicator says the TV sets the volume; the indicator goes after 2 seconds; POWER over a service pauses it before the
+  display sleeps.
 - **Swift, on CI's macOS job:** the power assertions are taken and let go; the display's assertion is taken again as
   the display wakes by itself and let go as it sleeps, with the notifications posted as macOS posts them; an app that
   starts with the display asleep holds only the system's; the output volume reads as nothing or as a level from 0 to
-  1; a fresh surface plays nothing. Putting the display to sleep is never run on CI.
+  1; a fresh surface plays nothing; only the surface in front is paused. Putting the display to sleep is never run on
+  CI.
 
 ## Checked by hand on a Mac
 
@@ -168,7 +192,7 @@ The host keeps whether the screen is on. It starts on.
 
 | # | Decision |
 |---|---|
-| W1 | Off is display sleep; Home Control hears `off` first, `on` after the display woke |
+| W1 | Off is display sleep, and since W12 a pause before it; Home Control hears `off` first, `on` after the display woke |
 | W2 | While the screen is off, any key but the volume keys turns it on and does nothing else |
 | W3 | The platform reports display changes it did not cause; the host reports only changes |
 | W4 | Idle is no key for Settings' idle time; a playing video defers it by a full idle time |
@@ -179,6 +203,9 @@ The host keeps whether the screen is on. It starts on.
 | W9 | A pairing prompt open as the screen turns on takes no OK for 5 s, and no Allow on the host for 4.5 s **[owner, 2026-12-12]** |
 | W10 | So does one open as the Mac's screens change, as when a TV that drops its link while off is turned on with its own remote **[owner, 2026-12-12]** |
 | W11 | Only a prompt that opens on the TV turns the screen on: a request declined without one, as during its address's wait, leaves it off **[owner, 2026-12-12]** |
+| W12 | The screen turning off pauses the surface in front, however it turns off ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) **[owner, 2026-12-14]** |
+| W13 | A surface in front that starts to play while the screen is off pauses again; Jellyfin's turns the screen on instead ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) |
+| W14 | A page that has not said within 2 s whether it plays counts as not playing: one that hangs holds up neither the screen nor the keys. One that plays, but is too busy to say so as the idle time ends, is paused and the screen turns off |
 
 ## Open questions for the owner
 

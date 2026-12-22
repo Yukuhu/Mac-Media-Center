@@ -92,8 +92,15 @@ enum Record: Equatable, Sendable {
     case checksRead
     /// jellyfin-web was handed these credentials.
     case jellyfinPage(JellyfinCredentials)
+    /// The platform was asked whether the Jellyfin page is usable, with or without a sign-in to the server.
+    case pageAsked(signedIn: Bool)
     /// The platform was asked to take the players out of full screen.
     case leaveFullScreen
+
+    /// What came to the front, if that is what happened.
+    var front: Front? {
+        if case .event(.front(let front)) = self { front } else { nil }
+    }
 }
 
 /// What the harness's platform answers to the setup's checks.
@@ -199,6 +206,10 @@ final class HostHarness: Sendable {
     private let log: Watched<[Record]>
     /// Every state reported to Home Control, whole.
     let reports = Watched<[MMCState]>([])
+    /// While set, whoever tells Home Control that this is in front waits, once it has been told, until the test ends it
+    /// with `reportDone.advance()`: the host is in the middle of bringing it there until then.
+    let heldReport = Watched<String?>(nil)
+    let reportDone = ManualSleeper()
     /// Every message the feed sent a page: states, toasts.
     private let feedLog: Watched<[String]>
     private let nextConnection = Mutex<ConnectionID>(1)
@@ -207,6 +218,10 @@ final class HostHarness: Sendable {
     let surfaceGoesBack = Flag()
     /// Whether a video plays in the surface in front.
     let playing = Flag()
+    /// While set, the platform's look at whether it plays waits until the test ends it with `playingLook.advance()`, as
+    /// with a page that does not answer at once.
+    let holdsPlayingLook = Flag()
+    let playingLook = ManualSleeper()
     let volume = VolumeBox()
     /// While set, the platform's read of the output's volume waits until the test ends it with `volumeRead.advance()`:
     /// the power task is busy with a volume key until then.
@@ -216,6 +231,16 @@ final class HostHarness: Sendable {
     let checks = ChecksBox()
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
+    /// Whether the Jellyfin page is dead: not usable as it was left, whatever the host asks.
+    let jellyfinPageDead = Flag()
+    /// While set, the platform's answer whether the Jellyfin page is usable waits until the test ends it with
+    /// `pageAnswer.advance()`, as a page that is slow to answer would hold it.
+    let holdsPageAnswer = Flag()
+    let pageAnswer = ManualSleeper()
+    /// While set, the platform's waking of the display waits until the test ends it with `wakeDone.advance()`, as a
+    /// display that takes its time would hold it.
+    let holdsWake = Flag()
+    let wakeDone = ManualSleeper()
     /// Whether a surface's player is in full screen, covering the overlay.
     let fullScreen = Flag()
     /// Holds the platform's leaving full screen until the test ends it with `advance()`.
@@ -250,18 +275,25 @@ final class HostHarness: Sendable {
         self.feedLog = feedLog
         let wasOff = Flag()
         let reports = reports
-        let reported = ReportedState(hub: hub) { state in
+        let reported = ReportedState(hub: hub) { [heldReport, reportDone] state in
             reports.update { $0.append(state) }
             let changed = wasOff.value == state.powerOn
             wasOff.value = !state.powerOn
             log.update { $0.append(changed ? .power(on: state.powerOn) : .reported(currentApp: state.currentApp)) }
+            if let held = heldReport.value, state.currentApp == held { try? await reportDone.sleep(for: .zero) }
         }
         host = HomeHost(
             hub: hub, feed: feed, registry: registry, prompter: prompter, reported: reported,
             platform: HomeHost.Platform(
                 deliverKey: { target, message in log.update { $0.append(.key(target, message)) } },
-                display: { action in log.update { $0.append(.display(action)) } },
-                isPlaying: { [playing] in playing.value },
+                display: { [holdsWake, wakeDone] action in
+                    log.update { $0.append(.display(action)) }
+                    if action == .wake, holdsWake.value { try? await wakeDone.sleep(for: .zero) }
+                },
+                isPlaying: { [playing, holdsPlayingLook, playingLook] in
+                    if holdsPlayingLook.value { try? await playingLook.sleep(for: .zero) }
+                    return playing.value
+                },
                 outputVolume: { [volume, holdsVolume, volumeRead] in
                     if holdsVolume.value { try? await volumeRead.sleep(for: .zero) }
                     return volume.value
@@ -282,6 +314,11 @@ final class HostHarness: Sendable {
                     return checks.value
                 },
                 jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } },
+                jellyfinPageUsable: { [jellyfinPageDead, holdsPageAnswer, pageAnswer] _, signedIn in
+                    log.update { $0.append(.pageAsked(signedIn: signedIn != nil)) }
+                    if holdsPageAnswer.value { try? await pageAnswer.sleep(for: .zero) }
+                    return !jellyfinPageDead.value
+                },
                 isFullScreen: { [fullScreen, holdsFullScreenLook, fullScreenLook] in
                     if holdsFullScreenLook.value { try? await fullScreenLook.sleep(for: .zero) }
                     return fullScreen.value

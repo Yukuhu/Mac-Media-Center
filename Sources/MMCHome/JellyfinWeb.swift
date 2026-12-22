@@ -30,6 +30,23 @@ public enum JellyfinWeb {
         try resource("signed-in")
     }
 
+    /// The function that asks the server, from the page, whether this device has a session there
+    /// (`Resources/jellyfin/session.js`, docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md): it
+    /// answers `live`, `none` or `unknown`. Call it with `sessionArguments(server:userId:deviceId:)`, named in
+    /// `sessionCall`.
+    public static func sessionScript() throws -> String {
+        try resource("session")
+    }
+
+    /// The arguments of `sessionScript()`'s function, by name: the server's address and id, the user the MMC is signed
+    /// in as, and the device it signed in with. The token is not among them: the page has it.
+    public static func sessionArguments(server: JellyfinServer, userId: String, deviceId: String) -> [String: String] {
+        ["serverUrl": base(of: server), "serverId": server.serverId, "userId": userId, "deviceId": deviceId]
+    }
+
+    /// The names of `sessionArguments(server:userId:deviceId:)`, in the order the function takes them.
+    public static let sessionCall = "serverUrl, serverId, userId, deviceId"
+
     /// The user script that tells the MMC when media starts playing in jellyfin-web (`Resources/jellyfin/playback.js`),
     /// through the message handler `playbackHandler`; run it in a content world of its own
     /// (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
@@ -43,10 +60,8 @@ public enum JellyfinWeb {
     /// The entry jellyfin-web keeps for a server it is signed in to, as it writes one after a typed sign-in: the
     /// server's id and address, the user, and the token. It carries the token: hand it to the page only.
     public static func credentialsEntry(server: JellyfinServer, credentials: JellyfinCredentials) -> [String: Any] {
-        var base = Substring(server.serverUrl)
-        while base.hasSuffix("/") { base = base.dropLast() }
-        return [
-            "Id": credentials.serverId, "ManualAddress": String(base), "manualAddressOnly": true,
+        [
+            "Id": credentials.serverId, "ManualAddress": base(of: server), "manualAddressOnly": true,
             // jellyfin-web's connection mode Manual: the address it was given, not one it discovered.
             "LastConnectionMode": 2, "AccessToken": credentials.accessToken, "UserId": credentials.userId,
         ]
@@ -60,11 +75,16 @@ public enum JellyfinWeb {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// jellyfin-web on `server`: its base URL without trailing slashes, then `/web/`.
-    public static func start(on server: JellyfinServer) -> String {
+    /// The server's address without trailing slashes, which every path on it follows.
+    public static func base(of server: JellyfinServer) -> String {
         var base = Substring(server.serverUrl)
         while base.hasSuffix("/") { base = base.dropLast() }
-        return base + "/web/"
+        return String(base)
+    }
+
+    /// jellyfin-web on `server`: its base URL, then `/web/`.
+    public static func start(on server: JellyfinServer) -> String {
+        base(of: server) + "/web/"
     }
 
     /// Whether `link` is on `server`: the same scheme, host and port, the scheme's own port when none is written. A
