@@ -142,14 +142,14 @@ paused. Position and duration need a script in the service, which waits for the 
 
 **Power and volume:** POWER on Home Control turns the screen off (display sleep) and on again, and WAKEUP turns it on;
 Home Control shows the power state. However the screen turns off, the service in front pauses, and pauses again if it
-starts its next video by itself, so that nothing plays unseen; it stays paused when the screen turns on again. While
-the screen is off, any other key turns it on and does nothing else. A pairing prompt that turns the screen on, or is
-open as it turns on, takes no OK for 5 seconds: the TV lights up a few seconds after the Mac. So does one open as the
-Mac's screens change, as when a TV that drops its link while off is turned on with its own remote; a TV that keeps its
-link shows the Mac nothing. The screen also turns off after the idle time chosen in Settings, but never while a video
-plays. The Mac itself stays awake, so that Home Control can always reach it. The volume keys change the Mac's output
-volume where macOS can (built-in, USB or Bluetooth speakers), and the overlay shows the level for 2 seconds; on HDMI it
-says that the TV sets the volume.
+starts its next video by itself, so that nothing plays unseen; it stays paused when the screen turns on again. A film or
+episode that starts in Jellyfin turns the screen on instead. While the screen is off, any other key turns it on and does
+nothing else. A pairing prompt that turns the screen on, or is open as it turns on, takes no OK for 5 seconds: the TV
+lights up a few seconds after the Mac. So does one open as the Mac's screens change, as when a TV that drops its link
+while off is turned on with its own remote; a TV that keeps its link shows the Mac nothing. The screen also turns off
+after the idle time chosen in Settings, but never while a video plays. The Mac itself stays awake, so that Home Control
+can always reach it. The volume keys change the Mac's output volume where macOS can (built-in, USB or Bluetooth
+speakers), and the overlay shows the level for 2 seconds; on HDMI it says that the TV sets the volume.
 
 **Steam:** OK on the Steam tile (shown when Steam is installed) hands the screen to Steam Big Picture, where a game
 controller plays as it would without the MMC. Holding the controller's Home button for a second, HOME on Home Control,
@@ -296,8 +296,8 @@ names, and `press` is `short` (the default), `startLong` or `endLong`; a held ar
 and power keys print `{"event":"command","command":"volumeUp"}`. POWER and WAKEUP then turn the display off or on, as
 `{"event":"display","action":"sleep"}` or `"wake"`, and Home Control is told the power state. With a service in front,
 `{"event":"pause","surface":"youtube"}` comes before `sleep`: it pauses as the screen turns off, and again if the
-`surface` command below says that it plays while the display sleeps. While the display sleeps, any other key wakes it
-and does nothing else. The volume keys then print what the overlay shows,
+`surface` command below says that it plays while the display sleeps, unless it is Jellyfin. While the display sleeps,
+any other key wakes it and does nothing else. The volume keys then print what the overlay shows,
 `{"event":"volume","level":0.5625,"muted":false}`, or `{"event":"volume","fixed":true}` with `--fixed-volume`. The idle
 time chosen in Settings turns the display off too, after that long without a key.
 

@@ -39,9 +39,9 @@ struct SimCommand: AsyncParsableCommand {
             and {"command":"key","key":"DPAD_DOWN","press":"short"} go through the input router: to the home \
             screen's pages, or, for volume and power, printed as {"event":"command","command":…}. POWER and WAKEUP \
             then print {"event":"display","action":"sleep"|"wake"}, after {"event":"pause","surface":…} when the \
-            screen turns off over a surface, which comes again if the surface plays while it is off, and the volume \
-            keys {"event":"volume","level":…,"muted":…}. While the display sleeps, any other key wakes it and does \
-            nothing else. {"command":"controller","button":"a","pressed":true}, \
+            screen turns off over a surface, which comes again if the surface, any but Jellyfin's, plays while it is \
+            off, and the volume keys {"event":"volume","level":…,"muted":…}. While the display sleeps, any other key \
+            wakes it and does nothing else. {"command":"controller","button":"a","pressed":true}, \
             {"command":"controller","stick":{"x":0,"y":1}} and {"command":"media","action":"togglePlayPause"} press \
             a game controller's buttons, move its left stick and send media keys, as the local remote does. \
             {"command":"surface","title":…,"playback":"playing"|"paused"|"none"} says what the surface in front shows, \

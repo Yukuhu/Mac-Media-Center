@@ -159,8 +159,12 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
   front and no other, and does not pause one that is shown as it is while in front; a page loaded afresh gets a surface
   of its own; the check with a page in a real web view, one that answers and one that does not; a page that a script
   keeps busy counts as not playing, and holds nobody up ([W14](2026-12-09-power-display-volume-design.md)).
-- **Not tested anywhere:** the lines of `MacApp` that join these, namely that it hands the check the window's Jellyfin
-  surface, and hands the host's `pause` and `reload` on to the window; and a web content process that truly hangs.
+- **Not tested anywhere:**
+  - the lines of `MacApp` that join these, namely that it hands the check the window's Jellyfin surface, and hands the
+    host's `pause` and `reload` on to the window;
+  - a page loaded afresh while its player is in full screen, which keeps its web view (J26): the tests have no player,
+    and put nothing in full screen (check 9 below);
+  - a web content process that is stopped rather than busy, and that it ends once its page is loaded afresh (check 6).
 
 ## As built
 
@@ -230,6 +234,9 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
    film starts, and how long a film takes to start ("Left as it is").
 8. A film plays in full screen in Jellyfin, and Home Control's recipe sends `mmc:jellyfin` again: it plays on, in full
    screen (J28).
+9. A film in full screen in Jellyfin, paused. Restart the Jellyfin server, wait a minute, and send `mmc:jellyfin` with
+   Home Control's launch recipe: the page loads afresh, out of full screen, in the MMC's window, and takes the remote's
+   keys (J26).
 
 ## Left as it is
 

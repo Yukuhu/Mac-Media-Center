@@ -133,7 +133,7 @@ The host keeps whether the screen is on. It starts on.
 - It prints each native command as before (`{"event":"command","command":"power"}`).
 - POWER and WAKEUP also print what the display does: `{"event":"display","action":"sleep"}` or `"wake"`. With a
   surface in front, `{"event":"pause","surface":"youtube"}` comes before `sleep`, and again when that surface plays
-  while the screen is off.
+  while the screen is off, unless it is Jellyfin's.
 - The volume keys print the indicator's message: `{"event":"volume","level":0.5625,"muted":false}`. The simulator
   plays an output at 0.5. With `--fixed-volume` it plays one it cannot change, as on HDMI, and prints
   `{"event":"volume","fixed":true}`.
