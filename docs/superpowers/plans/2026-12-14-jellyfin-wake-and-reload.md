@@ -247,17 +247,17 @@ tests `Tests/MMCHomeTests/HostHarness.swift`, `JellyfinPageTests.swift`, `Tests/
 **Files:** `Tests/HomeUI/browser/power.spec.mjs`, `browser/jellyfin.spec.mjs`, create
 `Tests/HomeUI/jellyfin-server/session.spec.mjs`.
 
-- [ ] **Step 1: `mmc-sim` in a browser:**
+- [x] **Step 1: `mmc-sim` in a browser:**
   - power: `POWER` over `youtube` prints the `pause` line before the display's `sleep`.
   - Jellyfin: with the screen off and Jellyfin in front, `surfacePlaying` prints the `wake` line and no new
     `front`; a dead page is loaded afresh from the tile (the `reload` line before the second `front`), and the next
     opening prints none.
-- [ ] **Step 2: against the real server**, in every engine the config names: a signed-in page answers `live`; with
+- [x] **Step 2: against the real server**, in every engine the config names: a signed-in page answers `live`; with
   its `/socket` held shut by `page.routeWebSocket` the server lists no session and the page answers `none`; after
   the hold ends and a fresh load, `live` again; the page is left before the test ends (`leaveJellyfin`).
-- [ ] **Step 3:** `HOME_UI_BROWSERS=chromium npm run test:browser` and, with the test server running,
+- [x] **Step 3:** `HOME_UI_BROWSERS=chromium npm run test:browser` and, with the test server running,
   `HOME_UI_BROWSERS=chromium npm run test:jellyfin`.
-- [ ] **Step 4: commit** `test(home): a paused surface, a woken screen and a Jellyfin page loaded afresh, in a browser`.
+- [x] **Step 4: commit** `test(home): a paused surface, a woken screen and a Jellyfin page loaded afresh, in a browser`.
 
 ### Task 8: Documents
 

@@ -143,3 +143,59 @@ test('playback starting in a hidden Jellyfin brings it to the front, waking the 
   );
   control.drop();
 });
+
+// docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J19.
+test('playback starting in the Jellyfin in front wakes the screen, and the screen turning off pauses it', async ({ sim }) => {
+  const control = await pairAndConnect(sim, JELLYFIN);
+  control.send(SERVER);
+  await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
+  control.send({ type: 'openLink', uri: 'mmc:jellyfin' });
+  await sim.event(inFront('jellyfin'), 'Jellyfin in front');
+
+  sim.key('POWER');
+  await sim.event((event) => event.event === 'display' && event.action === 'sleep', 'display sleep line');
+  expect(sim.events.filter((event) => event.event === 'pause')).toEqual([{ event: 'pause', surface: 'jellyfin' }]);
+  sim.send({ command: 'surfacePlaying', surface: 'jellyfin' });
+  await sim.event((event) => event.event === 'display' && event.action === 'wake', 'display wake line');
+  // A key after it: once mmc-sim prints what it does, what playback brought has been printed too.
+  sim.key('VOLUME_UP');
+  await sim.event((event) => event.event === 'volume', 'volume line');
+  expect(sim.events.filter((event) => event.event === 'front')).toEqual([{ event: 'front', surface: 'jellyfin' }]);
+  control.drop();
+});
+
+// docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J20.
+test('the tile loads a Jellyfin page without a session afresh, and shows one that has it as it was left', async ({
+  home,
+  sim,
+}) => {
+  const control = await pairAndConnect(sim, JELLYFIN);
+  control.send(SERVER);
+  await sim.event((event) => event.event === 'jellyfin', 'jellyfin line');
+  const opened = () => sim.events.filter(inFront('jellyfin')).length;
+  const reloads = () => sim.events.filter((event) => event.event === 'reload');
+  await focusJellyfinTile(home);
+  await home.press('Enter');
+  await expect.poll(opened).toBe(1);
+  expect(reloads()).toEqual([]);
+
+  // The server restarted while the page was hidden, and jellyfin-web lost its session.
+  sim.key('HOME');
+  await sim.event(inFront('home'), 'home line');
+  sim.send({ command: 'jellyfinPage', usable: false });
+  await focusJellyfinTile(home);
+  await home.press('Enter');
+  await expect.poll(opened).toBe(2);
+  expect(reloads()).toEqual([{ event: 'reload', surface: 'jellyfin' }]);
+  const reload = sim.events.findIndex((event) => event.event === 'reload');
+  expect(reload).toBeLessThan(sim.events.findLastIndex(inFront('jellyfin')));
+
+  // Loaded afresh, it has a session again.
+  sim.key('HOME');
+  await expect.poll(() => sim.events.filter(inFront('home')).length).toBe(2);
+  await focusJellyfinTile(home);
+  await home.press('Enter');
+  await expect.poll(opened).toBe(3);
+  expect(reloads()).toHaveLength(1);
+  control.drop();
+});
