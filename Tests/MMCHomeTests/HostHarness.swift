@@ -218,6 +218,10 @@ final class HostHarness: Sendable {
     let surfaceGoesBack = Flag()
     /// Whether a video plays in the surface in front.
     let playing = Flag()
+    /// While set, the platform's look at whether it plays waits until the test ends it with `playingLook.advance()`, as
+    /// with a page that does not answer at once.
+    let holdsPlayingLook = Flag()
+    let playingLook = ManualSleeper()
     let volume = VolumeBox()
     /// While set, the platform's read of the output's volume waits until the test ends it with `volumeRead.advance()`:
     /// the power task is busy with a volume key until then.
@@ -286,7 +290,10 @@ final class HostHarness: Sendable {
                     log.update { $0.append(.display(action)) }
                     if action == .wake, holdsWake.value { try? await wakeDone.sleep(for: .zero) }
                 },
-                isPlaying: { [playing] in playing.value },
+                isPlaying: { [playing, holdsPlayingLook, playingLook] in
+                    if holdsPlayingLook.value { try? await playingLook.sleep(for: .zero) }
+                    return playing.value
+                },
                 outputVolume: { [volume, holdsVolume, volumeRead] in
                     if holdsVolume.value { try? await volumeRead.sleep(for: .zero) }
                     return volume.value

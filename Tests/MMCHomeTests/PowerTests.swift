@@ -289,6 +289,24 @@ private func pauses(_ records: [Record]) -> [String] {
         }
     }
 
+    @Test func aKeyPressedWhileTheHostAsksWhetherAVideoPlaysKeepsTheScreenOn() async throws {
+        // A page that hangs has 2 s to say whether it plays (W14).
+        try await withHost { host in
+            host.holdsPlayingLook.value = true
+            _ = try await host.idleSleeper.advance()
+            try await host.playingLook.waitForPending(1)
+            host.press("DPAD_DOWN")
+            try await host.idleSleeper.waitForPending(1)
+            _ = try await host.playingLook.advance()
+            try await host.waitForThePowerTask()
+            #expect(!host.records.contains(.display(.sleep)))
+            // The idle time counts again, and ends as any does.
+            host.holdsPlayingLook.value = false
+            _ = try await host.idleSleeper.advance()
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+        }
+    }
+
     @Test func neverNeverCountsAndANewIdleTimeStartsTheCountAgain() async throws {
         try await withHost { host in
             try await host.idleSleeper.waitForPending(1)

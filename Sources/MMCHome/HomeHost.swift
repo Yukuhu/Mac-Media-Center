@@ -945,7 +945,8 @@ public final class HomeHost: Sendable {
             // Playing video never counts as idle: wait another full idle time.
             if await platform.isPlaying() {
                 restartIdle()
-            } else {
+            } else if idle.isCurrent(generation) {
+                // A key while the page was asked, which takes 2 s if it hangs, wins too.
                 await turnOff()
             }
         case .playbackStarted(let surface):

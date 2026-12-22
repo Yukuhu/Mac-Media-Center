@@ -7,7 +7,7 @@ public enum JellyfinPageCheck {
     /// How long after a load finished the page counts as usable: jellyfin-web needs a moment to open its session.
     public static let settleTime: Duration = .seconds(5)
     /// How long the page has to answer `JellyfinWeb.sessionScript()`, which gives the server 1.5 s of it.
-    public static let answerTime: Duration = .seconds(2)
+    public static let answerTime = PageAnswer.limit
 
     /// What the platform's web view says of the page.
     public struct Page: Sendable, Equatable {
@@ -104,24 +104,14 @@ public enum JellyfinPageCheck {
     }
 
     /// The page's answer: the word `ask` returns, `failed` if it throws or returns none, or `late` once `limit` has
-    /// passed. `ask` then goes on unheard: a page that never answers holds nobody up, and an answer that comes later is
-    /// dropped.
+    /// passed (`PageAnswer.within(_:from:)`).
     public static func answer(
         within limit: Duration = answerTime, from ask: @escaping @MainActor () async throws -> String?
     ) async -> Answer {
-        let (answers, first) = AsyncStream<Answer>.makeStream()
-        Task { @MainActor in
+        await PageAnswer.within(limit) { () -> Answer in
             let word = try? await ask()
-            first.yield(word.map(Answer.word) ?? .failed)
-        }
-        let time = Task {
-            try? await cancellableSleep(for: limit)
-            first.yield(.late)
-        }
-        defer { time.cancel() }
-        for await answer in answers { return answer }
-        // The task that asks was cancelled, as the app quits.
-        return .late
+            return word.map(Answer.word) ?? .failed
+        } ?? .late
     }
 
     /// Only a server that lists no session, and a page that does not answer, call for a fresh load: with a server that

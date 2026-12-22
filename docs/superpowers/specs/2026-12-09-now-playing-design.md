@@ -46,7 +46,8 @@ Without a script, WebKit says two things about the page in a surface:
   "suspended").
 
 The Mac app reads both from the surface in front once a second and hands them to the host; the host reports only
-changes, so a second's reading costs nothing when nothing changed.
+changes, so a second's reading costs nothing when nothing changed. A page that hangs does not answer: after 2 s it
+counts as having no media ([W14](2026-12-09-power-display-volume-design.md)).
 
 ## The title [designer's call]
 
@@ -100,7 +101,7 @@ surface in front it prints an error line. What Home Control and the home page ar
 - **Playwright, WebKit:** Home Control opens a YouTube link, the surface plays, and Home Control gets `nowPlaying` with
   the clean title; Home brings the home screen back, its top bar shows the title as paused, and Home Control hears
   `paused`.
-- **Swift, on CI's macOS job:** a surface with a titled page reads its title, and no media.
+- **Swift, on CI's macOS job:** a surface with a titled page reads its title, and no media, also while the page hangs.
 
 ## Checked by hand on a Mac
 

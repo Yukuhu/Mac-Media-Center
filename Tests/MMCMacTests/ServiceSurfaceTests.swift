@@ -82,6 +82,25 @@ import WebKit
         #expect(media == SurfaceMedia(surface: "youtube", title: "Big Buck Bunny - YouTube", playback: .none))
     }
 
+    /// docs/superpowers/specs/2026-12-09-power-display-volume-design.md, W14: while a script keeps the page's web content
+    /// process busy, WebKit answers nothing about the page.
+    @Test func aPageThatHangsDoesNotPlayAndHoldsNobodyUp() async throws {
+        let surface = ServiceSurface(id: "youtube", store: .nonPersistent(), applicationName: nil)
+        let base = URL(string: "https://surface.test/")
+        try await load(surface) { surface.webView.loadHTMLString(titledPage, baseURL: base) }
+        let limit = Duration.milliseconds(300)
+        let start = ContinuousClock.now
+        // It ends by itself after 20 s, so that the process does not outlive the tests.
+        let hang = "() => { const end = Date.now() + 20000; while (Date.now() < end) {} return 'over'; }"
+        #expect(await surface.answer(to: .init(function: hang, arguments: [:], call: ""), within: limit) == .late)
+        #expect(await surface.isPlaying(within: limit) == false)
+        let media = await surface.media(within: limit)
+        #expect(media == SurfaceMedia(surface: "youtube", title: "Big Buck Bunny - YouTube", playback: .none))
+        // None of the answers waited for the page.
+        #expect(ContinuousClock.now - start < .seconds(15))
+        surface.close()
+    }
+
     /// docs/superpowers/specs/2026-12-10-jellyfin-design.md: the Jellyfin surface lays jellyfin-web out for a TV before
     /// the page's own scripts run, at every load; another surface leaves a page as it is.
     @Test func theJellyfinSurfaceLaysJellyfinWebOutForATV() async throws {

@@ -1,7 +1,7 @@
 # Power, display and volume: the remote's native keys on the Mac (Phase 1)
 
 **Status:** built, and merged on 2026-12-09 as pull request 11. Its open questions for the owner are still open. W12
-and W13 came later, with [their own design](2026-12-14-jellyfin-wake-and-reload-design.md).
+and W13 came later, with [their own design](2026-12-14-jellyfin-wake-and-reload-design.md), and W14 with them.
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the input router](2026-12-09-input-router-design.md), [Settings](2026-12-09-settings-and-keyboard-design.md) and
 [the Mac app shell](2026-12-09-mac-app-shell-design.md).
@@ -98,6 +98,10 @@ The host keeps whether the screen is on. It starts on.
 - When the time is up, the host asks the platform whether a video plays in the surface in front. If one does, the host
   waits another full idle time; if not, the screen turns off as with POWER. Settings already says that playing video
   never counts as idle.
+- **A page that has not said within 2 s whether it plays counts as not playing [designer's call, W14].** A page that
+  hangs would otherwise never answer: the screen would not turn off, and POWER, the volume keys and a pairing prompt
+  would wait behind the question for good. The same limit holds for now playing's reading once a second, and for an
+  update that waits until nothing plays. A key pressed while the page is asked still keeps the screen on.
 - A key, the screen turning on, or a new idle time chosen in Settings starts the count again. With "never", nothing
   counts.
 - **The Mac app keeps macOS from turning the display off by itself** while the screen is on: it holds an assertion
@@ -144,8 +148,9 @@ The host keeps whether the screen is on. It starts on.
   - a surface that starts to play while the screen is off is paused again, unless it is Jellyfin's;
   - while the screen is off, another key turns it on and reaches no page, and the volume keys leave it off;
   - a display change from the platform is reported to Home Control once;
-  - the idle time turns the screen off, a key starts the count again, a playing video defers it, "never" never does,
-    and a new idle time restarts it;
+  - the idle time turns the screen off, a key starts the count again, also while the page is asked whether a video
+    plays, a playing video defers it, "never" never does, and a new idle time restarts it;
+  - a question to a page is given up after its limit, and an answer that comes later is dropped;
   - a pairing prompt turns the screen on, and a request declined without one, within its address's wait, leaves it
     off;
   - a prompt that turned the screen on, one that an OK turned the screen on for (the OK reaching no page), one open as
@@ -197,6 +202,7 @@ The host keeps whether the screen is on. It starts on.
 | W11 | Only a prompt that opens on the TV turns the screen on: a request declined without one, as during its address's wait, leaves it off **[owner, 2026-12-12]** |
 | W12 | The screen turning off pauses the surface in front, however it turns off ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) **[owner, 2026-12-14]** |
 | W13 | A surface in front that starts to play while the screen is off pauses again; Jellyfin's turns the screen on instead ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) |
+| W14 | A page that has not said within 2 s whether it plays counts as not playing: one that hangs holds up neither the screen nor the keys |
 
 ## Open questions for the owner
 

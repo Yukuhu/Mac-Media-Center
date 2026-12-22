@@ -199,23 +199,38 @@ public final class ServiceSurface: NSObject {
         }
     }
 
-    /// Whether media plays in the page, as WebKit knows it: playing video never counts as idle.
-    public func isPlaying() async -> Bool {
-        await webView.requestMediaPlaybackState() == .playing
+    /// Whether media plays in the page, as WebKit knows it: playing video never counts as idle. A page that has not
+    /// said so within `limit` does not play.
+    public func isPlaying(within limit: Duration = PageAnswer.limit) async -> Bool {
+        await playback(within: limit) == .playing
     }
 
     /// What the page shows, as now playing reads it without a script
-    /// (docs/superpowers/specs/2026-12-09-now-playing-design.md): its title, and WebKit's playback state.
-    public func media() async -> SurfaceMedia {
-        let state = await webView.requestMediaPlaybackState()
-        let playback: SurfacePlayback =
-            switch state {
-            case .playing: .playing
-            case .paused: .paused
-            // No media, or media WebKit suspended.
-            default: SurfacePlayback.none
-            }
+    /// (docs/superpowers/specs/2026-12-09-now-playing-design.md): its title, and WebKit's playback state, none if it has
+    /// not come within `limit`.
+    public func media(within limit: Duration = PageAnswer.limit) async -> SurfaceMedia {
+        let playback = await playback(within: limit)
         return SurfaceMedia(surface: id, title: webView.title, playback: playback)
+    }
+
+    /// WebKit's playback state of the page, which its web content process has to say: none if it has not within `limit`,
+    /// as when it hangs (docs/superpowers/specs/2026-12-09-power-display-volume-design.md, W14). The question then does
+    /// not keep the web view, as in `answer(to:within:)`.
+    private func playback(within limit: Duration) async -> SurfacePlayback {
+        let playback = await PageAnswer.within(limit) { [weak webView = self.webView] in
+            await withCheckedContinuation { (answered: CheckedContinuation<SurfacePlayback, Never>) in
+                guard let webView else { return answered.resume(returning: SurfacePlayback.none) }
+                webView.requestMediaPlaybackState { state in
+                    switch state {
+                    case .playing: answered.resume(returning: .playing)
+                    case .paused: answered.resume(returning: .paused)
+                    // No media, or media WebKit suspended.
+                    default: answered.resume(returning: SurfacePlayback.none)
+                    }
+                }
+            }
+        }
+        return playback ?? SurfacePlayback.none
     }
 
     /// Types a key of the on-screen keyboard into the field focused in the page, as a keyboard attached to the Mac

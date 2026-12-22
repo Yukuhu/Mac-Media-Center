@@ -157,7 +157,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 - **mmc-sim:** the new command, the three lines, and, in the browser tests, a dead page loaded afresh from the tile.
 - **macOS (CI):** a surface knows whether it is loading and when it last finished; the window pauses the surface in
   front and no other, and does not pause one that is shown as it is while in front; a page loaded afresh gets a surface
-  of its own; the check with a page in a real web view, one that answers and one that does not.
+  of its own; the check with a page in a real web view, one that answers and one that does not; a page that a script
+  keeps busy counts as not playing, and holds nobody up ([W14](2026-12-09-power-display-volume-design.md)).
 - **Not tested anywhere:** the lines of `MacApp` that join these, namely that it hands the check the window's Jellyfin
   surface, and hands the host's `pause` and `reload` on to the window; and a web content process that truly hangs.
 
@@ -242,9 +243,14 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
   Home Control named (J22, step 2). It is then loaded afresh at every opening, at most once in 5 s. The sign-in never
   worked through such an address: Home Control should name the one the server answers at.
 - **A page that hangs while it loads** counts as usable for as long as WebKit says that it loads (J22, step 1).
-- **A page that hangs in front** holds up the reading of what plays, once a second, which waits for its web content
-  process. It did so before. Now playing then stands still until that process ends, for Jellyfin's page also after a
-  fresh load, as the waiting reading keeps the old web view. (Read in the code, not seen on a Mac.)
+- **A page that hangs in front** stays as it is. Jellyfin's is loaded afresh when it is next opened (J20); another
+  service's is not looked at, and stays so until its surface is closed to make room or the app starts again. (Read in
+  the code, not seen on a Mac.)
+  - It holds up nothing else: the question whether it plays, for now playing, the idle time and an update, is given up
+    after 2 s, and the page counts as not playing ([W14](2026-12-09-power-display-volume-design.md)).
+  - Two calls into Jellyfin's page have no limit: writing a new sign-in into it, and, once it has loaded, the question
+    whether it still holds one. Nothing but that sign-in waits for them. A page that hangs in that very moment keeps its
+    web view and its process, also after a fresh load.
 - **A start under way as the screen turns off.** A pause stops only what plays. Between OK on Play and the first
   picture, while jellyfin-web asks how to play the film and the server may start to transcode it, and between two
   episodes, nothing plays yet: POWER then finds nothing to pause, and the start that follows turns the screen on again
@@ -258,8 +264,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 
 ## Documents that change with it
 
-This document; [power, display and volume](2026-12-09-power-display-volume-design.md) (Off, W1, the new W12, its
-mmc-sim and test lists); [Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md) ("Over Jellyfin itself nothing
+This document; [power, display and volume](2026-12-09-power-display-volume-design.md) (Off, W1, the new W12, its mmc-sim
+and test lists, and W14); [Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md) ("Over Jellyfin itself nothing
 changes", J15, the new rows); [Jellyfin, part 1](2026-12-10-jellyfin-design.md) where it says the page opens as it was
 left; the design's §9.7 and §12.1 with a line each; [updates](2026-12-09-updates-and-signing-design.md) where it says
 when one installs; the README where it describes POWER and the Jellyfin tile; `mmc-sim`'s help; and what CI's Jellyfin
