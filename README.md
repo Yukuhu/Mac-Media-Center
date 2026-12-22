@@ -71,10 +71,11 @@ npm test
 `npm run test:unit` runs only the Node tests, `npm run test:browser` only the browser tests. The browser tests save a
 screenshot of each look of the home screen, at 1080p and 2160p, in `Tests/HomeUI/test-results/screenshots`.
 
-Jellyfin's sign-in and playback are also tested against the official Jellyfin server, on loopback. On Linux x86-64
-with ffmpeg installed, which Jellyfin needs to start, `scripts/ci/jellyfin-test-server.sh` downloads it, checks its
-checksum, starts it with one user made for the run and a library of one short clip, and prints the variables the tests
-read; the server keeps running until you stop it (`kill $JELLYFIN_TEST_PID`). Without them, those tests do not run.
+Jellyfin's sign-in, session and playback are also tested against the official Jellyfin server, on loopback. On Linux
+x86-64 with ffmpeg installed, which Jellyfin needs to start, `scripts/ci/jellyfin-test-server.sh` downloads it, checks
+its checksum, starts it with one user made for the run and a library of one short clip, and prints the variables the
+tests read; the server keeps running until you stop it (`kill $JELLYFIN_TEST_PID`). Without them, those tests do not
+run.
 
 ```sh
 set -a; eval "$(scripts/ci/jellyfin-test-server.sh /tmp/jellyfin-test)"; set +a
@@ -140,13 +141,14 @@ service's name, and whether it plays or is paused, as WebKit knows it. Back on t
 paused. Position and duration need a script in the service, which waits for the terms-of-use review.
 
 **Power and volume:** POWER on Home Control turns the screen off (display sleep) and on again, and WAKEUP turns it on;
-Home Control shows the power state. While the screen is off, any other key turns it on and does nothing else. A pairing
-prompt that turns the screen on, or is open as it turns on, takes no OK for 5 seconds: the TV lights up a few seconds
-after the Mac. So does one open as the Mac's screens change, as when a TV that drops its link while off is turned on
-with its own remote; a TV that keeps its link shows the Mac nothing. The screen also turns off after the idle time
-chosen in Settings, but never while a video plays. The Mac itself stays awake, so that Home Control can always reach it.
-The volume keys change the Mac's output volume where macOS can (built-in, USB or Bluetooth speakers), and the overlay
-shows the level for 2 seconds; on HDMI it says that the TV sets the volume.
+Home Control shows the power state. However the screen turns off, the service in front pauses, so that nothing plays
+unseen; it stays paused when the screen turns on again. While the screen is off, any other key turns it on and does
+nothing else. A pairing prompt that turns the screen on, or is open as it turns on, takes no OK for 5 seconds: the TV
+lights up a few seconds after the Mac. So does one open as the Mac's screens change, as when a TV that drops its link
+while off is turned on with its own remote; a TV that keeps its link shows the Mac nothing. The screen also turns off
+after the idle time chosen in Settings, but never while a video plays. The Mac itself stays awake, so that Home Control
+can always reach it. The volume keys change the Mac's output volume where macOS can (built-in, USB or Bluetooth
+speakers), and the overlay shows the level for 2 seconds; on HDMI it says that the TV sets the volume.
 
 **Steam:** OK on the Steam tile (shown when Steam is installed) hands the screen to Steam Big Picture, where a game
 controller plays as it would without the MMC. Holding the controller's Home button for a second, HOME on Home Control,
@@ -185,7 +187,11 @@ Control cannot approve it, approve the code shown on the TV in another Jellyfin 
 keeps the token: jellyfin-web does, as after a typed sign-in. Signed in, the Mac keeps jellyfin-web loaded, hidden and
 connected, from the moment it starts, so that Home Control can play to it
 ([design](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md)): what Home Control plays on the Mac comes to
-the front by itself, from the home screen, another service or Steam, and wakes the screen.
+the front by itself, from the home screen, another service or Steam, and wakes the screen, also with Jellyfin in front
+already. OK on the tile shows Jellyfin as it was left; so does Home Control when it opens Jellyfin to play. If its page
+never loaded, or lost its connection to the server for good, as after a restart of the server, it is loaded afresh
+instead ([design](docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md)). The Mac asks the server first,
+which takes up to 2 seconds when no answer comes; anything else opened meanwhile, or Home, wins.
 
 It does not yet inject helper scripts into services, ARD's and ZDF's navigation aside (so no in-page volume either), open the keyboard by itself on a text field, send the volume or power to the TV through Home Control, read a
 remote's own Home, Back or power keys, or set up the services' sign-ins during the setup. The designs list what to
@@ -285,12 +291,13 @@ input cannot be read, `mmc-sim` prints an `error` line and exits with status 1.
 
 Home Control's remote keys, and the `key` command, which sends the same keys without a Home Control, go through the
 [input router](docs/superpowers/specs/2026-12-09-input-router-design.md). `key` is any of Home Control's `RemoteKey`
-names, and `press` is `short` (the default), `startLong` or `endLong`; a held arrow repeats until its `endLong`.
-Volume and power keys print `{"event":"command","command":"volumeUp"}`. POWER and WAKEUP then turn the display off or
-on, as `{"event":"display","action":"sleep"}` or `"wake"`, and Home Control is told the power state. While the display
+names, and `press` is `short` (the default), `startLong` or `endLong`; a held arrow repeats until its `endLong`. Volume
+and power keys print `{"event":"command","command":"volumeUp"}`. POWER and WAKEUP then turn the display off or on, as
+`{"event":"display","action":"sleep"}` or `"wake"`, and Home Control is told the power state. With a service in front,
+`{"event":"pause","surface":"youtube"}` comes before `sleep`: it pauses as the screen turns off. While the display
 sleeps, any other key wakes it and does nothing else. The volume keys then print what the overlay shows,
-`{"event":"volume","level":0.5625,"muted":false}`, or `{"event":"volume","fixed":true}` with `--fixed-volume`. The
-idle time chosen in Settings turns the display off too, after that long without a key.
+`{"event":"volume","level":0.5625,"muted":false}`, or `{"event":"volume","fixed":true}` with `--fixed-volume`. The idle
+time chosen in Settings turns the display off too, after that long without a key.
 
 The [local remote](docs/superpowers/specs/2026-12-09-local-remote-design.md) has commands of its own, whose keys go
 through the router as Home Control's do: `{"command":"controller","button":"a","pressed":true}` presses a game
@@ -318,7 +325,9 @@ code, and mmc-sim prints each step without it, `{"event":"jellyfinSignIn","step"
 and mmc-sim prints `{"event":"keepAlive","surface":"jellyfin","server":"http://jf.local:8096"}` where the Mac app keeps
 jellyfin-web loaded for Home Control to play to. `{"command":"surfacePlaying","surface":"jellyfin"}` stands in for that
 playback starting: Jellyfin comes to the front, and `{"event":"display","action":"wake"}` comes first if the screen
-was off.
+was off. In front already, it only wakes the display. `{"command":"jellyfinPage","usable":false}` stands in for a page
+that lost its session: the next OK on the tile, or `mmc:jellyfin`, prints `{"event":"reload","surface":"jellyfin"}`
+before its `front` line, as the Mac app then loads the page afresh.
 
 A Home Control whose `hello` lists `feed.v1` sends the rows of the home screen
 ([design](docs/superpowers/specs/2026-12-10-home-feed-design.md)): mmc-sim prints

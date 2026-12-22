@@ -1,6 +1,7 @@
 # Jellyfin, part 3: Home Control plays to the Mac
 
-**Status:** built, and merged on 2026-12-10 as pull request 23; this document says what was built. Follows
+**Status:** built, and merged on 2026-12-10 as pull request 23; this document says what was built. J19 to J26 came
+later: see [a screen that is off, and a page that is dead](2026-12-14-jellyfin-wake-and-reload-design.md). Follows
 [part 2](2026-12-10-jellyfin-sign-in-design.md) and design §12.1 ("kept alive") and §12.2. Everything marked
 **[designer's call]** may still be changed.
 
@@ -70,8 +71,11 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
   besides them.
 - While hidden, its web view is **not throttled or suspended** (`WKPreferences.inactiveSchedulingPolicy = .none`), so
   jellyfin-web keeps its connection to the server. Other surfaces keep WebKit's default.
-- Leaving Jellyfin pauses its playback, as leaving any surface does; jellyfin-web tells the server, and Home Control
-  sees it paused.
+- Leaving Jellyfin pauses its playback, as leaving any surface does, and so does the screen turning off over it (W12
+  of [power, display and volume](2026-12-09-power-display-volume-design.md)); jellyfin-web tells the server, and Home
+  Control sees it paused.
+- A page kept alive can lose its session for good, as when the Jellyfin server restarts. The tile and `mmc:jellyfin`
+  then load it afresh (J20).
 - Without a server, or before a sign-in, nothing loads at start: Home Control opens Jellyfin with `mmc:jellyfin`
   (part 1), and the sign-in follows (part 2).
 
@@ -85,7 +89,8 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
   - from the home screen or another surface, which pauses as always;
   - from an app handed over to, such as Steam, taking the screen back as Home does;
   - waking the display if it sleeps, as a key would.
-- Over Jellyfin itself nothing changes.
+- Over Jellyfin itself only a screen that is off turns on (J19) [owner, 2026-12-14]; with the screen on, nothing
+  changes.
 - So Home Control's `PlayNow`, and its "resume" of paused playback, both show on the TV without a key.
 - Only the start brings Jellyfin to the front, not Home Control's `playResult` for OK on a tile, even with the route
   `jellyfin-session` (J18) [owner, 2026-12-13, changing design §12.2's accepted step 5]. From the home screen, the MMC
@@ -98,7 +103,9 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
   Mac loads the hidden surface (the server without its path).
 - `{"command":"surfacePlaying","surface":"jellyfin"}` stands in for jellyfin-web starting playback. If Jellyfin is not
   in front, mmc-sim prints `{"event":"front","surface":"jellyfin"}`, and `{"event":"display","action":"wake"}` first
-  if the screen was off.
+  if the screen was off. With Jellyfin in front, it prints the display's line alone, and only if the screen was off.
+- `{"command":"jellyfinPage","usable":false}` stands in for a page that lost its session: the next opening by the tile
+  or `mmc:jellyfin` prints `{"event":"reload","surface":"jellyfin"}` before its `front` line (J24).
 
 ## Tests
 
@@ -120,11 +127,12 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
   - Swift, in CI's Linux job: Jellyfin keeps the MMC's device under jellyfin-web's client.
 - **Swift, with the stub Jellyfin API:**
   - the sign-in's requests name the client "Jellyfin Web";
-  - the host keeps Jellyfin alive at start when signed in to the named server, once, and opening it then resumes it;
-    after a sign-in, without loading it again; and not without a sign-in to that server;
+  - the host keeps Jellyfin alive at start when signed in to the named server, once, and opening it then resumes it
+    while its page is usable; after a sign-in, without loading it again; and not without a sign-in to that server;
   - Jellyfin's playback brings it to the front from the home screen, another surface and a handoff, waking the screen
     first;
-  - nothing happens over Jellyfin itself, or for another surface's playback;
+  - over Jellyfin itself, a screen that is off turns on and nothing else happens; nothing does for another surface's
+    playback;
   - a surface kept alive is never closed, and the three most recently used others stay alive besides it.
 - **Node:** the playback script posts for the browser's own `playing` events on playing media only, listens on the
   way down the document, and does nothing without its handler.
@@ -162,16 +170,9 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
   Home Control has no session link for it, so in v0.24.0 another Jellyfin client on the Mac signed in as its user (a
   browser tab, Jellyfin Media Player) counted as the Mac's session: the item played there and `mmc:jellyfin` was not
   sent. Home Control's pull request 296, released in v0.24.1 the same day, counts only the session the Mac linked on
-  that route, so without a link the Mac has no session and the link goes. Home Control's design leaves two things to
-  the Mac, not designed here yet:
-  - **A Jellyfin page that is loaded but dead** (it failed to load, say while the server was down, or jellyfin-web
-    lost its connection and does not find it again) comes to the front as it is, since the link resumes a loaded
-    page on the same server. No session opens, and OK fails again until the page is loaded afresh. Loading it afresh
-    when `mmc:jellyfin` arrives and it has no session would be the Mac's to add.
-  - **A display that sleeps while Jellyfin is in front.** With the session open, Home Control sends `PlayNow` and no
-    key, and playback that starts in a Jellyfin already in front does not wake the display (J15 wakes it for a
-    hidden one). A play from Home Control's dashboard then plays on a dark screen. Waking the display there too would
-    be the Mac's to add; Home Control sending `WAKEUP` instead is the owner's choice.
+  that route, so without a link the Mac has no session and the link goes. Home Control's design left two things to
+  the Mac, a loaded page without a session and a display that sleeps while Jellyfin is in front. Both are the Mac's
+  now, in [a screen that is off, and a page that is dead](2026-12-14-jellyfin-wake-and-reload-design.md).
 - jellyfin-web's device profile through NativeShell, and a native player (§12.3).
 
 ## Decisions made here [designer's call]
@@ -180,6 +181,7 @@ surface's scripts in Chromium and WebKit, and a Home Control stand-in signed in 
 |---|---|
 | J13 | The MMC's Quick Connect requests identify as jellyfin-web's client, so that the token makes one, controllable session |
 | J14 | Signed in, the Jellyfin surface loads at start and is never closed or throttled |
-| J15 | Playback starting in a hidden Jellyfin brings it to the front, from a handoff too, and wakes the display |
+| J15 | Playback starting in a hidden Jellyfin brings it to the front, from a handoff too, and wakes the display; with Jellyfin in front it wakes the display too (J19) |
 | J16 | The playback signal comes from a script in a content world of its own, for trusted `playing` events only |
 | J18 | Home Control's `playResult` brings nothing to the front, even through Jellyfin's session: Jellyfin's start does (J15), and the home screen waits for it (F14 of the home feed design) |
+| J19 to J26 | The display woken with Jellyfin in front, and a page without a session loaded afresh: in [their own design](2026-12-14-jellyfin-wake-and-reload-design.md) |

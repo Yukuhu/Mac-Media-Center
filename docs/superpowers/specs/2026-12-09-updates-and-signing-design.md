@@ -110,14 +110,15 @@ next check tries again **[owner, 2026-12-12]**:
 as a newer release is unpacked into its folder, before the newer one's last checks. If the newer one is then refused
 or fails, nothing is staged, and nothing installs until a check stages a release that passes every check.
 
-**Installing [designer's call]:** only while the screen is off and nothing plays, so that nobody sees the restart:
-when POWER or the idle time turns the screen off, or at a check while it is off, whatever the check found: an update
-staged earlier installs even when the check failed or skipped a newer release **[builder]**. The app hands a small
-script the new app's path and its own process id, and quits. The script waits for it to end, moves the running app
-aside, moves the new one in its place, opens it, and removes the old one. If a move fails, it puts the old app back
-and opens it. The new app starts with the screen off, as the old one left it. It reads whether the display sleeps as
-it starts, and tells the updater as well as the host, so that its next update installs at a check without the screen
-turning on first **[builder]**.
+**Installing [designer's call]:** only while the screen is off and nothing plays, so that nobody sees the restart (the
+service in front pauses as the screen turns off, [W12](2026-12-14-jellyfin-wake-and-reload-design.md), so a film left
+running does not put an install off): when POWER or the idle time turns the screen off, or at a check while it is off,
+whatever the check found: an update staged earlier installs even when the check failed or skipped a newer release
+**[builder]**. The app hands a small script the new app's path and its own process id, and quits. The script waits for
+it to end, moves the running app aside, moves the new one in its place, opens it, and removes the old one. If a move
+fails, it puts the old app back and opens it. The new app starts with the screen off, as the old one left it. It reads
+whether the display sleeps as it starts, and tells the updater as well as the host, so that its next update installs at
+a check without the screen turning on first **[builder]**.
 
 **When it cannot stage an update or start its script** (the app's folder is not writable, say), it logs why and tries
 again at the next check; it never asks for a password, which a TV cannot answer.

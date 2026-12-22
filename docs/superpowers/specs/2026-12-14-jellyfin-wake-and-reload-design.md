@@ -1,15 +1,16 @@
 # Jellyfin: a screen that is off, and a page that is dead
 
-**Status:** design, for the owner to approve; nothing is built. Follows
-[Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md) and
+**Status:** built on a branch: not merged yet, and not yet run on a Mac. This document says what was built; "As built"
+lists where that goes beyond the design. Follows [Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md) and
 [power, display and volume](2026-12-09-power-display-volume-design.md), and changes one decision in each. **[owner]**
 marks what the owner decided on 2026-12-14; everything marked **[designer's call]** may still be changed.
 
 ## Why
 
-Home Control plays to the Mac through the Jellyfin session of the Mac's jellyfin-web. Its next change, the launch
-recipe (its pull request 295, not merged yet), also opens Jellyfin with `mmc:jellyfin` when it finds no session, and
-waits at most 12 s for one. Its design names two states in which a play still fails, both the Mac's to fix:
+Home Control plays to the Mac through the Jellyfin session of the Mac's jellyfin-web. Its launch recipe (its pull
+request 295, merged on 2026-12-17 and released in v0.24.0) also opens Jellyfin with `mmc:jellyfin` when it finds no
+session, and waits at most 12 s for one. Its design names two states in which a play still fails, both the Mac's to
+fix:
 
 1. **The screen is off with Jellyfin in front.** The session is open, so Home Control sends `PlayNow` and nothing
    else. Playback starts behind a dark screen: only a start in a *hidden* Jellyfin turns the screen on (J15).
@@ -115,8 +116,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 - The question takes about 10 ms on a healthy network, and a fresh load had its session after 0.3 s in Chromium. A
   Mac's WebKit will be slower; how much is for the check by hand.
 - The host asks before it shows Jellyfin, so `currentApp = jellyfin` comes that much later than today: at most 2 s,
-  when the page gives no answer. A link Home Control sends again meanwhile finds the page loading, and changes
-  nothing (J22, step 1).
+  when the page gives no answer. A link Home Control sends again meanwhile waits for the same answer (J25), and one
+  that comes after it finds the page loading, and changes nothing (J22, step 1).
 
 ## mmc-sim
 
@@ -136,16 +137,56 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
     is on;
   - the tile and `mmc:jellyfin` show a usable page as it was, and load one that is not afresh, reporting it first;
   - the platform is asked only where the page would be shown as it was, and never for playback coming to the front;
+  - while the page is asked: Home, Back, another service, an app handed over to and playback starting keep what they
+    brought to the front; keys, links and the pages' messages go on; a second opening waits for the same answer (J25);
   - the order of J22, as a function of its own: loading, moments ago, not on the server, not signed in, each answer
-    of the page, no answer.
+    of the page, no answer;
+  - the whole check as the Mac app runs it, from what the web view says and what the page answers to whether the page is
+    usable and what the log says.
 - **Node:** the script's three answers; a refused token; a server that is not the page's origin is not asked; nothing
   it returns holds the token.
 - **Against the real Jellyfin 12.4, in WebKit and Chromium:** a signed-in page answers live; a page whose connection
   the test holds shut answers none, and after a fresh load live. Stopping the server was run by hand (above), not in
   CI, where the tests share one server.
 - **mmc-sim:** the new command, the three lines, and, in the browser tests, a dead page loaded afresh from the tile.
-- **macOS (CI):** a surface knows whether it is loading and when it last finished; `pause` reaches the surface in
-  front; the Mac's glue around the script, with a page that answers and one that does not.
+- **macOS (CI):** a surface knows whether it is loading and when it last finished; the window pauses the surface in
+  front and no other; a page loaded afresh gets a surface of its own; the check with a page in a real web view, one that
+  answers and one that does not.
+- **Not tested anywhere:** the lines of `MacApp` that join these, namely that it hands the check the window's Jellyfin
+  surface, and hands the host's `pause` and `reload` on to the window; and a web content process that truly hangs.
+
+## As built
+
+- **Since the design:** ARD Mediathek and ZDF came in with surfaces of their own. They pause with the screen as every
+  service does (W12). Home Control's launch recipe is merged and released.
+- **The script follows no redirect**, so that the token goes to the address asked and nowhere else. A server that
+  redirects the question counts as `unknown`.
+- **While the page is asked, nothing else waits, and what was asked for last wins [designer's call, J25].** The answer
+  takes about 10 ms, 1.5 s when the server does not answer, and 2 s at most. Until then the keys and links of Home
+  Control and the messages of the pages go on: another tile, a volume key, the answer to a pairing prompt.
+  - Whatever comes to the front meanwhile stays there: another service or an app, by its tile or a link, and the home
+    screen, by Home or Back. Jellyfin then does not open.
+  - Jellyfin starting to play meanwhile shows that its page is alive: it is not loaded away, whatever it answers.
+  - The page is asked once at a time. OK pressed again, or a link after OK, waits for the same answer.
+  - The home screen shows nothing of the wait, where the tile used to open at once, and keys go to what is in front
+    until Jellyfin is.
+- **Another server named while the page is asked:** the host starts over with that one, rather than show or load the
+  page it asked about.
+- **A page loaded afresh gets a web view of its own [designer's call, J26].** WebKit normally keeps the web content
+  process of a web view that stays on the same site. If that process hangs, which is one way for a page to give no
+  answer, a new load would wait in it for good, and the page would count as loading, so as usable, at every opening
+  after it. The Mac app therefore lets the old surface go before the host shows Jellyfin, and makes a new one with the
+  same data: the sign-in stays. A page whose player is in full screen is loaded in the web view it has, which WebKit
+  puts back into the window as it leaves full screen.
+- **The check is in `MMCHome`** (`JellyfinPageCheck.check`), where Linux tests it: the Mac app only hands over what its
+  web view says of the page, and runs the question in it. The wait for the answer is there too: an answer after the 2 s
+  is dropped, and the script goes on unheard. A script that throws, or returns anything but a string, counts as an
+  answer that is not "no session", so the page is shown as it was.
+- **The log** says whether the page is usable without a question, or what it answered, in the app's own words: one of
+  the script's three, or that it was none of them, failed or came too late. It never repeats what a page wrote.
+- **An update waiting for the screen to turn off** ([updates](2026-12-09-updates-and-signing-design.md), U5) no longer
+  waits behind a film left running: the film pauses with the screen, and then nothing plays. The app starts again at
+  the home screen, so the film is opened from there.
 
 ## Checked by hand on a Mac (needs Home Control's side)
 
@@ -155,6 +196,9 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
    tile again: it shows as it was left.
 4. With Home Control's launch recipe, after a server restart: OK on a Jellyfin tile plays, and how long it took.
 5. Quit Jellyfin's server, start the Mac app, start the server: the tile opens Jellyfin instead of an empty page.
+6. With Jellyfin loaded and the home screen in front, stop its web content process (`kill -STOP` on the
+   `com.apple.WebKit.WebContent` that belongs to it) and press OK on the Jellyfin tile: within 2 s it loads afresh, and
+   works. Then Home, and the tile again: it shows as it was left. The stopped process is gone.
 
 ## Left as it is
 
@@ -164,20 +208,27 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 - **A server whose connection jellyfin-web can never open** (a proxy that passes no WebSockets) has no session at any
   time. Its page is loaded afresh at every opening from the tile, at most once in 5 s. Home Control cannot play to
   such a Mac either way.
+- **A server that redirects to another address**, such as from `http` to `https`, leaves the page off the address
+  Home Control named (J22, step 2). It is then loaded afresh at every opening, at most once in 5 s. The sign-in never
+  worked through such an address: Home Control should name the one the server answers at.
+- **A page that hangs while it loads** counts as usable for as long as WebKit says that it loads (J22, step 1).
+- **A page that hangs in front** holds up the reading of what plays, once a second, which waits for its web content
+  process. It did so before. Now playing then stands still until that process ends, for Jellyfin's page also after a
+  fresh load, as the waiting reading keeps the old web view. (Read in the code, not seen on a Mac.)
 - **A start in the moment the screen turns off.** If jellyfin-web reports a start in the few milliseconds between the
   pause being asked and done, the screen turns on again; POWER turns it off.
 - **Music with the screen off** ends with W12.
 - **Home Control's documents** say that the Mac shows the page as it was and wakes for nothing in front (its launch
   design, facts 3 and 9). They are that repository's to bring up to date.
-- **This repository's documents that call the launch recipe "still to come"** stay until the owner says it is merged.
 
 ## Documents that change with it
 
 This document; [power, display and volume](2026-12-09-power-display-volume-design.md) (Off, W1, the new W12, its
 mmc-sim and test lists); [Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md) ("Over Jellyfin itself nothing
 changes", J15, the new rows); [Jellyfin, part 1](2026-12-10-jellyfin-design.md) where it says the page opens as it was
-left; the design's §9.7 and §12.1 with a line each; the README where it describes POWER and the Jellyfin tile;
-`mmc-sim`'s help.
+left; the design's §9.7 and §12.1 with a line each; [updates](2026-12-09-updates-and-signing-design.md) where it says
+when one installs; the README where it describes POWER and the Jellyfin tile; `mmc-sim`'s help; and what CI's Jellyfin
+job tests, in [CI and releases](../../dev/ci-and-releases.md).
 
 ## Left to the builder
 
@@ -195,3 +246,5 @@ answers; how the tests grow.
 | J22 | Usable: loading or loaded moments ago; else not usable off the server; else usable when not signed in; else by the page's answer, where only "no session" and no answer in time are not usable | designer's call |
 | J23 | The question is `/Sessions?controllableByUserId=&deviceId=`, asked by a script in the page with the token jellyfin-web keeps, only of the page's own origin; a server that does not answer leaves the page as it is | designer's call |
 | J24 | The host reports a fresh load of a dead page; `mmc-sim` prints it, and has a command that stands in for a dead page | designer's call |
+| J25 | While the page is asked nothing else waits; what comes to the front meanwhile stays there, a start in Jellyfin counts as usable, and a second opening waits for the same answer | designer's call |
+| J26 | A page loaded afresh gets a web view, and with it a web content process, of its own | designer's call |

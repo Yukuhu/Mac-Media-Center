@@ -109,6 +109,8 @@ can be approved from any signed-in Jellyfin app.
   that link. The surface's id is the registry's Jellyfin tile's, `jellyfin`, so Home Control hears
   `currentApp = jellyfin`; a registry without a Jellyfin tile opens no Jellyfin. The surface resumes as it was left
   while the server stays the same, as a website's tile does; a server Home Control names afresh is loaded afresh.
+  So is a page that failed to load, or lost its session on the server, when it is opened
+  ([J20](2026-12-14-jellyfin-wake-and-reload-design.md)) **[owner, 2026-12-14]**.
   Without a server, the tile's hero line says Jellyfin is not set up, and OK opens a panel instead: "Jellyfin isn't set
   up. In Home Control, turn on Jellyfin and add this Mac. Home Control then tells this Mac its Jellyfin server." The
   home page sends no `open` then; `mmc:jellyfin` from Home Control opens nothing.
@@ -150,8 +152,8 @@ can be approved from any signed-in Jellyfin app.
   - redaction keeps the code out of logs.
 - **MMCHomeTests:**
   - the server reaching the state and the bridge, never its address;
-  - the tile and `mmc:jellyfin` opening `<serverUrl>/web/`, resumed on the same server and loaded afresh on another,
-    or nothing without a server or without a Jellyfin tile;
+  - the tile and `mmc:jellyfin` opening `<serverUrl>/web/`, resumed on the same server, loaded afresh on another or
+    when the page is not usable, or nothing without a server or without a Jellyfin tile;
   - links on the server opening there, by scheme, host and port;
   - settings keeping the server, and reading back only a valid one;
   - the TV layout script in the bundle.
