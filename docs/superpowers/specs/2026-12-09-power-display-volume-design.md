@@ -102,6 +102,9 @@ The host keeps whether the screen is on. It starts on.
   hangs would otherwise never answer: the screen would not turn off, and POWER, the volume keys and a pairing prompt
   would wait behind the question for good. The same limit holds for now playing's reading once a second, and for an
   update that waits until nothing plays. A key pressed while the page is asked still keeps the screen on.
+  - The price: a page whose script is busy for more than those 2 s, just as the idle time ends, counts as not playing
+    too, though its film can play on meanwhile. The screen then turns off and the film pauses. A key turns the screen on
+    again, with the film still paused. (Read in the code, not seen on a Mac.)
 - A key, the screen turning on, or a new idle time chosen in Settings starts the count again. With "never", nothing
   counts.
 - **The Mac app keeps macOS from turning the display off by itself** while the screen is on: it holds an assertion
@@ -202,7 +205,7 @@ The host keeps whether the screen is on. It starts on.
 | W11 | Only a prompt that opens on the TV turns the screen on: a request declined without one, as during its address's wait, leaves it off **[owner, 2026-12-12]** |
 | W12 | The screen turning off pauses the surface in front, however it turns off ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) **[owner, 2026-12-14]** |
 | W13 | A surface in front that starts to play while the screen is off pauses again; Jellyfin's turns the screen on instead ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) |
-| W14 | A page that has not said within 2 s whether it plays counts as not playing: one that hangs holds up neither the screen nor the keys |
+| W14 | A page that has not said within 2 s whether it plays counts as not playing: one that hangs holds up neither the screen nor the keys. One that plays, but is too busy to say so as the idle time ends, is paused and the screen turns off |
 
 ## Open questions for the owner
 

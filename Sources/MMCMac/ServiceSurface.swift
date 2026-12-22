@@ -200,7 +200,7 @@ public final class ServiceSurface: NSObject {
     }
 
     /// Whether media plays in the page, as WebKit knows it: playing video never counts as idle. A page that has not
-    /// said so within `limit` does not play.
+    /// said so within `limit` counts as not playing, also one that plays and is only busy.
     public func isPlaying(within limit: Duration = PageAnswer.limit) async -> Bool {
         await playback(within: limit) == .playing
     }
