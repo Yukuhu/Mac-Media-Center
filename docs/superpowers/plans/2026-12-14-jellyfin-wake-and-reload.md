@@ -275,4 +275,4 @@ tests `Tests/MMCHomeTests/HostHarness.swift`, `JellyfinPageTests.swift`, `Tests/
   that was there before took 184 ms.
 - [x] `swift test`, `npm test` (Chromium) and `npm run test:jellyfin` (Chromium) are green.
 - [x] `git log --no-merges --format=%s origin/main..HEAD | scripts/check-commits.sh`.
-- [ ] Push the branch, open a draft pull request, read macOS and WebKit CI, fix what they find.
+- [x] Push the branch, open the pull request (60), read macOS and WebKit CI, fix what they find.

@@ -1,7 +1,8 @@
 # Jellyfin: a screen that is off, and a page that is dead
 
-**Status:** built on a branch: not merged yet, and not yet run on a Mac. This document says what was built; "As built"
-lists where that goes beyond the design. Follows [Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md) and
+**Status:** built in pull request 60. CI runs its tests on a Mac; nobody has yet tried it on the Mac under the TV, with a
+real screen and a real Jellyfin server. This document says what was built; "As built" lists where that goes beyond the
+design. Follows [Jellyfin, part 3](2026-12-10-jellyfin-playback-design.md) and
 [power, display and volume](2026-12-09-power-display-volume-design.md), and changes one decision in each. **[owner]**
 marks what the owner decided on 2026-12-14; everything marked **[designer's call]** may still be changed.
 
