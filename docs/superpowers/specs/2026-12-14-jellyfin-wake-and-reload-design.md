@@ -205,6 +205,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 6. With Jellyfin loaded and the home screen in front, stop its web content process (`kill -STOP` on the
    `com.apple.WebKit.WebContent` that belongs to it) and press OK on the Jellyfin tile: within 2 s it loads afresh, and
    works. Then Home, and the tile again: it shows as it was left. The stopped process is gone.
+7. OK on Play in Jellyfin, then POWER one second later, before the picture: whether the screen turns on again as the
+   film starts, and how long a film takes to start ("Left as it is").
 
 ## Left as it is
 
@@ -221,8 +223,13 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 - **A page that hangs in front** holds up the reading of what plays, once a second, which waits for its web content
   process. It did so before. Now playing then stands still until that process ends, for Jellyfin's page also after a
   fresh load, as the waiting reading keeps the old web view. (Read in the code, not seen on a Mac.)
-- **A start in the moment the screen turns off.** If jellyfin-web reports a start in the few milliseconds between the
-  pause being asked and done, the screen turns on again; POWER turns it off.
+- **A start under way as the screen turns off.** A pause stops only what plays. Between OK on Play and the first
+  picture, while jellyfin-web asks how to play the film and the server may start to transcode it, and between two
+  episodes, nothing plays yet: POWER then finds nothing to pause, and the start that follows turns the screen on again
+  (J19). That can be some seconds later. POWER once more turns the screen off and pauses the film.
+  - The host cannot tell such a start from Home Control's `PlayNow` in the same seconds. Pausing Jellyfin again, instead
+    of turning the screen on, for a start within some seconds after the screen turned off would end this, and would
+    lose a play from Home Control that comes as soon. Whether to, and for how long, is the owner's to say.
 - **Music with the screen off** ends with W12.
 - **Home Control's documents** say that the Mac shows the page as it was and wakes for nothing in front (its launch
   design, facts 3 and 9). They are that repository's to bring up to date.

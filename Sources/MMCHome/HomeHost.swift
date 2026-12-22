@@ -705,8 +705,10 @@ public final class HomeHost: Sendable {
 
     /// Media started playing in the surface `id`: for Jellyfin's, the screen turns on, and the surface comes to the
     /// front, as it is, unless it is there. The screen turning off paused what played in front (`pauseFront()`), so a
-    /// start with the screen off is one from outside the Mac: Home Control's, or another Jellyfin app's. Other
-    /// surfaces, which pause when they leave the front, change nothing.
+    /// start with the screen off is one from outside the Mac: Home Control's, or another Jellyfin app's. Or it was
+    /// under way as the screen turned off, with nothing playing yet to pause: a film Jellyfin was still starting, or
+    /// its next episode. The host cannot tell these apart, and turns the screen on for both. Other surfaces, which
+    /// pause when they leave the front, change nothing.
     private func playbackStarted(in id: String) async {
         guard registry.entry(id: id)?.opens == .jellyfin else { return }
         // Jellyfin started: a play Home Control answered through its session waits no more, nor one it has yet to
@@ -940,10 +942,10 @@ public final class HomeHost: Sendable {
         await platform.display(.sleep)
     }
 
-    /// The screen turns off: the surface in front pauses, so that nothing plays unseen, and a start in Jellyfin after
-    /// it is a new one (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12). Nothing pauses
-    /// with the home screen in front, whose surface paused as it left, or with an app handed over to, which the MMC
-    /// cannot pause.
+    /// The screen turns off: the surface in front pauses, so that nothing plays unseen, and what played in Jellyfin
+    /// does not turn it on again (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12). Nothing
+    /// pauses with the home screen in front, whose surface paused as it left, or with an app handed over to, which the
+    /// MMC cannot pause.
     private func pauseFront() {
         guard let surface = feed.state.service else { return }
         platform.report(.pause(surface: surface))
