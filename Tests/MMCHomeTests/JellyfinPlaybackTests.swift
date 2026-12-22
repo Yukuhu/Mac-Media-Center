@@ -179,6 +179,20 @@ private func connectHomeControl(_ host: HostHarness) async throws -> Connection 
         }
     }
 
+    @Test func withTheScreenOffAJellyfinReadAsPlayingIsNotPausedAgain() async throws {
+        // Its start turns the screen on, and a reading can come first: what Home Control started must not be paused.
+        try await withHost(jellyfin: try namedServer(), jellyfinSignIn: try signInSetup(signedIn: signedInHere)) {
+            host in
+            try open("jellyfin", in: host)
+            try await host.wait(for: "Jellyfin in front") { $0.contains(jellyfinInFront) }
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.host.surfaceMedia(SurfaceMedia(surface: "jellyfin", title: "Film - Jellyfin", playback: .playing))
+            try await host.waitForState("playing") { $0["nowPlaying"]?["state"] == "playing" }
+            #expect(host.records.filter { $0 == .event(.pause(surface: "jellyfin")) }.count == 1)
+        }
+    }
+
     @Test func withTheScreenOffAStartInJellyfinInFrontTurnsItOn() async throws {
         // J19 of docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md: Home Control's PlayNow to an
         // open session sends the Mac nothing else.

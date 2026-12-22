@@ -121,7 +121,8 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 
 ## mmc-sim
 
-- POWER with a surface in front prints `{"event":"pause","surface":"jellyfin"}` before the display's line.
+- POWER with a surface in front prints `{"event":"pause","surface":"jellyfin"}` before the display's line. A `surface`
+  command that says `playing` while the screen is off prints the line again, for any surface but Jellyfin's.
 - `{"command":"surfacePlaying","surface":"jellyfin"}` with Jellyfin in front and the screen off prints
   `{"event":"display","action":"wake"}`.
 - `{"command":"jellyfinPage","usable":false}` stands in for a dead page: the next opening prints
@@ -133,6 +134,7 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
 - **Swift, on Linux (the host):**
   - the screen turning off pauses the surface in front (POWER, the idle time, the display sleeping by itself), before
     the display sleeps, and nothing with the home screen or a handoff in front;
+  - a surface read as playing while the screen is off is paused again, and Jellyfin's is not;
   - a start in Jellyfin in front turns the screen on when it is off, telling Home Control, and changes nothing when it
     is on;
   - the tile and `mmc:jellyfin` show a usable page as it was, and load one that is not afresh, reporting it first;
@@ -161,6 +163,10 @@ report `currentApp = jellyfin`, and once more after its connection to the Mac wa
   service does (W12). Home Control's launch recipe is merged and released.
 - **The script follows no redirect**, so that the token goes to the address asked and nowhere else. A server that
   redirects the question counts as `unknown`.
+- **What starts by itself while the screen is off pauses too (W12) [designer's call, W13].** A pause stops only what
+  plays at that moment. A service may be between two videos then, or still loading one opened by a link, and would play
+  on unseen without end. The host therefore has the surface in front pause again whenever a reading, one a second, finds
+  it playing with the screen off. Not Jellyfin, whose start turns the screen on (J19).
 - **While the page is asked, nothing else waits, and what was asked for last wins [designer's call, J25].** The answer
   takes about 10 ms, 1.5 s when the server does not answer, and 2 s at most. Until then the keys and links of Home
   Control and the messages of the pages go on: another tile, a volume key, the answer to a pairing prompt.
@@ -240,6 +246,7 @@ answers; how the tests grow.
 | # | Decision | Whose |
 |---|---|---|
 | W12 | The screen turning off pauses the surface in front, however it turns off. Changes W1, which was display sleep alone | owner, 2026-12-14 |
+| W13 | A surface in front that starts to play while the screen is off pauses again, Jellyfin's aside | designer's call |
 | J19 | A start in Jellyfin turns the screen on with Jellyfin in front too. Changes J15, under which nothing happened over Jellyfin itself | owner, 2026-12-14 |
 | J20 | When the tile or `mmc:jellyfin` opens Jellyfin and its page is not usable, the page is loaded afresh; the Mac asks the server, through the page, whether the device has a session | owner, 2026-12-14 |
 | J21 | The host decides, where it would show the page as it was left, by asking its platform; nothing else asks | designer's call |

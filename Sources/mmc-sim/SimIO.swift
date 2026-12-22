@@ -148,7 +148,7 @@ func handoffLine(app: String, with opener: String? = nil) -> String {
     return jsonLine(line)
 }
 
-/// Where the Mac app would pause the surface in front, because the screen turns off
+/// Where the Mac app would pause the surface in front, because the screen turns off, or is off as it starts to play
 /// (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md).
 func pauseLine(surface: String) -> String {
     jsonLine(["event": "pause", "surface": surface])

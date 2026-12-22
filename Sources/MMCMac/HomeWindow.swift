@@ -176,9 +176,10 @@ public final class HomeWindow {
         }
     }
 
-    /// Pauses the surface `id` if it is the one in front, as the screen turns off over it
-    /// (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12); returns whether it was. One that
-    /// left the front has paused already. A player in full screen stays in it: the screen shows it again, paused.
+    /// Pauses the surface `id` if it is the one in front, as the screen turns off over it, or is off as it starts to
+    /// play (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12 and W13); returns whether it
+    /// was. One that left the front has paused already. A player in full screen stays in it: the screen shows it again,
+    /// paused.
     @discardableResult
     public func pause(_ id: String) -> Bool {
         guard let front, front.id == id else { return false }

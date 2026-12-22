@@ -1,7 +1,7 @@
 # Power, display and volume: the remote's native keys on the Mac (Phase 1)
 
 **Status:** built, and merged on 2026-12-09 as pull request 11. Its open questions for the owner are still open. W12
-came later, with [its own design](2026-12-14-jellyfin-wake-and-reload-design.md).
+and W13 came later, with [their own design](2026-12-14-jellyfin-wake-and-reload-design.md).
 Builds on the [design](2026-12-06-mac-media-center-design.md) (§ numbers below refer to it), on
 [the input router](2026-12-09-input-router-design.md), [Settings](2026-12-09-settings-and-keyboard-design.md) and
 [the Mac app shell](2026-12-09-mac-app-shell-design.md).
@@ -61,6 +61,8 @@ The host keeps whether the screen is on. It starts on.
   - The surface pauses however the screen turns off: POWER, the idle time, or the display sleeping for another reason
     **[owner, 2026-12-14]**. Nothing plays unseen, a resume point stays where the viewer left, and Home Control hears
     "paused" ([design](2026-12-14-jellyfin-wake-and-reload-design.md)).
+  - What starts by itself while the screen is off, such as a service's next video, pauses again within a second or so;
+    a start in Jellyfin turns the screen on instead (below).
   - Turning the screen on again starts nothing.
 - **On:** the platform wakes the display, then Home Control is told `power: on`.
 - **Any other key while off** turns the screen on and does nothing else, as a TV box in standby does. Nothing happens
@@ -126,7 +128,8 @@ The host keeps whether the screen is on. It starts on.
 
 - It prints each native command as before (`{"event":"command","command":"power"}`).
 - POWER and WAKEUP also print what the display does: `{"event":"display","action":"sleep"}` or `"wake"`. With a
-  surface in front, `{"event":"pause","surface":"youtube"}` comes before `sleep`.
+  surface in front, `{"event":"pause","surface":"youtube"}` comes before `sleep`, and again when that surface plays
+  while the screen is off.
 - The volume keys print the indicator's message: `{"event":"volume","level":0.5625,"muted":false}`. The simulator
   plays an output at 0.5. With `--fixed-volume` it plays one it cannot change, as on HDMI, and prints
   `{"event":"volume","fixed":true}`.
@@ -138,6 +141,7 @@ The host keeps whether the screen is on. It starts on.
   - POWER turns the screen off and on, and WAKEUP on, each time telling Home Control;
   - the screen turning off, by POWER, the idle time or the display itself, pauses the surface in front once, before the
     display sleeps, and nothing with the home screen or an app handed over to in front;
+  - a surface that starts to play while the screen is off is paused again, unless it is Jellyfin's;
   - while the screen is off, another key turns it on and reaches no page, and the volume keys leave it off;
   - a display change from the platform is reported to Home Control once;
   - the idle time turns the screen off, a key starts the count again, a playing video defers it, "never" never does,
@@ -192,6 +196,7 @@ The host keeps whether the screen is on. It starts on.
 | W10 | So does one open as the Mac's screens change, as when a TV that drops its link while off is turned on with its own remote **[owner, 2026-12-12]** |
 | W11 | Only a prompt that opens on the TV turns the screen on: a request declined without one, as during its address's wait, leaves it off **[owner, 2026-12-12]** |
 | W12 | The screen turning off pauses the surface in front, however it turns off ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) **[owner, 2026-12-14]** |
+| W13 | A surface in front that starts to play while the screen is off pauses again; Jellyfin's turns the screen on instead ([design](2026-12-14-jellyfin-wake-and-reload-design.md)) |
 
 ## Open questions for the owner
 

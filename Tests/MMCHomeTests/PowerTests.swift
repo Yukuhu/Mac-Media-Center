@@ -193,6 +193,56 @@ private func pauses(_ records: [Record]) -> [String] {
         }
     }
 
+    @Test func aServiceThatStartsByItselfWhileTheScreenIsOffPausesAgain() async throws {
+        try await withHost { host in
+            try await openYouTube(host)
+            let playing = SurfaceMedia(surface: "youtube", title: "Next - YouTube", playback: .playing)
+            let paused = SurfaceMedia(surface: "youtube", title: "Next - YouTube", playback: .paused)
+            // With the screen on it plays.
+            host.host.surfaceMedia(playing)
+            try await host.waitForState("playing") { $0["nowPlaying"]?["state"] == "playing" }
+            #expect(pauses(host.records).isEmpty)
+
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.host.surfaceMedia(paused)
+            try await host.waitForState("paused") { $0["nowPlaying"]?["state"] == "paused" }
+            #expect(pauses(host.records) == ["youtube"])
+            // The countdown to the next video ends, or a video opened by link has loaded: paused at each reading that
+            // finds it playing, and the screen stays off.
+            host.host.surfaceMedia(playing)
+            try await host.wait(for: "the second pause") { pauses($0) == ["youtube", "youtube"] }
+            host.host.surfaceMedia(playing)
+            try await host.wait(for: "the third pause") { pauses($0).count == 3 }
+            #expect(!host.records.contains(.display(.wake)))
+
+            // On again, what someone plays goes on.
+            host.press("WAKEUP")
+            try await host.wait(for: "the display awake") { $0.contains(.power(on: true)) }
+            host.host.surfaceMedia(paused)
+            try await host.waitForState("paused again") { $0["nowPlaying"]?["state"] == "paused" }
+            host.host.surfaceMedia(playing)
+            try await host.waitForState("playing again") { $0["nowPlaying"]?["state"] == "playing" }
+            #expect(pauses(host.records).count == 3)
+        }
+    }
+
+    @Test func aPlainWebsiteThatStartsWhileTheScreenIsOffPausesAgainToo() async throws {
+        // The web surface is no service of the registry's.
+        try await withHost(pairedKey: true) { host in
+            let control = await host.connect(from: "10.0.0.7")
+            await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
+            await host.host.hub.received(#"{"type":"openLink","uri":"https://example.org/film"}"#, from: control.id)
+            try await host.wait(for: "the website in front") { records in
+                records.contains { if case .event(.front(.surface(id: "web", _, _))) = $0 { true } else { false } }
+            }
+            host.press("POWER")
+            try await host.wait(for: "the display asleep") { $0.contains(.display(.sleep)) }
+            host.host.surfaceMedia(SurfaceMedia(surface: "web", title: "Film", playback: .playing))
+            try await host.wait(for: "the second pause") { pauses($0) == ["web", "web"] }
+        }
+    }
+
     @Test func eachTurningOffPausesOnce() async throws {
         try await withHost { host in
             try await openYouTube(host)

@@ -360,6 +360,20 @@ import Testing
         }
     }
 
+    @Test func aSurfaceThatPlaysWhileTheDisplaySleepsPrintsItsPauseAgain() async throws {
+        // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W13
+        try await withSimulator(home: true) { sim in
+            let pause = #"{"event":"pause","surface":"youtube"}"#
+            sim.page(.open(appID: "youtube"))
+            try await sim.waitForLine("the front line") { $0 == #"{"event":"front","surface":"youtube"}"# }
+            sim.send(#"{"command":"key","key":"POWER"}"#)
+            try await sim.waitForLine("the sleep line") { $0 == #"{"action":"sleep","event":"display"}"# }
+            #expect(sim.output.filter { $0 == pause }.count == 1)
+            sim.send(#"{"command":"surface","title":"Next - YouTube","playback":"playing"}"#)
+            try await sim.waitForOutput("the pause again") { $0.filter { $0 == pause }.count == 2 }
+        }
+    }
+
     @Test func aDeadJellyfinPageIsLoadedAfreshOnce() async throws {
         // docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, J24
         let front = #"{"event":"front","surface":"jellyfin"}"#

@@ -162,8 +162,9 @@ public final class HomeHost: Sendable {
         case refresh(RefreshRequest)
         /// A native command from the router (power, volume), before it is done.
         case command(RemoteCommand)
-        /// The screen turns off: the surface `surface`, which is in front, pauses, as it does when it leaves the front
-        /// (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12). The host does not wait for it.
+        /// The screen turns off, or is off and the surface `surface`, which is in front, started to play: it pauses, as
+        /// it does when it leaves the front (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W12
+        /// and W13). The host does not wait for it.
         case pause(surface: String)
         /// A volume key's result, as the overlay's indicator shows it.
         case volume(VolumeIndicator)
@@ -1085,10 +1086,17 @@ public final class HomeHost: Sendable {
         return changed
     }
 
-    /// Tells Home Control and the home screen what the surface in front plays, if that changed.
+    /// Tells Home Control and the home screen what the surface in front plays, if that changed, and has it pause while
+    /// the screen is off.
     private func read(_ media: SurfaceMedia) async {
         guard showsSurface.withLock({ $0 }), feed.state.service == media.surface else { return }
         let entry = registry.entry(id: media.surface)
+        // Nothing plays unseen: what starts by itself after the screen turned off, such as a next video, pauses too.
+        // Not in Jellyfin, whose start turns the screen on (J19), and may be read before that
+        // (docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md, W13).
+        if media.playback == .playing, !screenOn.withLock({ $0 }), entry?.opens != .jellyfin {
+            platform.report(.pause(surface: media.surface))
+        }
         // A service whose terms forbid reading its page (§11.3) is heard by its playback state alone.
         let reading =
             entry?.readsTitle == false
@@ -1642,7 +1650,7 @@ extension HomeHost.Event: CustomStringConvertible {
         case .preview(let request): "preview \(request.id) from \(request.source)"
         case .refresh(let request): "refresh \(request.id): row \(request.rail) of \(request.source)"
         case .command(let command): "native command \(command.rawValue)"
-        case .pause(let surface): "pause \(surface): the screen turns off"
+        case .pause(let surface): "pause \(surface): the screen is off"
         case .volume(.level(let volume)): "volume \(volume.level)\(volume.muted ? ", muted" : "")"
         case .volume(.fixed): "volume: the Mac cannot change this output's volume"
         }
