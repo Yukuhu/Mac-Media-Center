@@ -352,6 +352,58 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
     }
 }
 
+/// The opening that waits for the page's answer, without a host (J25).
+@Suite struct JellyfinOpeningStateTests {
+    @Test func anOpeningThatIsDroppedDoesNotOpenWhateverThePageAnswers() {
+        for usable in [true, false] {
+            let opening = JellyfinOpening()
+            #expect(opening.begin())
+            opening.drop()
+            #expect(opening.isAsking)
+            #expect(opening.end(usable: usable) == nil)
+            // Playing meanwhile, its page is alive; that opens nothing by itself.
+            #expect(opening.begin())
+            opening.playbackStarted()
+            opening.drop()
+            #expect(opening.end(usable: usable) == nil)
+            #expect(!opening.isAsking)
+        }
+    }
+
+    @Test func anOpeningThatIsWantedOpensOnceAsThePageAnswers() {
+        for usable in [true, false] {
+            let opening = JellyfinOpening()
+            #expect(opening.begin())
+            #expect(opening.end(usable: usable) == usable)
+            #expect(opening.end(usable: usable) == nil)
+        }
+    }
+
+    @Test func thePageIsAskedOnceForEveryOpeningBeforeItsAnswer() {
+        let opening = JellyfinOpening()
+        #expect(opening.begin())
+        #expect(!opening.begin())
+        // Asked for again after it was dropped, it opens with the same answer.
+        opening.drop()
+        #expect(!opening.begin())
+        #expect(opening.end(usable: false) == false)
+        #expect(opening.begin())
+    }
+
+    @Test func aStartInJellyfinWhileItsPageIsAskedMakesItUsableForThatAnswerAlone() {
+        let opening = JellyfinOpening()
+        // Before the question: none meanwhile.
+        opening.playbackStarted()
+        #expect(opening.begin())
+        #expect(opening.end(usable: false) == false)
+        #expect(opening.begin())
+        opening.playbackStarted()
+        #expect(opening.end(usable: false) == true)
+        #expect(opening.begin())
+        #expect(opening.end(usable: false) == false)
+    }
+}
+
 /// While the page is asked nothing else waits, and what comes to the front meanwhile stays there (J25).
 @Suite struct JellyfinOpeningTests {
     private static let home = Record.event(.front(.home))
@@ -377,12 +429,25 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
 
     /// Ends the question that is asked, and opens Jellyfin once more with an answer at once, then a video: an opening
     /// that should have been dropped would be among what came to the front by then. Returns all of it.
+    ///
+    /// The second opening must not stand for the one that should have been dropped, nor go with it. So it comes only once
+    /// the host has heard the answer, as one that comes sooner waits for the same answer (J25), and the video, which
+    /// drops an opening too, only once Jellyfin has come to the front after a question of its own: by then all that
+    /// followed from the first answer is done.
     private func shownAfterTheAnswer(_ host: HostHarness, _ control: Connection) async throws -> [Record] {
         let before = shown(host.records)
+        let question = Record.pageAsked(signedIn: true)
+        let questions = host.records.count { $0 == question }
         host.holdsPageAnswer.value = false
         _ = try await host.pageAnswer.advance()
+        try await waitUntil("the answer to be heard") { !host.host.jellyfinOpening.isAsking }
         await openLink("mmc:jellyfin", from: control, to: host)
-        try await host.wait(for: "Jellyfin") { shown($0).count >= before.count + 2 }
+        try await host.wait(for: "Jellyfin, asked again") { records in
+            guard records.count(where: { $0 == question }) == questions + 1,
+                let again = records.lastIndex(of: question)
+            else { return false }
+            return records[again...].contains(inFront(resume: false))
+        }
         await openLink(Self.video, from: control, to: host)
         try await host.wait(for: "the video") { shown($0).dropFirst(before.count).contains(Self.videoInFront) }
         return shown(host.records)
@@ -532,7 +597,7 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
             host.page(.setLanguage(.de))
             try await host.wait(for: "the message after the OK") { $0.contains(.event(.language(.de))) }
             _ = try await host.pageAnswer.advance()
-            try await host.wait(for: "Jellyfin") { !shown($0).isEmpty }
+            try await host.wait(for: "Jellyfin") { shown($0).count >= Self.afresh.count }
             #expect(pageRecords(host.records) == [.pageAsked(signedIn: true)] + Self.afresh)
         }
     }
