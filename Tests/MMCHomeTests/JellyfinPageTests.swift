@@ -535,6 +535,45 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
         }
     }
 
+    @Test func anItemOnTheServerLinkedToMeanwhileStays() async throws {
+        // It opens in the Jellyfin surface too, where the start page would load over it.
+        try await withSlowPage { host, control in
+            await openLink("mmc:jellyfin", from: control, to: host)
+            try await host.pageAnswer.waitForPending(1)
+            let link = "http://jf.local:8096/web/#/details?id=1"
+            await openLink(link, from: control, to: host)
+            let item = inFront(resume: false, link: link)
+            try await host.wait(for: "the item") { shown($0) == [item] }
+            #expect(try await shownAfterTheAnswer(host, control) == [item] + Self.afresh + [Self.videoInFront])
+        }
+    }
+
+    @Test func anotherServersPageLoadedMeanwhileOpensOnce() async throws {
+        // Not signed in: nothing loads the page of a server that is only named, so the next opening does.
+        try await withHost(pairedKey: true, jellyfin: try namedServer()) { host in
+            let control = try await connectHomeControl(host)
+            await openLink("mmc:jellyfin", from: control, to: host)
+            try await host.wait(for: "Jellyfin") { pageRecords($0) == [inFront(resume: false)] }
+            host.holdsPageAnswer.value = true
+            await openLink("mmc:jellyfin", from: control, to: host)
+            try await host.pageAnswer.waitForPending(1)
+
+            await host.host.hub.received(serverMessage("http://new.local:8096"), from: control.id)
+            await openLink("mmc:jellyfin", from: control, to: host)
+            let new = inFront(resume: false, link: "http://new.local:8096/web/")
+            let opened = [inFront(resume: false), .pageAsked(signedIn: false), new]
+            try await host.wait(for: "the new server") { pageRecords($0) == opened }
+            // The old page has yet to answer, and nothing is left for it to open.
+            #expect(host.host.jellyfinOpening.isAsking)
+            #expect(!host.host.jellyfinOpening.isWanted)
+            _ = try await host.pageAnswer.advance()
+            try await waitUntil("the answer to be heard") { !host.host.jellyfinOpening.isAsking }
+            await openLink(Self.video, from: control, to: host)
+            try await host.wait(for: "the video") { $0.contains(Self.videoInFront) }
+            #expect(pageRecords(host.records) == opened + [Self.videoInFront])
+        }
+    }
+
     @Test func playbackThatStartsMeanwhileIsNotLoadedAway() async throws {
         // Hidden: the start brings it to the front, before the page has answered that it has no session.
         try await withSlowPage { host, control in
