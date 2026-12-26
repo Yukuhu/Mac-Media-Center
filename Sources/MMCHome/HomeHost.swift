@@ -447,8 +447,10 @@ public final class HomeHost: Sendable {
     /// on a page nobody sees, a pairing prompt's included, whose arm starts again as the screen turns on
     /// (`screenTurnsOn`). POWER, WAKEUP and the volume keys do what they always do.
     ///
-    /// While the first-run setup tests the remote, and no pairing prompt waits for an answer, the Mac's own keys only
-    /// light the buttons they press, and OK on a complete test goes on; Home Control's keys do nothing.
+    /// While the page of the first-run setup's remote test is in front, and no pairing prompt waits for an answer, the
+    /// Mac's own keys only light the buttons they press, and OK on a complete test goes on; Home Control's keys do
+    /// nothing. A surface or an app handed over to that came over the page gets its keys as always, and Home brings the
+    /// page back.
     public func key(_ key: KeyCommand, from source: KeySource) {
         guard screenOn.withLock({ $0 }) else {
             if let command = RemoteCommand(remoteKey: key.key), command.isNative { return router.handle(key) }
@@ -460,10 +462,14 @@ public final class HomeHost: Sendable {
         router.handle(key)
     }
 
-    /// Takes `key` for the setup's remote test, if one is running; returns whether it did.
+    /// Takes `key` for the setup's remote test, if its page is in front; returns whether it did. Letting go of a key
+    /// lights nothing and is the router's: the key may have been pressed before the page came to the front, and repeats
+    /// until then.
     private func testsRemote(_ key: KeyCommand, from source: KeySource) -> Bool {
         let state = feed.state
-        guard state.setup?.step == .remote, state.prompt == nil else { return false }
+        guard key.press != .endLong, state.setup?.step == .remote, state.prompt == nil, state.service == nil,
+            state.handoff == nil
+        else { return false }
         var step: HomeSetup.Step?
         feed.update { state in
             guard var setup = state.setup, setup.step == .remote else { return }

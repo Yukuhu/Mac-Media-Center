@@ -65,8 +65,9 @@ home page's own Home does not close it. In order:
 2. **Your remote.** The buttons the MMC needs, drawn as a grid: Up, Down, Left, Right, OK, Back, Home. Each lights up
    when it is pressed on a local remote: the Mac's keyboard, a keyboard-class remote, a game controller, or the media
    keys. Menu, Play/Pause and the volume keys show too and light up, but are not required.
-   - Meanwhile the local keys only light buttons: Back does not go back, and Home does not go home. Home Control's
-     keys do nothing.
+   - While this page is in front, the local keys only light buttons: Back does not go back, and Home does not go home.
+     Home Control's keys do nothing. A film or an app opened from Home Control comes over the page and takes the keys
+     as always; Home brings the page back, and the test goes on where it was.
    - When every required button has lit up, the step says so, and OK goes on.
    - It also says how the screen comes back from Steam (§11.4): with the remote's Home key when Home came from a
      keyboard-class source, and with the controller's Home button, held, when it came from a controller.
@@ -110,11 +111,11 @@ The Mac app starts with it set when the setup has not been finished. mmc-sim sta
 The host takes only what the current step offers, and ignores everything else, as it ignores any message the page
 should not send. The language goes through the existing `setLanguage`.
 
-**On the remote step,** the host takes local keys (`HomeHost.key(_:from:)`, which now names the source: `keyboard`,
-`controller` or `mediaKeys`) for the test:
+**On the remote step,** while its page is in front (no surface, and no app handed over to), the host takes local keys
+(`HomeHost.key(_:from:)`, which now names the source: `keyboard`, `controller` or `mediaKeys`) for the test:
 - a key lights its button;
 - OK goes on once the test is complete;
-- nothing reaches the router.
+- nothing reaches the router but a key let go, which ends the repeat of one held since before the page was in front.
 
 Home Control's keys are dropped meanwhile.
 
@@ -176,7 +177,7 @@ Only an instance that launchd started is watched. So:
 - **MMCHomeTests:**
   - the steps' order, Back and Next, and what each step takes;
   - the remote test: required and optional buttons, OK only when complete, Home's source, and Home Control's keys
-    dropped;
+    dropped; under a surface or an app handed over to it takes no key, and Home brings it back;
   - the checks hook on entering a checking step and on `check`;
   - Finish and its report, and `start` from Settings;
   - the bridge's `setup` and the page messages.
@@ -230,7 +231,7 @@ Only an instance that launchd started is watched. So:
 |---|---|
 | S1 | The setup is a layer of the home page, not a separate window |
 | S2 | The required buttons are Up, Down, Left, Right, OK, Back, Home; Menu, Play/Pause and volume are shown but optional |
-| S3 | During the remote test, local keys only light buttons, and Home Control's keys are dropped |
+| S3 | During the remote test, while its page is in front, local keys only light buttons, and Home Control's keys are dropped |
 | S4 | The checks guide and never block, except the remote test |
 | S5 | One launchd agent gives both start at login and the watchdog; other instances hand over to it |
 | S6 | The setup's end reports the start-at-login choice; the platform registers or unregisters the agent |
