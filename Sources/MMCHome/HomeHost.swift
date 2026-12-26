@@ -1300,17 +1300,19 @@ public final class HomeHost: Sendable {
         }
         platform.report(.play(request))
         let (timeout, sleep) = (playTimeout, feedSleep)
-        let waiting = Task { [weak self] in
-            do {
-                try await sleep(timeout)
-            } catch {
-                return
-            }
-            guard let self, self.endPlay(ifStill: request.id) else { return }
-            self.feed.announce(HomeBridge.toastMessage(.playNoAnswer))
-        }
+        // Begun in the step that keeps it, and only while the play still waits, as are the other times below: whatever
+        // ends the play finds its time to cancel, and none runs on beside the wait for Jellyfin.
         plays.withLock { plays in
-            if plays.pending?.request == request.id { plays.timeout = waiting } else { waiting.cancel() }
+            guard plays.pending?.request == request.id else { return }
+            plays.timeout = Task { [weak self] in
+                do {
+                    try await sleep(timeout)
+                } catch {
+                    return
+                }
+                guard let self, self.endPlay(ifStill: request.id) else { return }
+                self.feed.announce(HomeBridge.toastMessage(.playNoAnswer))
+            }
         }
     }
 
@@ -1430,18 +1432,18 @@ public final class HomeHost: Sendable {
         guard await hub.requestPreview(request) else { return endPreviews() }
         platform.report(.preview(request))
         let (timeout, sleep) = (previewTimeout, feedSleep)
-        let waiting = Task { [weak self] in
-            do {
-                try await sleep(timeout)
-            } catch {
-                return
-            }
-            // No answer: the tile stays as it is, and the queued ask goes.
-            guard let self, self.endPreview(ifStill: request.id) != nil else { return }
-            await self.previewQueued()
-        }
         previews.withLock { previews in
-            if previews.pending?.request == request.id { previews.timeout = waiting } else { waiting.cancel() }
+            guard previews.pending?.request == request.id else { return }
+            previews.timeout = Task { [weak self] in
+                do {
+                    try await sleep(timeout)
+                } catch {
+                    return
+                }
+                // No answer: the tile stays as it is, and the queued ask goes.
+                guard let self, self.endPreview(ifStill: request.id) != nil else { return }
+                await self.previewQueued()
+            }
         }
     }
 
@@ -1521,17 +1523,17 @@ public final class HomeHost: Sendable {
         guard await hub.requestRefresh(request) else { return endRefreshes() }
         platform.report(.refresh(request))
         let (timeout, sleep) = (refreshTimeout, feedSleep)
-        let waiting = Task { [weak self] in
-            do {
-                try await sleep(timeout)
-            } catch {
-                return
-            }
-            guard let self, self.endRefresh(ifStill: request.id) else { return }
-            await self.refreshNext()
-        }
         refreshes.withLock { refreshes in
-            if refreshes.pending == request.id { refreshes.timeout = waiting } else { waiting.cancel() }
+            guard refreshes.pending == request.id else { return }
+            refreshes.timeout = Task { [weak self] in
+                do {
+                    try await sleep(timeout)
+                } catch {
+                    return
+                }
+                guard let self, self.endRefresh(ifStill: request.id) else { return }
+                await self.refreshNext()
+            }
         }
     }
 
@@ -1584,25 +1586,25 @@ public final class HomeHost: Sendable {
             $0.snapshot += 1
         }
         let (timeout, sleep) = (warmTimeout, feedSleep)
-        let waiting = Task { [weak self] in
-            do {
-                try await sleep(timeout)
-            } catch {
-                return
-            }
-            guard let self else { return }
-            // Whether they still show, their end and their clearing in one step, under the lock Home Control's snapshot
-            // is taken under: the kept rows go wholly before the snapshot, or the snapshot ended the warm start and
-            // nothing goes.
-            self.warm.withLock { warm in
-                guard warm.showing else { return }
-                warm = WarmStart(kept: nil)
-                self.feedStore.clear()
-                self.feed.update { $0.rails = [] }
-            }
-        }
         warm.withLock { warm in
-            if warm.showing { warm.timeout = waiting } else { waiting.cancel() }
+            guard warm.showing else { return }
+            warm.timeout = Task { [weak self] in
+                do {
+                    try await sleep(timeout)
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                // Whether they still show, their end and their clearing in one step, under the lock Home Control's
+                // snapshot is taken under: the kept rows go wholly before the snapshot, or the snapshot ended the warm
+                // start and nothing goes.
+                self.warm.withLock { warm in
+                    guard warm.showing else { return }
+                    warm = WarmStart(kept: nil)
+                    self.feedStore.clear()
+                    self.feed.update { $0.rails = [] }
+                }
+            }
         }
     }
 
