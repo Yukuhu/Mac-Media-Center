@@ -259,6 +259,8 @@ globalThis.mmcNavigationLoaded = true;
   const boxOf = methodOf(Element.prototype, 'getBoundingClientRect');
   const pageRoot = () => rootOf(document);
   const pageBody = () => bodyOf(document);
+  /** The part of the page on screen, in view coordinates. */
+  const viewNow = () => ({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
 
   /** The remote's arrows, as `KeyboardEvent.key` names them. */
   const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -321,6 +323,8 @@ globalThis.mmcNavigationLoaded = true;
   let ring = null;
   /** Where the ring was last drawn (`rect`, in view coordinates) and how far the window was scrolled then; or null. */
   let seen = null;
+  /** Whether an arrow found what the arrows focused out of sight (`waitsFor`), and it has not come back since. */
+  let waited = false;
   /** The arrow the capturing listener let through to the page, with the element focused then; null for none. */
   let pending = null;
   /**
@@ -366,7 +370,16 @@ globalThis.mmcNavigationLoaded = true;
     pending = null;
     if (event.defaultPrevented) return;
     if (deepActive() !== arrow.active) return;
-    if (chooseOption(arrow.active, arrow.direction) || move(arrow.direction, arrow.active)) consume(event, false);
+    if (chooseOption(arrow.active, arrow.direction)) {
+      consume(event, false);
+      return;
+    }
+    const view = viewNow();
+    const found = candidates(view);
+    // An arrow that waits is the page's alone, as if the script were not there. What brings a player's controls back
+    // may listen on the window, after the script, and may leave a key that comes prevented.
+    if (waitsFor(found, arrow.active)) return;
+    if (move(arrow.direction, arrow.active, found, view)) consume(event, false);
   }
 
   function onKeyUp(event, capturing) {
@@ -388,10 +401,21 @@ globalThis.mmcNavigationLoaded = true;
     return event.code || event.key;
   }
 
+  /**
+   * Whether an arrow waits for what the arrows focused to come back: it keeps the focus but went out of sight, as a
+   * player's controls do when they fade out, and the page, which hears the arrow, may show it again. What is still out
+   * of sight at the next arrow is gone for good, and no arrow waits for it any more.
+   */
+  function waitsFor(found, active) {
+    const stop = found.some((candidate) => candidate.element === focused);
+    const gone = focused !== null && holds(focused, active) && !stop && outOfSight(focused);
+    const first = gone && !waited;
+    waited = gone;
+    return first;
+  }
+
   /** Moves the focus that way from `active`; false when it did not, and the key should go on to the page. */
-  function move(direction, active) {
-    const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const found = candidates(view);
+  function move(direction, active, found, view) {
     const rects = found.map((candidate) => candidate.rect);
     // The pick is looked at before the focus goes there: one that something else covers (a sticky header, a cookie
     // bar, an open menu's panel) is dropped, as is one that will not take the focus, and the next is picked.
@@ -462,15 +486,17 @@ globalThis.mmcNavigationLoaded = true;
 
   /** The index in `found` of the candidate the arrow takes from `active`, or -1. */
   function choose(found, rects, direction, view, active) {
-    const current = found.find((candidate) => holds(candidate.element, active));
+    const current = stopAt(found, active);
     // Where `rects` has dropped one, it holds null.
-    // Where the arrows' focus went with the element that had it (a list the page rebuilt), it starts from where that
-    // element was last seen.
-    const from = current ? current.rect : lostFocus(active) ? lastSeen() : null;
-    if (from && intersects(from, view)) return core.pick(from, rects, direction, view);
-    // A focus the user cannot see is no place to start from: the arrow comes into the view from the side it moves
-    // away from, past what is pinned there (a header, a bar), unless nothing else lies that way.
-    if (from) {
+    // Where the arrows' focus went with the element that had it (a list the page rebuilt), or is on something out of
+    // sight, it starts from where that element was last seen.
+    const from = current ? current.rect : lostFocus(active) ? lastSeen(active) : null;
+    if (from && intersects(from, view)) {
+      const index = core.pick(from, rects, direction, view);
+      if (index >= 0 || current || !startsAfresh(direction, from, view)) return index;
+    } else if (from) {
+      // A focus the user cannot see is no place to start from: the arrow comes into the view from the side it moves
+      // away from, past what is pinned there (a header, a bar), unless nothing else lies that way.
       const unpinned = found.map((candidate, index) => (candidate.pinned ? null : rects[index]));
       const index = core.enter(unpinned, direction, view);
       return index >= 0 ? index : core.enter(rects, direction, view);
@@ -481,18 +507,83 @@ globalThis.mmcNavigationLoaded = true;
     return core.pick(null, rects, direction, view, writtenRightToLeft());
   }
 
-  /** Whether the arrows' focus left with the element that had it: it was on the page, and now nothing is focused. */
-  function lostFocus(active) {
-    const nothing = active === null || active === pageBody() || active === pageRoot();
-    return nothing && focused !== null && seen !== null && !holds(focused, active);
+  /**
+   * Whether an arrow that finds nothing from `place`, where the lost focus was last seen, starts afresh: a button may
+   * hide itself and open a layer whose own buttons all lie above it. Not while the page can still be scrolled that way
+   * (a text the button opened), nor for an element taken off the page, whose place something else may have taken.
+   */
+  function startsAfresh(direction, place, view) {
+    if (!focused.isConnected) return false;
+    // The view it lies in has faded out, and another shows in its place: that one starts at its top.
+    if (liesIn(focused, ({ opacity }, large) => opacity === '0' && large)) return true;
+    // A place in a layer that stays put, or under one opened since, does not scroll with the page.
+    const box = onScreen(place, view);
+    const over = topmost(middle(box.left, box.right), middle(box.top, box.bottom));
+    if (pinnedPart(focused) || pinnedPart(over)) return true;
+    const clip = pageClip(view);
+    if (direction === 'up') return clip.top >= view.top;
+    if (direction !== 'down') return true;
+    return clip.bottom <= view.bottom || window.scrollY + view.bottom >= pageRoot().scrollHeight - TOLERANCE;
   }
 
-  /** Where the ring was last drawn, in view coordinates now: moved by as much as the page has scrolled since. */
-  function lastSeen() {
+  /** The candidate in `found` that is, or holds, `active`; undefined for none. */
+  function stopAt(found, active) {
+    return found.find((candidate) => holds(candidate.element, active));
+  }
+
+  /**
+   * Whether the arrows' focus left with the element that had it: it was on the page, and now nothing is focused, or the
+   * element is still focused where no one can see it.
+   */
+  function lostFocus(active) {
+    if (focused === null || seen === null) return false;
+    if (holds(focused, active)) return outOfSight(focused);
+    return active === null || active === pageBody() || active === pageRoot();
+  }
+
+  /** Whether a user cannot see `element`: it is transparent or hidden, or slid out of the window or a clipping box. */
+  function outOfSight(element) {
+    if (!visible(element)) return true;
+    const rect = rectOf(element, getComputedStyle(element));
+    if (rect.width < MIN_SIZE || rect.height < MIN_SIZE || !intersects(rect, viewNow())) return true;
+    for (let node = element.parentNode ?? element.host; node; node = node.parentNode ?? node.host) {
+      if (node.nodeType !== Node.ELEMENT_NODE || node === pageBody() || node === pageRoot()) continue;
+      const style = getComputedStyle(node);
+      if (!holdsOverflow(style) || !(shut(style.overflowX) || shut(style.overflowY))) continue;
+      if (!intersects(rect, boxOf(node))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Where the ring was last drawn, in view coordinates now: moved by as much as the page has scrolled since. Nowhere
+   * (an empty box) where that place says nothing of where to go on, as what shows now may start far above it:
+   * - for an element the page has hidden together with what is around it, a banner or a whole view;
+   * - for one faded out in a bar over the page (a cookie bar, "back to top"), which lies at no place in the page. A
+   *   part that stays put and is as large as the view is no bar: an app may keep its whole page in one.
+   */
+  function lastSeen(active) {
+    const shown = focused.getClientRects().length > 0;
+    const hidden = !shown && focused.isConnected && getComputedStyle(focused).display !== 'none';
+    const inBar = ({ position }, large) => (position === 'fixed' || position === 'sticky') && !large;
+    if (hidden || (holds(focused, active) && liesIn(focused, inBar))) return { left: 0, top: 0, right: 0, bottom: 0 };
     const dx = seen.scrollX - window.scrollX;
     const dy = seen.scrollY - window.scrollY;
     const { left, top, right, bottom } = seen.rect;
     return { left: left + dx, top: top + dy, right: right + dx, bottom: bottom + dy };
+  }
+
+  /**
+   * Whether `match` holds for `element` or something around it, of which it gets the style and whether it covers half
+   * of the view or more.
+   */
+  function liesIn(element, match) {
+    const view = viewNow();
+    for (let node = element; node && node !== pageBody() && node !== pageRoot(); node = around(node)) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      if (match(getComputedStyle(node), coversHalf(boxOf(node), view))) return true;
+    }
+    return false;
   }
 
   function writtenRightToLeft() {
@@ -655,7 +746,7 @@ globalThis.mmcNavigationLoaded = true;
 
   /** What lies over the middle of `element`'s part on screen, and is not its own; null for nothing. */
   function overMiddle(element) {
-    const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const view = viewNow();
     const rect = rectOf(element, getComputedStyle(element));
     if (!intersects(rect, view)) return null;
     const box = onScreen(rect, view);
@@ -1038,6 +1129,11 @@ globalThis.mmcNavigationLoaded = true;
     if (!intersects(rect, clip)) return false;
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') return false;
     if (matches(element, ':disabled')) return false;
+    return visible(element);
+  }
+
+  /** Whether the element shows at all, as far as its styles and those around it say. */
+  function visible(element) {
     // Transparent itself or inside something transparent, or in a part the browser skips (a closed `details`). Both
     // spellings of the options, for engines that know only one.
     if (typeof element.checkVisibility !== 'function') return true;
@@ -1061,6 +1157,13 @@ globalThis.mmcNavigationLoaded = true;
       rect.right >= view.right - TOLERANCE &&
       rect.bottom >= view.bottom - TOLERANCE
     );
+  }
+
+  /** Whether `rect` covers half of the view or more. */
+  function coversHalf(rect, view) {
+    if (!intersects(rect, view)) return false;
+    const { width, height } = onScreen(rect, view);
+    return width * height * 2 >= (view.right - view.left) * (view.bottom - view.top);
   }
 
   /** The modal dialog on top, or null; null too in an engine without `:modal`. */
@@ -1181,8 +1284,11 @@ globalThis.mmcNavigationLoaded = true;
       ring.drawn = null;
       return;
     }
+    // Back in sight: when it fades again, an arrow waits for it again.
+    if (waited && !outOfSight(element)) waited = false;
     const box = rectOf(element, getComputedStyle(element));
-    seen = { rect: box, scrollX: window.scrollX, scrollY: window.scrollY };
+    // One the page has just hidden (`display: none`) may keep the focus for a moment more, and lies nowhere.
+    if (hasArea(box)) seen = { rect: box, scrollX: window.scrollX, scrollY: window.scrollY };
     const place = [box.left, box.top, box.width, box.height].join();
     // Written only when it moved: the page's own observers of style changes hear nothing at each frame.
     if (!ring.shown || ring.drawn !== place) {

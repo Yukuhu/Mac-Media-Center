@@ -162,13 +162,13 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
     depend on the candidates' order, the weight across the arrow, a page written right to left, controls laid over
     others (every stop reached from every other), and coming into the view from its edge.
   - The placeholder is there once.
-- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (52 tests, no mmc-sim): fixture pages served through
+- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (57 tests, no mmc-sim): fixture pages served through
   `page.route`, every other request refused, the script added with the fixed list written in, and real key presses.
   - On the skipped hosts Playwright loads the script all the same: the mark is set there, and the script's own check
     of the host stops it (the second guard, G13).
-  - Beyond the list above: a focus scrolled out of sight or replaced by the page, a part of the page that scrolls by
-    itself, nested pointer-style rows, editable text, what never counts as a candidate, containers that take focus, a
-    page whose whole body is pointer-style, a focus trap, and a modal dialog.
+  - Beyond the list above: a focus scrolled out of sight, replaced or hidden by the page, a part of the page that
+    scrolls by itself, nested pointer-style rows, editable text, what never counts as a candidate, containers that take
+    focus, a page whose whole body is pointer-style, a focus trap, and a modal dialog.
   - And, from the review: the page's own widgets that take the arrows, key-ups, sticky headers and fixed bars, an open
     menu's panel, layers marked modal, a modal dialog in a shadow root, a candidate that refuses the focus, smooth
     scrolling, what a box clips away, links measured by what they show, a backdrop, open shadow roots, comboboxes,
@@ -252,14 +252,29 @@ Where one changes a line the owner approved above, it says so.
     (one a box clips away is no stop at all, G7).
   - With nothing within reach, the key goes to the page, so a long text with no link in it still scrolls.
 - **G4, where an arrow starts.** From the candidate that is, or holds, the focused element, if it is on screen.
-  - When the element the arrows focused leaves the page (a filter bar the page rebuilt), the focus falls to the body:
-    the next arrow starts from where that element was last drawn, if that is on screen.
+  - When the element the arrows focused leaves the page (a filter bar the page rebuilt, a button hidden with
+    `display: none`), the focus falls to the body: the next arrow starts from where that element was last drawn, if that
+    is on screen. Not where the page hid what is around the element with it (a cookie banner, the list a film's page
+    takes the place of): what shows there now may start far above, so the arrow comes into the view from its edge, as
+    from a focus off screen.
+  - When that element keeps the focus but goes out of sight (a player's controls that fade out, or slide out of the
+    player or the window; a button that turns transparent once pressed), the next arrow is left to the page, as if the
+    script were not there: a player brings its controls back, and with nothing to take ↓ the page scrolls. The arrow
+    after it goes on from the element, or, if that is still out of sight, from where it was last drawn. No arrow waits
+    for it again before it has been back in sight. One that faded out in a bar over the page (a cookie bar, a "back to
+    top" button) lay at no place in the page: from there the arrow comes into the view from its edge. A fixed or sticky
+    part that covers half of the view or more is no bar: an app may keep its whole page in one.
+  - When nothing lies that way from where an element that is hidden now was last drawn, the arrow starts afresh, as with
+    nothing focused: a button may hide itself and open a layer whose buttons all lie above it. Not while the page can
+    still be scrolled that way, to a text the button opened: the key goes to the page then. That does not count in a
+    part of the page that stays put, or under one, nor where a whole view (half of the window or more) faded out with
+    the button and another shows in its place.
   - A focus off screen, or one that left the page from somewhere now off screen, comes into the view from the side the
     arrow moves away from: ↓ takes the first candidate at or below the view's top edge, past what is fixed or sticky
     there (a header), unless nothing else lies that way. So ↓ after reading down a long page no longer jumps up to the
     header's logo.
-  - A focus on something that is not a candidate (a `main` or a heading that a single-page app focuses) starts afresh,
-    as with nothing focused.
+  - Any other focus on something that is not a candidate (a `main` or a heading that a single-page app focuses) starts
+    afresh, as with nothing focused.
 - **G5, a `tabindex`, changing "elements with a `tabindex`".** Only a tabindex of 0 or more makes a candidate. A
   negative one lets the page's scripts focus an element, not the user, and would hold the focus. Neither `html` nor
   `body` is ever a candidate.
