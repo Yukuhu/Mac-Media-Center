@@ -417,19 +417,27 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
     }
 
     @Test func noAnswerInTimeShowsItsToast() async throws {
-        try await withHost(pairedKey: true, playTimeout: .milliseconds(200)) { host in
+        let sleeper = ManualSleeper()
+        var options = FeedOptions()
+        options.feedSleep = { try await sleeper.sleep(for: $0) }
+        try await withHost(pairedKey: true, feedOptions: options) { host in
             let control = try await connectHomeControl(host)
             let id = try await feedRows(host, from: control)
             host.page(.play(tile: id))
             _ = try await control.next("play")
+            #expect(try await sleeper.advance() == .seconds(15))
             try await host.waitForPageMessages("the toast") { $0.contains { $0.contains(#""toast":"playNoAnswer""#) } }
             try await host.waitForState("no spinner") { $0["pendingPlay"] == .null }
             #expect(toasts(host) == [["type": "toast", "toast": "playNoAnswer"]])
-            // Too late, the answer changes nothing.
+            // Too late, the answer changes nothing: no toast by the time the host has handled it, and the tile plays
+            // again.
             await host.host.hub.received(#"{"type":"playResult","id":1,"ok":false,"reasonCode":"failed"}"#, from: control.id)
-            host.page(.play(tile: id))
-            _ = try await control.next("play")
+            try await host.wait(for: "the late answer") { records in
+                records.contains { if case .event(.hub(.playResult)) = $0 { true } else { false } }
+            }
             #expect(toasts(host).count == 1)
+            host.page(.play(tile: id))
+            _ = try await control.nth(2, "play")
         }
     }
 

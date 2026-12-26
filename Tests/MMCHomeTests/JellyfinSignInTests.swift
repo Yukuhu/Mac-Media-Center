@@ -28,7 +28,9 @@ private let testTiming = JellyfinSignInTiming(
 /// test says so.
 final class StubJellyfin: JellyfinAPI {
     struct State: Sendable {
-        var started = 0
+        /// The address of the server each request was started on.
+        var servers: [String] = []
+        var started: Int { servers.count }
         var approved = false
         var polls = 0
         var signIns = 0
@@ -69,7 +71,7 @@ final class StubJellyfin: JellyfinAPI {
         -> QuickConnectStart
     {
         let (count, error) = state.update { state in
-            state.started += 1
+            state.servers.append(server.serverUrl)
             return (state.started, state.initiateError)
         }
         if let error { throw error }
@@ -366,18 +368,30 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
         }
     }
 
+    /// The server comes from the settings here: a Home Control without `jellyfin.v1` cannot name one. Jellyfin opens,
+    /// signed out. A sign-in starts once a Home Control that can approve codes names its server, and is to that one: a
+    /// sign-in to the settings' server, had one started before, would have kept it from starting.
     @Test func aHomeControlWithoutJellyfinCannotApproveSoNoSignInStarts() async throws {
         let api = StubJellyfin()
-        try await withHost(pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api)) { host in
+        let kept = try #require(
+            JellyfinServer(serverUrl: "http://old.local:8096", serverId: serverId, userId: userId))
+        try await withHost(
+            pairedKey: true, registry: try jellyfinRegistry(), jellyfin: kept, jellyfinSignIn: try setup(api)
+        ) { host in
             let control = await host.connect(from: "10.0.0.7")
             await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
-            try await host.wait(for: "the welcome") { $0.contains(.event(.hub(.connected(host: "10.0.0.7")))) }
-            // The server comes from the settings here: Home Control without jellyfin.v1 cannot name one.
             await host.host.hub.received(#"{"type":"openLink","uri":"mmc:jellyfin"}"#, from: control.id)
-            host.page(.screen(.settings))
-            try await host.wait(for: "the screen") { $0.contains(.event(.screen(.settings))) }
-            #expect(api.state.value.started == 0)
+            // Home Control's messages are handled in order: once the key is, so was the link, and Jellyfin has opened.
+            await host.host.hub.received(#"{"type":"key","key":"DPAD_UP"}"#, from: control.id)
+            try await host.wait(for: "the key after the link") {
+                $0.contains(.event(.hub(.key(KeyCommand(key: "DPAD_UP", press: .short)))))
+            }
+            #expect(host.host.feed.state.service == "jellyfin")
             #expect(cards(host.records).isEmpty)
+
+            let able = try await connectHomeControl(host)
+            _ = try await able.next("jellyfinQuickConnect")
+            #expect(api.state.value.servers == ["http://jf.local:8096"])
         }
     }
 
