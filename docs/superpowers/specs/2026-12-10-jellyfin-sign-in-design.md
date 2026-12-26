@@ -128,6 +128,7 @@ sign-in.
   - a poll that fails, and the code approved after it; a sign-in with the approved code that fails, and is sent again; a
     server that fails for 30 seconds, on a clock the test moves; and each answer that ends the sign-in at once;
   - Jellyfin's answer to a sign-in that was stopped, which comes while the next one runs;
+  - a server that takes a request and never answers it, over HTTP: the request ends at its timeout;
   - a 404 to the start fails the sign-in (`failed`), and a 404 to the poll and to the sign-in with the secret is
     `expired`, over HTTP against a server on loopback that answers 404 to everything, once it has read the request's
     body;

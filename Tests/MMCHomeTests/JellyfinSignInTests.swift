@@ -756,6 +756,30 @@ private struct SignInUnderTest<API: JellyfinAPI> {
         }
     }
 
+    /// Over HTTP, against a server that takes the request and then hangs: the request ends at its timeout, on Linux
+    /// too, and not after the 60 s that a URLSession allows by itself.
+    @Test func aRequestWithoutAnAnswerEndsAtItsTimeout() async throws {
+        let answers: [String: ArtworkServer.Answer] = [
+            "/QuickConnect/Initiate": .init(headers: ["Content-Type: application/json"], size: 1, holdAfter: 0)
+        ]
+        try await withArtworkServer(answers) { stub in
+            let server = try #require(
+                JellyfinServer(serverUrl: "http://127.0.0.1:\(stub.port)", serverId: serverId, userId: userId))
+            let mac = try device()
+            let ended = Watched<JellyfinAPIError?>(nil)
+            let request = Task {
+                do throws(JellyfinAPIError) {
+                    _ = try await URLSessionJellyfinAPI(timeout: 1).initiateQuickConnect(on: server, as: mac)
+                } catch {
+                    ended.update { $0 = error }
+                }
+            }
+            defer { request.cancel() }
+            try await ended.wait(for: "the request to end") { $0 != nil }
+            #expect(ended.value == .unreachable)
+        }
+    }
+
     @Test func idsCompareAsJellyfinWritesThem() {
         #expect(JellyfinV1.sameID(serverId, "4C2A9E1F-7B3D-4A6E-8C0F-2B4D6A8E0C2F"))
         #expect(!JellyfinV1.sameID(serverId, userId))

@@ -132,14 +132,17 @@ public protocol JellyfinAPI: Sendable {
 /// Jellyfin's API over HTTP. A request's URL carries the secret, so neither a URL nor a body is ever logged.
 public struct URLSessionJellyfinAPI: JellyfinAPI {
     /// The longest a request waits for its answer.
-    static let timeout: TimeInterval = 10
+    public static let timeout: TimeInterval = 10
     /// The largest answer read.
     static let maxAnswerBytes = 1 << 20
 
     private let session: URLSession
+    private let timeout: TimeInterval
 
-    public init(session: URLSession = URLSession(configuration: .ephemeral)) {
+    /// `timeout` is how long a request waits for its answer; tests pass their own.
+    public init(session: URLSession = URLSession(configuration: .ephemeral), timeout: TimeInterval = Self.timeout) {
         self.session = session
+        self.timeout = timeout
     }
 
     public func initiateQuickConnect(on server: JellyfinServer, as device: JellyfinDevice)
@@ -198,7 +201,10 @@ public struct URLSessionJellyfinAPI: JellyfinAPI {
         on server: JellyfinServer, as device: JellyfinDevice
     ) async throws(JellyfinAPIError) -> [String: Any] {
         guard let url = Self.url(path, query: query, on: server) else { throw .unreadable }
-        var request = URLRequest(url: url, timeoutInterval: Self.timeout)
+        var request = URLRequest(url: url)
+        // Not an argument of the initializer above: FoundationNetworking (Linux, so `mmc-sim`) does not hold to one
+        // given there, and waits the session's 60 s.
+        request.timeoutInterval = timeout
         request.httpMethod = method
         request.setValue(device.authorization(), forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
