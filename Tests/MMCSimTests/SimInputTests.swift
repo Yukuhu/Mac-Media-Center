@@ -181,6 +181,34 @@ import Testing
         #expect(received == [.readFailed])
     }
 
+    /// Whoever runs mmc-sim, such as a script, learns from its exit status that commands may have gone unread. Only the
+    /// process has one, so this runs the built program. Its standard input is a folder, which opens but cannot be read.
+    @Test func mmcSimFailsWhenItsStandardInputCannotBeRead() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mmc-sim-input-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let unreadable = open(folder.path, O_RDONLY)
+        try #require(unreadable >= 0)
+        defer { close(unreadable) }
+
+        let sim = Process()
+        sim.executableURL = try builtSim()
+        sim.arguments = ["--data-dir", folder.path, "--port", "0"]
+        sim.standardInput = FileHandle(fileDescriptor: unreadable, closeOnDealloc: false)
+        let output = Pipe()
+        sim.standardOutput = output
+        let (ends, end) = AsyncStream<Int32>.makeStream()
+        sim.terminationHandler = { end.yield($0.terminationStatus) }
+        try sim.run()
+        // An mmc-sim that went on instead is ended here, so that the test fails rather than hangs.
+        defer { if sim.isRunning { sim.terminate() } }
+
+        let status = await value(of: Task { await ends.first { _ in true } }, within: patience)
+        try #require(status == 1)
+        let printed = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(printed.hasSuffix(#"{"event":"error","message":"standard input could not be read"}"# + "\n"))
+    }
+
     @Test func aLineUpToTheLimitIsKeptAndALongerOneIsDroppedOnce() {
         var splitter = LineSplitter(maxLineBytes: 4)
         #expect(splitter.add("abcd\nabcde\nok\n") == [.line("abcd"), .lineTooLong, .line("ok")])
@@ -227,6 +255,17 @@ private func put(_ text: String, into descriptor: Int32) -> Bool {
     let bytes = Array(text.utf8)
     return bytes.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) } == bytes.count
 }
+
+/// The built mmc-sim, which the build puts into one folder with the tests: beside the program that runs them on Linux,
+/// beside their bundle on macOS.
+private func builtSim() throws -> URL {
+    let folders = [Bundle.main.bundleURL, Bundle(for: InTheTestBundle.self).bundleURL.deletingLastPathComponent()]
+    let places = folders.map { $0.appendingPathComponent("mmc-sim") }
+    return try #require(places.first { FileManager.default.isExecutableFile(atPath: $0.path) }, "not in \(folders)")
+}
+
+/// Leads `Bundle(for:)` to the tests' bundle.
+private final class InTheTestBundle {}
 
 private struct TimedOut: Error {}
 
