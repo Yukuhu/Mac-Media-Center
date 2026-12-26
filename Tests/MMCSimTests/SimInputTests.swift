@@ -66,10 +66,10 @@ import Testing
         let clock = ContinuousClock()
         let start = clock.now
         let prompter = SimPrompter(mode: .ignore, timeout: .milliseconds(300))
-        #expect(await prompter.approve(host: "h", deviceName: nil) == .timedOut)
-        let waited = clock.now - start
-        #expect(waited >= .milliseconds(300))
-        #expect(waited < .seconds(5))
+        let prompt = Task { await prompter.approve(host: "h", deviceName: nil) }
+        // How late it answers is up to the machine: only a prompt that never does fails here.
+        #expect(await value(of: prompt, within: patience) == .timedOut)
+        #expect(clock.now - start >= .milliseconds(300))
     }
 
     @Test func anIgnoredPromptEndsAsSoonAsItIsWithdrawn() async {
@@ -77,7 +77,7 @@ import Testing
         let prompter = SimPrompter(mode: .ignore, timeout: .seconds(3600))
         let prompt = Task { await prompter.approve(host: "h", deviceName: nil) }
         prompt.cancel()
-        #expect(await value(of: prompt, within: .seconds(30)) == .timedOut)
+        #expect(await value(of: prompt, within: patience) == .timedOut)
     }
 
     @Test(arguments: [
@@ -149,7 +149,7 @@ import Testing
         let (readEnd, writeEnd) = (ends[0], ends[1])
         defer { close(readEnd) }
         let lines = inputLines(from: readEnd)
-        let received = try await withinFiveSeconds {
+        let received = try await withinPatience {
             // Closed on every way out, a timeout included: the reader then ends instead of waiting for input forever.
             var writeOpen = true
             defer { if writeOpen { close(writeEnd) } }
@@ -173,7 +173,7 @@ import Testing
         try #require(descriptor >= 0)
         defer { close(descriptor) }
         let lines = inputLines(from: descriptor)
-        let received = try await withinFiveSeconds {
+        let received = try await withinPatience {
             var received: [InputItem] = []
             for await line in lines { received.append(line) }
             return received
@@ -230,14 +230,14 @@ private func put(_ text: String, into descriptor: Int32) -> Bool {
 
 private struct TimedOut: Error {}
 
-/// `body`'s result, or `TimedOut` after 5 s; `body` must end when cancelled.
-private func withinFiveSeconds<Value: Sendable>(
+/// `body`'s result, or `TimedOut` after `patience`; `body` must end when cancelled.
+private func withinPatience<Value: Sendable>(
     _ body: @escaping @Sendable () async -> Value
 ) async throws -> Value {
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask { await body() }
         group.addTask {
-            try await cancellableSleep(for: .seconds(5))
+            try await cancellableSleep(for: patience)
             throw TimedOut()
         }
         defer { group.cancelAll() }
@@ -249,7 +249,7 @@ private func withinFiveSeconds<Value: Sendable>(
 /// The value `task` ends with, or nil when it has not ended within `limit`. A test that a cancelled task ends at once
 /// then fails, rather than hanging the run, when the task ignores its cancel; and the limit is long enough that a busy
 /// runner, which can take seconds to schedule even a cancelled task, never reaches it.
-private func value<T: Sendable>(of task: Task<T, Never>, within limit: Duration) async -> T? {
+func value<T: Sendable>(of task: Task<T, Never>, within limit: Duration) async -> T? {
     let (ends, end) = AsyncStream<T?>.makeStream()
     let waiting = Task { end.yield(await task.value) }
     let timer = Task {

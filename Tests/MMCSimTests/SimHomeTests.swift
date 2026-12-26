@@ -581,7 +581,7 @@ import Testing
             try await sim.waitForHome("the prompt") { $0.prompt?.host == "10.0.0.7" }
             let prompt = try #require(sim.feed?.state.prompt)
             #expect(prompt.name == "Living Room Mac")
-            #expect(prompt.timeout == 5)
+            #expect(prompt.timeout == 60)
 
             sim.page(.answerPrompt(id: prompt.id, accept: true))
             try await sim.waitForLine("the hub's paired event") { $0 == #"{"event":"paired","host":"10.0.0.7"}"# }
@@ -876,9 +876,14 @@ private struct PageKey: Decodable, Equatable {
     }
 }
 
+/// How long a test waits for what must come. Only a failing test ever waits that long, so it says nothing about how
+/// fast mmc-sim is, and it is far longer than a test process on a shared machine gets no CPU for: up to 4 s at a time
+/// on CI's macOS runners.
+let patience: Duration = .seconds(30)
+
 private struct TimedOut: Error, CustomStringConvertible {
     let what: String
-    var description: String { "waited 5 s for \(what)" }
+    var description: String { "timed out waiting for \(what)" }
 }
 
 /// `SimCommand.serve` with a real hub, fed by `send` and `page`, and watched through its output, the home screen's
@@ -1015,7 +1020,8 @@ private final class Simulator: Sendable {
         try await wait(for: what) { self.reported.withLock { $0.map(done) ?? false } }
     }
 
-    /// Checks `done` now and after every change (a line, a page message, a message to Home Control), for at most 5 s.
+    /// Checks `done` now and after every change (a line, a page message, a message to Home Control), for at most
+    /// `patience`.
     func wait(for what: String, until done: @escaping @Sendable () -> Bool) async throws {
         let changes = changes
         try await withThrowingTaskGroup(of: Bool.self) { group in
@@ -1025,7 +1031,7 @@ private final class Simulator: Sendable {
                 return false
             }
             group.addTask {
-                try await cancellableSleep(for: .seconds(5))
+                try await cancellableSleep(for: patience)
                 return false
             }
             defer { group.cancelAll() }
@@ -1034,7 +1040,8 @@ private final class Simulator: Sendable {
     }
 }
 
-/// Runs `body` against `SimCommand.serve`, then quits it, waiting at most 5 s for it to end. Returns what `serve` did.
+/// Runs `body` against `SimCommand.serve`, then quits it, waiting at most `patience` for it to end. Returns what
+/// `serve` did.
 @discardableResult
 private func withSimulator(
     home: Bool, paired: Bool = false, tv: Bool = false, fixedVolume: Bool = false,
@@ -1046,9 +1053,9 @@ private func withSimulator(
     let clientKey = paired ? try store.pairNew() : nil
     // Without a home screen, as in mmc-sim, no page reads the feed.
     let feed = HomeStateFeed(home ? .simSample : .withoutHomeScreen)
-    // The TV's prompts last 5 s here, the longest any wait in these tests takes, and take the page's Allow at once, as
+    // The TV's prompts last 60 s here, longer than any wait in these tests takes, and take the page's Allow at once, as
     // `--prompt-arm 0` does: the page here is the test, which answers as soon as the prompt shows.
-    let tvPrompter = tv ? TVPairingPrompter(feed: feed, timeout: .seconds(5), armTime: .zero) : nil
+    let tvPrompter = tv ? TVPairingPrompter(feed: feed, timeout: .seconds(60), armTime: .zero) : nil
     let hub = ControlHub(
         name: "Test Mac", version: "0.1.0", store: store,
         prompter: tvPrompter ?? SimPrompter(mode: .accept, timeout: .seconds(1)) as any PairingPrompter)
@@ -1073,14 +1080,9 @@ private func withSimulator(
         throw error
     }
     sim.send(#"{"command":"quit"}"#)
-    return try await withThrowingTaskGroup(of: Bool.self) { group in
-        group.addTask { await serving.value }
-        group.addTask {
-            try await cancellableSleep(for: .seconds(5))
-            throw TimedOut(what: "mmc-sim to quit")
-        }
-        defer { group.cancelAll() }
-        guard let served = try await group.next() else { throw TimedOut(what: "mmc-sim to quit") }
-        return served
+    guard let served = await value(of: serving, within: patience) else {
+        serving.cancel()
+        throw TimedOut(what: "mmc-sim to quit")
     }
+    return served
 }
