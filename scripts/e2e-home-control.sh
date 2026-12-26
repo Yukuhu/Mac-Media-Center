@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Runs the real Home Control against mmc-sim on this machine: pairing and the control connection (checked on both
 # sides), pings both ways over that connection (the server's WebSocket pings and Home Control's own ping), a key and a
-# link (sent from Home Control, checked on the Mac), and the state the Mac reports and unpairing on the Mac (checked on
-# Home Control's dashboard). Each side's own tests only meet a fake written by the same author; this run is what
-# proves that TLS, framing and JSON agree between Home Control (Java) and the Mac side (Swift), and that Home Control's
-# WebSocket answers the server's pings. Both listen on loopback only, and Home Control's LAN discovery and every other
-# device module that reaches the LAN are switched off, so the run never touches other devices on the network.
+# link (sent from Home Control, checked on the Mac), the state the Mac reports (checked on Home Control) and unpairing
+# on the Mac (checked on both sides). Each side's own tests only meet a fake written by the same author; this run is
+# what proves that TLS, framing and JSON agree between Home Control (Java) and the Mac side (Swift), and that Home
+# Control's WebSocket answers the server's pings. Both listen on loopback only, and Home Control's LAN discovery and
+# every other device module that reaches the LAN are switched off, so the run never touches other devices on the
+# network.
+#
+# What Home Control knows of the Mac is read from GET /events, the stream its pages follow, and not from a page: the
+# stream names a status as Home Control's code does (CONNECTED), while a page shows words made for people, which change
+# (Home Control v0.26.0 turned CONNECTED into Connected).
 #
 # Usage: scripts/e2e-home-control.sh <home-control-checkout>
 #   The checkout must be Home Control v0.23.0 or later, which includes its pull request #288 with fixtures that step 1
@@ -35,9 +40,11 @@ SIM_IN=""
 SIM_OUT=""
 HC_PID=""
 CURL_PID=""
+EVENTS_PID=""
 BUILD_PID=""
 SIM_LOG=""
 HC_LOG=""
+HC_EVENTS=""
 
 log() {
     printf '%s\n' "$*"
@@ -86,8 +93,8 @@ fail() {
     exit 1
 }
 
-# Stops whatever runs (a request, the simulator, Home Control), then removes the temporary directory. Every step is
-# bounded, and a second signal cannot cut it short.
+# Stops whatever runs (a request, the event stream, the simulator, Home Control), then removes the temporary directory.
+# Every step is bounded, and a second signal cannot cut it short.
 cleanup() {
     local rc=$?
     set +e
@@ -95,6 +102,7 @@ cleanup() {
     trap '' INT TERM
     [[ -n $BUILD_PID ]] && kill -TERM "$BUILD_PID" 2>/dev/null
     [[ -n $CURL_PID ]] && kill -TERM "$CURL_PID" 2>/dev/null
+    [[ -n $EVENTS_PID ]] && kill -TERM "$EVENTS_PID" 2>/dev/null
     [[ -n $SIM_PID && -n $SIM_IN ]] && printf '%s\n' '{"command":"quit"}' 2>/dev/null 1>&"$SIM_IN"
     [[ -n $HC_PID ]] && kill -TERM "$HC_PID" 2>/dev/null
     if [[ -n $SIM_PID ]]; then
@@ -110,6 +118,7 @@ cleanup() {
         wait "$HC_PID" 2>/dev/null
     fi
     [[ -n $CURL_PID ]] && wait "$CURL_PID" 2>/dev/null
+    [[ -n $EVENTS_PID ]] && wait "$EVENTS_PID" 2>/dev/null
     if [[ -n $BUILD_PID ]]; then
         await_exit "$BUILD_PID" 30 || kill -KILL "$BUILD_PID" 2>/dev/null
         wait "$BUILD_PID" 2>/dev/null
@@ -126,13 +135,15 @@ trap '' PIPE
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/mmc-e2e.XXXXXX")"
 SIM_LOG="$TMP/sim.log"
 HC_LOG="$TMP/hc.log"
+HC_EVENTS="$TMP/hc-events.log"
 
 [[ -d $1 ]] || fail "no Home Control checkout at $1"
 HC="$(cd "$1" && pwd)"
 [[ -x $HC/gradlew ]] || fail "$HC has no gradlew: not a Home Control checkout"
 
 # Waits up to $1 seconds for an mmc-sim event that has every field of the JSON object $2, skipping other events; the
-# event's line is left in EVENT. Fails at once on an error event or when the simulator's output ends.
+# event's line is left in EVENT. Fails at once on an error event, when the control connection is lost or opened again
+# though that is not what $2 waits for, or when the simulator's output ends.
 EVENT=""
 await_event() {
     local timeout=$1 want=$2 line status remaining deadline=$((SECONDS + $1))
@@ -156,12 +167,12 @@ except ValueError:
     sys.exit(1)
 if not isinstance(got, dict):
     sys.exit(1)
-if got.get("event") == "error":
-    sys.exit(3)
-sys.exit(0 if all(got.get(key) == value for key, value in want.items()) else 1)' "$want" || status=$?
+if all(got.get(key) == value for key, value in want.items()):
+    sys.exit(0)
+sys.exit(3 if got.get("event") in ("disconnected", "connected", "error") else 1)' "$want" || status=$?
         case $status in
             0) EVENT=$line; return 0 ;;
-            3) fail "mmc-sim reported an error while waiting for $want: $line" ;;
+            3) fail "mmc-sim reported $line while waiting for $want" ;;
         esac
     done
 }
@@ -198,26 +209,38 @@ send_sim() {
     printf '%s\n' "$1" >&"$SIM_IN" || fail "could not write to mmc-sim: $1"
 }
 
-# Leaves in SPAN the text of the <span id="$1"> on the paired device's dashboard, or nothing when the page or the span
-# is missing.
-SPAN=""
-read_span() {
-    SPAN=""
-    rm -f "$TMP/page.html"
-    http --max-time 5 -o "$TMP/page.html" "$BASE/?device=$DEVICE_URL"
-    [[ -s $TMP/page.html ]] || return 0
-    SPAN="$(python3 -c 'import html, re, sys
-page = open(sys.argv[2], encoding="utf-8", errors="replace").read()
-id_ = re.escape(html.escape(sys.argv[1], quote=True))
-match = re.search(r"<span\b[^>]*\sid=\"" + id_ + r"\"[^>]*>([^<]*)</span>", page)
-print(html.unescape(match.group(1)) if match else "", end="")' "$1" "$TMP/page.html")" || SPAN=""
+# Follows Home Control's event stream into HC_EVENTS until cleanup, as an open page does: it begins with the state of
+# every device, and each change comes after it.
+follow_events() {
+    curl -sSfN --noproxy '*' "$BASE/events" >"$HC_EVENTS" {SIM_IN}>&- {SIM_OUT}<&- &
+    EVENTS_PID=$!
+}
+
+# Leaves in STATE the field $1 (status, currentApp) of the paired device's last state on the event stream, or nothing
+# when no state has come yet or it lacks the field.
+STATE=""
+read_state() {
+    alive "$EVENTS_PID" || fail "Home Control's event stream ended"
+    STATE="$(python3 -c 'import json, sys
+field, device, path = sys.argv[1:]
+state = {}
+# A blank line ends an event, so what follows the last one is still arriving.
+for event in open(path, encoding="utf-8", errors="replace").read().split("\n\n")[:-1]:
+    lines = [line.partition(":") for line in event.split("\n")]
+    if not any(key == "event" and value.strip() == "state" for key, _, value in lines):
+        continue
+    got = json.loads("\n".join(value for key, _, value in lines if key == "data"))
+    if got["deviceId"] == device:
+        state = got["state"]
+print(state.get(field) or "", end="")' "$1" "$DEVICE" "$HC_EVENTS")" ||
+        fail "Home Control's event stream has a state this script cannot read"
 }
 
 # For $1 seconds, fails as soon as mmc-sim reports the control connection lost or opened again (any other event is
-# logged and skipped), or the dashboard's <span id="$2"> stops reading $3. Paced by the timed reads of the simulator's
-# output; bounded by the request timeouts of the dashboard reads.
+# logged and skipped), or the paired device's $2 is no longer $3 in Home Control. Paced by the timed reads of the
+# simulator's output.
 await_steady() {
-    local duration=$1 span=$2 want=$3 line status deadline=$((SECONDS + $1))
+    local duration=$1 field=$2 want=$3 line status deadline=$((SECONDS + $1))
     while (( SECONDS < deadline )); do
         if IFS= read -r -t 0.25 -u "$SIM_OUT" line; then
             printf '%s\n' "$line" >>"$SIM_LOG"
@@ -234,24 +257,23 @@ sys.exit(3 if isinstance(got, dict) and got.get("event") in ("disconnected", "co
             status=$?
             (( status > 128 )) || fail "mmc-sim's output ended while the connection should have stayed up"
         fi
-        read_span "$span"
-        [[ $SPAN == "$want" ]] ||
-            fail "the dashboard's #$span showed '$SPAN' instead of '$want' while the connection should have stayed up"
+        read_state "$field"
+        [[ $STATE == "$want" ]] ||
+            fail "Home Control's $field was '$STATE' instead of '$want' while the connection should have stayed up"
     done
-    log "  dashboard: #$span showed $want for ${duration}s, and mmc-sim saw no disconnect"
+    log "  Home Control: $field was $want for ${duration}s, and mmc-sim saw no disconnect"
 }
 
-# Waits up to $1 seconds until the dashboard's <span id="$2"> reads exactly $3.
-await_span() {
-    local timeout=$1 span=$2 want=$3 got deadline=$((SECONDS + $1))
+# Waits up to $1 seconds until the paired device's $2 is exactly $3 in Home Control.
+await_state() {
+    local timeout=$1 field=$2 want=$3 deadline=$((SECONDS + $1))
     while :; do
-        read_span "$span"
-        got=$SPAN
-        if [[ $got == "$want" ]]; then
-            log "  dashboard: #$span shows $got"
+        read_state "$field"
+        if [[ $STATE == "$want" ]]; then
+            log "  Home Control: $field is $STATE"
             return 0
         fi
-        (( SECONDS < deadline )) || fail "the dashboard's #$span did not show '$want' within ${timeout}s (it shows '$got')"
+        (( SECONDS < deadline )) || fail "Home Control's $field was not '$want' within ${timeout}s (it is '$STATE')"
         sleep 0.25
     done
 }
@@ -354,38 +376,41 @@ log "  $BASE (Mac port $SIM_PORT)"
 
 # 5. Pair from Setup: Home Control dials the simulator, which accepts the prompt; then Home Control connects.
 log "== pairing"
-# Home Control waits up to its pairing timeout (60 s) for the Mac's answer.
-http -S --max-time 75 -o "$TMP/prompt-pair.html" -w '%{http_code} %{redirect_url}' \
+# Home Control waits up to its pairing timeout (60 s) for the Mac's answer, then redirects to the new device's
+# dashboard. When it did not pair, Setup's page says why: the answer itself before v0.26.0, and since then the page a
+# redirect leads to, which says it once, to the browser session that asked. So the redirect is followed with its cookie.
+http -S --max-time 75 -L -b '' -o "$TMP/prompt-pair.html" -w '%{http_code} %{url_effective}' \
     --data-urlencode adapter=mac --data-urlencode host=127.0.0.1 --data-urlencode 'name=E2E Mac' \
     "$BASE/setup/prompt-pair"
 code=${HTTP_OUT%% *}
 location=${HTTP_OUT#* }
-if [[ $code != 30[12378] ]]; then
-    reason="$(python3 -c 'import html, re, sys
-match = re.search(r"<p class=\"error\"[^>]*>([^<]*)</p>", open(sys.argv[1], encoding="utf-8", errors="replace").read())
-print(html.unescape(match.group(1)) if match else "", end="")' "$TMP/prompt-pair.html" 2>/dev/null || true)"
-    fail "POST /setup/prompt-pair answered $code, not a redirect${reason:+ (Setup says: $reason)}"
-fi
 DEVICE="$(python3 -c 'import sys, urllib.parse
 url = urllib.parse.urlsplit(sys.argv[1])
 ids = urllib.parse.parse_qs(url.query).get("device", [])
 if url.path != "/" or len(ids) != 1 or not ids[0]:
     sys.exit(1)
-print(ids[0])' "$location")" || fail "POST /setup/prompt-pair redirected to $location, not /?device=<id>"
-# The id as it goes into a path segment or a query value.
+print(ids[0])' "$location")" || {
+    reason="$(python3 -c 'import html, re, sys
+match = re.search(r"<p class=\"error\"[^>]*>([^<]*)</p>", open(sys.argv[1], encoding="utf-8", errors="replace").read())
+print(html.unescape(match.group(1)) if match else "", end="")' "$TMP/prompt-pair.html" 2>/dev/null || true)"
+    fail "POST /setup/prompt-pair led to $location ($code), not to /?device=<id>${reason:+ (Setup says: $reason)}"
+}
+[[ $code == 200 ]] || fail "the paired device's dashboard answered $code, not 200"
+# The id as it goes into a path segment.
 DEVICE_URL="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$DEVICE")"
-log "  redirected to /?device=$DEVICE_URL"
+log "  paired as $DEVICE"
 await_event 10 '{"event":"promptShown"}'
 await_event 10 '{"event":"paired"}'
 await_event 10 '{"event":"connected"}'
-await_span 10 "status-$DEVICE" CONNECTED
+follow_events
+await_state 10 status CONNECTED
 
 # 6. Pings cross the wire both ways. The simulator closes a connection that sends nothing for SERVER_IDLE_TIMEOUT
 # seconds, so staying connected across about ten of its pings means Home Control's WebSocket answered them. Home Control
 # drops a connection whose ping goes unanswered for LIVENESS_TIMEOUT seconds, so the two of its pings in the window
 # show that the Mac side answers those.
 log "== liveness"
-await_steady 10 "status-$DEVICE" CONNECTED
+await_steady 10 status CONNECTED
 
 # 7. A key from the remote reaches the Mac.
 log "== key"
@@ -403,14 +428,16 @@ http -S --max-time 10 -o "$TMP/response.txt" -w '%{http_code}' --data-urlencode 
 log "  Home Control: $(response)"
 await_event 10 '{"event":"openLink","uri":"https://www.youtube.com/watch?\u2026"}'
 
-# 9. The state the Mac reports shows on the dashboard. No nowPlaying: its title would replace the current app.
+# 9. The state the Mac reports reaches Home Control.
 log "== state"
 send_sim '{"command":"state","currentApp":"youtube","power":"on"}'
-await_span 10 "app-$DEVICE" youtube
+await_state 10 currentApp youtube
 
-# 10. Forgetting Home Control on the Mac shows as unpaired.
+# 10. Forgetting Home Control on the Mac closes the connection, and Home Control knows that it has to pair again.
 log "== unpair"
 send_sim '{"command":"unpair"}'
-await_span 15 "status-$DEVICE" UNPAIRED
+await_event 10 '{"event":"unpaired"}'
+await_event 10 '{"event":"disconnected"}'
+await_state 15 status UNPAIRED
 
 log "e2e ok"

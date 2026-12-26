@@ -459,9 +459,10 @@ and `failed` refusals; v0.22.0 fails the fixture check.
   script pairs from Home Control's Setup and keeps the control connection up for 10 seconds while `mmc-sim` pings every
   second and closes a connection that is silent for 2.5 seconds. Home Control pings only every 4 seconds, so this
   proves that its WebSocket answers the server's pings, and its own pings prove that `mmc-sim` answers them. The script
-  then sends a key and a link, reports state and unpairs, and checks each step on both sides. It prints `e2e ok` when
-  every step passed. It needs bash 4.1 or later, Java 25, Swift, `python3` and `curl`. `MMC_SIM_ARGS` passes extra
-  `mmc-sim` options, for example `--pairing decline`, to try a failure path.
+  then sends a key and a link, reports state and unpairs, and checks that each arrives on the other side. What Home
+  Control knows of the Mac it reads from Home Control's event stream, not from its pages, whose words change. It prints
+  `e2e ok` when every step passed. It needs bash 4.1 or later, Java 25, Swift, `python3` and `curl`. `MMC_SIM_ARGS`
+  passes extra `mmc-sim` options, for example `--pairing decline`, to try a failure path.
 
 ## Legal
 

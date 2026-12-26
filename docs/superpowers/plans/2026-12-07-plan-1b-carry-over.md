@@ -70,7 +70,14 @@ Setup and not only a 302, and to stop a build when it gets a signal. Those chang
 ShellCheck 0.9 and 0.12, the fixture check against Home Control's `main`, and each of the fixture check's three exit
 statuses by hand: that machine had no Swift, so the end-to-end run itself was not.
 
-- `scripts/e2e-home-control.sh`, outside its liveness step: `await_event` silently skips `disconnected`.
+The run was made up for on 2026-12-26, against Home Control v0.23.0 and v0.27.2, whose code its `main` still had. Until
+then the script had failed at the pairing step with every Home Control since v0.26.0, whose dashboard shows "Connected"
+where the script waited for `CONNECTED`. It now reads the device's state from Home Control's event stream, which names
+it as the code does, and passes with both versions; it fails when the Mac declines the pairing, and when an unpairing
+does not arrive. `await_event` no longer skips a lost connection: outside the liveness step, too, a `disconnected` that
+no step waits for fails the run. Home Control's jars and Java came from container images, so the script's own build of
+Home Control was not part of those runs.
+
 - `MMC_SIM_ARGS` was never requested.
 - The openLink check cannot prove that the query reached the Mac.
 - There is a race for the free port.
