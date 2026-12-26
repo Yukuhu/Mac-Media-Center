@@ -32,6 +32,13 @@ struct JellyfinSignInSetup {
     var signedIn: JellyfinSignedIn?
 }
 
+extension JellyfinSignInTiming {
+    /// For a sign-in that a test takes through its steps: it asks every 10 ms, and no other time runs out meanwhile,
+    /// however little CPU the test process gets.
+    static let patient = JellyfinSignInTiming(
+        poll: .milliseconds(10), limit: .seconds(300), homeControlAnswer: .seconds(300), outage: .seconds(300))
+}
+
 /// A Boolean the test sets and a platform closure reads.
 final class Flag: Sendable {
     private let state = Mutex(false)
@@ -167,13 +174,10 @@ final class Connection: Sendable {
 
 /// The times and the file of the feed's requests and warm start (docs/superpowers/specs/2026-12-10-home-feed-part-2-design.md).
 struct FeedOptions {
-    var previewTimeout: Duration = .seconds(5)
-    var refreshTimeout: Duration = .seconds(15)
     var refreshInterval: Duration = .seconds(60)
     var cache: HomeFeedCache?
-    var warmTimeout: Duration = .seconds(15)
-    /// Waits out the play's, the preview's, the refresh's and the warm start's times instead of the clock, such as a
-    /// `ManualSleeper`'s `sleep`.
+    /// Waits out the play's, the preview's, the refresh's and the warm start's times, such as a `ManualSleeper`'s
+    /// `sleep`; nil when none of them is to run out.
     var feedSleep: (@Sendable (Duration) async throws -> Void)?
     /// Awaited once Home Control has been sent a `play`, before the host shows its spinner.
     var playSent: (@Sendable (PlayRequest) async -> Void)?
@@ -231,6 +235,9 @@ final class HostHarness: Sendable {
     let checks = ChecksBox()
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
+    /// Waits out a pairing prompt's time and, unless a test brings its own, those of the feed. Nothing ends these
+    /// sleeps but their cancelling, so none of the times runs out in a test that is not about it.
+    private let endless = ManualSleeper()
     /// Whether the Jellyfin page is dead: not usable as it was left, whatever the host asks.
     let jellyfinPageDead = Flag()
     /// While set, the platform's answer whether the Jellyfin page is usable waits until the test ends it with
@@ -255,8 +262,7 @@ final class HostHarness: Sendable {
     init(
         store: MemoryStore, pairedKey: Bool, registry custom: ServiceRegistry? = nil, jellyfin: JellyfinServer? = nil,
         jellyfinSignIn: JellyfinSignInSetup? = nil, artwork: (any ArtworkFetcher)? = nil,
-        playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(),
-        prompt: PromptTiming = PromptTiming()
+        feedOptions: FeedOptions = FeedOptions(), prompt: PromptTiming = PromptTiming()
     ) throws {
         let registry = try custom ?? ServiceRegistry.bundled()
         clientKey = pairedKey ? try store.pairNew() : nil
@@ -267,7 +273,8 @@ final class HostHarness: Sendable {
         }
         let feed = HomeStateFeed(start)
         let prompter = TVPairingPrompter(
-            feed: feed, timeout: .seconds(5), armTime: prompt.armTime, wakeArmTime: prompt.wakeArmTime, now: prompt.now)
+            feed: feed, timeout: .seconds(60), armTime: prompt.armTime, wakeArmTime: prompt.wakeArmTime,
+            now: prompt.now, sleep: { [endless] in try await endless.sleep(for: $0) })
         let hub = ControlHub(name: "Test Mac", version: "0.1.0", store: store, prompter: prompter)
         let log = Watched<[Record]>([])
         self.log = log
@@ -331,9 +338,8 @@ final class HostHarness: Sendable {
             jellyfin: jellyfin, jellyfinSignedIn: jellyfinSignIn?.signedIn, jellyfinDevice: jellyfinSignIn?.device,
             jellyfinAPI: jellyfinSignIn?.api, jellyfinTiming: jellyfinSignIn?.timing ?? .standard,
             idleSleep: { [idleSleeper] duration in try await idleSleeper.sleep(for: duration) },
-            artworkFetcher: artwork, playTimeout: playTimeout, previewTimeout: feedOptions.previewTimeout,
-            refreshTimeout: feedOptions.refreshTimeout, refreshInterval: feedOptions.refreshInterval,
-            feedCache: feedOptions.cache, warmTimeout: feedOptions.warmTimeout, feedSleep: feedOptions.feedSleep,
+            artworkFetcher: artwork, refreshInterval: feedOptions.refreshInterval, feedCache: feedOptions.cache,
+            feedSleep: feedOptions.feedSleep ?? { [endless] in try await endless.sleep(for: $0) },
             playSent: feedOptions.playSent)
         // Runs while the feed is locked: it keeps the message, and never reads the feed.
         subscription = feed.subscribe { message in feedLog.update { $0.append(message) } }
@@ -371,7 +377,7 @@ final class HostHarness: Sendable {
     /// Waits, at most `timeout`, until every message the pages were sent satisfies `done`. `done` runs under the log's
     /// lock: it must use its argument, never `pageMessages`.
     func waitForPageMessages(
-        _ what: String, timeout: Duration = .seconds(5), until done: @escaping @Sendable ([String]) -> Bool
+        _ what: String, timeout: Duration = patience, until done: @escaping @Sendable ([String]) -> Bool
     ) async throws {
         try await feedLog.wait(for: what, timeout: timeout, until: done)
     }
@@ -419,12 +425,12 @@ final class HostHarness: Sendable {
 func withHost(
     store: MemoryStore = MemoryStore(), pairedKey: Bool = false, registry: ServiceRegistry? = nil,
     jellyfin: JellyfinServer? = nil, jellyfinSignIn: JellyfinSignInSetup? = nil,
-    artwork: (any ArtworkFetcher)? = nil, playTimeout: Duration = .seconds(15), feedOptions: FeedOptions = FeedOptions(),
+    artwork: (any ArtworkFetcher)? = nil, feedOptions: FeedOptions = FeedOptions(),
     prompt: PromptTiming = PromptTiming(), _ body: (HostHarness) async throws -> Void
 ) async throws {
     let harness = try HostHarness(
         store: store, pairedKey: pairedKey, registry: registry, jellyfin: jellyfin, jellyfinSignIn: jellyfinSignIn,
-        artwork: artwork, playTimeout: playTimeout, feedOptions: feedOptions, prompt: prompt)
+        artwork: artwork, feedOptions: feedOptions, prompt: prompt)
     let running = Task { await harness.host.run() }
     defer { running.cancel() }
     try await body(harness)

@@ -512,10 +512,10 @@ private func value<T: Sendable>(of task: Task<T, Never>, within limit: Duration)
 }
 
 /// What `asking` decides without a prompt's time running out: a prompt that shows instead, which would wait for the
-/// test's sleeper, is withdrawn after 5 s, and then reads as timed out.
+/// test's sleeper, is withdrawn after `patience`, and then reads as timed out.
 private func decision(of asking: Task<PairingDecision, Never>) async -> PairingDecision {
     let withdraw = Task {
-        try await cancellableSleep(for: .seconds(5))
+        try await cancellableSleep(for: patience)
         asking.cancel()
     }
     defer { withdraw.cancel() }

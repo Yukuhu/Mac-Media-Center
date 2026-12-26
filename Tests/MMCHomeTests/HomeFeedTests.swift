@@ -82,8 +82,8 @@ final class StubArtwork: ArtworkFetcher {
     }
 }
 
-/// Artwork whose every fetch waits until the test lets its link go (or 5 s). It notes the fetches started and how many
-/// ran at once, and answers nothing to a fetch whose task was cancelled, as URLSession would.
+/// Artwork whose every fetch waits until the test lets its link go (or for `longestHold`). It notes the fetches started
+/// and how many ran at once, and answers nothing to a fetch whose task was cancelled, as URLSession would.
 final class HeldArtwork: ArtworkFetcher {
     struct State: Sendable {
         var started: [String] = []
@@ -111,7 +111,7 @@ final class HeldArtwork: ArtworkFetcher {
             state.running += 1
             state.most = max(state.most, state.running)
         }
-        try? await state.wait(for: "\(link) to be let go") { $0.released.contains(link) }
+        try? await state.wait(for: "\(link) to be let go", timeout: longestHold) { $0.released.contains(link) }
         let cancelled = Task.isCancelled
         state.update { state in
             state.running -= 1

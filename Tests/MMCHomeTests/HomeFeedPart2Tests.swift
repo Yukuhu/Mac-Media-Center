@@ -351,9 +351,10 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
         try await withFolder { folder in
             let cache = HomeFeedCache(directory: folder)
             cache.save(try snapshot(rows))
+            let sleeper = ManualSleeper()
             var options = FeedOptions()
             options.cache = cache
-            options.warmTimeout = .milliseconds(200)
+            options.feedSleep = { try await sleeper.sleep(for: $0) }
             try await withHost(pairedKey: true, feedOptions: options) { host in
                 // A Home Control that sends no rows: none show.
                 let quiet = try await connectHomeControl(host, features: ["control.v1"])
@@ -361,15 +362,10 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
                 #expect(host.host.feed.state.rails.isEmpty)
                 await host.host.hub.closed(quiet.id)
                 try await host.wait(for: "disconnected") { $0.contains(.event(.hub(.disconnected))) }
-                // One that does, but sends no snapshot in time: the kept rows show, then go. They may have gone already
-                // when this looks, so any state with them counts, and then the last one without.
+                // One that does, but sends no snapshot in time: the kept rows show, then go.
                 _ = try await connectHomeControl(host)
-                try await host.waitForPageMessages("the kept rows") { messages in
-                    messages.contains { message in
-                        guard let state = try? JSONTree.parse(message), state["type"] == "state" else { return false }
-                        return state["rails"]?[0]?["key"] == "jellyfin.resume"
-                    }
-                }
+                try await host.waitForState("the kept rows") { $0["rails"]?[0]?["key"] == "jellyfin.resume" }
+                #expect(try await sleeper.advance() == .seconds(15))
                 try await host.waitForState("no rows") { $0["rails"] == [] }
             }
         }

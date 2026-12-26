@@ -5,10 +5,10 @@ import Testing
 /// Asking about a page that may hang (docs/superpowers/specs/2026-12-09-power-display-volume-design.md, W14).
 @Suite struct PageAnswerTests {
     @Test func anAnswerInTimeIsTheAnswer() async {
-        let playback = await PageAnswer.within(.seconds(5)) { SurfacePlayback.playing }
+        let playback = await PageAnswer.within(patience) { SurfacePlayback.playing }
         #expect(playback == .some(.playing))
         // What the page has not got is an answer too, and no late one.
-        let nothing = await PageAnswer.within(.seconds(5)) { SurfacePlayback.none }
+        let nothing = await PageAnswer.within(patience) { SurfacePlayback.none }
         #expect(nothing == .some(SurfacePlayback.none))
     }
 
@@ -24,7 +24,7 @@ import Testing
         #expect(!heard.value)
         _ = try await page.advance()
         try await heard.wait(for: "the late answer") { $0 }
-        let next = await PageAnswer.within(.seconds(5)) { SurfacePlayback.paused }
+        let next = await PageAnswer.within(patience) { SurfacePlayback.paused }
         #expect(next == .some(.paused))
     }
 }

@@ -133,10 +133,10 @@ struct JellyfinServerTests {
             json: Data(
                 #"{"version":1,"apps":[{"id":"jellyfin","name":"Jellyfin","icon":"library","link":"mmc:jellyfin"}]}"#
                     .utf8))
+        var timing = JellyfinSignInTiming.patient
+        timing.poll = .milliseconds(200)
         let setup = JellyfinSignInSetup(
-            device: try testDevice(), api: URLSessionJellyfinAPI(),
-            timing: JellyfinSignInTiming(poll: .milliseconds(200), limit: .seconds(4), homeControlAnswer: .seconds(4)),
-            signedIn: nil)
+            device: try testDevice(), api: URLSessionJellyfinAPI(), timing: timing, signedIn: nil)
         try await withHost(pairedKey: true, registry: registry, jellyfinSignIn: setup) { host in
             let control = await host.connect(from: "127.0.0.1")
             await host.host.hub.received(helloPairedJellyfin(try #require(host.clientKey)), from: control.id)

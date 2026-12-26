@@ -28,10 +28,10 @@ import Testing
     /// of its 32 MiB and one more, then holds the connection and writes nothing more, so only the fetcher can end it:
     /// it hangs up on that byte, or it waits for more and the server sees no hang-up. A server that wrote on would not
     /// do: the transport reads ahead of the fetcher by however far the fetcher's turns lag, not by any fixed amount.
+    ///
+    /// A fetcher that waited for more would end the connection itself at its own timeout, counted from the last byte.
+    /// That is set to come only after the wait for the hang-up (`patience`) has run out.
     @Test func anImageThatGoesOnPastTheLimitIsCutOffThere() async throws {
-        // A fetcher that waited for more would end the connection itself at its own timeout, counted from the last
-        // byte; that must come after the wait for the hang-up (at most 5 s) has run out.
-        try #require(ArtworkPolicy.timeout > .seconds(5))
         let answers: [String: ArtworkServer.Answer] = [
             "/endless.png": .init(
                 headers: ["Content-Type: image/png"], start: tinyPNG, size: 32 << 20,
@@ -39,7 +39,7 @@ import Testing
         ]
         try await withArtworkServer(answers) { server in
             let url = server.url("/endless.png")
-            let image = Task { await URLSessionArtworkFetcher().image(at: url) }
+            let image = Task { await URLSessionArtworkFetcher(timeout: patience * 4).image(at: url) }
             try await server.whenWritten(ArtworkPolicy.maxBytes + 1, of: "/endless.png")
             let written = try await server.whenOver("/endless.png")
             #expect(written == ArtworkPolicy.maxBytes + 1)
@@ -158,8 +158,9 @@ final class ArtworkServer: Sendable {
         URL(string: "http://127.0.0.1:\(port)\(path)")!
     }
 
-    /// Returns once the socket took `count` bytes of `path`'s body, or its connection is closed: at most 5 s for each
-    /// MiB, so a slow transfer is waited for as long as it moves. (The 4 MiB of a test took up to 6.3 s on macOS CI.)
+    /// Returns once the socket took `count` bytes of `path`'s body, or its connection is closed: at most `patience` for
+    /// each MiB, so a slow transfer is waited for as long as it moves. (The 4 MiB of a test took up to 6.3 s on macOS
+    /// CI.)
     func whenWritten(_ count: Int, of path: String) async throws {
         var reached = 0
         while reached < count {
@@ -171,7 +172,7 @@ final class ArtworkServer: Sendable {
         }
     }
 
-    /// The bytes of `path`'s body the socket took, once its connection is closed; at most 5 s.
+    /// The bytes of `path`'s body the socket took, once its connection is closed.
     func whenOver(_ path: String) async throws -> Int {
         try await served.wait(for: "\(path)'s connection to close") { $0[path]?.over == true }
         return served.value[path]?.written ?? 0

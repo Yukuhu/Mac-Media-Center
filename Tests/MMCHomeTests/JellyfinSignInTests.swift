@@ -20,10 +20,6 @@ private func device() throws -> JellyfinDevice {
     try #require(JellyfinDevice(id: deviceId, name: "Living Room Mac", appVersion: "0.1.0"))
 }
 
-/// Short enough for a test, long enough that a poll never outruns a test's own steps.
-private let testTiming = JellyfinSignInTiming(
-    poll: .milliseconds(10), limit: .seconds(4), homeControlAnswer: .milliseconds(400))
-
 /// Jellyfin's Quick Connect, as a test drives it: each request started gets the next code, and is approved when the
 /// test says so.
 final class StubJellyfin: JellyfinAPI {
@@ -120,7 +116,7 @@ private final class HeldJellyfin: JellyfinAPI {
         requests.update { $0.append(request) }
         // A task of its own, because this one may be cancelled.
         let waiting = Task { [answers] in
-            try? await answers.wait(for: "an answer to \(request)", timeout: .seconds(60)) { $0[request] != nil }
+            try? await answers.wait(for: "an answer to \(request)", timeout: longestHold) { $0[request] != nil }
             return answers.value[request]
         }
         try (await waiting.value ?? .failure(.unreadable)).get()
@@ -161,8 +157,10 @@ private func jellyfinRegistry() throws -> ServiceRegistry {
             """#.utf8))
 }
 
-private func setup(_ api: StubJellyfin, signedIn: JellyfinSignedIn? = nil) throws -> JellyfinSignInSetup {
-    JellyfinSignInSetup(device: try device(), api: api, timing: testTiming, signedIn: signedIn)
+private func setup(
+    _ api: StubJellyfin, timing: JellyfinSignInTiming = .patient, signedIn: JellyfinSignedIn? = nil
+) throws -> JellyfinSignInSetup {
+    JellyfinSignInSetup(device: try device(), api: api, timing: timing, signedIn: signedIn)
 }
 
 /// Connects a Home Control that says hello with `features` and names the server.
@@ -250,7 +248,12 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
 
     @Test func homeControlsSilenceLeavesTheCodeToBeApprovedElsewhere() async throws {
         let api = StubJellyfin()
-        try await withHost(pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api)) { host in
+        // The one time that runs out here.
+        var timing = JellyfinSignInTiming.patient
+        timing.homeControlAnswer = .milliseconds(100)
+        try await withHost(
+            pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api, timing: timing)
+        ) { host in
             let control = try await connectHomeControl(host)
             host.page(.open(appID: "jellyfin"))
             _ = try await control.next("jellyfinQuickConnect")
