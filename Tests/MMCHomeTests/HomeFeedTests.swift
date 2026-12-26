@@ -390,8 +390,10 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
         // Home Control answers as soon as it hears the play, which can be before the host shows the spinner: here,
         // while the host waits at the gate between sending the play and the spinner.
         let gate = Gate()
+        let sleeper = ManualSleeper()
         var options = FeedOptions()
         options.playSent = { _ in await gate.pass() }
+        options.feedSleep = { try await sleeper.sleep(for: $0) }
         try await withHost(pairedKey: true, feedOptions: options) { host in
             let control = try await connectHomeControl(host)
             let id = try await feedRows(host, from: control)
@@ -406,6 +408,11 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
             try await host.wait(for: "Settings shown") { $0.contains(.event(.screen(.settings))) }
             #expect(host.host.feed.state.pendingPlay == nil)
             #expect(!host.pageMessages.contains { $0.contains(#""pendingPlay":"\#(id)""#) })
+            // Nor does the time to wait for an answer begin: nothing waits.
+            await #expect(throws: WaitTimedOut.self) {
+                try await sleeper.waitForPending(1, timeout: .milliseconds(300))
+            }
+            #expect(sleeper.started == 0)
         }
     }
 
