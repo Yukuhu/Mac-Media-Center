@@ -162,7 +162,7 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
     weight across the arrow, a page written right to left, controls laid over others (every stop reached from every
     other), and coming into the view from its edge.
   - The placeholder is there once.
-- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (45 tests, no mmc-sim): fixture pages served through
+- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (51 tests, no mmc-sim): fixture pages served through
   `page.route`, every other request refused, the script added with the fixed list written in, and real key presses.
   - On the skipped hosts Playwright loads the script all the same: the mark is set there, and the script's own check
     of the host stops it (the second guard, G13).
@@ -282,7 +282,20 @@ Where one changes a line the owner approved above, it says so.
     the page's start, or past an edge the page cannot be scrolled to, is no stop; one the page can be scrolled to is.
   - Not covered: something else, neither in it nor around it nor its label, lies on its middle and on four points
     around it, such as a sticky header, a cookie bar, or an open menu's panel. This is looked at for the pick only, and
-    the next is picked (20 at most).
+    the next is picked. After 20 such picks, everything on screen that is covered is dropped at once: under a layer over
+    the whole page that the page does not mark as modal (a consent wall, G8), the arrows reach the layer's buttons
+    however many links it covers.
+    - Not where one of the 20 lies past the edge of a box that scrolls and holds the focus, which is in sight: a long
+      menu's entries past its box's edge lie over the page, and count as covered too. The key goes to the browser then,
+      which scrolls the box, and a later arrow goes on in it. With fewer than 20 of them on screen, the arrow passes
+      over them.
+  - One off the screen is looked at once it is scrolled into the view. If a layer then lies over it (a consent wall, or
+    the backdrop behind its dialog, in an open shadow root too), no scrolling gets it out from under there. The focus
+    and the scrolling are taken back, and that arrow looks no further than the screen: so the arrows stay on the layer.
+    - A layer is anything about as large as the view: it leaves at most an eighth of it free at each edge, for a scroll
+      bar or the page's header.
+    - Anything smaller over it leaves it a stop: a card's own link laid over the whole card, or a side menu or a row's
+      first column that stays put while the row slides under it.
 - **G8, where it looks.** The walk goes into open shadow roots; what lies in a closed one is out of its reach. While a
   modal dialog is open, only what is in it counts, a dialog opened modal in a shadow root too (Material's
   `md-dialog`). While a layer the page marks with `aria-modal="true"` (a consent wall, a lightbox) holds a candidate on

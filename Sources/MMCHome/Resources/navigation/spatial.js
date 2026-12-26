@@ -226,6 +226,8 @@ globalThis.mmcNavigationLoaded = true;
   const createElement = methodOf(Document.prototype, 'createElement');
   const createRange = methodOf(Document.prototype, 'createRange');
   const queryAll = methodOf(Document.prototype, 'querySelectorAll');
+  const elementAt = methodOf(Document.prototype, 'elementFromPoint');
+  const elementsAt = methodOf(Document.prototype, 'elementsFromPoint');
   const listen = methodOf(EventTarget.prototype, 'addEventListener');
   const childrenOf = getterOf(Element.prototype, 'children');
   const firstChildOf = getterOf(Element.prototype, 'firstElementChild');
@@ -280,9 +282,16 @@ globalThis.mmcNavigationLoaded = true;
   const MIN_SIZE = 2;
   /** At most this many elements inside a candidate are looked at for its rect (`rectOf`). */
   const MAX_INSIDE = 50;
-  /** At most this many picks per arrow, and of them at most this many the page refuses the focus to. */
-  const MAX_TRIES = 20;
+  /**
+   * After this many picks of an arrow that something covers, all that is covered is dropped at once: a layer over the
+   * page (a consent wall) can cover hundreds of links, and a pick reads every candidate. Not in a box that scrolls
+   * (`pastEdge`).
+   */
+  const MAX_COVERED = 20;
+  /** At most this many picks per arrow the page refuses the focus to. */
   const MAX_REFUSED = 3;
+  /** A layer over the page may leave this part of the view free at each edge, for a scroll bar or the page's header. */
+  const LEFT_FREE = 1 / 8;
   /** The ring's width in CSS pixels: 0.25rem at the browser's own text size, whatever the page sets for its text. */
   const RING_WIDTH = 4;
 
@@ -366,17 +375,35 @@ globalThis.mmcNavigationLoaded = true;
     const rects = found.map((candidate) => candidate.rect);
     // The pick is looked at before the focus goes there: one that something else covers (a sticky header, a cookie
     // bar, an open menu's panel) is dropped, as is one that will not take the focus, and the next is picked.
+    const hidden = [];
     let refused = 0;
-    for (let tries = 0; tries < MAX_TRIES && refused < MAX_REFUSED; tries += 1) {
+    while (refused < MAX_REFUSED) {
       const index = choose(found, rects, direction, view, active);
       if (index < 0) return false;
-      const { element } = found[index];
+      const { element, rect } = found[index];
       rects[index] = null;
-      if (covered(element, found[index].rect, view)) continue;
-      if (!focus(element)) {
+      if (covered(element, rect, view)) {
+        hidden.push(found[index]);
+        if (hidden.length === MAX_COVERED) {
+          // A long menu's other entries lie past the edge of its box, over the page: the browser scrolls to them.
+          if (pastEdge(hidden, active) && !covered(active, boxOf(active), view)) return false;
+          drop(found, rects, (candidate) => covered(candidate.element, candidate.rect, view));
+        }
+        continue;
+      }
+      const takeBack = focus(element);
+      if (takeBack === null) {
         refused += 1;
         continue;
       }
+      // One off the screen could not be looked at before. Under a layer over the page (a consent wall) it is no stop,
+      // nor is anything else that would have to be scrolled there.
+      if (!intersects(rect, view) && underLayer(element, view)) {
+        takeBack();
+        drop(found, rects, (candidate) => !intersects(candidate.rect, view));
+        continue;
+      }
+      focused = element;
       try {
         showRing();
       } catch {
@@ -385,6 +412,32 @@ globalThis.mmcNavigationLoaded = true;
       return true;
     }
     return false;
+  }
+
+  /** Whether one of `candidates` lies past the edge of a box that scrolls and holds `active` too. */
+  function pastEdge(candidates, active) {
+    const boxes = boxesAround(active);
+    return candidates.some(({ element, rect }) =>
+      boxesAround(element).some((box) => boxes.includes(box) && !intersects(rect, boxOf(box))),
+    );
+  }
+
+  /** The boxes around `element` that scroll, without the page's own. */
+  function boxesAround(element) {
+    const boxes = [];
+    for (let node = element; node && node !== pageBody() && node !== pageRoot(); node = around(node)) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      const { overflowX, overflowY } = getComputedStyle(node);
+      if (/auto|scroll/.test(overflowX + overflowY)) boxes.push(node);
+    }
+    return boxes;
+  }
+
+  /** Takes the candidates for which `match` holds out of `rects`, so that no arrow picks them. */
+  function drop(found, rects, match) {
+    found.forEach((candidate, index) => {
+      if (rects[index] !== null && match(candidate)) rects[index] = null;
+    });
   }
 
   /** The index in `found` of the candidate the arrow takes from `active`, or -1. */
@@ -497,27 +550,48 @@ globalThis.mmcNavigationLoaded = true;
   }
 
   /**
-   * Focuses `element` and scrolls it into view; false when the page did not let it take the focus (an inert part, a
-   * focus trap), and the arrow should try another. Then the page is left as it was: the tabindex the script gave goes,
-   * and a focus the page moved elsewhere comes back.
+   * Focuses `element` and scrolls it into view, and returns what takes that back; null when the page did not let it
+   * take the focus (an inert part, a focus trap), and the arrow should try another. Taken back or refused, the page is
+   * left as it was: the focus is where it was, the tabindex the script gave goes, and what scrolled scrolls back.
    */
   function focus(element) {
     const before = deepActive();
+    const scrolls = scrollsAround(element);
     // A pointer-style element takes focus only with a tabindex; -1 keeps it out of the page's own Tab order.
     const given = !element.matches(FOCUSABLE);
+    const takeBack = () => {
+      const active = deepActive();
+      if (active !== before) restore(before, active);
+      if (given) element.removeAttribute('tabindex');
+      for (const { node, left, top } of scrolls) {
+        if (node.scrollLeft !== left || node.scrollTop !== top) node.scrollTo({ left, top, behavior: 'instant' });
+      }
+    };
     if (given) element.setAttribute('tabindex', '-1');
     element.focus({ preventScroll: true });
-    const after = deepActive();
-    if (!holds(element, after)) {
-      if (given) element.removeAttribute('tabindex');
-      if (after !== before) restore(before, after);
-      return false;
+    if (!holds(element, deepActive())) {
+      takeBack();
+      return null;
     }
     reveal(element, 'nearest');
     // Scrolled to the view's edge, under what stays put there (a sticky header, a cookie bar): to the middle instead.
-    if (coveredByPinned(element)) reveal(element, 'center');
-    focused = element;
-    return true;
+    const over = overMiddle(element);
+    if (over !== null && pinnedPart(over)) reveal(element, 'center');
+    return takeBack;
+  }
+
+  /** What `node` lies in. What a component is given to show lies in its slot, inside the component's shadow root. */
+  function around(node) {
+    return node.assignedSlot ?? node.parentNode ?? node.host;
+  }
+
+  /** How far each box around `element`, the page's own among them, is scrolled. */
+  function scrollsAround(element) {
+    const scrolls = [];
+    for (let node = around(element); node; node = around(node)) {
+      if (node.nodeType === Node.ELEMENT_NODE) scrolls.push({ node, left: node.scrollLeft, top: node.scrollTop });
+    }
+    return scrolls;
   }
 
   function restore(before, after) {
@@ -559,16 +633,56 @@ globalThis.mmcNavigationLoaded = true;
     return points.every(([x, y]) => coversAt(element, root.elementFromPoint(x, y)));
   }
 
-  /** Whether the middle of `element`'s part on screen lies under a fixed or sticky part of the page, not its own. */
-  function coveredByPinned(element) {
+  /** What lies over the middle of `element`'s part on screen, and is not its own; null for nothing. */
+  function overMiddle(element) {
     const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     const rect = rectOf(element, getComputedStyle(element));
-    if (!intersects(rect, view)) return false;
+    if (!intersects(rect, view)) return null;
     const box = onScreen(rect, view);
     const root = element.getRootNode();
-    if (typeof root.elementFromPoint !== 'function') return false;
+    if (typeof root.elementFromPoint !== 'function') return null;
     const hit = root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    return coversAt(element, hit) && pinnedPart(hit);
+    return coversAt(element, hit) ? hit : null;
+  }
+
+  /**
+   * Whether `element`, just scrolled into view, is covered by a layer over the page, which no scrolling gets it out
+   * from under: something nearly as large as the view lies over it, be it the backdrop behind a dialog. A smaller part
+   * that stays put (a side menu, a row's first column) is none, as scrolling gets an element out from under it; nor is
+   * what scrolls with the element (a card's link laid over the whole card).
+   */
+  function underLayer(element, view) {
+    const rect = rectOf(element, getComputedStyle(element));
+    if (!covered(element, rect, view)) return false;
+    const box = onScreen(rect, view);
+    const x = middle(box.left, box.right);
+    const y = middle(box.top, box.bottom);
+    // Asked of the shadow root the topmost lies in, if any: the document knows only that root's host.
+    const root = topmost(x, y)?.getRootNode() ?? document;
+    const across = (view.right - view.left) * LEFT_FREE;
+    const down = (view.bottom - view.top) * LEFT_FREE;
+    const most = {
+      left: view.left + across,
+      top: view.top + down,
+      right: view.right - across,
+      bottom: view.bottom - down,
+    };
+    for (const hit of root === document ? elementsAt(document, x, y) : root.elementsFromPoint(x, y)) {
+      if (!coversAt(element, hit)) return false;
+      if (fills(boxOf(hit), most)) return true;
+    }
+    return false;
+  }
+
+  /** What lies on top at a point of the view, inside open shadow roots too; null for nothing. */
+  function topmost(x, y) {
+    let hit = elementAt(document, x, y);
+    while (hit) {
+      const inner = shadowOf(hit)?.elementFromPoint(x, y) ?? hit;
+      if (inner === hit) break;
+      hit = inner;
+    }
+    return hit;
   }
 
   /** Whether `hit`, found at a point of `element`, is something else laid over it. */

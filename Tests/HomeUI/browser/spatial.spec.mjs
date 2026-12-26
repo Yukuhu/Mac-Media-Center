@@ -102,8 +102,13 @@ async function open(page, pages, { before } = {}) {
 const press = async (page, ...keys) => {
   for (const key of keys) await page.keyboard.press(key);
 };
-/** The focused element's id; '' for the body. */
-const focused = (page) => page.evaluate(() => document.activeElement?.id ?? '');
+/** The focused element's id, inside an open shadow root too; '' for the body. */
+const focused = (page) =>
+  page.evaluate(() => {
+    let element = document.activeElement;
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    return element?.id ?? '';
+  });
 const expectFocus = (page, id) => expect.poll(() => focused(page), { message: `focus on #${id}` }).toBe(id);
 /** Waits until the page's own script has seen `keys`, so that what a key did not do is known to be settled. */
 const expectSeen = (page, keys) => expect.poll(() => page.evaluate(() => window.seen)).toEqual(keys);
@@ -975,6 +980,190 @@ test('a layer the page marks as modal holds the arrows while it shows something 
   await page.evaluate(() => document.getElementById('consent').remove());
   await press(page, 'ArrowUp');
   await expectFocus(page, 'story');
+});
+
+const wallButtons = (left, top) => `
+  <button id="reject" style="position:absolute;left:${left}px;top:${top}px;width:200px;height:60px">Reject</button>
+  <button id="accept" style="position:absolute;left:${left + 300}px;top:${top}px;width:200px;height:60px">Accept</button>`;
+const wall = (style, inside) =>
+  `<div role="dialog" style="${style};background:rgb(255 255 255 / 90%);z-index:10">${inside}</div>`;
+for (const [kind, layer] of [
+  ['fixed', wall('position:fixed;inset:0', wallButtons(700, 900))],
+  // The page's header shows above it and, on a Mac with a mouse, its scroll bar beside it.
+  ['fixed, but for two edges', wall('position:fixed;inset:30px 16px 0 0', wallButtons(700, 870))],
+  ['as large as the page', wall('position:absolute;left:0;top:0;width:100%;height:4000px', wallButtons(700, 900))],
+  // The backdrop is an element of its own, and the dialog, smaller than the view, lies on it.
+  [
+    'a dialog and its backdrop',
+    '<div style="position:fixed;inset:0;background:rgb(0 0 0 / 50%);z-index:10"></div>' +
+      wall('position:fixed;left:500px;top:100px;width:900px;height:900px', wallButtons(200, 800)),
+  ],
+]) {
+  test(`a layer over the page, ${kind}, not marked as modal: the arrows reach its buttons and stay on them`, async ({
+    page,
+  }) => {
+    // A consent wall over a page with 70 links on screen, all covered. The page still scrolls, and what comes next
+    // below the wall's first button is a pointer-style card below the view, in a box that scrolls.
+    const links = Array.from({ length: 70 }, (_, i) => {
+      const at = place(100 + (i % 5) * 340, 20 + Math.floor(i / 5) * 80, 300, 50);
+      return `<a id="t${i}" href="#t${i}" ${at}>${i}</a>`;
+    });
+    await open(page, {
+      [SITE]: `${links.join('')}${TALL}
+        <div id="box" ${place(600, 1150, 600, 250, 'overflow-y:auto;z-index:1;background:#fff')}>
+          <div id="card" ${place(100, 300, 300, 100, 'cursor:pointer')}>Card</div>
+        </div>
+        ${layer}
+        <script>
+          // How far the page is scrolled when a key gets to it: the browser scrolls for it only after that.
+          window.scrolls = [];
+          addEventListener('keydown', () => scrolls.push(scrollY));
+        </script>`,
+    });
+    await press(page, 'ArrowDown');
+    await expectFocus(page, 'reject');
+    await expectSeen(page, []);
+    // Nothing else lies that way in the layer, and the card under it is no stop: the key goes to the page, which is as
+    // it was.
+    await press(page, 'ArrowDown');
+    await expectSeen(page, ['ArrowDown']);
+    const state = await page.evaluate(() => ({
+      focus: document.activeElement.id,
+      scrolls: window.scrolls,
+      box: document.getElementById('box').scrollTop,
+      given: document.getElementById('card').hasAttribute('tabindex'),
+    }));
+    expect(state).toEqual({ focus: 'reject', scrolls: [0], box: 0, given: false });
+    await expectRingOver(page, 'reject');
+    await press(page, 'ArrowRight');
+    await expectFocus(page, 'accept');
+    await press(page, 'ArrowLeft');
+    await expectFocus(page, 'reject');
+  });
+}
+
+test('a layer over the page, in the box that scrolls it: the arrows leave a long menu for its buttons', async ({
+  page,
+}) => {
+  // An arrow leaves a long menu, whose box could still be scrolled, for the layer that covers it. The layer lies in the
+  // box that scrolls the whole page, scrolls too, and covers more than 20 links between its two buttons.
+  const entries = Array.from({ length: 45 }, (_, i) => `<a id="e${i}" href="#e${i}" style="display:block">${i}</a>`);
+  const links = Array.from({ length: 30 }, (_, i) => `<a href="#t${i}" ${place(700, 120 + i * 25, 200, 20)}>${i}</a>`);
+  const buttons = `<button id="more" ${place(700, 40, 200, 60)}>More</button>
+    <button id="accept" ${place(700, 900, 200, 60)}>Accept</button>`;
+  await open(page, {
+    [SITE]: `<div style="position:relative;height:100vh;overflow-y:auto">
+        <nav ${place(100, 20, 220, 300, 'overflow-y:auto')}>${entries.join('')}</nav>
+        ${links.join('')}${TALL}
+        <div id="wall" hidden>${wall('position:fixed;inset:0;overflow-y:auto', buttons + TALL)}</div>
+      </div>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'e0');
+  await page.evaluate(() => { document.getElementById('wall').hidden = false; });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'accept');
+  await press(page, 'ArrowUp');
+  await expectFocus(page, 'more');
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'accept');
+  await expectSeen(page, []);
+});
+
+test('in a long menu that scrolls in a box of its own, over a text, ↓ takes one entry after the other', async ({
+  page,
+}) => {
+  // The entries past the box's edge lie over the text, which covers them, and more than 20 of them do on screen. There
+  // the key goes to the browser, which scrolls the box in its own time: so the test scrolls it as well.
+  const ids = Array.from({ length: 45 }, (_, i) => `e${i}`);
+  const entries = ids.map((id) => `<a id="${id}" href="#${id}" style="display:block;line-height:28px">${id}</a>`);
+  await open(page, {
+    [SITE]: `<main ${place(0, 0, 1920, 3000)}>A text</main>
+      <nav id="menu" ${place(100, 60, 220, 300, 'overflow-y:auto;background:#fff')}>${entries.join('')}</nav>`,
+  });
+  const taken = [];
+  for (let i = 0; i < 100 && taken.at(-1) !== 'e44'; i += 1) {
+    await press(page, 'ArrowDown');
+    const id = await focused(page);
+    if (id !== taken.at(-1)) taken.push(id);
+    else await page.evaluate(() => { document.getElementById('menu').scrollTop += 28; });
+  }
+  expect(taken).toEqual(ids);
+});
+
+test('a layer drawn in a shadow root holds the arrows too, and what a component scrolled for them scrolls back', async ({
+  page,
+}) => {
+  // The page's links are given to a component, which shows them in a box that scrolls in its own shadow root. The
+  // consent tool draws its wall in another.
+  const links = Array.from({ length: 40 }, (_, i) => `<a id="l${i}" href="#l${i}" style="display:block;height:60px">${i}</a>`);
+  await open(page, {
+    [SITE]: `<site-app id="app">${links.join('')}</site-app><div id="consent"></div>
+      <script>
+        const draw = (id, html) => { document.getElementById(id).attachShadow({ mode: 'open' }).innerHTML = html; };
+        draw('app', '<div style="height:100vh;overflow-y:auto"><slot></slot></div>');
+        draw('consent', ${JSON.stringify(wall('position:fixed;inset:0', wallButtons(0, 900)))});
+      </script>`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'reject');
+  // The next link below the view lies under the wall as well.
+  await press(page, 'ArrowDown');
+  await expectSeen(page, ['ArrowDown']);
+  expect(await focused(page)).toBe('reject');
+  expect(await page.evaluate(() => document.getElementById('app').shadowRoot.firstChild.scrollTop)).toBe(0);
+});
+
+const posters = Array.from(
+  { length: 16 },
+  (_, i) => `<a id="p${i}" href="#p${i}" style="flex:none;width:200px">${i}</a>`,
+).join('');
+for (const [kind, row] of [
+  [
+    'the page’s side menu',
+    `<nav style="position:fixed;left:0;top:0;bottom:0;width:240px;background:#222;z-index:1">
+        <a id="home" href="#home" ${place(20, 20, 200, 60)}>Home</a>
+      </nav>
+      <div id="row" ${place(0, 600, 1920, 300, 'display:flex;overflow-x:auto;padding-left:260px')}>${posters}</div>`,
+  ],
+  [
+    'its own first column',
+    `<div id="row" ${place(0, 600, 1920, 80, 'display:flex;overflow-x:auto')}>
+        <a id="channel" href="#channel" style="position:sticky;left:0;flex:none;width:240px;background:#fff;z-index:1">1</a>
+        ${posters}
+      </div>`,
+  ],
+]) {
+  test(`in a row that slides under ${kind}, ← goes back to the first one`, async ({ page }) => {
+    await open(page, { [SITE]: `<a id="top" href="#top" ${place(300, 20, 200, 60)}>Top</a>${row}` });
+    await page.evaluate(() => document.getElementById('p0').focus());
+    for (let i = 1; i < 16; i += 1) {
+      await press(page, 'ArrowRight');
+      await expectFocus(page, `p${i}`);
+    }
+    // One scrolled to the row's edge lies under what stays put there. The row slides out from under it at the next ←.
+    for (let i = 0; i < 16 && (await focused(page)) !== 'p0'; i += 1) await press(page, 'ArrowLeft');
+    await expectFocus(page, 'p0');
+  });
+}
+
+test('a card below the view with its own link laid over all of it is still reached with one ↓', async ({ page }) => {
+  // The card's title fills it with a box of its own, as many sites do, and so covers the card's other links. Unlike a
+  // layer over the page it scrolls with them, so the arrow does not turn back from there.
+  const other = (id, top) => `<a id="${id}" href="#${id}" ${place(0, top, 300, 40)}>${id}</a>`;
+  await open(page, {
+    [SITE]: `<style>#title::after { content: ''; position: absolute; inset: 0; z-index: 1; }</style>
+      <a id="top" href="#top" ${place(100, 100, 300, 50)}>Top</a>
+      <article ${place(100, 1300, 300, 300)}>
+        ${other('picture', 0)}${other('topic', 50)}${other('author', 100)}${other('comments', 150)}
+        <h2 style="margin:200px 0 0;font-size:20px"><a id="title" href="#title">Title</a></h2>
+      </article>${TALL}`,
+  });
+  await press(page, 'ArrowDown');
+  await expectFocus(page, 'top');
+  await press(page, 'ArrowDown');
+  await expect.poll(() => page.evaluate(() => document.activeElement.closest('article') !== null)).toBe(true);
+  await expectSeen(page, []);
 });
 
 test('a modal dialog inside a shadow root holds the arrows', async ({ page }) => {
