@@ -224,8 +224,8 @@ export default Object.freeze({
   'setup.hdr.off': 'Aus. Schalte „High Dynamic Range“ unter Systemeinstellungen › Displays ein.',
 
   'setup.homeControl.title': 'Home Control',
-  'setup.homeControl.body': 'Öffne die Einrichtung in Home Control und füge diesen Mac über seine Adresse hinzu: {address}. Dieser Fernseher fragt dann, ob du es erlaubst.',
-  'setup.homeControl.bodyNoAddress': 'Öffne die Einrichtung in Home Control und füge diesen Mac über seine Adresse im Heimnetz hinzu. Dieser Fernseher fragt dann, ob du es erlaubst.',
+  'setup.homeControl.body': 'Öffne in Home Control das Setup und füge diesen Mac über seine Adresse hinzu: {address}. Dieser Fernseher fragt dann, ob du es erlaubst.',
+  'setup.homeControl.bodyNoAddress': 'Öffne in Home Control das Setup und füge diesen Mac über seine Adresse im Heimnetz hinzu. Dieser Fernseher fragt dann, ob du es erlaubst.',
   'setup.homeControl.paired': 'Home Control ist gekoppelt.',
   'setup.homeControl.later': 'Du kannst auch später in den Einstellungen koppeln.',
 
