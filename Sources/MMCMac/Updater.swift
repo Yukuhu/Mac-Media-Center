@@ -236,8 +236,8 @@ public final class Updater {
     private func installIfIdle() async {
         guard staged != nil, !installing else { return }
         // Read again once what plays answered: meanwhile a check may have dropped the update, or a second call, as the
-        // display's sleep reports the screen off a second time, may have started its installer. From here to quitting
-        // nothing waits, so no other call comes between.
+        // display's sleep reports the screen off a second time, may have started its installer. From here to asking to
+        // quit nothing waits. A call that comes before the app has quit finds `installing` set.
         guard await mayInstall(), !installing, let staged else { return }
         installing = true
         let backup = running.deletingLastPathComponent().appendingPathComponent(".Mac Media Center.app.old")
@@ -258,6 +258,6 @@ public final class Updater {
         InstallAttempt.remember(staged.version, in: defaults)
         Log.app.info("installing update \(staged.version.description, privacy: .public): quitting")
         self.staged = nil
-        NSApp.terminate(nil)
+        MacApp.quit()
     }
 }

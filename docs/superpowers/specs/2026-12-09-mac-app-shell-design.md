@@ -227,7 +227,10 @@ keys feed the same router as Home Control's:
   app, for example; Home Control's own 8080 is no conflict), the app shows an alert with the reason, without paths or
   keys, and quits. Home Control cannot reach it until the problem is fixed, which is better than a home screen that
   looks fine but cannot be paired.
-- **Quit:** stops the host, then the server, so that Home Control sees the connection close.
+- **Quit:** stops the host, then the server, so that Home Control sees the connection close. The app that quits by
+  itself (the setup's end, an update, Settings' restart) asks from the main run loop, never from a job of the main
+  queue: until the server has stopped, AppKit runs the run loop in place, which starts none of that queue's other jobs
+  from inside one of them, so the app would hang (`MacApp.quit`) **[builder]**.
 - **Logging:** `os.Logger`, subsystem `MacMediaCenter`. The hub's events are logged by their redacted descriptions:
   never a client key, never a link's user info, query or fragment.
 

@@ -169,7 +169,8 @@ release.
 1. `scripts/make-signing-identity.sh`, then two builds signed with it: the second keeps the permissions and the
    Keychain access the first was given (Phase 0 item 3).
 2. A release published by CI: an older build installed in `/Applications` finds it, downloads it, and installs it the
-   next time the screen turns off; it comes back with the screen off and Home Control connected.
+   next time the screen turns off; the old app quits by itself, and the new one comes back within a minute, with the
+   screen off and Home Control connected.
 3. A release with a wrong signature, or an app signed ad hoc, is skipped, and the log says why.
 4. After 3, the next day's check downloads nothing and logs nothing more of that release. After a restart, its first
    check downloads nothing either, and the log says once that the release is skipped. A newer release with a good

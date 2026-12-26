@@ -197,6 +197,8 @@ Only an instance that launchd started is watched. So:
     running, an agent that needs approval opens Login Items, and one not registered runs unwatched. What `apply`
     then does with it, registering and asking launchd, is checked by hand (4 to 7 below);
   - the port retry's bound;
+  - quitting by itself, from a block of the main queue and from a main-actor task: the reply AppKit waits for comes,
+    with a stand-in for AppKit's wait. That the app itself quits is checked by hand (4 and 8 below);
   - the checks running against the real Mac without failing.
 
 ## Checked by hand on a Mac
@@ -206,16 +208,18 @@ Only an instance that launchd started is watched. So:
 2. With the firewall on, the network step says whether the app is allowed, and allowing it in System Settings shows
    after "Check again".
 3. The power and display steps match System Settings, and change with it after "Check again".
-4. Finish with start at login: the app restarts once under launchd. After `kill -9`, it comes back. After Quit, it does
-   not. After logging out and in, it starts.
+4. Finish with start at login: the app quits by itself within a few seconds and comes back once, under launchd, with no
+   alert that the port is taken; `pgrep -x MacMediaCenter` then lists one process. After `kill -9`, it comes back. After
+   Quit, it does not. After logging out and in, it starts.
 5. Opening the app from Finder while the agent is enabled hands over to launchd without a second window.
 6. Settings › Run setup again works, and Finish without start at login removes the agent.
 7. Under launchd (after 4), Settings › Run setup again, then Finish with start at login: the app keeps running, and the
    log says it already is launchd's instance.
 8. Under launchd, an update installs and the app comes back, as launchd's instance again
    (`launchctl print gui/$(id -u)/io.github.mac-media-center.app.agent` shows its process). The same for Settings'
-   restart while the pairings cannot be read. If the app does not come back, launchd killed the script with the app,
-   and the agent needs `AbandonProcessGroup`.
+   restart while the pairings cannot be read. If the app quits and does not come back, launchd killed the script with
+   the app, and the agent needs `AbandonProcessGroup`. If the old process is still there a minute later, it hung as it
+   quit.
 9. Under launchd, Settings › Run setup again, then Finish without start at login. Look for whether the app quits or is
    stopped as the agent is unregistered, and whether anything opens it again. Until this is known, turning start at
    login off may leave the TV without the app until it is opened by hand.
