@@ -45,11 +45,11 @@ private final class StandInHub: BridgedHub {
     }
 }
 
-/// The first element of `stream`, waiting at most 5 s.
+/// The first element of `stream`, once there is one.
 private func first<Element: Sendable>(
     of stream: AsyncStream<Element>, waitingFor what: String
 ) async throws -> Element {
-    try await withTimeout(.seconds(5), waitingFor: what) {
+    try await withTimeout(waitingFor: what) {
         for await element in stream { return element }
         throw TimedOut(what: what)
     }
@@ -151,9 +151,9 @@ extension ControlServerTests {
             #expect(try await bridge.nextSent() == nil)  // four may wait
 
             // The hub handles 1 and is held at 2, so 2, 3 and 4 wait, and 5 fits.
-            try #require(await completes(hub.gates[0].held, within: .seconds(5)))
+            try #require(await completes(hub.gates[0].held))
             hub.gates[0].open()
-            try #require(await completes(hub.gates[1].held, within: .seconds(5)))
+            try #require(await completes(hub.gates[1].held))
             try await bridge.receive(.text, "5")
             #expect(try await bridge.nextSent() == nil)
 
@@ -177,9 +177,9 @@ extension ControlServerTests {
             #expect(try await bridge.nextSent() == nil)
 
             // The hub handles the first and is held at the second, so two thirds wait, and one more third fits.
-            try #require(await completes(hub.gates[0].held, within: .seconds(5)))
+            try #require(await completes(hub.gates[0].held))
             hub.gates[0].open()
-            try #require(await completes(hub.gates[1].held, within: .seconds(5)))
+            try #require(await completes(hub.gates[1].held))
             try await bridge.receive(.text, third)
             try await bridge.receive(.text, "x")  // exactly 1 MiB waits
             #expect(try await bridge.nextSent() == nil)

@@ -21,6 +21,12 @@ enum Fixtures {
 
 struct FixtureUnreadable: Error {}
 
+/// How long a test waits for what must come. Only a failing test ever waits that long, so it says nothing about how
+/// fast the server is, and it is far longer than a test process on a shared machine gets no CPU for: up to 4 s at a
+/// time on CI's macOS runners. It is what a wait allows unless the test names a time, as one does for what must not
+/// come.
+let patience: Duration = .seconds(30)
+
 /// The client key `hello-paired.json` carries.
 func fixtureClientKey() throws -> String {
     guard case .hello(let hello) = Codec.decode(try Fixtures.text("hello-paired.json")),
@@ -56,8 +62,8 @@ final class KnownKeyStore: PairingStore {
 }
 
 /// A pairing store that knows the fixture key and can hold the hub: once armed, `isPaired` reports that it was entered
-/// and then blocks the hub's thread until `open()`, so the hub runs nothing else meanwhile. The hold ends after 5 s at
-/// the latest, which `heldTooLong` reports.
+/// and then blocks the hub's thread until `open()`, so the hub runs nothing else meanwhile. The hold ends after 60 s at
+/// the latest, longer than anything a test waits for while the hub is held, and `heldTooLong` reports it.
 final class GatedStore: PairingStore {
     private let known: KnownKeyStore
     private let armed = Mutex(false)
@@ -92,13 +98,13 @@ final class GatedStore: PairingStore {
         opened.succeed()
     }
 
-    /// The hub was held for 5 s and then let go without `open()`.
+    /// The hub was held for 60 s and then let go without `open()`.
     var heldTooLong: Bool { overran.withLock { $0 } }
 
     func isPaired(_ clientKey: String) throws -> Bool {
         if armed.withLock({ $0 }) {
             entered.succeed()
-            let limit = opened.futureResult.eventLoop.scheduleTask(in: .seconds(5)) { self.overrun() }
+            let limit = opened.futureResult.eventLoop.scheduleTask(in: .seconds(60)) { self.overrun() }
             try? opened.futureResult.wait()
             limit.cancel()
         }
@@ -120,10 +126,10 @@ struct StubPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision { .accept }
 }
 
-/// Leaves every pairing prompt open until the hub withdraws it (or 5 s pass).
+/// Leaves every pairing prompt open until the hub withdraws it (or 60 s pass).
 struct HoldingPrompter: PairingPrompter {
     func approve(host: String, deviceName: String?) async -> PairingDecision {
-        try? await cancellableSleep(for: .seconds(5))  // ends at once when the hub cancels the prompt
+        try? await cancellableSleep(for: .seconds(60))  // ends at once when the hub cancels the prompt
         return .timedOut
     }
 }
@@ -136,7 +142,7 @@ struct TimedOut: Error, CustomStringConvertible {
 
 /// Runs `body`, giving up with `TimedOut` after `timeout`. `body` must end promptly when cancelled.
 func withTimeout<Value: Sendable>(
-    _ timeout: Duration, waitingFor what: String, _ body: @escaping @Sendable () async throws -> Value
+    _ timeout: Duration = patience, waitingFor what: String, _ body: @escaping @Sendable () async throws -> Value
 ) async throws -> Value {
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask { try await body() }
@@ -150,10 +156,10 @@ func withTimeout<Value: Sendable>(
     }
 }
 
-/// Waits (at most 5 s) until `hub` reports `event`. Reads the hub's event stream, so call it once per hub.
+/// Waits until `hub` reports `event`. Reads the hub's event stream, so call it once per hub.
 func waitForEvent(_ event: ControlEvent, from hub: ControlHub) async throws {
     let events = hub.events
-    let seen = try await withTimeout(.seconds(5), waitingFor: "\(event)") {
+    let seen = try await withTimeout(waitingFor: "\(event)") {
         for await reported in events where reported == event { return true }
         return false
     }
@@ -168,9 +174,13 @@ struct RunningServer {
     let hub: ControlHub
 }
 
-/// A hub with `store` (by default one that knows the fixture key) that asks `prompter` about pairings.
+/// A hub with `store` (by default one that knows the fixture key) that asks `prompter` about pairings. A client may
+/// take 60 s to say hello, not the hub's usual 10 s: many a test's client never says it, and stays connected while the
+/// test runs, however little CPU the test process gets.
 func makeHub(store: (any PairingStore)? = nil, prompter: any PairingPrompter = StubPrompter()) throws -> ControlHub {
-    ControlHub(name: "Mac Media Center", version: "0.1.0", store: try store ?? KnownKeyStore(), prompter: prompter)
+    ControlHub(
+        name: "Mac Media Center", version: "0.1.0", store: try store ?? KnownKeyStore(), prompter: prompter,
+        helloTimeout: .seconds(60))
 }
 
 /// Runs `body` with a fresh identity, then removes it.
@@ -207,20 +217,20 @@ func withServer(
     }
 }
 
-/// Stops `server` at the end of a test. Records an issue when `stop()` takes more than 5 s, or when the server still
-/// holds a connection slot once it returned: a slot that leaked. (A slot given back twice trips `ConnectionSlots`'
+/// Stops `server` at the end of a test. Records an issue when `stop()` does not return, or when the server still holds
+/// a connection slot once it returned: a slot that leaked. (A slot given back twice trips `ConnectionSlots`'
 /// assertion.) Throws `stop()`'s error.
 func stopAfterTest(_ server: ControlServer) async throws {
     let stopped = completion { try await server.stop() }
-    guard await completes(stopped, within: .seconds(5)) else {
-        Issue.record("stop() did not return within 5 s")
+    guard await completes(stopped) else {
+        Issue.record("stop() did not return within \(patience)")
         return
     }
     #expect(server.slotsInUse == 0, "a connection slot is still held after stop() returned")
     try await stopped.get()
 }
 
-/// Holds every `hold()` until `open()` (for 5 s at the latest) without blocking a thread, and reports when one began.
+/// Holds every `hold()` until `open()` (for 60 s at the latest) without blocking a thread, and reports when one began.
 final class AsyncGate: Sendable {
     private let entered: EventLoopPromise<Void>
     private let opened: EventLoopPromise<Void>
@@ -242,7 +252,7 @@ final class AsyncGate: Sendable {
 
     func hold() async {
         entered.succeed()
-        _ = await completes(opened.futureResult, within: .seconds(5))
+        _ = await completes(opened.futureResult, within: .seconds(60))
     }
 
     /// Ends every hold, now and later. Call it in a `defer`, so that no test leaves anything held.
@@ -335,7 +345,7 @@ struct PortTaken: Error, CustomStringConvertible {
 }
 
 /// Whether `future` completes (either way) within `timeout`. It can be asked again: waiting does not consume it.
-func completes(_ future: EventLoopFuture<Void>, within timeout: Duration) async -> Bool {
+func completes(_ future: EventLoopFuture<Void>, within timeout: Duration = patience) async -> Bool {
     let eventLoop = future.eventLoop
     let completed = eventLoop.makePromise(of: Bool.self)
     let timer = eventLoop.scheduleTask(in: TimeAmount(timeout)) { completed.succeed(false) }
@@ -416,14 +426,14 @@ private func acceptsConnections(_ port: Int) async -> Bool {
 /// port. The stop must have let go of it in this process: no descriptor of the process is bound to the port any more.
 /// Another process may still hold the port for a moment: while a process is being spawned, by any test, the new process
 /// holds the sockets this one has open, on CI's macOS runners for up to about 40 ms (`FreePortSpawnTests`). So the
-/// start is tried again while the port is taken, for at most 5 s.
+/// start is tried again while the port is taken.
 func startOnReleasedPort(_ server: ControlServer, sourceLocation: SourceLocation = #_sourceLocation) async throws -> Int
 {
     let held = descriptors(boundTo: server.port)
     #expect(
         held.isEmpty, "this process still has descriptors \(held) bound to port \(server.port)",
         sourceLocation: sourceLocation)
-    return try await server.start(retryingFor: .seconds(5), every: .milliseconds(10))
+    return try await server.start(retryingFor: patience, every: .milliseconds(10))
 }
 
 /// This process's sockets whose own address has `port`: listeners, and connections accepted on it. Looks at the
