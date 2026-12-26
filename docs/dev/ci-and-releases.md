@@ -19,7 +19,7 @@ fixtures with Home Control's every week. The reasons are in the
 | Browser tests (WebKit), Browser tests (Chromium) | The Playwright tests in one engine each, against this run's `mmc-sim`. |
 | Jellyfin sign-in | The sign-in through Home Control against the official Jellyfin server on loopback (`scripts/ci/jellyfin-test-server.sh`), with this run's `mmc-sim`; jellyfin-web signed in by the surface's scripts, as one session Home Control can control, and the surface's script that tells whether the page still has it, in WebKit and Chromium; and Home Control playing a clip to it, in Chromium. |
 | Build and test on macOS | The package with the Mac app, and its tests, then those port checks on their own; on a crash, the crash report, the window tests on their own (their pages' records, which a crash elsewhere can cut off) and a run one test at a time, never after a failed build, when the test binary would be the build cache's, an older commit's. Then, on the same runner, the app bundle at this run's version, the Jellyfin checks, and a rehearsal of the release's signing: its own script, `scripts/ci/sign-release.sh`, with a throwaway identity and update key. One job, because GitHub's macOS runners can be scarce: a second macOS job for the app sometimes waited for one in vain. |
-| Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks, of the version plan, of the summary script, of the workflow's steps for a failed test run, for the version and for signing, and of the [weekly check against Home Control](#check-against-home-control). |
+| Test the CI scripts | shellcheck on `scripts/`, and the tests of the commit and change checks, of the version plan, of the packages' installation, of the summary script, of the workflow's steps for a failed test run, for the version and for signing, and of the [weekly check against Home Control](#check-against-home-control). |
 | Dependency review | On a pull request, fails on a vulnerable Swift package or npm package that it adds or changes. |
 | Scan the code (actions), (javascript-typescript) | CodeQL on the workflow and the JavaScript; what it finds shows under the Security tab, and on the pull request for its lines. |
 | Summarise the run on the pull request | One comment per pull request, replaced on every run (`scripts/pr-summary`). |
@@ -32,6 +32,15 @@ fixtures with Home Control's every week. The reasons are in the
 `main` save it, pull requests restore it. Playwright's browsers are cached per engine and lockfile, and the Jellyfin
 build per version of the script that pins it. A newer push to a
 pull request cancels its run; a run on `main` is never cancelled once it has started.
+
+**Ubuntu's packages.** The browsers' system packages and ffmpeg are downloaded on every run, up to 221 MB, by
+`scripts/ci/install-packages.sh`. The runner's first mirror sometimes crawls at 80 kB/s, and apt leaves a mirror only
+when it fails or falls silent, so in four runs in December 2026 the download took up a job's whole 20 minutes. The
+script gives the packages 2 minutes; they usually take about 20 seconds. Then it puts that mirror last (or first
+again, when an earlier step of the job had put it last) and gives what is still missing 5 minutes more, and only then
+the job fails. When its error says that the mirrors are slow, run the job again; otherwise apt itself failed, and its
+own message is in the log. The packages are not cached between runs, because apt checks a file it downloads against
+the archive's signed checksums, but one that is there already only by its size.
 
 **Required check.** Make **CI passed** the one required status check for `main` (Settings → Rules, or branch
 protection). A new job is enforced by adding it to that job's `needs`, not in the settings.
