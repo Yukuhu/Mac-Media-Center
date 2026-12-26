@@ -212,8 +212,9 @@ the [shell's](docs/superpowers/specs/2026-12-09-mac-app-shell-design.md#checked-
 [the generic navigation's](docs/superpowers/specs/2026-12-13-generic-spatial-navigation-design.md#checked-by-hand-on-a-mac),
 [ARD's and ZDF's](docs/superpowers/specs/2026-12-21-ard-zdf-and-regions-design.md#checked-by-hand-on-a-mac),
 [Jellyfin's](docs/superpowers/specs/2026-12-10-jellyfin-design.md#checked-by-hand-on-a-mac-needs-home-controls-side),
-[Jellyfin's sign-in's](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md#checked-by-hand-on-a-mac-needs-home-controls-side) and
-[Jellyfin's playback's](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md#checked-by-hand-on-a-mac-needs-home-controls-side).
+[Jellyfin's sign-in's](docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md#checked-by-hand-on-a-mac-needs-home-controls-side),
+[Jellyfin's playback's](docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md#checked-by-hand-on-a-mac-needs-home-controls-side) and
+[Jellyfin's wake and reload's](docs/superpowers/specs/2026-12-14-jellyfin-wake-and-reload-design.md#checked-by-hand-on-a-mac-needs-home-controls-side).
 
 The app keeps its TLS identity and pairings in `~/Library/Application Support/Mac Media Center/`, the language,
 idle time and engines chosen in Settings and Home Control's Jellyfin server in its user defaults, and each service's
