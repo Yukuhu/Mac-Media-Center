@@ -5,6 +5,13 @@
 
 const GLYPHS = { playing: '▶︎', paused: '❚❚', buffering: '▶︎', none: '▶︎' };
 const DOTS = ['is-on', 'is-wait', 'is-down', 'is-off'];
+/**
+ * How long the page waits before it asks again for a picture that could not be had: at first, and at most, as the wait
+ * doubles with each failure. The MMC fetches six pictures at a time and gives each 10 s, so asking a server that stays
+ * away for a whole feed too often would hold up the pictures of the others.
+ */
+const PICTURE_RETRY_FIRST_MS = 30_000;
+const PICTURE_RETRY_MAX_MS = 600_000;
 
 /** Finds the page's fixed elements and builds the rows' containers once. */
 export function createView(document) {
@@ -75,13 +82,7 @@ export function createView(document) {
   // The rows slide up and down in a track, as a row's tiles slide sideways, so that the focused row stays in view.
   view.rowsTrack = make('div', 'rows-track', view.rows);
   view.rowsTrack.append(view.pairRow, view.notice, view.feedRows, view.updateNote, view.appsRow);
-  // A picture shows once it has loaded; a missing one leaves the glow, never a broken image.
-  view.heroBackdrop.addEventListener('load', () => {
-    view.heroBackdrop.hidden = false;
-  });
-  view.heroBackdrop.addEventListener('error', () => {
-    view.heroBackdrop.hidden = true;
-  });
+  view.drawBackdrop = pictureIn(view.heroBackdrop);
   createSettings(view);
   view.menu = $('menu');
   view.menuTitle = $('menu-title');
@@ -422,18 +423,43 @@ function renderTiles(view, apps) {
   }
 }
 
-/** The hero's picture: the focused tile's backdrop or artwork, or none. */
+/**
+ * Makes `image` show a picture from Home Control's rows once it has loaded; a missing one leaves what lies behind it,
+ * never a broken image. Returns what every draw calls with the picture's address, or null for none.
+ */
+function pictureIn(image) {
+  // Once this address has failed: how long the page waits, and when it asks again.
+  let retry = null;
+  image.addEventListener('error', () => {
+    image.hidden = true;
+    const wait = retry === null ? PICTURE_RETRY_FIRST_MS : Math.min(retry.wait * 2, PICTURE_RETRY_MAX_MS);
+    retry = { wait, dueAt: performance.now() + wait };
+  });
+  image.addEventListener('load', () => {
+    image.hidden = false;
+  });
+  return (src) => {
+    if (src === null) {
+      image.hidden = true;
+      image.removeAttribute('src');
+      retry = null;
+    } else if (image.getAttribute('src') !== src) {
+      image.setAttribute('src', src);
+      retry = null;
+    } else if (retry !== null && performance.now() >= retry.dueAt) {
+      // The same address again, taken away first so that every engine loads it anew. The page is drawn at every key
+      // and at every minute, so no timer is needed; no draw asks once more unless this try fails too.
+      image.removeAttribute('src');
+      image.setAttribute('src', src);
+      retry.dueAt = Infinity;
+    }
+  };
+}
+
+/** The hero's picture: the focused tile's backdrop or artwork, or none. The last tile's goes before it has loaded. */
 function renderBackdrop(view, src) {
-  const image = view.heroBackdrop;
-  if (src === null) {
-    image.hidden = true;
-    image.removeAttribute('src');
-    return;
-  }
-  if (image.getAttribute('src') !== src) {
-    image.hidden = true;
-    image.setAttribute('src', src);
-  }
+  if (view.heroBackdrop.getAttribute('src') !== src) view.heroBackdrop.hidden = true;
+  view.drawBackdrop(src);
 }
 
 /**
@@ -496,19 +522,13 @@ function renderFeedTiles(view, drawn, rail) {
       const image = make('img', 'feed-image', art);
       image.alt = '';
       image.hidden = true;
-      image.addEventListener('error', () => {
-        image.hidden = true;
-      });
-      image.addEventListener('load', () => {
-        image.hidden = false;
-      });
       const live = make('span', 'feed-live', art);
       const progress = make('span', 'feed-progress', art);
       const bar = make('span', 'feed-progress-bar', progress);
       const spinner = make('span', 'feed-spinner', art);
       spinner.setAttribute('aria-hidden', 'true');
       const name = make('span', 'feed-title', node);
-      built = { node, art, image, live, progress, bar, spinner, name };
+      built = { node, art, drawPicture: pictureIn(image), live, progress, bar, spinner, name };
       drawn.tiles.set(tile.item, built);
     }
     // The focus ring is set after the tiles, for every item at once.
@@ -516,12 +536,7 @@ function renderFeedTiles(view, drawn, rail) {
     built.node.classList.toggle('is-unplayable', tile.unplayable);
     built.node.classList.toggle('is-pending', tile.pending);
     built.node.dataset.kind = tile.kind;
-    if (tile.art === null) {
-      built.image.hidden = true;
-      built.image.removeAttribute('src');
-    } else if (built.image.getAttribute('src') !== tile.art) {
-      built.image.setAttribute('src', tile.art);
-    }
+    built.drawPicture(tile.art);
     built.live.hidden = tile.live === null;
     built.live.textContent = tile.live ?? '';
     built.progress.hidden = tile.progress === null;

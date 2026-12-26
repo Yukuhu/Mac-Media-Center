@@ -138,11 +138,16 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   `endsAt` (the page's clock, which redraws at each start and end).
   - The focus ring goes round the picture; the title below grows with it.
   - Until its picture loads, or when there is none, a tile shows a colour of the Apps row's.
+  - A tile asks again for a picture that could not be had, as its server may have been starting or a disk spinning up:
+    at the first draw 30 s after it failed, then after twice as long each time, up to 10 minutes. A draw comes at every
+    key and at every minute. So a server that comes back shows its pictures without a new feed or a restart, and one
+    that stays away seldom holds up the pictures of the others.
   - A tile that cannot play here is dimmed under its ring, and its hero line says "Can't play on this TV".
   - While its `play` waits for an answer, a tile shows a spinner, and after an answer through Jellyfin's session
     until Jellyfin starts or its time is up (F14).
 - **The hero** shows the focused tile after the focus rests 250 ms (H5):
-  - the backdrop, or else the artwork, behind the title, faded into the background as the glow is;
+  - the backdrop, or else the artwork, behind the title, faded into the background as the glow is; one that could not
+    be had is asked for again as a tile's picture is;
   - the title, and below it the subtitle;
   - for a tile with progress, "x% watched" after the subtitle ("x % gesehen" in German);
   - a line saying how OK plays it:
@@ -248,10 +253,10 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   `HomeControlWithoutRowsTests`, Node `model.test.mjs`, browser `update-note.spec.mjs`, and a layout look and
   screenshot of the line.
 - Browser (`feed.spec.mjs`), with a loopback image server that makes its own PNGs (`images.mjs`): rows, focus and the
-  hero; artwork through the MMC, a web page refused as artwork, an unknown token; OK, the answer and the spinner;
-  failures and the unplayable tile, with the overlay's toasts; a changed row keeping the focus; unreachable after the
-  grace. The layout checks and screenshots cover three looks with rows, and now measure only what shows inside the
-  rows' view, and a feed tile's ring round its picture.
+  hero; artwork through the MMC, a web page refused as artwork, an unknown token, a tile's and the hero's picture that
+  failed asked for again; OK, the answer and the spinner; failures and the unplayable tile, with the overlay's toasts;
+  a changed row keeping the focus; unreachable after the grace. The layout checks and screenshots cover three looks
+  with rows, and now measure only what shows inside the rows' view, and a feed tile's ring round its picture.
 - The artwork fetcher is a URLSession delegate, which sees the head before the body and each part of the body as it
   comes; what it keeps stops at 4 MiB. How much more the transport reads before the cut-off lands is not up to the
   fetcher:
