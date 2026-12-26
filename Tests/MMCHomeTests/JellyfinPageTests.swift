@@ -20,7 +20,7 @@ private func signInSetup(signedIn: Bool) throws -> JellyfinSignInSetup {
     JellyfinSignInSetup(
         device: try #require(JellyfinDevice(id: "0a1b2c3d4e5f60718293a4b5c6d7e8f9", name: "Den", appVersion: "0.1.0")),
         api: StubJellyfin(),
-        timing: JellyfinSignInTiming(poll: .milliseconds(10), limit: .seconds(4), homeControlAnswer: .seconds(4)),
+        timing: .patient,
         signedIn: signedIn ? JellyfinSignedIn(serverId: serverId, userId: userId) : nil)
 }
 
@@ -126,11 +126,11 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
     }
 
     @Test func aPagesAnswerIsItsWordOrThatItGaveNone() async {
-        let word = await JellyfinPageCheck.answer(within: .seconds(5)) { "live" }
+        let word = await JellyfinPageCheck.answer(within: patience) { "live" }
         #expect(word == .word("live"))
-        let nothing = await JellyfinPageCheck.answer(within: .seconds(5)) { nil }
+        let nothing = await JellyfinPageCheck.answer(within: patience) { nil }
         #expect(nothing == .failed)
-        let threw = await JellyfinPageCheck.answer(within: .seconds(5)) { throw CancellationError() }
+        let threw = await JellyfinPageCheck.answer(within: patience) { throw CancellationError() }
         #expect(threw == .failed)
     }
 
@@ -147,7 +147,7 @@ private func openLink(_ link: String, from control: Connection, to host: HostHar
         #expect(answer == .late)
         _ = try await page.advance()
         try await heard.wait(for: "the late answer") { $0 }
-        let next = await JellyfinPageCheck.answer(within: .seconds(5)) { "live" }
+        let next = await JellyfinPageCheck.answer(within: patience) { "live" }
         #expect(next == .word("live"))
     }
 

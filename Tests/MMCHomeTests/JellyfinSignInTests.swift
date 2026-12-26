@@ -20,21 +20,20 @@ private func device() throws -> JellyfinDevice {
     try #require(JellyfinDevice(id: deviceId, name: "Living Room Mac", appVersion: "0.1.0"))
 }
 
-/// Short enough for a test, long enough that a poll never outruns a test's own steps.
-private let testTiming = JellyfinSignInTiming(
-    poll: .milliseconds(10), limit: .seconds(4), homeControlAnswer: .milliseconds(400))
-
 /// Jellyfin's Quick Connect, as a test drives it: each request started gets the next code, and is approved when the
 /// test says so.
 final class StubJellyfin: JellyfinAPI {
     struct State: Sendable {
-        var started = 0
+        /// The address of the server each request was started on.
+        var servers: [String] = []
+        var started: Int { servers.count }
         var approved = false
         var polls = 0
         var signIns = 0
         var userId: String
         var initiateError: JellyfinAPIError?
         var connectError: JellyfinAPIError?
+        var signInError: JellyfinAPIError?
     }
 
     /// The state behind a lock, as a test reads and changes it.
@@ -68,7 +67,7 @@ final class StubJellyfin: JellyfinAPI {
         -> QuickConnectStart
     {
         let (count, error) = state.update { state in
-            state.started += 1
+            state.servers.append(server.serverUrl)
             return (state.started, state.initiateError)
         }
         if let error { throw error }
@@ -89,13 +88,60 @@ final class StubJellyfin: JellyfinAPI {
     func signIn(secret: String, on server: JellyfinServer, as device: JellyfinDevice) async throws(JellyfinAPIError)
         -> JellyfinCredentials
     {
-        let user = state.update { state in
+        let (user, error) = state.update { state in
             state.signIns += 1
-            return state.userId
+            return (state.userId, state.signInError)
         }
+        if let error { throw error }
         // Jellyfin writes its ids without dashes, whatever Home Control wrote.
         return JellyfinCredentials(
             serverId: "4C2A9E1F7B3D4A6E8C0F2B4D6A8E0C2F", userId: user, accessToken: "token-\(secret)")
+    }
+}
+
+/// Jellyfin that answers a poll or a request to sign in only when the test says so, though the sign-in it is for was
+/// stopped meanwhile.
+private final class HeldJellyfin: JellyfinAPI {
+    /// Every such request, as `poll secret-1` and `signIn secret-1`.
+    let requests = Watched<[String]>([])
+    private let started = Watched(0)
+    private let answers = Watched<[String: Result<Void, JellyfinAPIError>]>([:])
+
+    /// Answers `request`: a poll that the code is approved, a request to sign in with credentials, either with `error`.
+    func answer(_ request: String, error: JellyfinAPIError? = nil) {
+        answers.update { $0[request] = error.map { .failure($0) } ?? .success(()) }
+    }
+
+    private func answered(_ request: String) async throws(JellyfinAPIError) {
+        requests.update { $0.append(request) }
+        // A task of its own, because this one may be cancelled.
+        let waiting = Task { [answers] in
+            try? await answers.wait(for: "an answer to \(request)", timeout: longestHold) { $0[request] != nil }
+            return answers.value[request]
+        }
+        try (await waiting.value ?? .failure(.unreadable)).get()
+    }
+
+    func initiateQuickConnect(on server: JellyfinServer, as device: JellyfinDevice) async throws(JellyfinAPIError)
+        -> QuickConnectStart
+    {
+        started.update { $0 += 1 }
+        let count = started.value
+        return QuickConnectStart(code: StubJellyfin.codes[count - 1], secret: "secret-\(count)")
+    }
+
+    func isQuickConnectApproved(secret: String, on server: JellyfinServer, as device: JellyfinDevice)
+        async throws(JellyfinAPIError) -> Bool
+    {
+        try await answered("poll \(secret)")
+        return true
+    }
+
+    func signIn(secret: String, on server: JellyfinServer, as device: JellyfinDevice) async throws(JellyfinAPIError)
+        -> JellyfinCredentials
+    {
+        try await answered("signIn \(secret)")
+        return JellyfinCredentials(serverId: serverId, userId: userId, accessToken: "token-\(secret)")
     }
 }
 
@@ -111,8 +157,10 @@ private func jellyfinRegistry() throws -> ServiceRegistry {
             """#.utf8))
 }
 
-private func setup(_ api: StubJellyfin, signedIn: JellyfinSignedIn? = nil) throws -> JellyfinSignInSetup {
-    JellyfinSignInSetup(device: try device(), api: api, timing: testTiming, signedIn: signedIn)
+private func setup(
+    _ api: StubJellyfin, timing: JellyfinSignInTiming = .patient, signedIn: JellyfinSignedIn? = nil
+) throws -> JellyfinSignInSetup {
+    JellyfinSignInSetup(device: try device(), api: api, timing: timing, signedIn: signedIn)
 }
 
 /// Connects a Home Control that says hello with `features` and names the server.
@@ -200,13 +248,57 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
 
     @Test func homeControlsSilenceLeavesTheCodeToBeApprovedElsewhere() async throws {
         let api = StubJellyfin()
-        try await withHost(pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api)) { host in
+        // The one time that runs out here.
+        var timing = JellyfinSignInTiming.patient
+        timing.homeControlAnswer = .milliseconds(100)
+        try await withHost(
+            pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api, timing: timing)
+        ) { host in
             let control = try await connectHomeControl(host)
             host.page(.open(appID: "jellyfin"))
             _ = try await control.next("jellyfinQuickConnect")
 
             let elsewhere = JellyfinSignInCard(step: .approveElsewhere, code: "215946", reason: .noAnswer)
             try await host.wait(for: "the code to approve elsewhere") { lastCard($0) == .some(elsewhere) }
+        }
+    }
+
+    /// A poll that Jellyfin did not answer, or that a reverse proxy answered for it, says nothing about the code: it
+    /// stays on the TV, and its approval signs in.
+    @Test(arguments: [JellyfinAPIError.unreachable, .refused(status: 502)])
+    func aPollThatFailsLeavesTheCodeToBeApproved(error: JellyfinAPIError) async throws {
+        let api = StubJellyfin()
+        api.state.update { $0.connectError = error }
+        try await withHost(pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api)) { host in
+            let control = try await connectHomeControl(host)
+            host.page(.open(appID: "jellyfin"))
+            _ = try await control.next("jellyfinQuickConnect")
+            try await waitUntil("three polls") { api.state.value.polls >= 3 }
+            #expect(host.host.feed.state.jellyfinSignIn?.code == "215946")
+
+            api.state.update {
+                $0.connectError = nil
+                $0.approved = true
+            }
+            try await host.wait(for: "the sign-in") { !pages($0).isEmpty }
+            #expect(api.state.value.started == 1)
+        }
+    }
+
+    /// The code is approved, but the request that signs in with it fails: it is sent again, and signs in.
+    @Test(arguments: [JellyfinAPIError.unreachable, .refused(status: 502)])
+    func anApprovedCodeSignsInThoughTheRequestForItFails(error: JellyfinAPIError) async throws {
+        let api = StubJellyfin()
+        api.state.update { $0.signInError = error }
+        api.approve()
+        try await withHost(pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api)) { host in
+            _ = try await connectHomeControl(host)
+            host.page(.open(appID: "jellyfin"))
+            try await waitUntil("three requests to sign in") { api.state.value.signIns >= 3 }
+
+            api.state.update { $0.signInError = nil }
+            try await host.wait(for: "the sign-in") { !pages($0).isEmpty }
+            #expect(api.state.value.started == 1)
         }
     }
 
@@ -279,18 +371,30 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
         }
     }
 
+    /// The server comes from the settings here: a Home Control without `jellyfin.v1` cannot name one. Jellyfin opens,
+    /// signed out. A sign-in starts once a Home Control that can approve codes names its server, and is to that one: a
+    /// sign-in to the settings' server, had one started before, would have kept it from starting.
     @Test func aHomeControlWithoutJellyfinCannotApproveSoNoSignInStarts() async throws {
         let api = StubJellyfin()
-        try await withHost(pairedKey: true, registry: try jellyfinRegistry(), jellyfinSignIn: try setup(api)) { host in
+        let kept = try #require(
+            JellyfinServer(serverUrl: "http://old.local:8096", serverId: serverId, userId: userId))
+        try await withHost(
+            pairedKey: true, registry: try jellyfinRegistry(), jellyfin: kept, jellyfinSignIn: try setup(api)
+        ) { host in
             let control = await host.connect(from: "10.0.0.7")
             await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
-            try await host.wait(for: "the welcome") { $0.contains(.event(.hub(.connected(host: "10.0.0.7")))) }
-            // The server comes from the settings here: Home Control without jellyfin.v1 cannot name one.
             await host.host.hub.received(#"{"type":"openLink","uri":"mmc:jellyfin"}"#, from: control.id)
-            host.page(.screen(.settings))
-            try await host.wait(for: "the screen") { $0.contains(.event(.screen(.settings))) }
-            #expect(api.state.value.started == 0)
+            // Home Control's messages are handled in order: once the key is, so was the link, and Jellyfin has opened.
+            await host.host.hub.received(#"{"type":"key","key":"DPAD_UP"}"#, from: control.id)
+            try await host.wait(for: "the key after the link") {
+                $0.contains(.event(.hub(.key(KeyCommand(key: "DPAD_UP", press: .short)))))
+            }
+            #expect(host.host.feed.state.service == "jellyfin")
             #expect(cards(host.records).isEmpty)
+
+            let able = try await connectHomeControl(host)
+            _ = try await able.next("jellyfinQuickConnect")
+            #expect(api.state.value.servers == ["http://jf.local:8096"])
         }
     }
 
@@ -351,7 +455,189 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
     }
 }
 
+/// A sign-in on its own, with the standard times, on a clock and with polls that only the test moves.
+private struct SignInUnderTest<API: JellyfinAPI> {
+    let api: API
+    /// The wait before the next poll.
+    let sleeper = ManualSleeper()
+    let clock = TestClock()
+    let cards = Watched<[JellyfinSignInCard?]>([])
+    /// The tokens handed on.
+    let tokens = Watched<[String]>([])
+    let runner: JellyfinSignInRunner
+
+    init(_ api: API = StubJellyfin()) throws {
+        self.api = api
+        runner = JellyfinSignInRunner(
+            api: api, device: try device(), timing: .standard, sleep: { [sleeper] in try await sleeper.sleep(for: $0) },
+            now: clock.now,
+            hooks: .init(
+                card: { [cards] card in cards.update { $0.append(card) } }, requestApproval: { _, _ in true },
+                signedIn: { [tokens] _, credentials in tokens.update { $0.append(credentials.accessToken) } }))
+    }
+
+    /// The code on the TV, if the card shows one.
+    var code: String? { cards.value.last.flatMap { $0 }?.code }
+
+    /// Lets `duration` pass, then Jellyfin be asked again, and waits until the sign-in waits for the poll after that.
+    func poll(after duration: Duration) async throws {
+        clock.advance(by: duration)
+        _ = try await sleeper.advance()
+        try await sleeper.waitForPending(1)
+    }
+
+    /// Waits until the sign-in ended on a failed card, and returns its reason.
+    func failure() async throws -> JellyfinSignInReason? {
+        try await cards.wait(for: "the sign-in to fail") { $0.last.flatMap { $0 }?.step == .failed }
+        return cards.value.last.flatMap { $0 }?.reason
+    }
+}
+
 @Suite struct JellyfinSignInPartsTests {
+    /// A failure passes when Jellyfin answers again within 30 s of the first one: the next failure begins a new 30 s.
+    /// Failures that go on for 30 s end the sign-in with the last one's reason, long before the code's 5 minutes.
+    @Test(arguments: [
+        (JellyfinAPIError.unreachable, JellyfinSignInReason.unreachable),
+        (.refused(status: 503), .failed),
+    ])
+    func aServerThatFailsForHalfAMinuteEndsTheSignIn(
+        error: JellyfinAPIError, reason: JellyfinSignInReason
+    ) async throws {
+        let signIn = try SignInUnderTest()
+        signIn.api.state.update { $0.connectError = error }
+        await signIn.runner.start(try server())
+        try await signIn.sleeper.waitForPending(1)  // the first poll failed, at 0 s
+        try await signIn.poll(after: .seconds(29))
+        #expect(signIn.code == "215946")
+
+        signIn.api.state.update { $0.connectError = nil }
+        try await signIn.poll(after: .seconds(2))  // answered at 31 s: not approved yet
+        signIn.api.state.update { $0.connectError = error }
+        try await signIn.poll(after: .seconds(2))  // the first of the new failures, at 33 s
+        try await signIn.poll(after: .seconds(29))
+        #expect(signIn.code == "215946")
+
+        signIn.clock.advance(by: .seconds(1))
+        _ = try await signIn.sleeper.advance()
+        #expect(try await signIn.failure() == reason)
+        #expect(signIn.code == nil)
+    }
+
+    /// The request that signs in with an approved code gets the same 30 s. Meanwhile the TV asks no one to approve the
+    /// code again: a card that did, because Home Control could not (`earlier`), goes, and none comes, though Home
+    /// Control says nothing for longer than its 15 s, and then that it could not.
+    @Test(arguments: [nil, QuickConnectFailure.approvalUnsupported])
+    func aServerThatFailsForHalfAMinuteAfterTheApprovalEndsTheSignIn(earlier: QuickConnectFailure?) async throws {
+        let signIn = try SignInUnderTest()
+        signIn.api.state.update { $0.signInError = .unreachable }
+        await signIn.runner.start(try server())
+        try await signIn.sleeper.waitForPending(1)  // not approved yet
+        if let earlier { await signIn.runner.received(QuickConnectResult(id: 1, failure: earlier)) }
+        #expect(signIn.code == "215946")
+
+        signIn.api.approve()
+        try await signIn.poll(after: .seconds(2))  // approved, and the first request to sign in failed, at 2 s
+        #expect(signIn.code == nil)
+        try await signIn.poll(after: .seconds(20))
+        await signIn.runner.received(QuickConnectResult(id: 1, failure: .unreachable))
+        try await signIn.poll(after: .seconds(9))
+
+        signIn.clock.advance(by: .seconds(1))
+        _ = try await signIn.sleeper.advance()
+        #expect(try await signIn.failure() == .unreachable)
+        let asking: [JellyfinSignInCard.Step?] = earlier == nil ? [.waiting] : [.waiting, .approveElsewhere]
+        #expect(signIn.cards.value.map { $0?.step } == [.starting] + asking + [.starting, .failed])
+        #expect(signIn.api.state.value.polls == 2)
+    }
+
+    /// Jellyfin may answer the last request of a sign-in that was stopped, as by leaving Jellyfin, only when the next
+    /// one runs. That changes nothing for the next one: Home Control's word on its code still counts, and only its own
+    /// credentials are handed on.
+    @Test(arguments: [
+        ("poll", nil), ("poll", JellyfinAPIError.unreachable), ("poll", .expired),
+        ("signIn", nil), ("signIn", .unreachable), ("signIn", .refused(status: 401)),
+    ])
+    func aStoppedSignInsLateAnswerLeavesTheNextOneAlone(request: String, error: JellyfinAPIError?) async throws {
+        let signIn = try SignInUnderTest(HeldJellyfin())
+        let requests = signIn.api.requests
+        await signIn.runner.start(try server())
+        try await requests.wait(for: "the first sign-in's poll") { $0 == ["poll secret-1"] }
+        if request == "signIn" {
+            signIn.api.answer("poll secret-1")
+            try await requests.wait(for: "the first sign-in's last request") { $0.last == "signIn secret-1" }
+        }
+        let stopped = await signIn.runner.task
+        await signIn.runner.start(try server())
+        try await requests.wait(for: "the second sign-in's poll") { $0.last == "poll secret-2" }
+        let (requested, shown) = (requests.value, signIn.cards.value)
+
+        signIn.api.answer("\(request) secret-1", error: error)
+        await stopped?.value
+        #expect(requests.value == requested)
+        #expect(signIn.cards.value == shown)
+        await signIn.runner.received(QuickConnectResult(id: 2, failure: .notSignedIn))
+        #expect(
+            signIn.cards.value.last
+                == JellyfinSignInCard(step: .approveElsewhere, code: StubJellyfin.codes[1], reason: .notSignedIn))
+
+        signIn.api.answer("poll secret-2")
+        signIn.api.answer("signIn secret-2")
+        try await signIn.cards.wait(for: "the second sign-in") { $0.last == .some(nil) }
+        #expect(signIn.tokens.value == ["token-secret-2"])
+    }
+
+    /// The 5 minutes are the time a code may wait for its approval: approved in time, it signs in after them too.
+    @Test func aCodeApprovedInTimeDoesNotExpireWhileTheRequestToSignInFails() async throws {
+        let signIn = try SignInUnderTest()
+        await signIn.runner.start(try server())
+        try await signIn.sleeper.waitForPending(1)
+        signIn.api.state.update { $0.signInError = .unreachable }
+        signIn.api.approve()
+        try await signIn.poll(after: .seconds(299))
+        try await signIn.poll(after: .seconds(2))  // failed again, at 301 s
+
+        signIn.api.state.update { $0.signInError = nil }
+        signIn.clock.advance(by: .seconds(2))
+        _ = try await signIn.sleeper.advance()
+        try await signIn.cards.wait(for: "the sign-in") { $0.last == .some(nil) }
+    }
+
+    /// Jellyfin's own word on the code, or an answer that is not Jellyfin's, ends the sign-in at once: to the first
+    /// poll, and to the request that signs in.
+    @Test(arguments: [
+        (JellyfinAPIError.expired, JellyfinSignInReason.expired),
+        (.refused(status: 401), .quickConnectOff),
+        (.refused(status: 403), .quickConnectOff),
+        (.refused(status: 400), .failed),
+        (.unreadable, .failed),
+    ])
+    func anAnswerThatSettlesItEndsTheSignInAtOnce(error: JellyfinAPIError, reason: JellyfinSignInReason) async throws {
+        let polled = try SignInUnderTest()
+        polled.api.state.update { $0.connectError = error }
+        await polled.runner.start(try server())
+        #expect(try await polled.failure() == reason)
+        #expect(polled.api.state.value.polls == 1)
+
+        let approved = try SignInUnderTest()
+        approved.api.state.update { $0.signInError = error }
+        approved.api.approve()
+        await approved.runner.start(try server())
+        #expect(try await approved.failure() == reason)
+        #expect(approved.api.state.value.signIns == 1)
+    }
+
+    /// A server that fails now and then keeps no code past its 5 minutes.
+    @Test func aCodeStillExpiresWhilePollsFail() async throws {
+        let signIn = try SignInUnderTest()
+        await signIn.runner.start(try server())
+        try await signIn.sleeper.waitForPending(1)
+        try await signIn.poll(after: .seconds(290))
+        signIn.api.state.update { $0.connectError = .unreachable }
+        signIn.clock.advance(by: .seconds(10))
+        _ = try await signIn.sleeper.advance()
+        #expect(try await signIn.failure() == .expired)
+    }
+
     /// Two asks at once, as when the Jellyfin surface opens just as Home Control names its server: one sign-in
     /// starts, and Home Control is asked about its code. Asked whether one runs and then told to start, in two steps,
     /// both could start, and the second ended the first after it had taken a code that Home Control then never saw.
@@ -484,6 +770,30 @@ private func lastCard(_ records: [Record]) -> JellyfinSignInCard?? {
             await #expect(throws: JellyfinAPIError.expired) {
                 try await api.signIn(secret: "secret-1", on: server, as: mac)
             }
+        }
+    }
+
+    /// Over HTTP, against a server that takes the request and then hangs: the request ends at its timeout, on Linux
+    /// too, and not after the 60 s that a URLSession allows by itself.
+    @Test func aRequestWithoutAnAnswerEndsAtItsTimeout() async throws {
+        let answers: [String: ArtworkServer.Answer] = [
+            "/QuickConnect/Initiate": .init(headers: ["Content-Type: application/json"], size: 1, holdAfter: 0)
+        ]
+        try await withArtworkServer(answers) { stub in
+            let server = try #require(
+                JellyfinServer(serverUrl: "http://127.0.0.1:\(stub.port)", serverId: serverId, userId: userId))
+            let mac = try device()
+            let ended = Watched<JellyfinAPIError?>(nil)
+            let request = Task {
+                do throws(JellyfinAPIError) {
+                    _ = try await URLSessionJellyfinAPI(timeout: 1).initiateQuickConnect(on: server, as: mac)
+                } catch {
+                    ended.update { $0 = error }
+                }
+            }
+            defer { request.cancel() }
+            try await ended.wait(for: "the request to end") { $0 != nil }
+            #expect(ended.value == .unreachable)
         }
     }
 

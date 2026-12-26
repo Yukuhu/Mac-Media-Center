@@ -44,8 +44,7 @@ runs:
       working-directory: Tests/HomeUI
       run: npm ci --ignore-scripts
 
-    # The browser's build is pinned by the lockfile's Playwright. Its system packages come every run, with --with-deps,
-    # because the runner is fresh.
+    # The browser's build is pinned by the lockfile's Playwright.
     # A cache key may not hold a comma: the engines are joined with a dash.
     - name: Name the browsers' cache
       id: engines
@@ -60,6 +59,8 @@ runs:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.engines.outputs.name }}-${{ hashFiles('Tests/HomeUI/package-lock.json') }}
 
+    # The browser's system packages come every run, because the runner is fresh: Playwright knows which, and the script
+    # keeps a slow mirror from taking up the job's time.
     - name: Install the browser
       shell: bash
       working-directory: Tests/HomeUI
@@ -67,7 +68,8 @@ runs:
         BROWSERS: ${{ inputs.browser }}
       run: |
         IFS=, read -r -a browsers <<<"$BROWSERS"
-        npx playwright install --with-deps "${browsers[@]}"
+        "$GITHUB_WORKSPACE/scripts/ci/install-packages.sh" node_modules/.bin/playwright install-deps "${browsers[@]}"
+        npx playwright install "${browsers[@]}"
 
     - name: Run the browser tests
       shell: bash

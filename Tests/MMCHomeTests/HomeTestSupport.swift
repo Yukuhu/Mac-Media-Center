@@ -10,7 +10,15 @@ struct WaitTimedOut: Error, CustomStringConvertible {
     var description: String { "timed out waiting for \(what)" }
 }
 
-/// A `Mutex`-guarded value that tests can wait on (at most `timeout`, at most 5 s) without polling.
+/// How long a test waits for what must come. Only a failing test ever waits that long, so it says nothing about how
+/// fast the host is, and it is far longer than a test process on a shared machine gets no CPU for: up to 4 s at a time
+/// on CI's macOS runners. It is what a wait allows unless the test names a time, as one does for what must not come.
+let patience: Duration = .seconds(30)
+
+/// How long a stand-in holds what a test should let go: longer than anything the test waits for meanwhile.
+let longestHold: Duration = .seconds(60)
+
+/// A `Mutex`-guarded value that tests can wait on without polling.
 final class Watched<Value: Sendable>: Sendable {
     private struct Waiter {
         let isReady: @Sendable (Value) -> Bool
@@ -48,14 +56,14 @@ final class Watched<Value: Sendable>: Sendable {
 
     /// Returns once `isReady(value)` holds; throws `WaitTimedOut` after `timeout`.
     func wait(
-        for what: String, timeout: Duration = .seconds(5), until isReady: @escaping @Sendable (Value) -> Bool
+        for what: String, timeout: Duration = patience, until isReady: @escaping @Sendable (Value) -> Bool
     ) async throws {
         let id = state.withLock { state in
             defer { state.nextWaiter += 1 }
             return state.nextWaiter
         }
         let timer = Task { [self] in
-            try? await cancellableSleep(for: min(timeout, .seconds(5)))
+            try? await cancellableSleep(for: timeout)
             if Task.isCancelled { return }
             let waiter = state.withLock { state in
                 let waiter = state.waiters.removeValue(forKey: id)
@@ -81,11 +89,11 @@ final class Watched<Value: Sendable>: Sendable {
     }
 }
 
-/// Returns once `holds()`, looked at every millisecond; throws `WaitTimedOut` after 5 s. For what tells nobody when it
-/// changes: a value a test is told of goes through `Watched`.
+/// Returns once `holds()`, looked at every millisecond; throws `WaitTimedOut` after `patience`. For what tells nobody
+/// when it changes: a value a test is told of goes through `Watched`.
 func waitUntil(_ what: String, _ holds: @Sendable () -> Bool) async throws {
     let clock = ContinuousClock()
-    let end = clock.now + .seconds(5)
+    let end = clock.now + patience
     while !holds() {
         guard clock.now < end else { throw WaitTimedOut(what: what) }
         try await cancellableSleep(for: .milliseconds(1))
@@ -96,10 +104,10 @@ func waitUntil(_ what: String, _ holds: @Sendable () -> Bool) async throws {
 final class Gate: Sendable {
     private let state = Watched<(held: Int, open: Bool)>((0, false))
 
-    /// Returns once the gate is open, or after 5 s.
+    /// Returns once the gate is open, or after `longestHold`.
     func pass() async {
         state.update { $0.held += 1 }
-        try? await state.wait(for: "the gate to open") { $0.open }
+        try? await state.wait(for: "the gate to open", timeout: longestHold) { $0.open }
     }
 
     func waitUntilHeld() async throws {
@@ -148,11 +156,10 @@ final class RawConnection: Sendable {
     let received: Watched<Received>
     private let channel: any Channel
 
-    /// Connects within 5 s.
     static func connect(port: Int) async throws -> RawConnection {
         let received = Watched(Received())
         let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-            .connectTimeout(.seconds(5))
+            .connectTimeout(TimeAmount(patience))
             .channelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
                     try channel.pipeline.syncOperations.addHandler(Collector(received: received))
@@ -171,14 +178,14 @@ final class RawConnection: Sendable {
         try await channel.writeAndFlush(channel.allocator.buffer(string: text)).get()
     }
 
-    /// Everything received so far, once `isReady` holds for it; at most 5 s.
+    /// Everything received so far, once `isReady` holds for it.
     @discardableResult
     func read(_ what: String, until isReady: @escaping @Sendable (Received) -> Bool) async throws -> Received {
         try await received.wait(for: what, until: isReady)
         return received.value
     }
 
-    /// Waits until the server has closed the connection; at most 5 s.
+    /// Waits until the server has closed the connection.
     func waitUntilClosed() async throws -> Received {
         try await read("the connection to close") { $0.closed }
     }
@@ -221,7 +228,7 @@ struct RawResponse: Sendable {
 }
 
 extension RawConnection {
-    /// Sends `request` and returns the first response; at most 5 s.
+    /// Sends `request` and returns the first response.
     func exchange(_ request: String) async throws -> RawResponse {
         try await send(request)
         let received = try await read("a response") { RawResponse.first(in: $0.bytes, closed: $0.closed) != nil }

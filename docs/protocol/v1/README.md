@@ -221,6 +221,6 @@ MMC → paired {clientKey} (or: rejected {declined | timedOut | failed})
 - **Secrets.** Client keys are never logged. The MMC stores only their SHA-256 hashes. Links can carry credentials in
   their query: neither side logs a link's query, and HC never repeats a link in an error message.
 - **Features.** `hello` and `welcome` list feature names; a side uses a feature only if both list it. Version 1 has
-  two features. `control.v1` is required: both must list it, and HC refuses a `welcome` without it. The MMC welcomes a
-  known `clientKey` whatever `features` lists, so HC is the side that enforces `control.v1`. `jellyfin.v1` is optional
-  (see Jellyfin).
+  four features. `control.v1` is required: both must list it, and HC refuses a `welcome` without it. The MMC welcomes a
+  known `clientKey` whatever `features` lists, so HC is the side that enforces `control.v1`. The others are optional:
+  `jellyfin.v1` (see Jellyfin), and `feed.v1` and `requests.v1` (see Feed and requests).

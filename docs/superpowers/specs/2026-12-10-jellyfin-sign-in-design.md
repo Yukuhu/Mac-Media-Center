@@ -51,8 +51,12 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
 - **Steps:**
   1. initiate Quick Connect, and show the code on the TV;
   2. send Home Control `jellyfinQuickConnect {id, code}`;
-  3. ask Jellyfin every 2 seconds whether the code is approved, for at most 5 minutes;
-  4. once it is, sign in with the secret;
+  3. ask Jellyfin every 2 seconds whether the code is approved, for at most 5 minutes. A poll that gets no answer, or a
+     status of 500 or above such as a reverse proxy's 502, leaves the code on the TV; 30 seconds of such failures end
+     the sign-in (J29);
+  4. once it is, sign in with the secret, and again 2 seconds later when that request fails in the same way: the same 30
+     seconds hold for it. Meanwhile the card says to wait (`starting`), without the code, which no one is to approve
+     again. An approved code no longer runs out, and Home Control's answer no longer changes the card;
   5. **check the user:** the user Jellyfin signed in must be Home Control's (`jellyfin.userId`); another user's token
      is dropped, never stored;
   6. hand the credentials to the platform, which signs jellyfin-web in (the Mac: writes them into the page's storage
@@ -76,11 +80,9 @@ On a Jellyfin 12.4 server on loopback, with its own jellyfin-web, before this de
 
 The overlay shows a card above the Jellyfin surface while the sign-in runs:
 
-| State | Title | Body |
-|---|---|---|
 | State (`step`) | Title | Body |
 |---|---|---|
-| asking Jellyfin (`starting`) | Signing in to Jellyfin | One moment… |
+| asking Jellyfin for a code, or once more to sign in with an approved one (`starting`) | Signing in to Jellyfin | One moment… |
 | waiting for Home Control (`waiting`) | Signing in to Jellyfin | Home Control is approving the code. Code **215946** |
 | Home Control could not (`approveElsewhere`) | Approve the code | {why} Approve it in a Jellyfin app signed in to your account, under Quick Connect. Code **215946** |
 | signed in | (the card closes) | |
@@ -100,7 +102,8 @@ The reasons (`reason`), from Home Control's `reasonCode` or the MMC's own steps:
 
 Home Control's failures carry `notSignedIn`, `approvalUnsupported`, `unreachable`, `expired` or `failed`: with any of
 them, and with `noAnswer`, the card asks for the code to be approved elsewhere, and the MMC keeps asking Jellyfin until
-the code expires. The MMC's own failures end on the failed card.
+the code expires. The MMC's own failures end on the failed card; a poll or a sign-in that Jellyfin did not answer is one
+only after 30 seconds of them (J29).
 
 While the card shows, the remote's keys go to it, not to jellyfin-web. Back or Home close it and leave jellyfin-web's
 own sign-in page; OK on a failed card tries again, and on any other closes it. Leaving the Jellyfin surface stops the
@@ -122,6 +125,10 @@ sign-in.
   - the steps in order;
   - each of Home Control's failures;
   - no answer, and a code that expires;
+  - a poll that fails, and the code approved after it; a sign-in with the approved code that fails, and is sent again; a
+    server that fails for 30 seconds, on a clock the test moves; and each answer that ends the sign-in at once;
+  - Jellyfin's answer to a sign-in that was stopped, which comes while the next one runs;
+  - a server that takes a request and never answers it, over HTTP: the request ends at its timeout;
   - a 404 to the start fails the sign-in (`failed`), and a 404 to the poll and to the sign-in with the secret is
     `expired`, over HTTP against a server on loopback that answers 404 to everything, once it has read the request's
     body;
@@ -131,8 +138,8 @@ sign-in.
 - **Against a real Jellyfin 12.4 on loopback.** `scripts/ci/jellyfin-test-server.sh` downloads the official build,
   pinned by its checksum, starts it on loopback with discovery off, and runs its startup wizard with one user and a
   password made for the run.
-  - Swift, in CI's Linux job (`JellyfinServerTests`): `JellyfinAPI`'s requests, an unknown secret, and the host signing
-    in while a Home Control stand-in approves the code with the user's own token.
+  - Swift, in CI's Linux job (`JellyfinServerTests`): `JellyfinAPI`'s requests, the sign-in with one secret twice, an
+    unknown secret, and the host signing in while a Home Control stand-in approves the code with the user's own token.
   - Browser, in CI's "Jellyfin sign-in" job, in WebKit and Chromium (`Tests/HomeUI/jellyfin-server`):
     - mmc-sim signs in through a Home Control stand-in; the overlay shows the code; Home Control hears
       `jellyfinClient`; Jellyfin lists the MMC's device;
@@ -168,3 +175,4 @@ sign-in.
 | J11 | The token is never kept by the MMC: jellyfin-web keeps it, as it would after a typed sign-in |
 | J12 | CI runs the official Jellyfin build, pinned by checksum, on loopback |
 | J17 | The page signed in keeps no copy of its own: from the sign-in until it is loaded again, it writes and removes no `jellyfin_credentials` but the MMC's |
+| J29 | A poll that fails in a way that may pass leaves the code on the TV, where it can still be approved, and the sign-in with an approved code is sent again after such a failure: Jellyfin 12.4 answers the same secret with the same token each time (checked on 2026-12-26). 30 seconds of such failures end the sign-in: Wi-Fi has connected again and a reverse proxy has restarted by then, and on a server that is gone for longer no one can approve the code either. The request for a code is not sent again: when it fails, nothing is lost yet, and OK on the failed card tries again |

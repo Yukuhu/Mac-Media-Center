@@ -17,17 +17,14 @@ runs:
 
     # Jellyfin does not start without ffmpeg, which the runner's image lacks: Ubuntu's own build is enough here. Only
     # Ubuntu's archive has it, so a failing source the image adds for something else (packages.microsoft.com once
-    # answered 403, "no longer signed", and apt-get update ended with 100) must not stop the step: the install tells,
-    # and is tried again once after a new update.
+    # answered 403, "no longer signed", and apt-get update ended with 100) must not stop the step: the install tells.
+    # The script tries again once when the packages do not come, or only crawl.
     - name: Install ffmpeg
       shell: bash
       run: |
-        update() {
-          sudo apt-get update -qq || echo "::warning::apt-get update failed for a source; installing all the same"
-        }
-        install() { sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null; }
-        update
-        install || { sleep 15; update; install; }
+        scripts/ci/install-packages.sh bash -c '
+          apt-get update -qq || echo "::warning::apt-get update failed for a source; installing all the same"
+          apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null'
         ffmpeg -hide_banner -version | head -n 1
 
     # The password is made for this run and opens nothing beyond this runner's loopback; masked all the same.

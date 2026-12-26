@@ -21,7 +21,7 @@ private func signInSetup(_ api: StubJellyfin = StubJellyfin(), signedIn: Jellyfi
     JellyfinSignInSetup(
         device: try #require(JellyfinDevice(id: "0a1b2c3d4e5f60718293a4b5c6d7e8f9", name: "Den", appVersion: "0.1.0")),
         api: api,
-        timing: JellyfinSignInTiming(poll: .milliseconds(10), limit: .seconds(4), homeControlAnswer: .seconds(4)),
+        timing: .patient,
         signedIn: signedIn)
 }
 

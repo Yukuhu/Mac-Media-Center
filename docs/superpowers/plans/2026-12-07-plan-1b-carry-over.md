@@ -9,7 +9,7 @@ unless they say otherwise.
 user info and fragment are redacted as well as its query, an unreadable pairing store is reported, one rule tells a
 JSON boolean from a number, the drive's cache is flushed on macOS, mmc-sim reads commands by name and bounds its input,
 CI never cancels a run on `main`, and the codec, hub, server and simulator tests this list asked for exist. Those
-items are gone from this list. Each section below says why what remains stays. Line numbers are as of the end of that branch.
+items are gone from this list. Each section below says why what remains stays.
 
 [The Mac app hardening](../specs/2026-12-09-mac-app-hardening-design.md) closed what was left for the Mac app's own
 code: Settings offers a restart when the pairings cannot be read, a failed directory flush no longer leaves the store's
@@ -37,17 +37,17 @@ today.
   about overlapping `approve` calls (`ControlHub.swift`).
 - `ControlHub.events` is unbounded and never finishes (its single consumer is now documented).
 - The hub still answers `ping` on a connection it has turned away (`ControlHub.received`,
-  `Sources/MMCProtocol/ControlHub.swift:156`). `MMCServer` drops whatever is sent after its close frame
-  (`WebSocketBridge.sendText`, `Sources/MMCServer/WebSocketBridge.swift:240`) and never reuses a connection id
-  (`WebSocketBridge.lastID`, line 70); `ControlHub.opened` would take a reused id as the end of the connection it
-  named first (`ControlHub.swift:135`). The app must keep both.
+  `Sources/MMCProtocol/ControlHub.swift`). `MMCServer` drops whatever is sent after its close frame
+  (`WebSocketBridge.sendText`, `Sources/MMCServer/WebSocketBridge.swift`) and never reuses a connection id
+  (`WebSocketBridge.lastID`); `ControlHub.opened` would take a reused id as the end of the connection it named first.
+  The app must keep both.
 
 ## Simulator
 
 A constraint to keep, and an option no one has asked for yet.
 
 - `@preconcurrency import Glibc` must come before `import Foundation`; sorting the imports would break the build
-  (`Sources/mmc-sim/SimCommand.swift:4`).
+  (the top of `Sources/mmc-sim/SimCommand.swift`).
 - The `--version` option was never requested (`SimCommand.swift`).
 
 ## Tests
@@ -56,12 +56,8 @@ A constraint to keep, and an option no one has asked for yet.
   owner's call.
 - `messagesOnOneConnectionReachTheHubInOrder` catches a bridge that reorders messages every time. It catches a plain
   `Task` per frame in only 2 of 40 runs, because the cooperative pool mostly keeps FIFO order
-  (`Tests/MMCServerTests/ControlServerTests.swift:92`). The carry-over fixes did not take it up: a check that fails
+  (`Tests/MMCServerTests/ControlServerTests.swift`). The carry-over fixes did not take it up: a check that fails
   every time needs a way to make the pool reorder work, which the tests do not have.
-- No test asserts the `mmc-sim` process's exit status after a read error; `run()` turns the error into a failure
-  (`Sources/mmc-sim/SimCommand.swift`), and `SimHomeTests` covers the error where it is served. `run()`'s wiring of
-  the options and the server is covered since the browser tests start the built binary with its options
-  (`Tests/HomeUI/browser/fixtures.mjs`).
 
 ## Repository and scripts
 
@@ -74,7 +70,14 @@ Setup and not only a 302, and to stop a build when it gets a signal. Those chang
 ShellCheck 0.9 and 0.12, the fixture check against Home Control's `main`, and each of the fixture check's three exit
 statuses by hand: that machine had no Swift, so the end-to-end run itself was not.
 
-- `scripts/e2e-home-control.sh`, outside its liveness step: `await_event` silently skips `disconnected`.
+The run was made up for on 2026-12-26, against Home Control v0.23.0 and v0.27.2, whose code its `main` still had. Until
+then the script had failed at the pairing step with every Home Control since v0.26.0, whose dashboard shows "Connected"
+where the script waited for `CONNECTED`. It now reads the device's state from Home Control's event stream, which names
+it as the code does, and passes with both versions; it fails when the Mac declines the pairing, and when an unpairing
+does not arrive. `await_event` no longer skips a lost connection: outside the liveness step, too, a `disconnected` that
+no step waits for fails the run. Home Control's jars and Java came from container images, so the script's own build of
+Home Control was not part of those runs.
+
 - `MMC_SIM_ARGS` was never requested.
 - The openLink check cannot prove that the query reached the Mac.
 - There is a race for the free port.
@@ -84,27 +87,28 @@ statuses by hand: that machine had no Swift, so the end-to-end run itself was no
 The server's limits change what Home Control sees and want the owner's call. The toolchains need the runner images.
 
 - Every read counts as activity, a part of a frame included, so a welcomed peer can hold its slot for as long as it
-  drip-feeds a frame (`WebSocketBridge.channelReadComplete`, `Sources/MMCServer/WebSocketBridge.swift:135`).
+  drip-feeds a frame (`WebSocketBridge.channelReadComplete`).
 - `mmc-sim --host` accepts host names, and the server binds the first address a name resolves to
-  (`Sources/mmc-sim/SimCommand.swift:45`, `ControlServer.bind`, `Sources/MMCServer/ControlServer.swift:212`).
+  (the `host` option in `Sources/mmc-sim/SimCommand.swift`; `ControlServer.bind`,
+  `Sources/MMCServer/ControlServer.swift`).
 - Slots are keyed by the exact peer address, and the 16 in total are 4 per address times 4 addresses: one device
   with four source addresses fills the total cap and keeps a reconnecting Home Control out for as long as it does.
   Key IPv6 peers by their /64 before any dual-stack bind, and consider a higher total cap now that every connection's
-  queue is bounded (`OpenConnections.add`, `Sources/MMCServer/ControlServer.swift:335`; `ConnectionSlots`,
-  `Sources/MMCServer/ServerLimits.swift:102`).
+  queue is bounded (`OpenConnections.add`, `Sources/MMCServer/ControlServer.swift`; `ConnectionSlots`,
+  `Sources/MMCServer/ServerLimits.swift`).
 - A message before `welcome` may be as large as any other (1 MiB), although `hello` and `ping` need a few hundred
   bytes. A smaller limit before `welcome` would cut what a peer that has not said hello can queue
-  (`ControlServer.configure`, `ControlServer.swift:238`). The owner decided, for the Mac app hardening, to keep `/hc`
-  as it is: the 1 MiB maximum is part of protocol v1.
+  (`ControlServer.configure`). The owner decided, for the Mac app hardening, to keep `/hc` as it is: the 1 MiB maximum
+  is part of protocol v1.
 - The messages already waiting when a connection is closed as overloaded still reach the hub, at most 64 messages
-  or 4 MiB (`WebSocketBridge.endConnection`, `WebSocketBridge.swift:288`).
+  or 4 MiB (`WebSocketBridge.endConnection`).
 - What the final review's flood probe measured (release mmc-sim on Linux; one address cycling connections that queue
   ~1 MB messages at about 110 MB/s, closing them by overload or by a plain TCP close): bounded memory, with RSS
   levelling off at about 350 MB under glibc's default allocator and at about 60–140 MB with `MALLOC_ARENA_MAX=2`,
   and a quit of 1 s. What it did not measure: macOS's allocator, and a flood from four addresses at once. (The Mac app
   now raises its soft limit on open files to 4096, where a GUI app's is often 256.)
-- CI does not pin its toolchains: it uses the Swift and Xcode that the runner images carry (`ci.yml:19`, `:31` and
-  `:46`).
+- CI does not pin its toolchains: it uses the Swift and Xcode that the runner images carry (each job's `runs-on` in
+  `.github/workflows/ci.yml`).
 
 ## Home Control side
 

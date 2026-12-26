@@ -108,6 +108,8 @@ struct JellyfinServerTests {
         #expect(JellyfinV1.sameID(credentials.userId, user.userId))
         #expect(JellyfinV1.sameID(credentials.serverId, user.serverId))
         #expect(!credentials.accessToken.isEmpty && credentials.accessToken != user.token)
+        // Asked again, as when the first answer was lost on its way, Jellyfin gives the same sign-in.
+        #expect(try await api.signIn(secret: start.secret, on: server, as: device) == credentials)
         // The token is jellyfin-web's client's, so that jellyfin-web's session is one, which Home Control can control
         // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
         #expect(try await jellyfin.client(ofDevice: device.id, as: user) == JellyfinDevice.client)
@@ -131,10 +133,10 @@ struct JellyfinServerTests {
             json: Data(
                 #"{"version":1,"apps":[{"id":"jellyfin","name":"Jellyfin","icon":"library","link":"mmc:jellyfin"}]}"#
                     .utf8))
+        var timing = JellyfinSignInTiming.patient
+        timing.poll = .milliseconds(200)
         let setup = JellyfinSignInSetup(
-            device: try testDevice(), api: URLSessionJellyfinAPI(),
-            timing: JellyfinSignInTiming(poll: .milliseconds(200), limit: .seconds(4), homeControlAnswer: .seconds(4)),
-            signedIn: nil)
+            device: try testDevice(), api: URLSessionJellyfinAPI(), timing: timing, signedIn: nil)
         try await withHost(pairedKey: true, registry: registry, jellyfinSignIn: setup) { host in
             let control = await host.connect(from: "127.0.0.1")
             await host.host.hub.received(helloPairedJellyfin(try #require(host.clientKey)), from: control.id)

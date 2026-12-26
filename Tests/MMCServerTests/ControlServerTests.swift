@@ -16,19 +16,26 @@ private func welcomedClient(port: Int) async throws -> TestWebSocketClient {
     return client
 }
 
+/// The next message on `client`. Throws `ConnectionLost` when the connection closes first.
+private func nextMessage(_ client: TestWebSocketClient) async throws -> String {
+    guard let message = try await client.next() else {
+        throw TestWebSocketClient.ConnectionLost(closeReason: client.serverCloseReason)
+    }
+    return message
+}
+
 /// Says hello on `client` with the fixture's client key, and expects welcome and state.
 private func sayHello(_ client: TestWebSocketClient) async throws {
     try await client.send(try Fixtures.text("hello-paired.json"))
     for expected in ["welcome", "state"] {
-        let message = try await client.next(timeout: .seconds(5))
-        #expect(messageType(message) == expected, "closed first, reason: \(client.serverCloseReason ?? "none")")
+        #expect(messageType(try await nextMessage(client)) == expected)
     }
 }
 
-/// Connects, trying again while the server refuses, for at most 5 s in all: a closed connection gives its slot back
-/// once the server has finished closing it, which can be a moment after the client saw it close.
+/// Connects, trying again while the server refuses, for at most `patience` in all: a closed connection gives its slot
+/// back once the server has finished closing it, which can be a moment after the client saw it close.
 private func connectOnceASlotIsFree(port: Int) async throws -> TestWebSocketClient {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + patience
     while true {
         do {
             return try await TestWebSocketClient.connect(port: port, timeout: deadline - ContinuousClock.now)
@@ -41,14 +48,14 @@ private func connectOnceASlotIsFree(port: Int) async throws -> TestWebSocketClie
 /// Sends `ping.json` and expects its pong: the connection is open and served.
 private func expectServed(_ client: TestWebSocketClient) async throws {
     try await client.send(try Fixtures.text("ping.json"))
-    #expect(pongID(try await client.next(timeout: .seconds(5))) == 7)
+    #expect(pongID(try await nextMessage(client)) == 7)
 }
 
 /// With two connections open on a server whose caps allow two from 127.0.0.1, a third is closed at once, and the first
 /// two are still served.
 ///
 /// Only the refusal can close the third connection while the test waits: the handshake deadline is 60 s, so a third
-/// connection that was wrongly served stays open. The wait is 20 s, which a refused connection never needs, so a test
+/// connection that was wrongly served stays open. The wait is long, and a refused connection never needs it, so a test
 /// process that got no CPU for several seconds (macOS CI) still sees the refusal. With the 10 s deadline the wait was
 /// 2 s, and a longer stall ran the client's timer out before the refusal reached it.
 private func expectTheThirdConnectionClosedAtOnce(limits: ControlServer.Limits) async throws {
@@ -60,7 +67,7 @@ private func expectTheThirdConnectionClosedAtOnce(limits: ControlServer.Limits) 
         let second = try await TestWebSocketClient.connect(port: server.port)
 
         let third = try await TestWebSocketClient.openRawTCP(port: server.port)
-        #expect(await third.waitUntilClosed(timeout: .seconds(20)), "the third connection was not refused")
+        #expect(await third.waitUntilClosed(), "the third connection was not refused")
 
         try await expectServed(first)
         try await expectServed(second)
@@ -93,8 +100,8 @@ private final class SentMessages: Sendable {
             let client = try await TestWebSocketClient.connect(port: server.port)
             try await client.send(try Fixtures.text("hello-paired.json"))
 
-            #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
-            #expect(messageType(try await client.next(timeout: .seconds(5))) == "state")
+            #expect(messageType(try await client.next()) == "welcome")
+            #expect(messageType(try await client.next()) == "state")
             #expect(client.peerFingerprint == server.identity.fingerprint)
             try await waitForEvent(.connected(host: "127.0.0.1"), from: server.hub)
             try await client.close()
@@ -116,13 +123,13 @@ private final class SentMessages: Sendable {
                 all: [try Fixtures.text("hello-paired.json")] + keyMessages + [try Fixtures.text("ping.json")])
 
             var answers: [String?] = []
-            for _ in 0..<3 { answers.append(try await client.next(timeout: .seconds(5))) }
+            for _ in 0..<3 { answers.append(try await client.next()) }
             #expect(answers.map(messageType) == ["welcome", "state", "pong"])
             #expect(pongID(answers.last ?? nil) == 7)
             try await client.close()
 
             let expected = [ControlEvent.connected(host: "127.0.0.1")] + keys.map(ControlEvent.key) + [.disconnected]
-            let reported = try await withTimeout(.seconds(5), waitingFor: "the hub's events up to disconnected") {
+            let reported = try await withTimeout(waitingFor: "the hub's events up to disconnected") {
                 var reported: [ControlEvent] = []
                 for await event in events {
                     reported.append(event)
@@ -139,7 +146,7 @@ private final class SentMessages: Sendable {
             let client = try await TestWebSocketClient.connect(port: server.port)
             try await client.send(try helloPaired(deviceName: String(repeating: "x", count: 200 * 1024)))
 
-            #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
+            #expect(messageType(try await client.next()) == "welcome")
             try await client.close()
         }
     }
@@ -149,14 +156,20 @@ private final class SentMessages: Sendable {
             let client = try await TestWebSocketClient.connect(port: server.port)
             try await client.sendFragmented(try Fixtures.text("hello-paired.json"), parts: 5)
 
-            #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
+            #expect(messageType(try await client.next()) == "welcome")
             try await client.close()
         }
     }
 
+    /// Limits under which the server keeps a connection open for 60 s after its close frame, for the client's TLS
+    /// close. A client that is still writing reads the close frame late, and when the server's wait is over first, the
+    /// server closes a socket with unread bytes: that resets the connection, and the client loses the close frame.
+    /// With the standard 1 s, that happened in a test process that got little CPU.
+    private static let patientClose = ControlServer.Limits(tlsShutdownTimeout: .seconds(60))
+
     /// A message of 1 MiB + 1 byte.
     @Test func anOversizeMessageIsClosedWith1009() async throws {
-        try await withServer { server in
+        try await withServer(limits: Self.patientClose) { server in
             let tooLarge = try await TestWebSocketClient.connect(port: server.port)
             let text = String(repeating: "x", count: ProtocolV1.maxMessageBytes + 1)
             do {
@@ -164,7 +177,7 @@ private final class SentMessages: Sendable {
             } catch {
                 // The server closed the connection while the message was still being written.
             }
-            let frame = try await tooLarge.closeFrame(timeout: .seconds(5))
+            let frame = try await tooLarge.closeFrame()
             #expect(frame?.code == 1009)
             try await tooLarge.close()
 
@@ -182,7 +195,7 @@ private final class SentMessages: Sendable {
             #expect(full.utf8.count == ProtocolV1.maxMessageBytes)
             let client = try await TestWebSocketClient.connect(port: server.port)
             try await client.send(full)
-            #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
+            #expect(messageType(try await client.next()) == "welcome")
             try await client.close()
         }
     }
@@ -194,14 +207,14 @@ private final class SentMessages: Sendable {
         (300, 300),
     ])
     func aMessageTooLargeOrInTooManyPiecesIsClosedWith1009(bytes: Int, parts: Int) async throws {
-        try await withServer { server in
+        try await withServer(limits: Self.patientClose) { server in
             let client = try await TestWebSocketClient.connect(port: server.port)
             do {
                 try await client.sendFragmented(String(repeating: "x", count: bytes), parts: parts)
             } catch {
                 // The server closed the connection while the fragments were still being written.
             }
-            #expect(try await client.closeFrame(timeout: .seconds(5))?.code == 1009)
+            #expect(try await client.closeFrame()?.code == 1009)
             try await client.close()
 
             let other = try await welcomedClient(port: server.port)
@@ -222,7 +235,7 @@ private final class SentMessages: Sendable {
         try await withServer { server in
             let socket = try await TestWebSocketClient.openTLS(
                 port: server.port, sending: "GET /other HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-            #expect(await socket.waitUntilClosed(timeout: .seconds(5)))
+            #expect(await socket.waitUntilClosed())
         }
     }
 
@@ -242,7 +255,7 @@ private final class SentMessages: Sendable {
         try await withServer { server in
             let client = try await welcomedClient(port: server.port)
 
-            try await client.close()  // throws unless the server answers with a close frame within 5 s
+            try await client.close()  // throws unless the server answers with a close frame
 
             try await waitForEvent(.disconnected, from: server.hub)
         }
@@ -254,8 +267,8 @@ private final class SentMessages: Sendable {
             try await client.send(try Fixtures.text("hello-paired.json").replacingOccurrences(
                 of: try fixtureClientKey(), with: String(repeating: "0", count: 64)))
 
-            #expect(messageType(try await client.next(timeout: .seconds(5))) == "rejected")
-            #expect(try await client.next(timeout: .seconds(5)) == nil)
+            #expect(messageType(try await client.next()) == "rejected")
+            #expect(try await client.next() == nil)
             #expect(client.serverCloseReason == "rejected")
             try await client.close()
         }
@@ -324,7 +337,7 @@ private final class SentMessages: Sendable {
                 #expect(hello.utf8.count == maximum)
 
                 try await client.send(hello)
-                #expect(messageType(try await client.next(timeout: .seconds(5))) == "welcome")
+                #expect(messageType(try await client.next()) == "welcome")
                 try await client.close()
             }
         }
@@ -364,7 +377,7 @@ private final class SentMessages: Sendable {
         try await withServer(limits: limits) { server in
             let socket = try await TestWebSocketClient.openRawTCP(port: server.port)
 
-            #expect(await socket.waitUntilClosed(timeout: .seconds(20)))
+            #expect(await socket.waitUntilClosed())
             let next = try await connectOnceASlotIsFree(port: server.port)
             try await expectServed(next)
             try await next.close()
@@ -390,7 +403,7 @@ private final class SentMessages: Sendable {
                 } catch is TestWebSocketClient.ClosedBeforeSending where attempt < 5 {
                     continue
                 }
-                #expect(await socket.waitUntilClosed(timeout: .seconds(20)))
+                #expect(await socket.waitUntilClosed())
                 return
             }
         }
@@ -426,15 +439,17 @@ private final class SentMessages: Sendable {
         }
     }
 
-    /// NIO's own wait for the peer's close_notify is 5 s; the limit makes it shorter.
+    /// NIO's own wait for the peer's close_notify is 5 s; the limit makes it shorter. It is read off the TLS settings,
+    /// not measured: a `stop()` that took less than 5 s showed the same only while the test process got its CPU.
     @Test func aPeerThatNeverAnswersTheTlsCloseHoldsStopOnlyBriefly() async throws {
         try await withServer(limits: ControlServer.Limits(tlsShutdownTimeout: .milliseconds(300))) { server in
+            #expect(server.server.tlsConfiguration.shutdownTimeout == .milliseconds(300))
             let client = try await TestWebSocketClient.connect(port: server.port)
             do {
                 try await client.stopReading()
                 let running = server.server
                 let stopped = completion { try await running.stop() }
-                try #require(await completes(stopped, within: .seconds(3)))
+                try #require(await completes(stopped))
                 try await stopped.get()
             } catch {
                 await client.disconnect()
@@ -480,14 +495,14 @@ private final class SentMessages: Sendable {
         #expect(!slots.take("10.0.0.4"))
 
         // Only the refusal can close the second connection while the test waits: the handshake deadline is 60 s, so
-        // a second connection that was wrongly served stays open. The wait is 20 s, which a refused connection never
-        // needs, so a test process that got no CPU for several seconds (macOS CI) still sees the refusal. With the
+        // a second connection that was wrongly served stays open. The wait is long, and a refused connection never
+        // needs it, so a test process that got no CPU for several seconds (macOS CI) still sees the refusal. With the
         // 10 s deadline the wait was 2 s, and a longer stall could run the client's timer out first.
         let limits = ControlServer.Limits(handshakeTimeout: .seconds(60), maxConnectionsPerAddress: 1)
         try await withServer(limits: limits) { server in
             let first = try await TestWebSocketClient.connect(port: server.port)
             let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
-            #expect(await refused.waitUntilClosed(timeout: .seconds(20)), "the second connection was not refused")
+            #expect(await refused.waitUntilClosed(), "the second connection was not refused")
 
             try await first.close()
 
@@ -506,8 +521,12 @@ private final class SentMessages: Sendable {
     /// A's socket goes when the test says: A disconnects, which ends the server's wait for A's TLS close. That wait is
     /// 60 s, so it never runs out while the test runs. With a wait of 2 s, a test process that got no CPU for longer
     /// than that (macOS CI) saw A's socket go before its last tries, and those were served instead of refused.
+    ///
+    /// The handshake deadline is 60 s too: a connection that was wrongly served stays open while the test waits for its
+    /// close.
     @Test func aClosingConnectionKeepsItsSlotUntilItsSocketIsGone() async throws {
-        let limits = ControlServer.Limits(maxConnectionsPerAddress: 1, tlsShutdownTimeout: .seconds(60))
+        let limits = ControlServer.Limits(
+            handshakeTimeout: .seconds(60), maxConnectionsPerAddress: 1, tlsShutdownTimeout: .seconds(60))
         try await withServer(limits: limits) { server in
             let a = try await welcomedClient(port: server.port)
             do {
@@ -517,9 +536,7 @@ private final class SentMessages: Sendable {
 
                 for attempt in 1...5 {
                     let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
-                    // Closed at once when refused; a connection that was served stays open until the handshake
-                    // deadline, 10 s.
-                    #expect(await refused.waitUntilClosed(timeout: .seconds(5)), "attempt \(attempt) was not refused")
+                    #expect(await refused.waitUntilClosed(), "attempt \(attempt) was not refused")
                     await refused.close()
                 }
 
@@ -544,29 +561,53 @@ private final class SentMessages: Sendable {
     /// waits before it runs its timers.
     private static let quickLiveness = ControlServer.Limits(pingInterval: .milliseconds(100), idleTimeout: .seconds(3))
 
-    @Test func aClientThatAnswersPingsStaysConnected() async throws {
-        try await withServer(limits: Self.quickLiveness) { server in
-            let client = try await welcomedClient(port: server.port)
-
-            // 45 pings take at least 4.4 s, half as long again as the idle timeout, waited for in three parts of at
-            // most 5 s each. Meanwhile the client sends nothing but the answers to them.
-            for pings in [15, 30, 45] {
-                try await client.waitForPings(pings, timeout: .seconds(5))  // throws if the connection closes first
+    /// Welcomes a client on a server with `quickLiveness`, runs `answering`, throughout which the client answers every
+    /// ping, and then `body`.
+    ///
+    /// A stall of about the idle timeout closes a client that answers, as it should: the server heard nothing for that
+    /// long. The client sees such a stall as a time without pings, where one comes every 100 ms. So an attempt that
+    /// failed before `body` is made again, on a new server, when the client went ten times that long without a ping.
+    /// A connection that closes while the pings keep coming fails the test at once.
+    private func withQuickLiveness(
+        answering: (TestWebSocketClient) async throws -> Void,
+        _ body: (RunningServer, TestWebSocketClient) async throws -> Void
+    ) async throws {
+        for attempt in 1...5 {
+            var stalled = false
+            try await withServer(limits: Self.quickLiveness) { server in
+                let client = try await TestWebSocketClient.connect(port: server.port)
+                do {
+                    try await sayHello(client)
+                    try await answering(client)
+                } catch where attempt < 5 && client.longestTimeWithoutPing >= Self.quickLiveness.pingInterval * 10 {
+                    stalled = true
+                    return
+                }
+                try await body(server, client)
             }
-            try await expectServed(client)
+            if !stalled { return }
+        }
+    }
+
+    @Test func aClientThatAnswersPingsStaysConnected() async throws {
+        // 45 pings take at least 4.4 s, half as long again as the idle timeout. Meanwhile the client sends nothing but
+        // the answers to them.
+        try await withQuickLiveness(
+            answering: { client in
+                try await client.waitForPings(45)
+                try await expectServed(client)
+            }
+        ) { _, client in
             try await client.close()
         }
     }
 
     @Test func aClientThatGoesSilentIsClosed() async throws {
-        try await withServer(limits: Self.quickLiveness) { server in
-            // Silent only once welcomed: the hub answers hello in its own time, which on a stalled runner can take
-            // longer than the idle timeout, and a client that never answered a ping would be closed before its welcome
-            // (so the hub would never hear it connect, nor disconnect).
-            let client = try await welcomedClient(port: server.port)
-            try await client.stopAnsweringPings()
-
-            let frame = try await client.closeFrame(timeout: .seconds(5))
+        // Silent only once welcomed: the hub answers hello in its own time, which on a stalled runner can take longer
+        // than the idle timeout, and a client that never answered a ping would be closed before its welcome (so the hub
+        // would never hear it connect, nor disconnect).
+        try await withQuickLiveness(answering: { try await $0.stopAnsweringPings() }) { server, client in
+            let frame = try await client.closeFrame()
             #expect(frame?.code == 1001)
             #expect(frame?.reason == "timeout")
             try await waitForEvent(.disconnected, from: server.hub)
@@ -618,7 +659,7 @@ private final class SentMessages: Sendable {
 
             try await client.send(textBytes: [0xC3, 0x28])  // a lead byte without its continuation byte
 
-            let frame = try await client.closeFrame(timeout: .seconds(5))
+            let frame = try await client.closeFrame()
             #expect(frame?.code == 1007)
         }
     }
@@ -640,7 +681,7 @@ private final class SentMessages: Sendable {
             func answer(toCloseWith payload: [UInt8]) async throws -> (code: UInt16?, reason: String)? {
                 let client = try await TestWebSocketClient.connect(port: server.port)
                 try await client.sendClose(payload: payload)
-                return try await client.closeFrame(timeout: .seconds(5))
+                return try await client.closeFrame()
             }
             for (sent, answered) in [(UInt16(4001), UInt16(4001)), (1005, 1002), (999, 1002)] {
                 let frame = try await answer(toCloseWith: [UInt8(sent >> 8), UInt8(sent & 0xFF)])
@@ -723,8 +764,8 @@ private final class SentMessages: Sendable {
                 hooks: .init(beforeBind: { tried.yield() }))
             try await stoppingAfterwards(holder, server) {
                 _ = try await holder.start()
-                async let started = server.start(retryingFor: .seconds(5), every: .milliseconds(50))
-                _ = try await withTimeout(.seconds(5), waitingFor: "three tries") {
+                async let started = server.start(retryingFor: patience, every: .milliseconds(50))
+                _ = try await withTimeout(waitingFor: "three tries") {
                     var count = 0
                     for await _ in tries {
                         count += 1
@@ -753,18 +794,22 @@ private final class SentMessages: Sendable {
         }
     }
 
-    /// Only a port that is taken is worth waiting for.
+    /// Only a port that is taken is worth waiting for: anything else is thrown by the first try.
     @Test func aStartThatRetriesThrowsAnythingButABindAtOnce() async throws {
         try await withIdentity { identity in
             let port = try await freePort()
-            let server = ControlServer(host: "127.0.0.1", port: port, identity: identity, hub: try makeHub())
+            let tries = Mutex(0)  // each one comes through `beforeClaim`
+            let server = ControlServer(
+                host: "127.0.0.1", port: port, identity: identity, hub: try makeHub(),
+                maxMessageBytes: ProtocolV1.maxMessageBytes, limits: .standard,
+                hooks: .init(beforeClaim: { tries.withLock { $0 += 1 } }))
             try await stoppingAfterwards(server) {
                 _ = try await server.start()
-                let began = ContinuousClock.now
+                #expect(tries.withLock { $0 } == 1)
                 await #expect(throws: ControlServer.AlreadyRunning.self) {
                     _ = try await server.start(retryingFor: .seconds(5), every: .milliseconds(100))
                 }
-                #expect(ContinuousClock.now - began < .seconds(1))
+                #expect(tries.withLock { $0 } == 2)
             }
         }
     }
@@ -781,16 +826,16 @@ private final class SentMessages: Sendable {
             try await stoppingAfterwards(server, next) {
                 defer { gate.open() }  // before the servers are stopped, also when this fails
                 let started = completion { _ = try await server.start() }
-                try #require(await completes(gate.held, within: .seconds(5)))  // starting, not yet bound
+                try #require(await completes(gate.held))  // starting, not yet bound
 
                 let stopped = completion { try await server.stop() }
                 let returnedEarly = await completes(stopped, within: .milliseconds(500))
                 #expect(!returnedEarly, "stop() returned while start() had yet to bind")
                 gate.open()  // start() binds, finds the run stopped, and closes its listener again
 
-                try #require(await completes(stopped, within: .seconds(5)))
+                try #require(await completes(stopped))
                 try await stopped.get()
-                try #require(await completes(started, within: .seconds(5)))
+                try #require(await completes(started))
                 await #expect(throws: CancellationError.self) { try await started.get() }
                 // The port is free as soon as stop() returned.
                 #expect(try await startOnReleasedPort(next) == port)
@@ -812,14 +857,14 @@ private final class SentMessages: Sendable {
             try await stoppingAfterwards(server, next) {
                 defer { gate.open() }  // before the servers are stopped, also when this fails
                 let started = completion { _ = try await server.start() }
-                try #require(await completes(gate.held, within: .seconds(5)))  // begun, not yet claimed
+                try #require(await completes(gate.held))  // begun, not yet claimed
 
                 let stopped = completion { try await server.stop() }
-                try #require(await completes(stopped, within: .seconds(5)))  // nothing runs yet: it returns at once
+                try #require(await completes(stopped))  // nothing runs yet: it returns at once
                 try await stopped.get()
                 gate.open()
 
-                try #require(await completes(started, within: .seconds(5)))
+                try #require(await completes(started))
                 await #expect(throws: CancellationError.self) { try await started.get() }
                 #expect(try await next.start() == port)  // nothing of `server` holds the port
             }
@@ -838,14 +883,14 @@ private final class SentMessages: Sendable {
             try await stoppingAfterwards(server, holder) {
                 defer { gate.open() }  // before the servers are stopped, also when this fails
                 let started = completion { _ = try await server.start() }
-                try #require(await completes(gate.held, within: .seconds(5)))  // starting, not yet bound
+                try #require(await completes(gate.held))  // starting, not yet bound
                 _ = try await holder.start()  // so the bind will fail
                 // Taken over before the bind can fail, so that start() cannot rethrow the bind's error first.
                 let teardown = server.requestStop()
                 gate.open()
                 let stopped = completion { try await teardown?.value }
 
-                try #require(await completes(allOf([stopped, started]), within: .seconds(5)))
+                try #require(await completes(allOf([stopped, started])))
                 try await stopped.get()
                 await #expect(throws: CancellationError.self) { try await started.get() }
             }
@@ -864,7 +909,7 @@ private func hold(_ hub: ControlHub, in store: GatedStore) async throws -> Conne
         await hub.opened(holder)
         await hub.received(unknownKey, from: holder.id)
     }
-    try #require(await completes(store.hubHeld, within: .seconds(5)))
+    try #require(await completes(store.hubHeld))
     return holder
 }
 
@@ -888,7 +933,7 @@ extension ControlServerTests {
                 let welcomed = try await welcomedClient(port: server.port)
                 let prompted = try await TestWebSocketClient.connect(port: server.port)
                 try await prompted.send(try Fixtures.text("hello-pairing.json"))
-                #expect(messageType(try await prompted.next(timeout: .seconds(5))) == "pairPrompt")
+                #expect(messageType(try await prompted.next()) == "pairPrompt")
                 let silent = try await TestWebSocketClient.connect(port: server.port)
                 try await expectServed(silent)
                 let holder = try await hold(hub, in: store)
@@ -903,7 +948,7 @@ extension ControlServerTests {
                 let returnedEarly = await completes(anyOf(stops + [restarted]), within: .seconds(1))
                 #expect(!returnedEarly, "stop() or start() returned while the hub was held")
                 store.open()
-                try #require(await completes(allOf(stops + [restarted]), within: .seconds(5)))
+                try #require(await completes(allOf(stops + [restarted])))
                 for stop in stops { try await stop.get() }
                 try await restarted.get()  // the restarted server is stopped by `withServer`
                 #expect(!store.heldTooLong)
@@ -919,7 +964,7 @@ extension ControlServerTests {
                 await hub.closed(probe.id)
                 try await hub.unpairAll()  // its `unpaired` event ends the events read below
 
-                let reported = try await withTimeout(.seconds(5), waitingFor: "the hub's events up to unpaired") {
+                let reported = try await withTimeout(waitingFor: "the hub's events up to unpaired") {
                     var reported: [ControlEvent] = []
                     for await event in events {
                         reported.append(event)
@@ -933,7 +978,7 @@ extension ControlServerTests {
                         .promptShown(host: "probe"), .unpaired,
                     ])
                 for client in [welcomed, prompted, silent] {
-                    _ = try await client.closeFrame(timeout: .seconds(5))  // throws while the connection is open
+                    _ = try await client.closeFrame()  // throws while the connection is open
                 }
             }
         }
@@ -950,7 +995,7 @@ extension ControlServerTests {
 
                 try await client.send(all: Array(repeating: try Fixtures.text("ping.json"), count: 50))
 
-                let frame = try await client.closeFrame(timeout: .seconds(5))
+                let frame = try await client.closeFrame()
                 #expect(frame?.code == 1008)
                 #expect(frame?.reason == "overloaded")
                 store.open()
@@ -963,10 +1008,12 @@ extension ControlServerTests {
         /// messages still waiting for the hub on closed connections count against the caps. While the hub is held,
         /// two connections from 127.0.0.1, its cap, send pings and close: the next connection is refused (several
         /// tries, so that a slot given back at the close, a moment after the client saw it, would be noticed), and
-        /// is served once the hub has handled the pings.
+        /// is served once the hub has handled the pings. The handshake deadline is 60 s, so that a connection that was
+        /// wrongly served stays open while the test waits for its close.
         @Test func aClosedConnectionKeepsItsSlotUntilTheHubHeardIt() async throws {
             let store = try GatedStore()
-            try await withServer(limits: ControlServer.Limits(maxConnectionsPerAddress: 2), store: store) { server in
+            let limits = ControlServer.Limits(handshakeTimeout: .seconds(60), maxConnectionsPerAddress: 2)
+            try await withServer(limits: limits, store: store) { server in
                 defer { store.open() }  // before the server is stopped, also when this fails
                 let holder = try await hold(server.hub, in: store)
                 for _ in 0..<2 {
@@ -977,7 +1024,7 @@ extension ControlServerTests {
 
                 for attempt in 1...5 {
                     let refused = try await TestWebSocketClient.openRawTCP(port: server.port)
-                    #expect(await refused.waitUntilClosed(timeout: .seconds(2)), "attempt \(attempt) was not refused")
+                    #expect(await refused.waitUntilClosed(), "attempt \(attempt) was not refused")
                     await refused.close()
                 }
 
@@ -1019,7 +1066,7 @@ extension ControlServerTests {
 
                     var teardowns = [server.requestStop()]
                     let start = Task { try await server.start() }
-                    try #require(await completes(waiting.held, within: .seconds(5)))  // it waits for the stop
+                    try #require(await completes(waiting.held))  // it waits for the stop
                     switch interruption {
                     case .anotherStop: teardowns.append(server.requestStop())
                     case .cancelledTask: start.cancel()
@@ -1028,13 +1075,13 @@ extension ControlServerTests {
 
                     let stops = teardowns.map { teardown in completion { try await teardown?.value } }
                     let started = completion { _ = try await start.value }
-                    try #require(await completes(allOf(stops + [started]), within: .seconds(5)))
+                    try #require(await completes(allOf(stops + [started])))
                     for stop in stops { try await stop.get() }
                     await #expect(throws: CancellationError.self) { try await started.get() }
                     #expect(try await startOnReleasedPort(next) == port)  // nothing of `server` holds the port
                     #expect(!store.heldTooLong)
                     await hub.closed(holder.id)
-                    _ = try await client.closeFrame(timeout: .seconds(5))  // throws while the connection is open
+                    _ = try await client.closeFrame()  // throws while the connection is open
                 }
             }
         }

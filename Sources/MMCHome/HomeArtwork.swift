@@ -93,9 +93,10 @@ public final class URLSessionArtworkFetcher: ArtworkFetcher {
     private let session: URLSession
     private let downloads: ArtworkDownloads
 
-    public init() {
+    /// `timeout` is how long a fetch may take; tests pass their own.
+    public init(timeout: Duration = ArtworkPolicy.timeout) {
         let configuration = URLSessionConfiguration.ephemeral
-        let seconds = Double(ArtworkPolicy.timeout.components.seconds)
+        let seconds = Double(timeout.components.seconds)
         configuration.timeoutIntervalForRequest = seconds
         configuration.timeoutIntervalForResource = seconds
         configuration.httpCookieAcceptPolicy = .never

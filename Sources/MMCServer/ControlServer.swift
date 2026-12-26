@@ -86,6 +86,15 @@ public final class ControlServer: Sendable {
     /// The connection slots held now; 0 whenever no `stop()` or run is under way.
     var slotsInUse: Int { slots.inUse }
 
+    /// The TLS settings `start()` makes its context from; internal so that a test can read them.
+    var tlsConfiguration: TLSConfiguration {
+        var configuration = TLSConfiguration.makeServerConfiguration(
+            certificateChain: [.certificate(identity.certificate)], privateKey: .privateKey(identity.privateKey))
+        configuration.minimumTLSVersion = .tlsv12
+        configuration.shutdownTimeout = TimeAmount(limits.tlsShutdownTimeout)
+        return configuration
+    }
+
     /// Starts listening and returns the bound port (a free one when `port` is 0).
     /// - Throws `InvalidLimits`, binding nothing, when the limits cannot work (see `Limits`).
     /// - While the server is starting or running, throws `AlreadyRunning`, binding nothing.
@@ -102,11 +111,7 @@ public final class ControlServer: Sendable {
         // Counted before anything waits: a `stop()` from now on cancels this start, and one that came before it does
         // not.
         let stopRequestsAtStart = state.withLock { $0.stopRequests }
-        var configuration = TLSConfiguration.makeServerConfiguration(
-            certificateChain: [.certificate(identity.certificate)], privateKey: .privateKey(identity.privateKey))
-        configuration.minimumTLSVersion = .tlsv12
-        configuration.shutdownTimeout = TimeAmount(limits.tlsShutdownTimeout)
-        let sslContext = try NIOSSLContext(configuration: configuration)
+        let sslContext = try NIOSSLContext(configuration: tlsConfiguration)
         let connections = OpenConnections(slots: slots)
         let settled = MultiThreadedEventLoopGroup.singleton.next().makePromise(of: Void.self)
         // Every way out completes it, after closing a listener bound for a run that `stop()` took over.
