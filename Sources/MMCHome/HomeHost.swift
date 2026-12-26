@@ -57,6 +57,9 @@ public final class HomeHost: Sendable {
         /// Reads what the first-run setup checks (docs/superpowers/specs/2026-12-10-first-run-setup-design.md); nil
         /// wherever this host cannot check.
         public var setupChecks: @Sendable () async -> SetupChecks
+        /// Reads the address Home Control should dial (`HomeState.address`), nil while this machine has none. Without
+        /// this hook the state keeps the address it started with.
+        public var address: (@Sendable () -> String?)?
         /// Signs jellyfin-web in with credentials a Jellyfin sign-in got
         /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the Mac writes them into the page and loads
         /// it again. The token in them is never logged or printed.
@@ -84,6 +87,7 @@ public final class HomeHost: Sendable {
             pointer: @escaping @Sendable (PointerAction) -> Void,
             report: @escaping @Sendable (Event) -> Void,
             setupChecks: (@Sendable () async -> SetupChecks)? = nil,
+            address: (@Sendable () -> String?)? = nil,
             jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil,
             jellyfinPageUsable: (@Sendable (JellyfinServer, JellyfinSignedIn?) async -> Bool)? = nil,
             isFullScreen: (@Sendable () async -> Bool)? = nil,
@@ -100,6 +104,7 @@ public final class HomeHost: Sendable {
             self.report = report
             // Not an async closure as the default argument: see `cancellableSleep(for:)`.
             self.setupChecks = setupChecks ?? { .unknown }
+            self.address = address
             self.jellyfinSignIn = jellyfinSignIn ?? { _, _ in }
             self.jellyfinPageUsable = jellyfinPageUsable ?? { _, _ in true }
             self.isFullScreen = isFullScreen ?? { false }
@@ -1204,6 +1209,7 @@ public final class HomeHost: Sendable {
             }
         case .screen(let screen):
             self.screen.withLock { $0 = screen }
+            if screen == .settings { readAddress() }
             // While a surface or an app handed over to is in front, Home Control is told about the screen when the home
             // screen is back. In its turn: one on its way to the front is in front by then.
             await frontChanges.make {
@@ -1670,10 +1676,19 @@ extension HomeHost {
             feed.update { $0.setup = setup }
             if moved { platform.report(.setup(setup.step)) }
             guard readChecks else { return }
+            readAddress()
             let checks = await platform.setupChecks()
             // Kept only while the setup still runs; the step may have changed meanwhile, but the checks are the same.
             feed.update { state in state.setup?.checks = checks }
         }
+    }
+
+    /// Reads this machine's address again: it may have come to a network, left it or been given another address since
+    /// the state last had it.
+    private func readAddress() {
+        guard let read = platform.address else { return }
+        let address = read()
+        feed.update { $0.address = address }
     }
 }
 

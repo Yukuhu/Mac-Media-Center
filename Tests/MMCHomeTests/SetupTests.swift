@@ -367,6 +367,36 @@ private let requiredKeys = ["DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "
         }
     }
 
+    /// The network step says "This Mac is not on a network. Connect it, then check again."
+    @Test func checkingAgainFindsTheNetworkTheMacWasConnectedToMeanwhile() async throws {
+        try await withHost { host in
+            host.host.feed.update {
+                $0.address = nil
+                $0.setup = HomeSetup(step: .network)
+            }
+            host.address.update { $0 = nil }
+            host.page(.setup(.check))
+            try await host.wait(for: "the checks") { $0 == [.checksRead] }
+            #expect(host.host.feed.state.address == nil)
+            host.address.update { $0 = "192.168.1.20" }
+            host.page(.setup(.check))
+            try await host.waitForState("the address") { $0["address"] == "192.168.1.20" }
+        }
+    }
+
+    @Test func settingsShowsTheAddressTheMacHasAsItOpens() async throws {
+        try await withHost { host in
+            host.address.update { $0 = "192.168.1.21" }
+            host.page(.screen(.settings))
+            try await host.waitForState("the router's new address") { $0["address"] == "192.168.1.21" }
+            // The Mac left the network.
+            host.address.update { $0 = nil }
+            host.page(.screen(.home))
+            host.page(.screen(.settings))
+            try await host.waitForState("no address") { $0["address"] == nil }
+        }
+    }
+
     @Test func finishingReportsTheChoiceAndEndsTheSetup() async throws {
         try await withHost { host in
             host.host.feed.update { $0.setup = HomeSetup(step: .startAtLogin) }

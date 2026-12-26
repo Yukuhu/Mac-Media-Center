@@ -72,8 +72,8 @@ home page's own Home does not close it. In order:
    - It also says how the screen comes back from Steam (§11.4): with the remote's Home key when Home came from a
      keyboard-class source, and with the controller's Home button, held, when it came from a controller.
 3. **Network.** This Mac's address, and the advice to reserve it in the router (§9.3). No address: "This Mac is not
-   on a network." The firewall: off; on, and Mac Media Center may accept incoming connections; on, and it is blocked,
-   with where to allow it (System Settings › Network › Firewall › Options).
+   on a network. Connect it, then check again." The firewall: off; on, and Mac Media Center may accept incoming
+   connections; on, and it is blocked, with where to allow it (System Settings › Network › Firewall › Options).
 4. **Power and login.** Each row says what the MMC found and what to set:
    - automatic login: on or off, and that FileVault and Apple Account passwords prevent it (§6.5);
    - FileVault: on or off;
@@ -120,7 +120,9 @@ should not send. The language goes through the existing `setLanguage`.
 Home Control's keys are dropped meanwhile.
 
 **The checks** come from a new platform hook, `setupChecks`, run when a checking step shows and on "Check again".
-Each check may be unknown (mmc-sim, or a read that failed), and then shows as "could not be checked".
+Each check may be unknown (mmc-sim, or a read that failed), and then shows as "could not be checked". The Mac's address
+is read again with them, through a hook of its own (`address`), and as Settings opens: a Mac connected during the setup
+finds its network with "Check again". mmc-sim has no such hook and keeps the address it started with.
 
 **Finish** sets `setup` to nil and reports `setupFinished(startAtLogin:)`. The platform keeps the setup as finished, and
 acts on the choice.
@@ -179,6 +181,7 @@ Only an instance that launchd started is watched. So:
   - the remote test: required and optional buttons, OK only when complete, Home's source, and Home Control's keys
     dropped; under a surface or an app handed over to it takes no key, and Home brings it back;
   - the checks hook on entering a checking step and on `check`;
+  - the address read again on `check` and as Settings opens: found, changed and gone;
   - Finish and its report, and `start` from Settings;
   - the bridge's `setup` and the page messages.
 - **Portable parsers** (MMCHome, tested on Linux with captured output):
@@ -206,8 +209,8 @@ Only an instance that launchd started is watched. So:
 
 1. A first start shows the setup. Every step works with a game controller alone, and with a keyboard-class remote
    alone.
-2. With the firewall on, the network step says whether the app is allowed, and allowing it in System Settings shows
-   after "Check again".
+2. Without a network, the network step says so, and "Check again" shows the address once the Mac is connected. With the
+   firewall on, the step says whether the app is allowed, and allowing it in System Settings shows after "Check again".
 3. The power and display steps match System Settings, and change with it after "Check again".
 4. Finish with start at login: the app quits by itself within a few seconds and comes back once, under launchd, with no
    alert that the port is taken; `pgrep -x MacMediaCenter` then lists one process. After `kill -9`, it comes back. After

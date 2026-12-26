@@ -371,6 +371,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 }
             },
             setupChecks: { await MacChecks.read() },
+            address: { HomeState.address(choosingFrom: NetworkInterface.current()) },
             jellyfinSignIn: { [weak self] server, credentials in
                 await self?.signInJellyfinPage(server, credentials)
             },

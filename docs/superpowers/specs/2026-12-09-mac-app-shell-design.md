@@ -218,7 +218,8 @@ keys feed the same router as Home Control's:
   - the Apps row shows the tiles whose app is installed, as NSWorkspace reports it;
   - the version, and the certificate's fingerprint;
   - the Mac's address: the first IPv4 address of a running, non-loopback interface, `en` interfaces first. It is read
-    at start; following a changed address is later.
+    at start, with the [setup's](2026-12-10-first-run-setup-design.md) checks and as Settings opens; following a
+    changed address by itself is later.
 - **Settings:**
   - the language and the idle time chosen in Settings are kept in the user defaults;
   - before any choice, the language is German if the Mac's first preferred language is German, else English (D12);
