@@ -101,7 +101,7 @@ public enum HomeToast: String, Sendable, Equatable {
     case paired, pairingFailed, storeFailed
     /// OK on a tile Home Control says this Mac cannot play (docs/superpowers/specs/2026-12-10-home-feed-design.md).
     case cantPlayHere
-    /// Home Control did not answer a `play` in time.
+    /// Home Control did not answer a `play` in time, or its connection ended first.
     case playNoAnswer
     /// OK on a tile while Home Control cannot be asked to play.
     case playUnavailable

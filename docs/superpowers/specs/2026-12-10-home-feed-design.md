@@ -56,7 +56,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   `title` is dropped from its row; an optional field that breaks its rule is left out of its tile, and an unknown or
   missing `playableHere` reads as `maybe`. None of these drops the message. The 1 MiB message limit holds as before.
 - **`play`** is sent only for a tile of the current feed, on the welcomed connection, and only if it listed
-  `requests.v1`. One `play` waits at a time; the MMC drops another until the first is answered or times out.
+  `requests.v1`. One `play` waits at a time; the MMC drops another until the first is answered or times out,
+  or its connection ends.
 - **`playResult.reasonCode`:** `notPlayableHere`, `notFound` (HC no longer has the item), `unreachable` (the service
   or the device's app could not be reached), `failed`. An unknown or missing code reads as `failed`, and the TV then
   shows HC's `reason` after its own words.
@@ -120,7 +121,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     - no start in time: the spinner goes, and a toast says "Jellyfin didn't start" (design §12.2);
     - so the spinner shows for up to 30 s after OK, 15 s for each wait;
   - not `ok`: a toast with the reason, localised for known codes;
-  - no answer in 15 s: a toast "Home Control didn't answer".
+  - no answer in 15 s, or the connection ending or a Home Control taking over before it came: the spinner goes, and a
+    toast says "Home Control didn't answer".
 
 ## On the TV [designer's call]
 
@@ -165,7 +167,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     any kept rows show.
 - **Toasts**, on the overlay:
   - "Can't play that on this TV" for a tile that cannot play here;
-  - "Home Control didn't answer" after 15 s;
+  - "Home Control didn't answer" after 15 s, or as soon as the connection the `play` went out on ends;
   - "Home Control can't play anything right now" when Home Control is not connected or does not take requests;
   - "Jellyfin didn't start" ("Jellyfin hat die Wiedergabe nicht gestartet") when Jellyfin did not start playing in
     time after an `ok` through its session [owner, 2026-12-13];
@@ -196,6 +198,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     over, or comes back, drops the rows shown, another one's or kept ones, which then ask nothing; the disk keeps
     them, and kept rows show again for a Home Control with rows only once the mark has gone;
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
+  - a `play` whose connection ends before the answer, by a drop or a takeover, says so at once, and the next OK asks
+    the Home Control that is back;
   - after an `ok` through Jellyfin's session (`JellyfinStartWaitTests`, with a stand-in clock and the server named,
     so that a start would come to the front):
     - the spinner stays; no start in time shows "Jellyfin didn't start", the spinner goes, and nothing comes to the

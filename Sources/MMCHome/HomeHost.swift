@@ -583,14 +583,13 @@ public final class HomeHost: Sendable {
         case .key(let key): self.key(key, from: .homeControl)
         case .disconnected:
             router.stop()
-            // The connection that answered a play through Jellyfin's session ended: its wait ends with it.
-            endJellyfinWait()
+            endPlayWithItsConnection()
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
         case .connected:
             // A Home Control that takes over from itself, restarted, ends the last connection without `disconnected`.
-            endJellyfinWait()
+            endPlayWithItsConnection()
             // As its welcome said, kept by the hub when its connection ends at once, and read before any row shows: no
             // state shows rows together with the line that asks for a newer Home Control.
             let lacks = await hub.lastWelcomeLacksFeed
@@ -1282,7 +1281,8 @@ public final class HomeHost: Sendable {
     // MARK: Playing a tile (docs/superpowers/specs/2026-12-10-home-feed-design.md)
 
     /// Asks Home Control to play the feed's tile with the page's id `id`: one at a time, with a spinner until the
-    /// answer, or a toast when it cannot be asked or does not answer in time. A tile it cannot play here only says so.
+    /// answer, or a toast when it cannot be asked, does not answer in time, or its connection ends first. A tile it
+    /// cannot play here only says so.
     private func play(tile id: String, from: PlayFrom) async {
         guard let tile = feedStore.tile(id: id) else { return }
         // A preview may have said what Home Control's planning did not.
@@ -1352,6 +1352,13 @@ public final class HomeHost: Sendable {
         if let failure = result.failure {
             feed.announce(HomeBridge.playFailedMessage(failure, reason: result.reason))
         }
+    }
+
+    /// The connection of the last `play` ended. Its answer can no longer come: the TV says so at once, rather than take
+    /// no other OK until the time is up. Once answered through Jellyfin's session, its wait for Jellyfin ends too.
+    private func endPlayWithItsConnection() {
+        endJellyfinWait()
+        if endPlay() { feed.announce(HomeBridge.toastMessage(.playNoAnswer)) }
     }
 
     /// Waits the play's time for Jellyfin to start playing the `play` `request`; then, unless the wait was ended, says

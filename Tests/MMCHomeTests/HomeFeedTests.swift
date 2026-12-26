@@ -441,6 +441,49 @@ private func toasts(_ host: HostHarness) -> [JSONTree] {
         }
     }
 
+    /// How the connection a `play` was sent on ends.
+    enum ConnectionEnd: String, CaseIterable, Sendable {
+        case drop
+        /// Home Control, restarted, takes over at once: no `disconnected` comes.
+        case takeover
+    }
+
+    /// The answer can no longer come: the TV says so at once, and OK asks the Home Control that is back.
+    @Test(arguments: ConnectionEnd.allCases)
+    func aPlayWhoseConnectionEndsWaitsNoLonger(_ end: ConnectionEnd) async throws {
+        let sleeper = ManualSleeper()
+        var options = FeedOptions()
+        options.feedSleep = { try await sleeper.sleep(for: $0) }
+        try await withHost(pairedKey: true, feedOptions: options) { host in
+            let control = try await connectHomeControl(host)
+            let id = try await feedRows(host, from: control)
+            host.page(.play(tile: id))
+            try await host.waitForState("the spinner") { $0["pendingPlay"] == .string(id) }
+            try await sleeper.waitForPending(1)
+            if end == .drop {
+                await host.host.hub.closed(control.id)
+                try await host.wait(for: "the end of the connection") { $0.contains(.event(.hub(.disconnected))) }
+                // Before Home Control is back, which would end the play too.
+                #expect(host.host.feed.state.pendingPlay == nil)
+                #expect(toasts(host) == [["type": "toast", "toast": "playNoAnswer"]])
+            }
+            let back = try await connectHomeControl(host)
+            try await host.waitForPageMessages("the toast") { $0.contains { $0.contains(#""toast":"playNoAnswer""#) } }
+            #expect(host.host.feed.state.pendingPlay == nil)
+            try await sleeper.waitUntilNothingPending()
+
+            host.page(.play(tile: try await feedRows(host, from: back)))
+            let play = try await back.next("play")
+            #expect(play["id"] == 2)
+            await host.host.hub.received(#"{"type":"playResult","id":2,"ok":true}"#, from: back.id)
+            try await host.wait(for: "the answer") { records in
+                records.contains { if case .event(.hub(.playResult)) = $0 { true } else { false } }
+            }
+            #expect(host.host.feed.state.pendingPlay == nil)
+            #expect(toasts(host) == [["type": "toast", "toast": "playNoAnswer"]])
+        }
+    }
+
     @Test func aTileThatCannotPlayHereOrAHomeControlThatCannotBeAskedOnlySaysSo() async throws {
         try await withHost(pairedKey: true) { host in
             let control = try await connectHomeControl(host, features: ["control.v1", "feed.v1"])
