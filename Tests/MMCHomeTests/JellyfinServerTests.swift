@@ -108,6 +108,8 @@ struct JellyfinServerTests {
         #expect(JellyfinV1.sameID(credentials.userId, user.userId))
         #expect(JellyfinV1.sameID(credentials.serverId, user.serverId))
         #expect(!credentials.accessToken.isEmpty && credentials.accessToken != user.token)
+        // Asked again, as when the first answer was lost on its way, Jellyfin gives the same sign-in.
+        #expect(try await api.signIn(secret: start.secret, on: server, as: device) == credentials)
         // The token is jellyfin-web's client's, so that jellyfin-web's session is one, which Home Control can control
         // (docs/superpowers/specs/2026-12-10-jellyfin-playback-design.md).
         #expect(try await jellyfin.client(ofDevice: device.id, as: user) == JellyfinDevice.client)

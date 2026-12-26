@@ -48,7 +48,7 @@ public enum JellyfinSignInReason: String, Sendable, Equatable, CaseIterable {
 /// The card the overlay shows above the Jellyfin surface while a sign-in runs.
 public struct JellyfinSignInCard: Sendable, Equatable, CustomStringConvertible {
     public enum Step: String, Sendable, Equatable, CaseIterable {
-        /// Asking Jellyfin for a code.
+        /// Asking Jellyfin for a code, or once more to sign in with one that is approved.
         case starting
         /// Home Control is approving the code.
         case waiting
@@ -115,19 +115,25 @@ final class JellyfinSignInRecord: Sendable {
 
 /// How often and how long a sign-in asks.
 public struct JellyfinSignInTiming: Sendable, Equatable {
-    /// Between two questions to Jellyfin whether the code is approved.
+    /// Between two questions to Jellyfin whether the code is approved, and before a request that failed is sent again.
     public var poll: Duration
     /// How long a code may wait for its approval.
     public var limit: Duration
     /// How long Home Control may take to answer before the card says to approve elsewhere.
     public var homeControlAnswer: Duration
+    /// How long requests may go on failing, from the first that did, before the sign-in fails. The request for a code
+    /// is not one of them: when it fails, nothing is lost yet, and the sign-in fails at once.
+    public var outage: Duration
 
-    public init(poll: Duration, limit: Duration, homeControlAnswer: Duration) {
+    public init(poll: Duration, limit: Duration, homeControlAnswer: Duration, outage: Duration = .seconds(30)) {
         self.poll = poll
         self.limit = limit
         self.homeControlAnswer = homeControlAnswer
+        self.outage = outage
     }
 
+    /// Within an `outage` of 30 s, Wi-Fi has connected again and a reverse proxy has restarted. On a server that is
+    /// gone for longer no one can approve the code either, so the TV stops showing it then, not after its 5 minutes.
     public static let standard = JellyfinSignInTiming(
         poll: .seconds(2), limit: .seconds(300), homeControlAnswer: .seconds(15))
 }
@@ -148,22 +154,32 @@ actor JellyfinSignInRunner {
     private let device: JellyfinDevice
     private let timing: JellyfinSignInTiming
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let now: @Sendable () -> Duration
     private let hooks: Hooks
-    private var task: Task<Void, Never>?
+    /// Internal so that a test can wait for the end of a sign-in that was stopped.
+    private(set) var task: Task<Void, Never>?
     /// The request Home Control was asked about, and its code, while the sign-in waits for an approval.
     private var asked: (id: Int, code: String)?
     private var homeControlAnswered = false
     private var nextRequest = 1
     private var card: JellyfinSignInCard?
 
+    /// `now` is a monotonic clock, as time since some start; tests pass their own.
     init(
         api: any JellyfinAPI, device: JellyfinDevice, timing: JellyfinSignInTiming,
-        sleep: @escaping @Sendable (Duration) async throws -> Void, hooks: Hooks
+        sleep: @escaping @Sendable (Duration) async throws -> Void, now: (@Sendable () -> Duration)? = nil, hooks: Hooks
     ) {
         self.api = api
         self.device = device
         self.timing = timing
         self.sleep = sleep
+        if let now {
+            self.now = now
+        } else {
+            let clock = ContinuousClock()
+            let start = clock.now
+            self.now = { clock.now - start }
+        }
         self.hooks = hooks
     }
 
@@ -221,10 +237,8 @@ actor JellyfinSignInRunner {
             if await !hooks.requestApproval(id, start.code), !Task.isCancelled {
                 show(JellyfinSignInCard(step: .approveElsewhere, code: start.code, reason: .noAnswer))
             }
-            guard try await waitForApproval(start, on: server) else { return }
-            let credentials = try await api.signIn(secret: start.secret, on: server, as: device)
-            guard !Task.isCancelled else { return }
-            asked = nil
+            let signedIn = try await credentials(for: start, on: server)
+            guard let credentials = signedIn, !Task.isCancelled else { return }
             // Only Home Control's user: another user's token is dropped here, never handed on.
             guard JellyfinV1.sameID(credentials.userId, server.userId) else {
                 return show(JellyfinSignInCard(step: .failed, reason: .otherUser))
@@ -239,26 +253,54 @@ actor JellyfinSignInRunner {
         }
     }
 
-    /// Asks Jellyfin until the code is approved, the limit passes (`expired`), or the sign-in is stopped (false).
-    private func waitForApproval(_ start: QuickConnectStart, on server: JellyfinServer) async throws(JellyfinAPIError)
-        -> Bool
+    /// Asks Jellyfin until the code is approved, then signs in with it. Nil when the sign-in is stopped; throws
+    /// `expired` when the limit passes without an approval.
+    ///
+    /// A request that fails in a way that may pass is sent again: the code is still good, and may be approved
+    /// meanwhile; once it is, Jellyfin gives the same sign-in however often it is asked for it. Such a failure is
+    /// thrown once the requests have done nothing but fail for the `outage` time.
+    private func credentials(for start: QuickConnectStart, on server: JellyfinServer) async throws(JellyfinAPIError)
+        -> JellyfinCredentials?
     {
-        let clock = ContinuousClock()
-        let began = clock.now
+        let began = now()
+        var approved = false
+        /// When the first of the failures since Jellyfin's last answer came.
+        var failingSince: Duration?
         while true {
-            if try await api.isQuickConnectApproved(secret: start.secret, on: server, as: device) { return true }
-            if Task.isCancelled { return false }
-            let waited = began.duration(to: clock.now)
-            if waited >= timing.limit { throw .expired }
-            if !homeControlAnswered, waited >= timing.homeControlAnswer, card?.step == .waiting {
-                show(JellyfinSignInCard(step: .approveElsewhere, code: start.code, reason: .noAnswer))
+            do {
+                if !approved {
+                    approved = try await api.isQuickConnectApproved(secret: start.secret, on: server, as: device)
+                    failingSince = nil
+                    if Task.isCancelled { return nil }
+                }
+                if approved {
+                    // What Home Control still says of the code no longer matters.
+                    asked = nil
+                    return try await api.signIn(secret: start.secret, on: server, as: device)
+                }
+            } catch {
+                let time = now()
+                let since = failingSince ?? time
+                guard error.mayPass, time - since < timing.outage else { throw error }
+                failingSince = since
+            }
+            if Task.isCancelled { return nil }
+            if approved {
+                // Until the request to sign in is answered, no card asks for the approval that was given.
+                show(JellyfinSignInCard(step: .starting))
+            } else {
+                let waited = now() - began
+                if waited >= timing.limit { throw .expired }
+                if !homeControlAnswered, waited >= timing.homeControlAnswer, card?.step == .waiting {
+                    show(JellyfinSignInCard(step: .approveElsewhere, code: start.code, reason: .noAnswer))
+                }
             }
             do {
                 try await sleep(timing.poll)
             } catch {
-                return false
+                return nil
             }
-            if Task.isCancelled { return false }
+            if Task.isCancelled { return nil }
         }
     }
 }

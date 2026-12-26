@@ -104,6 +104,16 @@ public enum JellyfinAPIError: Error, Equatable, Sendable {
     case refused(status: Int)
     /// The server answered something this build does not read.
     case unreadable
+
+    /// Whether the same request may well be answered soon: the connection was lost, the answer took too long, or a
+    /// server error came back, such as a reverse proxy's 502. Every other answer settles the request.
+    var mayPass: Bool {
+        switch self {
+        case .unreachable: true
+        case .refused(let status): status >= 500
+        case .expired, .unreadable: false
+        }
+    }
 }
 
 /// The three requests of a Quick Connect sign-in. Tests stand in for Jellyfin with their own.
