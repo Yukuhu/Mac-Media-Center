@@ -65,10 +65,11 @@ globalThis.mmcNavigationLoaded = true;
    *
    * - With nothing focused (`from` null): of the candidates on screen, the one whose top left corner is nearest the
    *   view's; its top right corner on a page written right to left (`rtl`).
-   * - Otherwise: of the candidates wholly beyond `from`'s edge that way, the nearest. Only candidates within reach
-   *   count: across the arrow, they must be on screen; along it, not wholly behind the view (the user scrolled past
-   *   them) and no more than one view's length beyond it. Anything further is left for the page to scroll to, so that
-   *   the arrows still scroll a long text with no link in it.
+   * - Otherwise: of the candidates wholly beyond `from`'s edge that way, or that overlap it a little and still come
+   *   after it (`follows`), the nearest. Only candidates within reach count: across the arrow, they must be on screen;
+   *   along it, not wholly behind the view (the user scrolled past them) and no more than one view's length beyond it.
+   *   Anything further is left for the page to scroll to, so that the arrows still scroll a long text with no link in
+   *   it.
    * - Nearest is the gap along the arrow plus twice the gap across it. The nearest candidate in line with `from`
    *   (their spans across the arrow overlap) wins over any that is not: for left and right always, so that the arrows
    *   keep to a row; for up and down unless one to the side lies wholly nearer (it ends where the one in line starts,
@@ -136,11 +137,13 @@ globalThis.mmcNavigationLoaded = true;
         if (along > TOLERANCE) laidOver.push({ index, score: along + ACROSS * across });
         return;
       }
-      if (box.near < origin.far - TOLERANCE) return;
+      if (box.near < origin.far - TOLERANCE && !follows(box, origin, sideways)) return;
       if (box.far <= screen.near || box.near >= reach) return;
       if (box.high <= screen.low || box.low >= screen.high) return;
       const overlap = Math.min(box.high, origin.high) - Math.max(box.low, origin.low);
-      const along = Math.max(0, box.near - origin.far);
+      // One that overlaps `from` counts by how far it does, so that one that just touches it comes first: a menu's next
+      // entry, before a card that lies half under the menu.
+      const along = Math.abs(box.near - origin.far);
       measured.push({
         index,
         inLine: overlap > TOLERANCE,
@@ -159,6 +162,23 @@ globalThis.mmcNavigationLoaded = true;
     if (sideways) return inLine.index;
     const aside = nearest(measured.filter((m) => !m.inLine && m.toFarEdge <= inLine.along));
     return aside && aside.score < inLine.score ? aside.index : inLine.index;
+  }
+
+  /**
+   * Whether `box`, which starts before `origin` ends, still comes after it rather than lies over it. Links in a tight
+   * list overlap where their padding or their font is taller than the line, and a tile that grows on focus reaches over
+   * the gap to the next. Up to a quarter of the shorter one's length along the arrow counts as such an overlap.
+   *
+   * The two must also be in line across the arrow, by more than a quarter of the narrower one, and sideways by more
+   * than half: where two lines of links overlap, → would otherwise go to one on the line below that starts under the
+   * corner of the focused one, before the next one on its own line.
+   */
+  function follows(box, origin, sideways) {
+    const over = origin.far - box.near;
+    const across = Math.min(box.high, origin.high) - Math.max(box.low, origin.low);
+    const length = Math.min(box.far - box.near, origin.far - origin.near);
+    const width = Math.min(box.high - box.low, origin.high - origin.low);
+    return over <= length / 4 && across > width / (sideways ? 2 : 4);
   }
 
   /** Whether `inner` lies wholly inside `outer`, give or take a pixel of rounding, and is not the same box. */

@@ -257,6 +257,28 @@ test('the page hears neither a key the script used nor its key-up; Return is use
   await expect.poll(() => page.evaluate(() => window.ups)).toEqual(['ArrowLeft']);
 });
 
+test('in a tight list, whose links’ boxes overlap, the arrows reach every link', async ({ page }) => {
+  // As inline links with padding lie, which does not move their lines apart: each box starts 3 px before the one above
+  // it ends. The heights are set here, so that they do not depend on the font.
+  const links = Array.from({ length: 7 }, (_, i) => `<li><a id="i${i}" href="#i${i}">Entry ${i}</a></li>`);
+  await open(page, {
+    [SITE]: `<style>
+        ul { margin: 40px; padding: 0; list-style: none; }
+        li { height: 26px; }
+        li a { display: block; width: 200px; height: 29px; }
+      </style>
+      <ul>${links.join('')}</ul>`,
+  });
+  for (let i = 0; i < 7; i += 1) {
+    await press(page, 'ArrowDown');
+    await expectFocus(page, `i${i}`);
+  }
+  for (let i = 5; i >= 0; i -= 1) {
+    await press(page, 'ArrowUp');
+    await expectFocus(page, `i${i}`);
+  }
+});
+
 test('a widget that takes the arrows itself keeps them: the page prevents them, or moves the focus', async ({
   page,
 }) => {

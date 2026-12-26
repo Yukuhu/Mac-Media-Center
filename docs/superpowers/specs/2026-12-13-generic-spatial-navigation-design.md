@@ -155,14 +155,14 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
 
 ### Tests
 
-- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (22 tests): the core, loaded in a context with no page.
+- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (25 tests): the core, loaded in a context with no page.
   - The mark is the script's first statement, and is set in core-only mode too.
   - Skipped hosts: subdomains, case, a trailing dot, empty names.
-  - Picks: a grid, uneven layouts, cells that touch, reach, a pick that does not depend on the candidates' order, the
-    weight across the arrow, a page written right to left, controls laid over others (every stop reached from every
-    other), and coming into the view from its edge.
+  - Picks: a grid, uneven layouts, cells that touch, boxes and lines that overlap a little, reach, a pick that does not
+    depend on the candidates' order, the weight across the arrow, a page written right to left, controls laid over
+    others (every stop reached from every other), and coming into the view from its edge.
   - The placeholder is there once.
-- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (51 tests, no mmc-sim): fixture pages served through
+- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (52 tests, no mmc-sim): fixture pages served through
   `page.route`, every other request refused, the script added with the fixed list written in, and real key presses.
   - On the skipped hosts Playwright loads the script all the same: the mark is set there, and the script's own check
     of the host stops it (the second guard, G13).
@@ -225,8 +225,16 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
 Where one changes a line the owner approved above, it says so.
 
 - **G1, scoring.**
-  - A candidate counts only if it lies wholly beyond the focused one's edge that way, with 1 px allowed for rounding.
-  - Its score is the gap along the arrow plus twice the gap across it.
+  - A candidate counts only if it lies wholly beyond the focused one's edge that way, with 1 px allowed for rounding, or
+    if it comes after the focused one and overlaps it a little: links in a tight list, whose padding or font is taller
+    than their line, or the tile next to one that grows on focus.
+    - A little is up to a quarter of the shorter one's length along the arrow. Where links overlap by more, every second
+      one is still skipped.
+    - The two must also be in line across the arrow, by more than a quarter of the narrower one, and for ← and → by more
+      than half. Otherwise, where two lines of links overlap, → would leave its line for a link on the line below.
+  - Its score is the gap along the arrow plus twice the gap across it. For one that overlaps the focused one, the
+    overlap's length counts in place of the gap along the arrow: so an open menu's next entry, which starts where the
+    focused one ends, comes before a card that lies half under the menu.
   - One in line with the focused one (their spans across the arrow overlap by more than 1 px) comes first. For ← and
     → it always wins, so that the arrows keep to a row. For ↑ and ↓ it wins unless one to the side lies wholly nearer
     and scores lower, so that the next row is not skipped for being a little to the side.
