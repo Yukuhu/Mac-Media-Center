@@ -155,20 +155,20 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
 
 ### Tests
 
-- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (22 tests): the core, loaded in a context with no page.
+- **Node**, `Tests/HomeUI/unit/spatial.test.mjs` (25 tests): the core, loaded in a context with no page.
   - The mark is the script's first statement, and is set in core-only mode too.
   - Skipped hosts: subdomains, case, a trailing dot, empty names.
-  - Picks: a grid, uneven layouts, cells that touch, reach, a pick that does not depend on the candidates' order, the
-    weight across the arrow, a page written right to left, controls laid over others (every stop reached from every
-    other), and coming into the view from its edge.
+  - Picks: a grid, uneven layouts, cells that touch, boxes and lines that overlap a little, reach, a pick that does not
+    depend on the candidates' order, the weight across the arrow, a page written right to left, controls laid over
+    others (every stop reached from every other), and coming into the view from its edge.
   - The placeholder is there once.
-- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (45 tests, no mmc-sim): fixture pages served through
+- **Browser**, `Tests/HomeUI/browser/spatial.spec.mjs` (57 tests, no mmc-sim): fixture pages served through
   `page.route`, every other request refused, the script added with the fixed list written in, and real key presses.
   - On the skipped hosts Playwright loads the script all the same: the mark is set there, and the script's own check
     of the host stops it (the second guard, G13).
-  - Beyond the list above: a focus scrolled out of sight or replaced by the page, a part of the page that scrolls by
-    itself, nested pointer-style rows, editable text, what never counts as a candidate, containers that take focus, a
-    page whose whole body is pointer-style, a focus trap, and a modal dialog.
+  - Beyond the list above: a focus scrolled out of sight, replaced or hidden by the page, a part of the page that
+    scrolls by itself, nested pointer-style rows, editable text, what never counts as a candidate, containers that take
+    focus, a page whose whole body is pointer-style, a focus trap, and a modal dialog.
   - And, from the review: the page's own widgets that take the arrows, key-ups, sticky headers and fixed bars, an open
     menu's panel, layers marked modal, a modal dialog in a shadow root, a candidate that refuses the focus, smooth
     scrolling, what a box clips away, links measured by what they show, a backdrop, open shadow roots, comboboxes,
@@ -225,8 +225,16 @@ then found pages where it failed; the fixes, each with its tests, are in the dec
 Where one changes a line the owner approved above, it says so.
 
 - **G1, scoring.**
-  - A candidate counts only if it lies wholly beyond the focused one's edge that way, with 1 px allowed for rounding.
-  - Its score is the gap along the arrow plus twice the gap across it.
+  - A candidate counts only if it lies wholly beyond the focused one's edge that way, with 1 px allowed for rounding, or
+    if it comes after the focused one and overlaps it a little: links in a tight list, whose padding or font is taller
+    than their line, or the tile next to one that grows on focus.
+    - A little is up to a quarter of the shorter one's length along the arrow. Where links overlap by more, every second
+      one is still skipped.
+    - The two must also be in line across the arrow, by more than a quarter of the narrower one, and for ← and → by more
+      than half. Otherwise, where two lines of links overlap, → would leave its line for a link on the line below.
+  - Its score is the gap along the arrow plus twice the gap across it. For one that overlaps the focused one, the
+    overlap's length counts in place of the gap along the arrow: so an open menu's next entry, which starts where the
+    focused one ends, comes before a card that lies half under the menu.
   - One in line with the focused one (their spans across the arrow overlap by more than 1 px) comes first. For ← and
     → it always wins, so that the arrows keep to a row. For ↑ and ↓ it wins unless one to the side lies wholly nearer
     and scores lower, so that the next row is not skipped for being a little to the side.
@@ -244,14 +252,29 @@ Where one changes a line the owner approved above, it says so.
     (one a box clips away is no stop at all, G7).
   - With nothing within reach, the key goes to the page, so a long text with no link in it still scrolls.
 - **G4, where an arrow starts.** From the candidate that is, or holds, the focused element, if it is on screen.
-  - When the element the arrows focused leaves the page (a filter bar the page rebuilt), the focus falls to the body:
-    the next arrow starts from where that element was last drawn, if that is on screen.
+  - When the element the arrows focused leaves the page (a filter bar the page rebuilt, a button hidden with
+    `display: none`), the focus falls to the body: the next arrow starts from where that element was last drawn, if that
+    is on screen. Not where the page hid what is around the element with it (a cookie banner, the list a film's page
+    takes the place of): what shows there now may start far above, so the arrow comes into the view from its edge, as
+    from a focus off screen.
+  - When that element keeps the focus but goes out of sight (a player's controls that fade out, or slide out of the
+    player or the window; a button that turns transparent once pressed), the next arrow is left to the page, as if the
+    script were not there: a player brings its controls back, and with nothing to take ↓ the page scrolls. The arrow
+    after it goes on from the element, or, if that is still out of sight, from where it was last drawn. No arrow waits
+    for it again before it has been back in sight. One that faded out in a bar over the page (a cookie bar, a "back to
+    top" button) lay at no place in the page: from there the arrow comes into the view from its edge. A fixed or sticky
+    part that covers half of the view or more is no bar: an app may keep its whole page in one.
+  - When nothing lies that way from where an element that is hidden now was last drawn, the arrow starts afresh, as with
+    nothing focused: a button may hide itself and open a layer whose buttons all lie above it. Not while the page can
+    still be scrolled that way, to a text the button opened: the key goes to the page then. That does not count in a
+    part of the page that stays put, or under one, nor where a whole view (half of the window or more) faded out with
+    the button and another shows in its place.
   - A focus off screen, or one that left the page from somewhere now off screen, comes into the view from the side the
     arrow moves away from: ↓ takes the first candidate at or below the view's top edge, past what is fixed or sticky
     there (a header), unless nothing else lies that way. So ↓ after reading down a long page no longer jumps up to the
     header's logo.
-  - A focus on something that is not a candidate (a `main` or a heading that a single-page app focuses) starts afresh,
-    as with nothing focused.
+  - Any other focus on something that is not a candidate (a `main` or a heading that a single-page app focuses) starts
+    afresh, as with nothing focused.
 - **G5, a `tabindex`, changing "elements with a `tabindex`".** Only a tabindex of 0 or more makes a candidate. A
   negative one lets the page's scripts focus an element, not the user, and would hold the focus. Neither `html` nor
   `body` is ever a candidate.
@@ -282,7 +305,20 @@ Where one changes a line the owner approved above, it says so.
     the page's start, or past an edge the page cannot be scrolled to, is no stop; one the page can be scrolled to is.
   - Not covered: something else, neither in it nor around it nor its label, lies on its middle and on four points
     around it, such as a sticky header, a cookie bar, or an open menu's panel. This is looked at for the pick only, and
-    the next is picked (20 at most).
+    the next is picked. After 20 such picks, everything on screen that is covered is dropped at once: under a layer over
+    the whole page that the page does not mark as modal (a consent wall, G8), the arrows reach the layer's buttons
+    however many links it covers.
+    - Not where one of the 20 lies past the edge of a box that scrolls and holds the focus, which is in sight: a long
+      menu's entries past its box's edge lie over the page, and count as covered too. The key goes to the browser then,
+      which scrolls the box, and a later arrow goes on in it. With fewer than 20 of them on screen, the arrow passes
+      over them.
+  - One off the screen is looked at once it is scrolled into the view. If a layer then lies over it (a consent wall, or
+    the backdrop behind its dialog, in an open shadow root too), no scrolling gets it out from under there. The focus
+    and the scrolling are taken back, and that arrow looks no further than the screen: so the arrows stay on the layer.
+    - A layer is anything about as large as the view: it leaves at most an eighth of it free at each edge, for a scroll
+      bar or the page's header.
+    - Anything smaller over it leaves it a stop: a card's own link laid over the whole card, or a side menu or a row's
+      first column that stays put while the row slides under it.
 - **G8, where it looks.** The walk goes into open shadow roots; what lies in a closed one is out of its reach. While a
   modal dialog is open, only what is in it counts, a dialog opened modal in a shadow root too (Material's
   `md-dialog`). While a layer the page marks with `aria-modal="true"` (a consent wall, a lightbox) holds a candidate on

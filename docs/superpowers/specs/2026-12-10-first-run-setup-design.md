@@ -65,14 +65,15 @@ home page's own Home does not close it. In order:
 2. **Your remote.** The buttons the MMC needs, drawn as a grid: Up, Down, Left, Right, OK, Back, Home. Each lights up
    when it is pressed on a local remote: the Mac's keyboard, a keyboard-class remote, a game controller, or the media
    keys. Menu, Play/Pause and the volume keys show too and light up, but are not required.
-   - Meanwhile the local keys only light buttons: Back does not go back, and Home does not go home. Home Control's
-     keys do nothing.
+   - While this page is in front, the local keys only light buttons: Back does not go back, and Home does not go home.
+     Home Control's keys do nothing. A film or an app opened from Home Control comes over the page and takes the keys
+     as always; Home brings the page back, and the test goes on where it was.
    - When every required button has lit up, the step says so, and OK goes on.
    - It also says how the screen comes back from Steam (§11.4): with the remote's Home key when Home came from a
      keyboard-class source, and with the controller's Home button, held, when it came from a controller.
 3. **Network.** This Mac's address, and the advice to reserve it in the router (§9.3). No address: "This Mac is not
-   on a network." The firewall: off; on, and Mac Media Center may accept incoming connections; on, and it is blocked,
-   with where to allow it (System Settings › Network › Firewall › Options).
+   on a network. Connect it, then check again." The firewall: off; on, and Mac Media Center may accept incoming
+   connections; on, and it is blocked, with where to allow it (System Settings › Network › Firewall › Options).
 4. **Power and login.** Each row says what the MMC found and what to set:
    - automatic login: on or off, and that FileVault and Apple Account passwords prevent it (§6.5);
    - FileVault: on or off;
@@ -110,16 +111,18 @@ The Mac app starts with it set when the setup has not been finished. mmc-sim sta
 The host takes only what the current step offers, and ignores everything else, as it ignores any message the page
 should not send. The language goes through the existing `setLanguage`.
 
-**On the remote step,** the host takes local keys (`HomeHost.key(_:from:)`, which now names the source: `keyboard`,
-`controller` or `mediaKeys`) for the test:
+**On the remote step,** while its page is in front (no surface, and no app handed over to), the host takes local keys
+(`HomeHost.key(_:from:)`, which now names the source: `keyboard`, `controller` or `mediaKeys`) for the test:
 - a key lights its button;
 - OK goes on once the test is complete;
-- nothing reaches the router.
+- nothing reaches the router but a key let go, which ends the repeat of one held since before the page was in front.
 
 Home Control's keys are dropped meanwhile.
 
 **The checks** come from a new platform hook, `setupChecks`, run when a checking step shows and on "Check again".
-Each check may be unknown (mmc-sim, or a read that failed), and then shows as "could not be checked".
+Each check may be unknown (mmc-sim, or a read that failed), and then shows as "could not be checked". The Mac's address
+is read again with them, through a hook of its own (`address`), and as Settings opens: a Mac connected during the setup
+finds its network with "Check again". mmc-sim has no such hook and keeps the address it started with.
 
 **Finish** sets `setup` to nil and reports `setupFinished(startAtLogin:)`. The platform keeps the setup as finished, and
 acts on the choice.
@@ -176,8 +179,9 @@ Only an instance that launchd started is watched. So:
 - **MMCHomeTests:**
   - the steps' order, Back and Next, and what each step takes;
   - the remote test: required and optional buttons, OK only when complete, Home's source, and Home Control's keys
-    dropped;
+    dropped; under a surface or an app handed over to it takes no key, and Home brings it back;
   - the checks hook on entering a checking step and on `check`;
+  - the address read again on `check` and as Settings opens: found, changed and gone;
   - Finish and its report, and `start` from Settings;
   - the bridge's `setup` and the page messages.
 - **Portable parsers** (MMCHome, tested on Linux with captured output):
@@ -197,25 +201,29 @@ Only an instance that launchd started is watched. So:
     running, an agent that needs approval opens Login Items, and one not registered runs unwatched. What `apply`
     then does with it, registering and asking launchd, is checked by hand (4 to 7 below);
   - the port retry's bound;
+  - quitting by itself, from a block of the main queue and from a main-actor task: the reply AppKit waits for comes,
+    with a stand-in for AppKit's wait. That the app itself quits is checked by hand (4 and 8 below);
   - the checks running against the real Mac without failing.
 
 ## Checked by hand on a Mac
 
 1. A first start shows the setup. Every step works with a game controller alone, and with a keyboard-class remote
    alone.
-2. With the firewall on, the network step says whether the app is allowed, and allowing it in System Settings shows
-   after "Check again".
+2. Without a network, the network step says so, and "Check again" shows the address once the Mac is connected. With the
+   firewall on, the step says whether the app is allowed, and allowing it in System Settings shows after "Check again".
 3. The power and display steps match System Settings, and change with it after "Check again".
-4. Finish with start at login: the app restarts once under launchd. After `kill -9`, it comes back. After Quit, it does
-   not. After logging out and in, it starts.
+4. Finish with start at login: the app quits by itself within a few seconds and comes back once, under launchd, with no
+   alert that the port is taken; `pgrep -x MacMediaCenter` then lists one process. After `kill -9`, it comes back. After
+   Quit, it does not. After logging out and in, it starts.
 5. Opening the app from Finder while the agent is enabled hands over to launchd without a second window.
 6. Settings › Run setup again works, and Finish without start at login removes the agent.
 7. Under launchd (after 4), Settings › Run setup again, then Finish with start at login: the app keeps running, and the
    log says it already is launchd's instance.
 8. Under launchd, an update installs and the app comes back, as launchd's instance again
    (`launchctl print gui/$(id -u)/io.github.mac-media-center.app.agent` shows its process). The same for Settings'
-   restart while the pairings cannot be read. If the app does not come back, launchd killed the script with the app,
-   and the agent needs `AbandonProcessGroup`.
+   restart while the pairings cannot be read. If the app quits and does not come back, launchd killed the script with
+   the app, and the agent needs `AbandonProcessGroup`. If the old process is still there a minute later, it hung as it
+   quit.
 9. Under launchd, Settings › Run setup again, then Finish without start at login. Look for whether the app quits or is
    stopped as the agent is unregistered, and whether anything opens it again. Until this is known, turning start at
    login off may leave the TV without the app until it is opened by hand.
@@ -226,7 +234,7 @@ Only an instance that launchd started is watched. So:
 |---|---|
 | S1 | The setup is a layer of the home page, not a separate window |
 | S2 | The required buttons are Up, Down, Left, Right, OK, Back, Home; Menu, Play/Pause and volume are shown but optional |
-| S3 | During the remote test, local keys only light buttons, and Home Control's keys are dropped |
+| S3 | During the remote test, while its page is in front, local keys only light buttons, and Home Control's keys are dropped |
 | S4 | The checks guide and never block, except the remote test |
 | S5 | One launchd agent gives both start at login and the watchdog; other instances hand over to it |
 | S6 | The setup's end reports the start-at-login choice; the platform registers or unregisters the agent |

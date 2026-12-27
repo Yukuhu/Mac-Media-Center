@@ -57,6 +57,9 @@ public final class HomeHost: Sendable {
         /// Reads what the first-run setup checks (docs/superpowers/specs/2026-12-10-first-run-setup-design.md); nil
         /// wherever this host cannot check.
         public var setupChecks: @Sendable () async -> SetupChecks
+        /// Reads the address Home Control should dial (`HomeState.address`), nil while this machine has none. Without
+        /// this hook the state keeps the address it started with.
+        public var address: (@Sendable () -> String?)?
         /// Signs jellyfin-web in with credentials a Jellyfin sign-in got
         /// (docs/superpowers/specs/2026-12-10-jellyfin-sign-in-design.md): the Mac writes them into the page and loads
         /// it again. The token in them is never logged or printed.
@@ -84,6 +87,7 @@ public final class HomeHost: Sendable {
             pointer: @escaping @Sendable (PointerAction) -> Void,
             report: @escaping @Sendable (Event) -> Void,
             setupChecks: (@Sendable () async -> SetupChecks)? = nil,
+            address: (@Sendable () -> String?)? = nil,
             jellyfinSignIn: (@Sendable (JellyfinServer, JellyfinCredentials) async -> Void)? = nil,
             jellyfinPageUsable: (@Sendable (JellyfinServer, JellyfinSignedIn?) async -> Bool)? = nil,
             isFullScreen: (@Sendable () async -> Bool)? = nil,
@@ -100,6 +104,7 @@ public final class HomeHost: Sendable {
             self.report = report
             // Not an async closure as the default argument: see `cancellableSleep(for:)`.
             self.setupChecks = setupChecks ?? { .unknown }
+            self.address = address
             self.jellyfinSignIn = jellyfinSignIn ?? { _, _ in }
             self.jellyfinPageUsable = jellyfinPageUsable ?? { _, _ in true }
             self.isFullScreen = isFullScreen ?? { false }
@@ -447,8 +452,10 @@ public final class HomeHost: Sendable {
     /// on a page nobody sees, a pairing prompt's included, whose arm starts again as the screen turns on
     /// (`screenTurnsOn`). POWER, WAKEUP and the volume keys do what they always do.
     ///
-    /// While the first-run setup tests the remote, and no pairing prompt waits for an answer, the Mac's own keys only
-    /// light the buttons they press, and OK on a complete test goes on; Home Control's keys do nothing.
+    /// While the page of the first-run setup's remote test is in front, and no pairing prompt waits for an answer, the
+    /// Mac's own keys only light the buttons they press, and OK on a complete test goes on; Home Control's keys do
+    /// nothing. A surface or an app handed over to that came over the page gets its keys as always, and Home brings the
+    /// page back.
     public func key(_ key: KeyCommand, from source: KeySource) {
         guard screenOn.withLock({ $0 }) else {
             if let command = RemoteCommand(remoteKey: key.key), command.isNative { return router.handle(key) }
@@ -460,10 +467,14 @@ public final class HomeHost: Sendable {
         router.handle(key)
     }
 
-    /// Takes `key` for the setup's remote test, if one is running; returns whether it did.
+    /// Takes `key` for the setup's remote test, if its page is in front; returns whether it did. Letting go of a key
+    /// lights nothing and is the router's: the key may have been pressed before the page came to the front, and repeats
+    /// until then.
     private func testsRemote(_ key: KeyCommand, from source: KeySource) -> Bool {
         let state = feed.state
-        guard state.setup?.step == .remote, state.prompt == nil else { return false }
+        guard key.press != .endLong, state.setup?.step == .remote, state.prompt == nil, state.service == nil,
+            state.handoff == nil
+        else { return false }
         var step: HomeSetup.Step?
         feed.update { state in
             guard var setup = state.setup, setup.step == .remote else { return }
@@ -572,14 +583,13 @@ public final class HomeHost: Sendable {
         case .key(let key): self.key(key, from: .homeControl)
         case .disconnected:
             router.stop()
-            // The connection that answered a play through Jellyfin's session ended: its wait ends with it.
-            endJellyfinWait()
+            endPlayWithItsConnection()
         // Before the state says there is a server, so the page never opens a tile the host cannot.
         case .jellyfin(let server): jellyfin.withLock { $0 = server }
         case .jellyfinQuickConnectResult(let result): await signIn?.received(result)
         case .connected:
             // A Home Control that takes over from itself, restarted, ends the last connection without `disconnected`.
-            endJellyfinWait()
+            endPlayWithItsConnection()
             // As its welcome said, kept by the hub when its connection ends at once, and read before any row shows: no
             // state shows rows together with the line that asks for a newer Home Control.
             let lacks = await hub.lastWelcomeLacksFeed
@@ -1198,6 +1208,7 @@ public final class HomeHost: Sendable {
             }
         case .screen(let screen):
             self.screen.withLock { $0 = screen }
+            if screen == .settings { readAddress() }
             // While a surface or an app handed over to is in front, Home Control is told about the screen when the home
             // screen is back. In its turn: one on its way to the front is in front by then.
             await frontChanges.make {
@@ -1270,7 +1281,8 @@ public final class HomeHost: Sendable {
     // MARK: Playing a tile (docs/superpowers/specs/2026-12-10-home-feed-design.md)
 
     /// Asks Home Control to play the feed's tile with the page's id `id`: one at a time, with a spinner until the
-    /// answer, or a toast when it cannot be asked or does not answer in time. A tile it cannot play here only says so.
+    /// answer, or a toast when it cannot be asked, does not answer in time, or its connection ends first. A tile it
+    /// cannot play here only says so.
     private func play(tile id: String, from: PlayFrom) async {
         guard let tile = feedStore.tile(id: id) else { return }
         // A preview may have said what Home Control's planning did not.
@@ -1340,6 +1352,13 @@ public final class HomeHost: Sendable {
         if let failure = result.failure {
             feed.announce(HomeBridge.playFailedMessage(failure, reason: result.reason))
         }
+    }
+
+    /// The connection of the last `play` ended. Its answer can no longer come: the TV says so at once, rather than take
+    /// no other OK until the time is up. Once answered through Jellyfin's session, its wait for Jellyfin ends too.
+    private func endPlayWithItsConnection() {
+        endJellyfinWait()
+        if endPlay() { feed.announce(HomeBridge.toastMessage(.playNoAnswer)) }
     }
 
     /// Waits the play's time for Jellyfin to start playing the `play` `request`; then, unless the wait was ended, says
@@ -1664,10 +1683,19 @@ extension HomeHost {
             feed.update { $0.setup = setup }
             if moved { platform.report(.setup(setup.step)) }
             guard readChecks else { return }
+            readAddress()
             let checks = await platform.setupChecks()
             // Kept only while the setup still runs; the step may have changed meanwhile, but the checks are the same.
             feed.update { state in state.setup?.checks = checks }
         }
+    }
+
+    /// Reads this machine's address again: it may have come to a network, left it or been given another address since
+    /// the state last had it.
+    private func readAddress() {
+        guard let read = platform.address else { return }
+        let address = read()
+        feed.update { $0.address = address }
     }
 }
 

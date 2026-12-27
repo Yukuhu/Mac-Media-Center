@@ -56,7 +56,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   `title` is dropped from its row; an optional field that breaks its rule is left out of its tile, and an unknown or
   missing `playableHere` reads as `maybe`. None of these drops the message. The 1 MiB message limit holds as before.
 - **`play`** is sent only for a tile of the current feed, on the welcomed connection, and only if it listed
-  `requests.v1`. One `play` waits at a time; the MMC drops another until the first is answered or times out.
+  `requests.v1`. One `play` waits at a time; the MMC drops another until the first is answered or times out,
+  or its connection ends.
 - **`playResult.reasonCode`:** `notPlayableHere`, `notFound` (HC no longer has the item), `unreachable` (the service
   or the device's app could not be reached), `failed`. An unknown or missing code reads as `failed`, and the TV then
   shows HC's `reason` after its own words.
@@ -120,7 +121,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     - no start in time: the spinner goes, and a toast says "Jellyfin didn't start" (design §12.2);
     - so the spinner shows for up to 30 s after OK, 15 s for each wait;
   - not `ok`: a toast with the reason, localised for known codes;
-  - no answer in 15 s: a toast "Home Control didn't answer".
+  - no answer in 15 s, or the connection ending or a Home Control taking over before it came: the spinner goes, and a
+    toast says "Home Control didn't answer".
 
 ## On the TV [designer's call]
 
@@ -136,11 +138,16 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   `endsAt` (the page's clock, which redraws at each start and end).
   - The focus ring goes round the picture; the title below grows with it.
   - Until its picture loads, or when there is none, a tile shows a colour of the Apps row's.
+  - A tile asks again for a picture that could not be had, as its server may have been starting or a disk spinning up:
+    at the first draw 30 s after it failed, then after twice as long each time, up to 10 minutes. A draw comes at every
+    key and at every minute. So a server that comes back shows its pictures without a new feed or a restart, and one
+    that stays away seldom holds up the pictures of the others.
   - A tile that cannot play here is dimmed under its ring, and its hero line says "Can't play on this TV".
   - While its `play` waits for an answer, a tile shows a spinner, and after an answer through Jellyfin's session
     until Jellyfin starts or its time is up (F14).
 - **The hero** shows the focused tile after the focus rests 250 ms (H5):
-  - the backdrop, or else the artwork, behind the title, faded into the background as the glow is;
+  - the backdrop, or else the artwork, behind the title, faded into the background as the glow is; one that could not
+    be had is asked for again as a tile's picture is;
   - the title, and below it the subtitle;
   - for a tile with progress, "x% watched" after the subtitle ("x % gesehen" in German);
   - a line saying how OK plays it:
@@ -165,7 +172,7 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     any kept rows show.
 - **Toasts**, on the overlay:
   - "Can't play that on this TV" for a tile that cannot play here;
-  - "Home Control didn't answer" after 15 s;
+  - "Home Control didn't answer" after 15 s, or as soon as the connection the `play` went out on ends;
   - "Home Control can't play anything right now" when Home Control is not connected or does not take requests;
   - "Jellyfin didn't start" ("Jellyfin hat die Wiedergabe nicht gestartet") when Jellyfin did not start playing in
     time after an `ok` through its session [owner, 2026-12-13];
@@ -196,6 +203,8 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
     over, or comes back, drops the rows shown, another one's or kept ones, which then ask nothing; the disk keeps
     them, and kept rows show again for a Home Control with rows only once the mark has gone;
   - OK sends `play` with the tile's source and item, and the answers, failures and the timeout show as they should;
+  - a `play` whose connection ends before the answer, by a drop or a takeover, says so at once, and the next OK asks
+    the Home Control that is back;
   - after an `ok` through Jellyfin's session (`JellyfinStartWaitTests`, with a stand-in clock and the server named,
     so that a start would come to the front):
     - the spinner stays; no start in time shows "Jellyfin didn't start", the spinner goes, and nothing comes to the
@@ -244,10 +253,10 @@ Two features, used when both `hello.features` and `welcome.features` list them. 
   `HomeControlWithoutRowsTests`, Node `model.test.mjs`, browser `update-note.spec.mjs`, and a layout look and
   screenshot of the line.
 - Browser (`feed.spec.mjs`), with a loopback image server that makes its own PNGs (`images.mjs`): rows, focus and the
-  hero; artwork through the MMC, a web page refused as artwork, an unknown token; OK, the answer and the spinner;
-  failures and the unplayable tile, with the overlay's toasts; a changed row keeping the focus; unreachable after the
-  grace. The layout checks and screenshots cover three looks with rows, and now measure only what shows inside the
-  rows' view, and a feed tile's ring round its picture.
+  hero; artwork through the MMC, a web page refused as artwork, an unknown token, a tile's and the hero's picture that
+  failed asked for again; OK, the answer and the spinner; failures and the unplayable tile, with the overlay's toasts;
+  a changed row keeping the focus; unreachable after the grace. The layout checks and screenshots cover three looks
+  with rows, and now measure only what shows inside the rows' view, and a feed tile's ring round its picture.
 - The artwork fetcher is a URLSession delegate, which sees the head before the body and each part of the body as it
   comes; what it keeps stops at 4 MiB. How much more the transport reads before the cut-off lands is not up to the
   fetcher:

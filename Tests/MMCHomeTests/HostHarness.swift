@@ -233,6 +233,8 @@ final class HostHarness: Sendable {
     let volumeRead = ManualSleeper()
     /// What the setup's checks find.
     let checks = ChecksBox()
+    /// The address the platform reads: the one the state starts with, until a test changes it.
+    let address: Watched<String?>
     /// Waits out the idle time.
     let idleSleeper = ManualSleeper()
     /// Waits out a pairing prompt's time and, unless a test brings its own, those of the feed. Nothing ends these
@@ -271,6 +273,8 @@ final class HostHarness: Sendable {
             start.apps = registry.tiles(installedApps: [])
             start.services = registry.choices(chosen: [:])
         }
+        let address = Watched(start.address)
+        self.address = address
         let feed = HomeStateFeed(start)
         let prompter = TVPairingPrompter(
             feed: feed, timeout: .seconds(60), armTime: prompt.armTime, wakeArmTime: prompt.wakeArmTime,
@@ -320,6 +324,7 @@ final class HostHarness: Sendable {
                     log.update { $0.append(.checksRead) }
                     return checks.value
                 },
+                address: { address.value },
                 jellyfinSignIn: { _, credentials in log.update { $0.append(.jellyfinPage(credentials)) } },
                 jellyfinPageUsable: { [jellyfinPageDead, holdsPageAnswer, pageAnswer] _, signedIn in
                     log.update { $0.append(.pageAsked(signedIn: signedIn != nil)) }

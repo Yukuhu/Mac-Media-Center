@@ -78,6 +78,17 @@ public final class MacApp: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// Quits as Cmd-Q would, for the app itself, which asks from a job of the main queue: a block or a main-actor task.
+    /// Until the reply above, `terminate` runs the run loop in place, and inside a job of the main queue a run loop
+    /// starts none of that queue's others. The reply is one: it would never come, and the app would hang with its port
+    /// still taken. So the run loop quits, once the job that asks is over. Before there is a server, the answer is
+    /// `.terminateNow`, and `terminate` may be called directly. Tests pass their own `terminate`.
+    static func quit(_ terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated { terminate() }
+        }
+    }
+
     // MARK: Starting
 
     /// What could not start, in words for the alert: no paths, no keys.
@@ -352,7 +363,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                     // Kept as finished above, before the app may quit to hand over to launchd.
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            if StartAtLogin.apply(startAtLogin) { NSApp.terminate(nil) }
+                            if StartAtLogin.apply(startAtLogin) { MacApp.quit() }
                         }
                     }
                 default:
@@ -360,6 +371,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
                 }
             },
             setupChecks: { await MacChecks.read() },
+            address: { HomeState.address(choosingFrom: NetworkInterface.current()) },
             jellyfinSignIn: { [weak self] server, credentials in
                 await self?.signInJellyfinPage(server, credentials)
             },
@@ -545,7 +557,7 @@ public final class MacApp: NSObject, NSApplicationDelegate {
             return Log.app.error("cannot restart: the relaunch script did not start")
         }
         Log.app.info("restarting: quitting")
-        NSApp.terminate(nil)
+        Self.quit()
     }
 
     /// The arguments for `/bin/sh` that open `app` again once the process `pid` has quit (`RelaunchScript`); nil unless

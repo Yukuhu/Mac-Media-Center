@@ -266,6 +266,90 @@ private let requiredKeys = ["DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "
         }
     }
 
+    /// Connects Home Control and has it open `link`, as the phone does.
+    private func open(_ link: String, _ host: HostHarness) async throws {
+        let control = await host.connect(from: "10.0.0.7")
+        await host.host.hub.received(helloPaired(try #require(host.clientKey)), from: control.id)
+        await host.host.hub.received(#"{"type":"openLink","uri":"\#(link)"}"#, from: control.id)
+    }
+
+    /// A video from the phone comes to the front over the test's page: the keys are the video's until the page is back.
+    @Test func aSurfaceOverTheRemoteTestGetsTheKeysAndTheTestGoesOnAfterIt() async throws {
+        try await withHost(pairedKey: true) { host in
+            host.host.feed.update { $0.setup = HomeSetup(step: .remote) }
+            host.press("DPAD_UP")
+            #expect(host.host.feed.state.setup?.remote.pressed == [.up])
+            let video = "https://www.youtube.com/watch?v=abc"
+            try await open(video, host)
+            let youtube = Record.event(.front(.surface(id: "youtube", link: video, resume: false)))
+            try await host.wait(for: "YouTube") { $0.contains(youtube) }
+
+            host.press("PLAY_PAUSE", from: .mediaKeys)
+            host.press("DPAD_LEFT", from: .homeControl)
+            try await host.wait(for: "the keys in YouTube") { records in
+                records.contains(.serviceKey(.playPause, isRepeat: false))
+                    && records.contains(.serviceKey(.left, isRepeat: false))
+            }
+            host.press("HOME", from: .homeControl)
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
+            #expect(host.host.feed.state.setup?.step == .remote)
+            #expect(host.host.feed.state.setup?.remote.pressed == [.up])
+
+            // In front again, the page tests on where it was.
+            let before = host.records.count
+            host.press("DPAD_DOWN", from: .homeControl)
+            host.press("HOME")
+            #expect(host.host.feed.state.setup?.remote.pressed == [.up, .home])
+            #expect(!host.records.dropFirst(before).contains { if case .key = $0 { true } else { false } })
+        }
+    }
+
+    /// Has a Netflix title from the phone play in Safari, over the remote test's page.
+    private func handOverDuringTheTest(_ host: HostHarness) async throws {
+        host.host.feed.update {
+            $0.setup = HomeSetup(step: .remote)
+            $0.services = [
+                ServiceChoice(id: "netflix", name: "Netflix", engines: [.embedded, .safari], engine: .safari)
+            ]
+        }
+        let title = "https://www.netflix.com/title/123"
+        try await open(title, host)
+        let safari = Record.event(.front(.handoff(id: "netflix", link: title, app: "com.apple.Safari")))
+        try await host.wait(for: "Safari") { $0.contains(safari) }
+    }
+
+    @Test func homeTakesTheScreenBackFromAnAppOverTheRemoteTest() async throws {
+        try await withHost(pairedKey: true) { host in
+            try await handOverDuringTheTest(host)
+            host.press("HOME", from: .controller)
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
+            #expect(host.host.feed.state.handoff == nil)
+            #expect(host.host.feed.state.setup == HomeSetup(step: .remote))
+        }
+    }
+
+    /// A volume key held while the app over the test's page quits is let go on that page: its repeats end there.
+    @Test func aKeyHeldAsTheRemoteTestComesBackStopsWhenItIsLetGo() async throws {
+        let volumeMessages: @Sendable ([String]) -> Int = { messages in
+            messages.filter { $0.contains(#""type":"volume""#) }.count
+        }
+        try await withHost(pairedKey: true) { host in
+            try await handOverDuringTheTest(host)
+            host.host.key(press("VOLUME_UP", .startLong), from: .homeControl)
+            try await host.waitForPageMessages("a repeat") { volumeMessages($0) >= 2 }
+            host.host.handoffEnded()
+            try await host.wait(for: "the home screen") { $0.contains(.event(.front(.home))) }
+            host.host.key(press("VOLUME_UP", .endLong), from: .homeControl)
+            // One may still be on its way; held, one would follow every 120 ms.
+            let before = volumeMessages(host.pageMessages)
+            await #expect(throws: WaitTimedOut.self) {
+                try await host.waitForPageMessages("more repeats", timeout: .seconds(1)) {
+                    volumeMessages($0) >= before + 3
+                }
+            }
+        }
+    }
+
     @Test func aCheckingStepReadsTheChecksAndKeepsThem() async throws {
         try await withHost { host in
             host.checks.value = SetupChecks(firewall: .allowed, sleepPrevented: false)
@@ -280,6 +364,36 @@ private let requiredKeys = ["DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "
                 $0["setup"]?["checks"]?["sleepPrevented"] == true
             }
             #expect(host.records == [.event(.setup(.power)), .checksRead, .checksRead])
+        }
+    }
+
+    /// The network step says "This Mac is not on a network. Connect it, then check again."
+    @Test func checkingAgainFindsTheNetworkTheMacWasConnectedToMeanwhile() async throws {
+        try await withHost { host in
+            host.host.feed.update {
+                $0.address = nil
+                $0.setup = HomeSetup(step: .network)
+            }
+            host.address.update { $0 = nil }
+            host.page(.setup(.check))
+            try await host.wait(for: "the checks") { $0 == [.checksRead] }
+            #expect(host.host.feed.state.address == nil)
+            host.address.update { $0 = "192.168.1.20" }
+            host.page(.setup(.check))
+            try await host.waitForState("the address") { $0["address"] == "192.168.1.20" }
+        }
+    }
+
+    @Test func settingsShowsTheAddressTheMacHasAsItOpens() async throws {
+        try await withHost { host in
+            host.address.update { $0 = "192.168.1.21" }
+            host.page(.screen(.settings))
+            try await host.waitForState("the router's new address") { $0["address"] == "192.168.1.21" }
+            // The Mac left the network.
+            host.address.update { $0 = nil }
+            host.page(.screen(.home))
+            host.page(.screen(.settings))
+            try await host.waitForState("no address") { $0["address"] == nil }
         }
     }
 

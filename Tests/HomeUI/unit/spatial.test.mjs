@@ -107,14 +107,49 @@ test('down picks the cell straight below at 300 px over one 120 px down but 600 
   assert.equal(core.pick(from, [from, aside, below], 'down', VIEW), 2);
 });
 
-test('a candidate that starts left of the right edge is not right of it, beyond a pixel of rounding', () => {
+test('a candidate that starts well left of the right edge is not right of it', () => {
   const from = rect(0, 0);
-  assert.equal(core.pick(from, [from, rect(90, 0)], 'right', VIEW), -1);
+  assert.equal(core.pick(from, [from, rect(70, 0)], 'right', VIEW), -1);
   assert.equal(core.pick(from, [from, rect(50, 200)], 'right', VIEW), -1);
   assert.equal(core.pick(from, [from, rect(99.5, 0)], 'right', VIEW), 1);
   assert.equal(core.pick(from, [from, rect(0, 99.5)], 'down', VIEW), 1);
   assert.equal(core.pick(from, [from, rect(0, -99.5)], 'up', VIEW), 1);
   assert.equal(core.pick(rect(200, 0), [rect(100.5, 0)], 'left', VIEW), 0);
+});
+
+test('boxes one after the other that overlap a little are taken one by one', () => {
+  // Links one under the other whose padding is taller than their line: each starts 3 px before the one above it ends.
+  const list = [rect(0, 39, 200, 29), rect(0, 65, 200, 29), rect(0, 91, 200, 29)];
+  assert.equal(core.pick(list[0], list, 'down', VIEW), 1);
+  assert.equal(core.pick(list[1], list, 'down', VIEW), 2);
+  assert.equal(core.pick(list[2], list, 'up', VIEW), 1);
+  assert.equal(core.pick(list[1], list, 'up', VIEW), 0);
+  // A row of tiles, 4 px apart, whose focused one has grown by a tenth.
+  const tiles = [rect(-14, 0, 308, 176), rect(284, 8, 280, 160), rect(568, 8, 280, 160)];
+  assert.equal(core.pick(tiles[0], tiles, 'right', VIEW), 1);
+  // By more than a quarter of either, they lie over each other rather than one after the other.
+  assert.equal(core.pick(rect(0, 0), [rect(0, 75)], 'down', VIEW), 0);
+  assert.equal(core.pick(rect(0, 0), [rect(0, 74)], 'down', VIEW), -1);
+  assert.equal(core.pick(rect(0, 0), [rect(0, 95, 100, 20)], 'down', VIEW), 0);
+  assert.equal(core.pick(rect(0, 0), [rect(0, 94, 100, 20)], 'down', VIEW), -1);
+});
+
+test('a box that starts where the focused one ends comes before one that overlaps it, whatever their order', () => {
+  // A menu whose entries touch each other lies over a page of cards. The cards come first in the page's order, and one
+  // lies half under the menu, from 8 px before the focused entry's end that way.
+  const entries = [rect(0, 300, 320, 44), rect(0, 344, 320, 44), rect(0, 388, 320, 44)];
+  assert.equal(core.pick(entries[1], [rect(40, 380, 440, 260), ...entries], 'down', VIEW), 3);
+  assert.equal(core.pick(entries[1], [rect(40, 92, 440, 260), ...entries], 'up', VIEW), 1);
+});
+
+test('lines of links that overlap a little: right stays on its line, and down goes to the next', () => {
+  // Each line starts 10 px before the one above it ends, and the last link below starts 6 px before the first one ends.
+  const lines = [rect(0, 0, 100, 40), rect(104, 0, 90, 40), rect(0, 30, 90, 40), rect(94, 30, 90, 40)];
+  assert.equal(core.pick(lines[0], lines, 'right', VIEW), 1);
+  assert.equal(core.pick(lines[3], lines, 'left', VIEW), 2);
+  assert.equal(core.pick(lines[0], lines, 'down', VIEW), 2);
+  assert.equal(core.pick(lines[1], lines, 'down', VIEW), 3);
+  assert.equal(core.pick(lines[2], lines, 'up', VIEW), 0);
 });
 
 test('with nothing focused, the pick is the candidate in the view nearest its top left', () => {

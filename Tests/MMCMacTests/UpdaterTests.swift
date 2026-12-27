@@ -5,9 +5,12 @@ import Testing
 @testable import MMCMac
 
 /// The updater's Mac side (docs/superpowers/specs/2026-12-09-updates-and-signing-design.md). CI publishes no
-/// release: what can run here is reading the settings, unpacking an archive, checking code signatures, and when an
-/// update may install.
-@Suite @MainActor struct UpdaterTests {
+/// release: what can run here is reading the settings, unpacking an archive, checking code signatures, when an update
+/// may install, and that quitting for it gets its reply.
+///
+/// One at a time: the tests of archives and signatures wait for ditto and codesign in a run loop inside their own
+/// main-actor job. A quit asked for by a test beside them could come up in that run loop, where no reply can come.
+@Suite(.serialized) @MainActor struct UpdaterTests {
     @Test func aBuildWithoutUpdateSettingsHasNoUpdater() {
         // The test process's bundle, as every development build's, carries none.
         #expect(Updater(bundle: .main, playing: { false }) == nil)
@@ -133,6 +136,30 @@ import Testing
         }
     }
 
+    /// Where the app asks to quit by itself.
+    enum Asker: String, CaseIterable, Sendable {
+        /// An update's install.
+        case mainActorTask
+        /// The setup's end, and Settings' restart.
+        case mainQueueBlock
+    }
+
+    /// The reply AppKit waits for before it quits comes from a main-actor task, which must run while it waits. With a
+    /// stand-in for AppKit's wait: that the app itself quits is checked by hand.
+    @Test(arguments: Asker.allCases)
+    func quittingByItselfGetsItsReply(_ asker: Asker) async throws {
+        let replied = try await within(.seconds(30), "the app to quit") {
+            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+                let ask: @MainActor () -> Void = { MacApp.quit { done.resume(returning: waitForTheReply()) } }
+                switch asker {
+                case .mainActorTask: Task { ask() }
+                case .mainQueueBlock: DispatchQueue.main.async { MainActor.assumeIsolated { ask() } }
+                }
+            }
+        }
+        #expect(replied)
+    }
+
     private func ditto(_ arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
@@ -157,4 +184,22 @@ import Testing
         try #require(ended, "codesign did not end within 30 s")
         try #require(process.terminationStatus == 0)
     }
+}
+
+/// `NSApplication.terminate` after `.terminateLater`, as far as the reply depends on it: it runs the run loop until the
+/// app replies, which it does from a main-actor task. Returns whether that task ran, within 2 s.
+@MainActor
+private func waitForTheReply() -> Bool {
+    let reply = Reply()
+    Task { reply.came = true }
+    let deadline = Date().addingTimeInterval(2)
+    while !reply.came, Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    return reply.came
+}
+
+@MainActor
+private final class Reply {
+    var came = false
 }

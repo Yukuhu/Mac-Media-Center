@@ -30,6 +30,12 @@ test('German is German', () => {
   assert.equal(t('de', 'opens.website', { name: 'YouTube' }), 'Öffnet die Website von YouTube');
 });
 
+test('German calls Home Control’s Setup page by the name it has there', () => {
+  // Home Control is in English, and its menu says Setup. Einrichtung is this Mac's own first-run setup.
+  const wrong = Object.entries(STRINGS.de).filter(([, text]) => /Home Control/.test(text) && /Einrichtung/.test(text));
+  assert.deepEqual(wrong, []);
+});
+
 test('placeholders are filled, and anything missing falls back', () => {
   assert.equal(t('en', 'opens.website', { name: 'DAZN' }), 'Opens the DAZN website');
   // A placeholder without a value stays visible rather than becoming "undefined".

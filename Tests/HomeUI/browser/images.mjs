@@ -50,13 +50,20 @@ export function png(width, height, from, to) {
 
 /**
  * Starts a server on loopback that answers each path in `files` (`{type, body}`) and 404 for any other. `requests`
- * lists the paths asked for, in order; `url(path)` is a path's address. With `unref`, the server does not keep the
- * test's process alive, for one that is never closed.
+ * lists the paths asked for, in order; `url(path)` is a path's address. While a test sets `down`, it answers 503 to
+ * everything, as a media server does that is still starting. A promise a test sets as `held` holds every answer back
+ * until it resolves. With `unref`, the server does not keep the test's process alive, for one that is never closed.
  */
 export async function startImageServer(files, { unref = false } = {}) {
   const requests = [];
-  const server = http.createServer((request, response) => {
+  const images = { down: false, held: null };
+  const server = http.createServer(async (request, response) => {
     requests.push(request.url);
+    await images.held;
+    if (images.down) {
+      response.writeHead(503).end();
+      return;
+    }
     const file = files[request.url];
     if (!file) {
       response.writeHead(404).end();
@@ -67,10 +74,10 @@ export async function startImageServer(files, { unref = false } = {}) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   if (unref) server.unref();
   const { port } = server.address();
-  return {
+  return Object.assign(images, {
     port,
     requests,
     url: (path) => `http://127.0.0.1:${port}${path}`,
     close: () => new Promise((resolve) => server.close(resolve)),
-  };
+  });
 }

@@ -122,6 +122,134 @@ test.describe('artwork', () => {
     expect((await page.request.get(new URL('art/a999zz', page.url()).href)).status()).toBe(404);
     control.drop();
   });
+
+  /**
+   * The first tile's picture, and its backdrop in the hero. `asked` counts the image server's requests for each;
+   * `answered` waits until the page has its answer for both.
+   */
+  function pictures(page) {
+    const tile = page.locator('[data-row="feed:jellyfin.resume"] .feed-image').first();
+    const hero = page.locator('#hero-backdrop');
+    const asked = () =>
+      ['/poster.png', '/backdrop.png'].map((path) => server.requests.filter((request) => request === path).length);
+    const answered = async () => {
+      for (const image of [tile, hero]) await expect.poll(() => image.evaluate((node) => node.complete)).toBe(true);
+    };
+    return { tile, hero, asked, answered };
+  }
+
+  test('a picture that could not be had is asked for again, ever less often, and shows once it is there', async ({
+    home,
+    sim,
+    page,
+  }) => {
+    const { tile, hero, asked, answered } = pictures(page);
+    await home.pauseClock();
+    // As after a power cut: the rows are there before the server that has their pictures.
+    server.down = true;
+    const control = await withRows(home, sim, server);
+    // The hero shows the focused tile once the focus has rested on it.
+    await home.run(1_000);
+    await expect.poll(asked).toEqual([1, 1]);
+    await answered();
+
+    // Every key draws the page. None of them asks again: the next request is that of the minute's draw.
+    await home.press(...Array(5).fill(['ArrowRight', 'ArrowLeft']).flat());
+    await home.run(90_000);
+    await expect.poll(asked).toEqual([2, 2]);
+    await answered();
+
+    // The server stays down for 40 minutes, with a draw at every minute: only a few of them ask.
+    for (let minute = 0; minute < 40; minute += 1) {
+      await home.run(60_000);
+      await answered();
+    }
+    for (const count of asked()) {
+      expect(count).toBeGreaterThan(5);
+      expect(count).toBeLessThanOrEqual(9);
+    }
+    await expect(tile).toBeHidden();
+    await expect(hero).toBeHidden();
+
+    // Back again: the longest wait is ten minutes, and the next draw comes within one more. A wait that went on
+    // doubling would be over half an hour by now.
+    server.down = false;
+    await home.run(660_000);
+    await expect(tile).toBeVisible();
+    await expect(hero).toBeVisible();
+    await expect.poll(() => tile.evaluate((image) => image.naturalWidth)).toBe(320);
+    await expect.poll(() => hero.evaluate((image) => image.naturalWidth)).toBe(640);
+    control.drop();
+  });
+
+  test('a picture asked for again has its answer waited for, however often the page is drawn meanwhile', async ({
+    home,
+    sim,
+    page,
+  }) => {
+    const { tile, hero, asked, answered } = pictures(page);
+    await home.pauseClock();
+    server.down = true;
+    const control = await withRows(home, sim, server);
+    await home.run(1_000);
+    await expect.poll(asked).toEqual([1, 1]);
+    await answered();
+
+    // The page sets a picture's address once for each time it asks. That is counted here, not the requests: Chromium
+    // sends none for an address it is still loading.
+    for (const image of [tile, hero]) {
+      await image.evaluate((node) => {
+        node.asks = 0;
+        const count = (changes) => {
+          node.asks += changes.filter((change) => change.oldValue === null).length;
+        };
+        new MutationObserver(count).observe(node, { attributeFilter: ['src'], attributeOldValue: true });
+      });
+    }
+    // The server is back, and slow, as while a disk spins up.
+    server.down = false;
+    let answer;
+    server.held = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await home.run(90_000);
+    await expect.poll(asked).toEqual([2, 2]);
+    await home.press(...Array(5).fill(['ArrowRight', 'ArrowLeft']).flat());
+    for (const image of [tile, hero]) expect(await image.evaluate((node) => node.asks)).toBe(1);
+    answer();
+    await expect(tile).toBeVisible();
+    await expect(hero).toBeVisible();
+    control.drop();
+  });
+
+  test('the hero asks for another tile’s picture at once, and waits for it from the start again', async ({
+    home,
+    sim,
+    page,
+  }) => {
+    const { hero, asked, answered } = pictures(page);
+    await home.pauseClock();
+    server.down = true;
+    const control = await withRows(home, sim, server);
+    await home.run(1_000);
+    await expect.poll(asked).toEqual([1, 1]);
+    await answered();
+    // Long enough for the first tile's picture to be waited for some minutes at a time.
+    for (let minute = 0; minute < 5; minute += 1) {
+      await home.run(60_000);
+      await answered();
+    }
+    const first = await hero.getAttribute('src');
+    await home.press('ArrowRight');
+    await home.run(1_000);
+    await expect(hero).not.toHaveAttribute('src', first);
+    await answered();
+    await expect(hero).toBeHidden();
+    server.down = false;
+    await home.run(90_000);
+    await expect(hero).toBeVisible();
+    control.drop();
+  });
 });
 
 test('OK asks Home Control to play the tile; its answer clears the spinner', async ({ home, sim, page }) => {
